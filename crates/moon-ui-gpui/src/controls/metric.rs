@@ -43,9 +43,15 @@ fn scoped_lev_core(b: &Backend, group: &str) -> Option<CoreId> {
 
 /// Keep the marked coin when the pointer leaves for the header.
 fn lev_market<'a>(b: &'a Backend, group: &str) -> Option<&'a str> {
-    b.header_chart(group)
-        .or_else(|| b.main_chart_target_ref(group))
-        .map(|(_, market)| market)
+    if b.preset_charts
+        .get(group)
+        .is_some_and(|h| h.live().nth(1).is_some())
+    {
+        b.header_chart(group)
+    } else {
+        b.main_chart_target_ref(group)
+    }
+    .map(|(_, market)| market)
 }
 
 /// Toolbar trading metric with its own slider-and-input popup.
@@ -906,7 +912,6 @@ pub fn metric_popup_content(
                 }
             })
             .render();
-        #[cfg(test)]
         let apply = div()
             .w_full()
             .debug_selector(|| "toolbar-lev-apply".into())

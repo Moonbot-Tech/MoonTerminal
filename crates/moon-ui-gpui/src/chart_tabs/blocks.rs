@@ -316,13 +316,10 @@ impl ChartTabs {
     /// Unknown local sets remain identifiable without manufacturing a saved custom spec.
     pub(super) fn missing_set(&self, n: u32, bucket: &ChartBucket, cx: &App) -> Option<u32> {
         let tab = self.definition(&Tab::Custom(n, bucket.clone()))?;
-        if self
-            .backend
-            .read(cx)
-            .chart_specs
-            .iter()
-            .any(|s| s.matches(&self.group, &self.host, n, bucket) && s.custom_coins.is_some())
-        {
+        if self.backend.read(cx).chart_specs.iter().any(|s| {
+            s.matches(&self.group, self.stack_origin(n, bucket, cx), n, bucket)
+                && s.custom_coins.is_some()
+        }) {
             return None;
         }
         Some(tab.set.unwrap_or(n.saturating_sub(CUSTOM_NUM_BASE) + 1))
@@ -528,6 +525,13 @@ impl ChartTabs {
         let bucket = bucket_for(tab);
         let custom = tab.kind == TabKind::Custom;
         if self.add_stack(num, &bucket).is_none()
+            && !(custom
+                && self
+                    .backend
+                    .read(cx)
+                    .preset_charts
+                    .get(&self.group)
+                    .is_some_and(|h| h.has_set(&self.host, num, &bucket)))
             && !self
                 .detached
                 .iter()
@@ -541,6 +545,7 @@ impl ChartTabs {
         {
             let stack = self.restored_add_stack(num, bucket.clone(), cx);
             if custom {
+                stack.update(cx, |s, _| s.symbolic = !matches!(tab.coin, CoinRef::Stack));
                 self.watch_custom_stack(num, &bucket, &stack, cx);
                 self.custom.push((num, bucket.clone(), stack));
             } else {
@@ -581,53 +586,55 @@ impl ChartTabs {
         }
     }
 
-    /// Detached tabs remain bound to the strip that opened them, even during handover.
+    /// Detached tabs and lent sets remain bound to the strip that opened them.
     pub(super) fn bound_stack(
         &self,
         n: u32,
         bucket: &ChartBucket,
         cx: &App,
     ) -> Option<gpui::Entity<super::AddChartStack>> {
-        self.add_stack(n, bucket).or_else(|| {
-            self.detached
-                .iter()
-                .find(|(num, b, s)| *num == n && b == bucket && s.read(cx).origin_host == self.host)
-                .map(|s| s.2.clone())
-        })
+        self.add
+            .iter()
+            .find(|(num, b, _)| *num == n && b == bucket)
+            .or_else(|| {
+                self.custom
+                    .iter()
+                    .chain(&self.detached)
+                    .find(|(num, b, s)| {
+                        *num == n && b == bucket && s.read(cx).origin_host == self.host
+                    })
+            })
+            .map(|s| s.2.clone())
     }
 
     /// Restore the original set before observers may persist changes to an ordinary stack.
     pub(super) fn resume_sets(&self, cx: &mut Context<Self>) {
-        let sets = self
-            .custom
-            .iter()
-            .map(|s| (s, false))
-            .chain(self.detached.iter().map(|s| (s, true)));
-        for ((num, bucket, stack), detached) in sets {
-            if !stack.read(cx).symbolic {
-                continue;
-            }
+        for (num, bucket, stack) in self.custom.iter().chain(&self.detached) {
             let b = self.backend.read(cx);
             let origin = &stack.read(cx).origin_host;
-            let host = if detached { origin } else { &self.host };
-            if !stores_coins(b, &self.group, host, *num) {
+            let symbolic = *origin == self.host
+                && !stores_coins(b, &self.group, origin, *num)
+                && b.preset_charts
+                    .get(&self.group)
+                    .is_some_and(|h| h.has_set(origin, *num, bucket));
+            if stack.read(cx).symbolic == symbolic {
                 continue;
             }
             let saved = b
                 .chart_specs
                 .iter()
-                .find(|s| s.matches(&self.group, host, *num, bucket))
+                .find(|s| s.matches(&self.group, origin, *num, bucket) && s.custom_coins.is_some())
                 .cloned();
             stack.update(cx, |s, c| {
+                s.symbolic = symbolic;
                 s.close_all_panes(c);
-                if let Some(spec) = saved {
+                if !symbolic && let Some(spec) = saved {
                     for (id, coin) in spec.custom_coins.into_iter().flatten() {
                         s.add_coin(id, &coin, super::coin_search::MANUAL_COIN_TTL_MS, c);
                     }
                     s.pin_all(c);
                     s.restore_compare(spec.compare_anchor, spec.compare_orderbook_only, c);
                 }
-                s.symbolic = false;
             });
         }
     }

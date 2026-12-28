@@ -29,7 +29,10 @@ impl ChartTabs {
                 .chart_panels()
                 .filter_map(|p| p.read(cx).active_target())
                 .collect(),
-            Tab::Add(n, b) | Tab::Custom(n, b) => {
+            // A saved set is already safe at its original address. Its display can be
+            // replaced repeatedly without opening another tab for those same coins.
+            Tab::Custom(..) => return true,
+            Tab::Add(n, b) => {
                 let Some(stack) = self.bound_stack(*n, b, cx) else {
                     return false;
                 };

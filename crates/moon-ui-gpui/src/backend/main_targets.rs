@@ -2,7 +2,7 @@
 
 use super::ChartHistoryScope;
 use crate::Backend;
-use crate::hotkeys::WindowTarget;
+use crate::hotkeys::{ExitScope, WindowTarget};
 use gpui::Context;
 use moon_core::config::WorkspaceMode;
 use moon_core::config::auto_figures::TfId;
@@ -383,8 +383,14 @@ impl Backend {
             let mut visible = hosts.visible_panes();
             let first = visible.next()?;
             visible.next().is_none().then_some(first)
-        })?;
-        self.live_target(group, Some(&pane.market))
+        });
+        let market = pane.map(|p| &p.market).or_else(|| {
+            hosts
+                .live()
+                .filter(|(_, s)| s.visible && !s.numbered)
+                .find_map(|(_, s)| s.target.as_ref())
+        });
+        self.live_target(group, market)
     }
 
     /// The AUTO rail takes precedence over a marked chart of another core.
@@ -446,29 +452,33 @@ impl Backend {
 
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
     pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
+        self.window_aim(group).0
+    }
+
+    /// Resolve scope and target from the same publication, including the last editor strip.
+    pub(crate) fn window_aim(&self, group: &str) -> (WindowTarget, ExitScope) {
+        let none = (WindowTarget::NoChart, ExitScope::Workspace);
         if self.hidden_without_book(group) {
-            return WindowTarget::NoChart;
+            return none;
         }
-        let target = if let Some(hosts) = self.preset_charts.get(group)
+        let (target, scope) = if let Some(hosts) = self.preset_charts.get(group)
             && hosts.live().take(2).count() != 1
         {
             hosts.window_target()
         } else if let Some(strip) = self.single_editor_strip(group) {
-            strip
-                .tab
-                .as_ref()
-                .map_or_else(|| strip.target.clone().into(), |tab| tab.keys.clone())
+            match &strip.tab {
+                Some(tab) => (tab.keys.clone(), ExitScope::Independent),
+                None => (strip.target.clone().into(), ExitScope::Workspace),
+            }
         } else {
-            return match self.tab_charts.get(group).map(|tab| &tab.keys) {
-                Some(WindowTarget::SeveralCharts) => WindowTarget::SeveralCharts,
-                _ => self.main_chart_target(group).into(),
-            };
+            match self.tab_charts.get(group) {
+                Some(tab) => (tab.keys.clone(), ExitScope::Independent),
+                None => (self.main_chart_target(group).into(), ExitScope::Workspace),
+            }
         };
         match target {
-            WindowTarget::Market((core, _)) if !self.core_belongs_to_group(group, core) => {
-                WindowTarget::NoChart
-            }
-            other => other,
+            WindowTarget::Market((core, _)) if !self.core_belongs_to_group(group, core) => none,
+            other => (other, scope),
         }
     }
 

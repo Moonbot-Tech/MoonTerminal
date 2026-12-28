@@ -38,8 +38,10 @@ use moon_core::session::CoreId;
 /// model, where moving the mouse over one chart repainted every overlay.
 pub(crate) struct AddChartStack {
     backend: Entity<Backend>,
-    /// Persist against the originating strip for the lifetime of a detached window.
+    /// Saved sets keep their original address across loans and detachments.
     pub(super) origin_host: String,
+    /// Replace the previous strip's subscription when the same stack changes hands.
+    pub(super) strip_observer: Option<Subscription>,
     /// The displayed coin is a preset projection until the saved membership is restored.
     pub(super) symbolic: bool,
     /// Group whose Auto rail authorizes actions in every chart owned by this stack.
@@ -183,6 +185,7 @@ impl AddChartStack {
         Self {
             backend,
             origin_host: crate::persistence::chart_persist::FIRST_HOST.to_owned(),
+            strip_observer: None,
             symbolic: false,
             workspace_group,
             num,

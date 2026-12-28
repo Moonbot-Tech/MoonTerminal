@@ -505,9 +505,14 @@ impl DetachedChartHost {
         let mut target = self.window_target(cx);
         // Only a key for one market follows the pointer: the others read this window's own core.
         if action.addresses_market() {
-            let Some(aim) =
-                crate::hotkeys::aimed_target(&self.backend, &self.group, target, true, &press, cx)
-            else {
+            let Some(aim) = crate::hotkeys::aimed_target(
+                &self.backend,
+                &self.group,
+                target,
+                crate::hotkeys::ExitScope::Independent,
+                &press,
+                cx,
+            ) else {
                 return true;
             };
             target = aim;
@@ -767,7 +772,7 @@ impl LayoutPopupHost for DetachedChartHost {
         &self.backend
     }
     /// Keep the address of the strip that detached this window.
-    fn spec_host(&self) -> &str {
+    fn spec_host<'a>(&'a self, _cx: &'a App) -> &'a str {
         &self.host
     }
     fn spec_group(&self) -> &str {

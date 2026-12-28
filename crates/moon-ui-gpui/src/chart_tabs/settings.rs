@@ -403,9 +403,10 @@ impl LayoutPopupHost for ChartTabs {
     fn backend(&self) -> &Entity<Backend> {
         &self.backend
     }
-    /// Persist popup changes in this host.
-    fn spec_host(&self) -> &str {
-        &self.host
+    /// A borrowed tab's popup still edits its original record.
+    fn spec_host<'a>(&'a self, cx: &'a App) -> &'a str {
+        let (num, bucket) = self.active_stack_key();
+        self.stack_origin(num, &bucket, cx)
     }
     fn spec_group(&self) -> &str {
         &self.group

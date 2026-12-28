@@ -4,6 +4,7 @@ use super::*;
 use crate::backend::ChartHistoryScope;
 use crate::persistence::chart_persist::{self, ChartTabSpec, WinGeom};
 mod paint;
+mod sets;
 mod settings;
 mod switching;
 mod trading;

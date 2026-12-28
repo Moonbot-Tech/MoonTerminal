@@ -267,7 +267,10 @@ fn fixed_custom_preserves_the_saved_set() {
                     Some(vec![key(THIRD), key(SECOND)])
                 );
             });
-            assert!(coins(s).contains(&key(THIRD)));
+            assert!(
+                !coins(s).contains(&key(THIRD)),
+                "saved charts must not spill into Main"
+            );
             define(
                 s,
                 BARE,
@@ -288,7 +291,7 @@ fn fixed_custom_preserves_the_saved_set() {
 }
 
 /// Recreate all chart hosts from the persisted records, keeping only the preset journal.
-fn restart(app: &mut gpui::TestAppContext, stand: Stand, backend: &Entity<Backend>) {
+pub(super) fn restart(app: &mut gpui::TestAppContext, stand: Stand, backend: &Entity<Backend>) {
     stand
         .visual
         .read(|c| assert!(chart_persist::save_all(&backend.read(c).chart_specs)));
@@ -312,10 +315,9 @@ fn closing_borrowed_set_removes_original() {
             set.custom_coins = Some(vec![key(THIRD)]);
             backend.update(app, |b, _| b.chart_specs.push(set));
             let mut s = pair(app, backend.clone());
-            s.tabs(|t, c| {
-                assert_eq!(t.custom.remove(0).0, SET);
-                t.remove_custom_spec(SET, c);
-            });
+            s.tabs(|t, _| assert_eq!(t.custom[0].0, SET));
+            crate::chart_tabs::tests::tab_close::middle_click(&mut s.visual, "moon-tab:2");
+            s.tabs(|t, _| assert!(t.custom.is_empty()));
             restart(app, s, &backend);
             backend.read_with(app, |b, _| {
                 assert!(!b.chart_specs.iter().any(|spec| spec.num == SET));

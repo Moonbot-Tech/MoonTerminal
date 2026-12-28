@@ -557,11 +557,10 @@ impl super::ChartTabs {
         if self.custom.iter().any(|(n, b, _)| *n == num && b == bucket) {
             return true;
         }
-        self.backend
-            .read(cx)
-            .chart_specs
-            .iter()
-            .any(|s| s.matches(&self.group, &self.host, num, bucket) && s.custom_coins.is_some())
+        self.backend.read(cx).chart_specs.iter().any(|s| {
+            s.matches(&self.group, self.stack_origin(num, bucket, cx), num, bucket)
+                && s.custom_coins.is_some()
+        })
     }
 
     /// This group's stacks, wherever they live: Add tabs, custom tabs, detached windows.

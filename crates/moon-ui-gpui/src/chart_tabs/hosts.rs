@@ -7,7 +7,11 @@ use moon_core::config::ChartBucket;
 use moon_core::session::CoreId;
 
 use super::{AddChartStack, CUSTOM_NUM_BASE, ChartTabs, Tab, active::ActiveChart};
-use crate::{Backend, backend::TabCharts, hotkeys::WindowTarget};
+use crate::{
+    Backend,
+    backend::TabCharts,
+    hotkeys::{ExitScope, WindowTarget},
+};
 
 type Market = (CoreId, String);
 type Stack = (u32, ChartBucket, Entity<AddChartStack>);
@@ -17,6 +21,8 @@ type Stack = (u32, ChartBucket, Entity<AddChartStack>);
 pub(crate) struct HostState {
     pub view: Option<WeakEntity<ChartTabs>>,
     pub visible: bool,
+    /// Includes anchored comparisons, which can lead the header like Main.
+    pub numbered: bool,
     pub shared: bool,
     pub following: bool,
     pub custom: Vec<u32>,
@@ -45,6 +51,8 @@ pub(crate) struct ChartHosts {
     cursors: HashMap<CoreId, u64>,
     multiple_visible: bool,
     waiting: Vec<Transfer>,
+    /// The stack can outlive its strip through a detached window or a pending transfer.
+    sets: HashMap<(String, u32, ChartBucket), WeakEntity<AddChartStack>>,
 }
 
 impl ChartHosts {
@@ -56,6 +64,32 @@ impl ChartHosts {
             .view
             .as_ref()?
             .upgrade()
+    }
+
+    /// A parked owner remains responsible for its sets even though it cannot receive keys.
+    pub(super) fn owns_strip(&self, name: &str) -> bool {
+        self.parked.iter().any(|n| n == name) || self.named(name).is_some()
+    }
+
+    /// Keep a weak address across strip reconstruction without prolonging a closed tab's life.
+    pub(super) fn track_set(
+        &mut self,
+        origin: &str,
+        num: u32,
+        bucket: &ChartBucket,
+        stack: &Entity<AddChartStack>,
+    ) {
+        self.sets.retain(|_, stack| stack.upgrade().is_some());
+        self.sets
+            .insert((origin.to_owned(), num, bucket.clone()), stack.downgrade());
+    }
+
+    /// Restoration and preset binding must both wait for a live set to return.
+    pub(super) fn has_set(&self, origin: &str, num: u32, bucket: &ChartBucket) -> bool {
+        self.sets
+            .get(&(origin.to_owned(), num, bucket.clone()))
+            .and_then(WeakEntity::upgrade)
+            .is_some()
     }
 
     /// The first docked strip serves legacy consumers.
@@ -95,12 +129,22 @@ impl ChartHosts {
     }
 
     /// With multiple hosts, count visible panes even if just one host is uncovered.
-    pub(crate) fn window_target(&self) -> WindowTarget {
+    pub(crate) fn window_target(&self) -> (WindowTarget, ExitScope) {
         let mut panes = self.visible_panes();
         match (panes.next(), panes.next()) {
-            (None, _) => WindowTarget::NoChart,
-            (Some(pane), None) => WindowTarget::Market(pane.market.clone()),
-            _ => WindowTarget::SeveralCharts,
+            (None, _) if self.live().nth(1).is_some() && self.live().all(|(_, s)| !s.visible) => {
+                (WindowTarget::NoChart, ExitScope::Covered)
+            }
+            (None, _) => (WindowTarget::NoChart, ExitScope::Workspace),
+            (Some(pane), None) => {
+                let scope = if self.by_name.get(&pane.host).is_some_and(|s| s.numbered) {
+                    ExitScope::Independent
+                } else {
+                    ExitScope::Workspace
+                };
+                (WindowTarget::Market(pane.market.clone()), scope)
+            }
+            _ => (WindowTarget::SeveralCharts, ExitScope::Workspace),
         }
     }
 
@@ -421,6 +465,7 @@ impl ChartTabs {
                 .filter_map(|s| (s.0 >= CUSTOM_NUM_BASE).then_some(s.0))
                 .collect();
             state.visible = self.host_visible;
+            state.numbered = self.active != Tab::Main;
             state.panes = panes;
             state.numbers = numbers;
             if leads {
@@ -511,52 +556,81 @@ pub(crate) fn handover(
             tabs.sync_inactive_chart_visibility(cx);
             cx.notify();
         });
-        let live: Vec<_> = backend.read(cx).preset_charts[group]
-            .live()
-            .filter_map(|(_, s)| s.view.as_ref()?.upgrade())
-            .collect();
-        for host in live {
-            host.update(cx, |tabs, c| {
-                tabs.retire_borrowed(c);
-                tabs.return_detached(c);
-                tabs.resume_sets(c);
-            });
-        }
-        view.update(cx, |tabs, c| tabs.restore_absent_sets(c));
-    }
-}
-
-impl ChartTabs {
-    /// Route future detects back to the original window without reopening it.
-    fn return_detached(&mut self, cx: &mut Context<Self>) {
-        let hosts = &self.backend.read(cx).preset_charts[&self.group];
-        let returned: Vec<_> = self
-            .detached
+        let hosts = &backend.read(cx).preset_charts[group];
+        let holders: Vec<_> = hosts
+            .order
             .iter()
-            .enumerate()
-            .filter_map(|(i, (_, _, stack))| {
-                let origin = &stack.read(cx).origin_host;
-                if origin == &self.host {
-                    return None;
-                }
-                Some((i, hosts.named(origin)?))
-            })
+            .chain(&hosts.parked)
+            .filter_map(|name| hosts.by_name.get(name)?.view.as_ref()?.upgrade())
             .collect();
-        if returned.is_empty() {
-            return;
+        // Release each lender before following a definition. A displaced Add may need that
+        // very strip as its destination, and GPUI cannot lease an entity twice.
+        let mut returns = Vec::new();
+        for host in holders {
+            host.update(cx, |tabs, c| tabs.collect_returns(&mut returns, c));
         }
-        for (i, owner) in returned.into_iter().rev() {
-            let held = self.detached.remove(i);
+        for (owner, detached, stack) in returns {
             owner.update(cx, |tabs, c| {
-                tabs.detached.push(held);
+                tabs.accept_return(detached, stack, c);
                 tabs.resume_sets(c);
                 tabs.follow_coins(c);
+                tabs.select_available();
+                tabs.sync_inactive_chart_visibility(c);
+                tabs.refresh_orderbook_gates(c);
                 tabs.publish_host(true, c);
                 c.notify();
             });
         }
-        self.publish_host(true, cx);
-        cx.notify();
+        view.update(cx, |tabs, c| {
+            tabs.resume_sets(c);
+            tabs.restore_absent_sets(c);
+        });
+    }
+}
+
+impl ChartTabs {
+    /// Move the original entity, including any still-open window, back to a live owner.
+    fn collect_returns(
+        &mut self,
+        returns: &mut Vec<(Entity<Self>, bool, Stack)>,
+        cx: &mut Context<Self>,
+    ) {
+        let hosts = &self.backend.read(cx).preset_charts[&self.group];
+        let before = returns.len();
+        for (detached, slots) in [(false, &mut self.custom), (true, &mut self.detached)] {
+            let moved = slots.extract_if(.., |(_, _, stack)| {
+                let origin = &stack.read(cx).origin_host;
+                origin != &self.host && hosts.named(origin).is_some()
+            });
+            for stack in moved {
+                if let Some(owner) = hosts.named(&stack.2.read(cx).origin_host) {
+                    returns.push((owner, detached, stack));
+                }
+            }
+        }
+        if returns.len() != before {
+            self.select_available();
+            self.sync_inactive_chart_visibility(cx);
+            self.publish_host(true, cx);
+            cx.notify();
+        }
+    }
+
+    /// The original observer may have belonged to a strip that no longer exists.
+    fn accept_return(&mut self, detached: bool, stack: Stack, cx: &mut Context<Self>) {
+        let (num, bucket, panel) = &stack;
+        if !detached
+            || self.backend.read(cx).preset_charts[&self.group].has_set(&self.host, *num, bucket)
+        {
+            self.observe_set(*num, bucket, panel, cx);
+        } else {
+            self.watch_regular_stack_target(panel, cx);
+        }
+        if detached {
+            self.detached.push(stack);
+        } else {
+            self.custom.push(stack);
+        }
     }
 
     /// Preserve the recipient's selected coin and merge only genuinely identical tab keys.
@@ -578,36 +652,41 @@ impl ChartTabs {
                 }
             });
         }
-        for (custom, stacks) in [(false, transfer.add), (true, transfer.custom)] {
-            for (num, bucket, stack) in stacks {
-                self.rehome_spec(&transfer.from, num, &bucket, cx);
-                if let Some(existing) = self.add_stack(num, &bucket) {
-                    let coins = stack.read(cx).coins(cx);
-                    existing.update(cx, |target, cx| {
-                        for (core, coin) in coins {
-                            target.add_coin(
-                                core,
-                                &coin,
-                                super::coin_search::MANUAL_COIN_TTL_MS,
-                                cx,
-                            );
-                        }
-                    });
-                } else if custom {
-                    self.watch_custom_stack(num, &bucket, &stack, cx);
-                    self.custom.push((num, bucket, stack));
-                } else {
-                    self.watch_regular_stack_target(&stack, cx);
-                    self.add.push((num, bucket, stack));
-                }
+        for (num, bucket, stack) in transfer.add {
+            self.rehome_add(&transfer.from, num, &bucket, cx);
+            if let Some(existing) = self.add_stack(num, &bucket) {
+                let coins = stack.read(cx).coins(cx);
+                existing.update(cx, |target, cx| {
+                    for (core, coin) in coins {
+                        target.add_coin(core, &coin, super::coin_search::MANUAL_COIN_TTL_MS, cx);
+                    }
+                });
+            } else {
+                self.watch_regular_stack_target(&stack, cx);
+                self.add.push((num, bucket, stack));
             }
+        }
+        for (num, bucket, stack) in transfer.custom {
+            let origin = &stack.read(cx).origin_host;
+            if !self
+                .backend
+                .read(cx)
+                .chart_specs
+                .iter()
+                .any(|s| s.matches(&self.group, origin, num, &bucket) && s.custom_coins.is_some())
+            {
+                // A preset placeholder has no user membership to hand over.
+                continue;
+            }
+            self.observe_set(num, &bucket, &stack, cx);
+            self.custom.push((num, bucket, stack));
         }
         self.detached.extend(transfer.detached);
         self.refresh_orderbook_gates(cx);
     }
 
-    /// Leave the original settings intact for a returning block.
-    pub(super) fn rehome_spec(
+    /// Only Add settings are copied. A saved set always retains its original address.
+    pub(super) fn rehome_add(
         &self,
         from: &str,
         num: u32,
@@ -618,30 +697,20 @@ impl ChartTabs {
             return;
         }
         self.backend.update(cx, |b, _| {
-            let Some(pos) = b
-                .chart_specs
-                .iter()
-                .position(|s| s.matches(&self.group, from, num, bucket))
-            else {
-                return;
-            };
             if b.chart_specs
                 .iter()
                 .any(|s| s.matches(&self.group, &self.host, num, bucket))
             {
-                if b.chart_specs[pos].borrowed_from.as_deref() == Some(&self.host) {
-                    b.chart_specs.remove(pos);
-                }
                 return;
             }
-            let mut spec = b.chart_specs[pos].clone();
-            if spec.custom_coins.is_some() {
-                if spec.borrowed_from.is_some() {
-                    b.chart_specs.remove(pos);
-                } else {
-                    spec.borrowed_from = Some(from.to_owned());
-                }
-            }
+            let Some(mut spec) = b
+                .chart_specs
+                .iter()
+                .find(|s| s.matches(&self.group, from, num, bucket) && s.custom_coins.is_none())
+                .cloned()
+            else {
+                return;
+            };
             spec.host.clone_from(&self.host);
             b.chart_specs.push(spec);
             b.chart_specs_dirty = true;

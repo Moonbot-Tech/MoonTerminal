@@ -665,6 +665,9 @@ impl ChartTabs {
             // Drain apply-to-all requests from detached windows before the signature early return.
             if !this.docked(cx) {
                 this.parked = true;
+                if !backend.read(cx).chart_repin_request.is_empty() {
+                    this.drain_chart_repin(cx);
+                }
                 return;
             }
             if std::mem::take(&mut this.parked) {
@@ -1073,7 +1076,8 @@ impl ChartTabs {
         stack: &Entity<AddChartStack>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(stack, Self::sync_active_stack).detach();
+        let observer = cx.observe(stack, Self::sync_active_stack);
+        stack.update(cx, |s, _| s.strip_observer = Some(observer));
     }
 
     fn sync_active_stack(&mut self, stack: Entity<AddChartStack>, cx: &mut Context<Self>) {
@@ -1138,7 +1142,14 @@ impl ChartTabs {
         if let Some(n) = self.missing_set(n, bucket, cx) {
             return t!("chart.tab.missing_set", n = n).to_string();
         }
-        chart_pane_label(&self.backend, &self.group, &self.host, n, bucket, cx)
+        chart_pane_label(
+            &self.backend,
+            &self.group,
+            self.stack_origin(n, bucket, cx),
+            n,
+            bucket,
+            cx,
+        )
     }
 
     /// Mark attached stacks that are absent from the current GPUI scene so they do not run CPU

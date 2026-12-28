@@ -3,6 +3,11 @@
 use super::*;
 use crate::controls::MetricTarget;
 
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(crate) use tests::size_rejection;
+
 /// The toolbar strip: an ordinary `Shell` child between the header and the dock, not a dock panel.
 /// It reads size and exit state from the window group, plus leverage and manual strategy from the
 /// active core. While a chart is hovered, manual-strategy applicability follows that chart's core
@@ -164,16 +169,10 @@ pub fn toolbar(
     // next — the numbers on the row are local config with nothing to be stale about, but the gear
     // popup's write to this core can still have been refused, and this tooltip is where that fact
     // surfaces.
-    let manual_block_tip = |matches: bool| {
+    let manual_block_tip = |matches: bool, edit: Option<&moon_core_settings::CoreConfigEditRow>| {
         (!matches)
             .then(|| SharedString::from(t!("toolbar.core_manual_mismatch").to_string()))
-            .or_else(|| {
-                core_config_rejection_caption(
-                    core_config_edit
-                        .as_ref()
-                        .and_then(|row| row.mismatches.as_ref()),
-                )
-            })
+            .or_else(|| core_config_rejection_caption(edit.and_then(|row| row.mismatches.as_ref())))
     };
     // The exchange ceiling on an order, kept permanently on the row rather than only inside the
     // leverage popover: it bounds every order the row above it composes, and a cap you have to open
@@ -302,7 +301,7 @@ pub fn toolbar(
                         }),
                         shell.clone(),
                     ),
-                    manual_block_tip(size_matches_display),
+                    manual_block_tip(size_matches_display, core_config_edit.as_ref()),
                     inner_gap,
                     cx,
                 ),
@@ -439,7 +438,12 @@ pub fn toolbar(
                         fit.sell_caption.clone(),
                         p,
                         strip,
-                        manual_block_tip(write_matches_display),
+                        manual_block_tip(
+                            write_matches_display,
+                            display_core
+                                .and_then(|id| backend.read(cx).session.store().core(id))
+                                .and_then(|data| data.core_config_edit.as_ref()),
+                        ),
                         inner_gap,
                         cx,
                     ),
@@ -771,7 +775,7 @@ pub(super) struct RowState {
     pub size_sel: usize,
     /// Which generation the sizes come from.
     pub size_source: ManualSource,
-    /// The display core's retained core-config write attempt.
+    /// Retained edit for the core shown by the size strip.
     pub core_config_edit: Option<moon_core_settings::CoreConfigEditRow>,
     /// The TP button's readout.
     pub tp_value: String,
@@ -826,9 +830,7 @@ impl RowState {
         // Exits (TP/SL/sell presets): the exit twin of the sizes resolver above, resolved through
         // the same per-core-or-group choice so the two halves cannot disagree about the source.
         let (exit, _exit_source) = b.effective_group_exit(group, display_core);
-        // The display core's one retained core-config write attempt, for the rejection notice
-        // below. Read from the DISPLAY core so the tooltip describes the same core the row shows.
-        let core_config_edit = display_core
+        let core_config_edit = size_core
             .and_then(|core| b.session.store().core(core))
             .and_then(|data| data.core_config_edit.clone());
         // With IgnoreSellPrice on, the saved TP or selected S preset travels with

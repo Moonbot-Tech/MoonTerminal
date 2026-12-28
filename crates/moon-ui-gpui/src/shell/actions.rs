@@ -76,14 +76,21 @@ impl Shell {
         cx.notify();
     }
 
-    /// A detect can switch the active core between a keypress and the next frame.
-    /// Keep a shared group editor but never move typed values into another set.
+    /// A moving mark cannot interrupt a focused editor. A disabled or reassigned private
+    /// generation must still close it before a write could fall through to the group.
     pub(super) fn reconcile_presets(&mut self, cx: &App) {
         let b = self.backend.read(cx);
-        if self
-            .size_edit
-            .is_some_and(|(owner, _)| owner != b.size_owner(&self.group))
-        {
+        if self.size_edit.is_some_and(|(owner, _)| {
+            owner != b.size_owner(&self.group)
+                && (!b
+                    .preset_charts
+                    .get(&self.group)
+                    .is_some_and(|h| h.live().nth(1).is_some())
+                    || owner.is_some_and(|core| {
+                        !b.workspace_action_allows_core(Some(&self.group), core)
+                            || b.manual().manual_write_core(owner) != owner
+                    }))
+        }) {
             self.size_edit = None;
         }
         if self.sell_edit.as_ref().is_some_and(|(target, ..)| {
@@ -580,7 +587,8 @@ impl Shell {
             // with the pointer on no chart, the one chart the tab stands for is. The Exchange books
             // panel under the pointer comes before all of them.
             HotkeyAction::NewLong | HotkeyAction::NewShort => {
-                let target = self.chart_fallback(window, cx);
+                let target =
+                    self.chart_fallback(self.backend.read(cx).window_target(&group), window, cx);
                 crate::hotkeys::new_long(
                     &self.backend,
                     matches!(action, HotkeyAction::NewShort),
@@ -635,11 +643,17 @@ impl Shell {
                 true
             }
             other => {
-                let own = self.chart_fallback(window, cx);
                 let target = if other.addresses_market() {
-                    let Some(target) =
-                        crate::hotkeys::aimed_target(&self.backend, &group, own, false, &press, cx)
-                    else {
+                    let (own, authority) = self.backend.read(cx).window_aim(&group);
+                    let own = self.chart_fallback(own, window, cx);
+                    let Some(target) = crate::hotkeys::aimed_target(
+                        &self.backend,
+                        &group,
+                        own,
+                        authority,
+                        &press,
+                        cx,
+                    ) else {
                         return true;
                     };
                     if crate::hotkeys::refuse_several_charts(other, &target, press.repeat, cx) {
@@ -658,10 +672,15 @@ impl Shell {
     }
 
     /// Both market entry and chart-targeted commands wait for a fresh hit after losing a book.
-    fn chart_fallback(&self, window: &Window, cx: &App) -> crate::hotkeys::WindowTarget {
+    fn chart_fallback(
+        &self,
+        target: crate::hotkeys::WindowTarget,
+        window: &Window,
+        cx: &App,
+    ) -> crate::hotkeys::WindowTarget {
         use crate::hotkeys::WindowTarget;
         let b = self.backend.read(cx);
-        match b.window_target(&self.group) {
+        match target {
             WindowTarget::Market(market) => b
                 .chart_pointer_guard
                 .fallback(window.window_handle(), Some(market))

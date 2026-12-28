@@ -344,12 +344,12 @@ impl Render for ChartTabs {
                 let view = view.clone();
                 move |tab_id, app| {
                     view.update(app, |this, cx| {
+                        // Resolve the lender before dropping the stack that holds its address.
+                        if let Tab::Custom(n, bucket) = &tab_id {
+                            this.remove_custom_spec(*n, bucket, cx);
+                        }
                         this.forget_tab(&tab_id, cx);
                         drop_tab(&mut this.add, &mut this.custom, &mut this.active, &tab_id);
-                        // Fully close a custom tab: its label and persisted spec go with its stack.
-                        if let Tab::Custom(n, _) = tab_id {
-                            this.remove_custom_spec(n, cx);
-                        }
                         this.select_available();
                         this.sync_strip_selection(cx);
                     });

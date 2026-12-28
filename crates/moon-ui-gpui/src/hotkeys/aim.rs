@@ -7,6 +7,14 @@ use moon_core::session::CoreId;
 use super::{HotkeyAction, hovered_chart, warn_in_active_window};
 use crate::Backend;
 
+/// Exit keys follow the authority of the pane that supplied the market.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExitScope {
+    Workspace,
+    Independent,
+    Covered,
+}
+
 /// What a window or a chart tab offers a trading key while the pointer is on no chart.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WindowTarget {
@@ -69,7 +77,7 @@ pub(super) fn select_target(
 ///     backend: Shared state holding the hovered chart.
 ///     group: Group of the window that holds the keyboard.
 ///     window: What that window offers with the pointer on no chart.
-///     detached: Whether the fallback belongs to an independent chart window.
+///     authority: Whether the fallback belongs to the workspace or to a numbered stack.
 ///     press: The key press and its repeat state.
 ///     cx: Application context.
 ///
@@ -80,7 +88,7 @@ pub(crate) fn aimed_target(
     backend: &Entity<Backend>,
     group: &str,
     window: WindowTarget,
-    detached: bool,
+    authority: ExitScope,
     press: &super::HotkeyPress,
     cx: &mut App,
 ) -> Option<WindowTarget> {
@@ -97,25 +105,16 @@ pub(crate) fn aimed_target(
         chart
             .as_ref()
             .and_then(|panel| panel.read(cx).main_workspace())
-    } else if detached {
-        None
-    } else if let Some(strip) = b.single_editor_strip(group) {
-        strip.tab.is_none().then_some(group)
-    } else if let Some(hosts) = b.preset_charts.get(group)
-        && hosts.live().nth(1).is_some()
-    {
-        // A multi-strip Market comes from the sole visible pane. Only a
-        // numbered stack owns its exits independently of the workspace.
-        let independent = hosts.visible_panes().next().is_some_and(|pane| {
-            matches!(&target, WindowTarget::Market(m) if *m == pane.market)
-                && pane
-                    .pane
-                    .upgrade()
-                    .is_some_and(|p| p.read(cx).main_workspace().is_none())
-        });
-        (!independent).then_some(group)
+    } else if authority == ExitScope::Covered {
+        if !press.repeat {
+            warn_in_active_window(
+                cx,
+                rust_i18n::t!("hotkeys.market_entry.no_market").to_string(),
+            );
+        }
+        return None;
     } else {
-        (!b.tab_charts.contains_key(group)).then_some(group)
+        (authority == ExitScope::Workspace).then_some(group)
     };
     if let WindowTarget::Market((core, market)) = &target
         && !b.workspace_action_allows_core(scope, *core)

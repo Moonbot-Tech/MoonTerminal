@@ -486,14 +486,15 @@ impl Shell {
         cx.subscribe(&size_input, |this, inp, ev: &MoonInputEvent, cx| {
             if matches!(ev, MoonInputEvent::Change) {
                 this.reconcile_presets(cx);
-                let Some((_, ix)) = this.size_edit else {
+                let Some((owner, ix)) = this.size_edit else {
                     return;
                 };
                 if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f64>()
                     && v > 0.0
                 {
                     this.backend.update(cx, |b, bcx| {
-                        b.set_order_size_value(&this.group, ix, v);
+                        b.manual_mut()
+                            .set_order_size_value(&this.group, owner, ix, v);
                         b.order_size_rev = b.order_size_rev.wrapping_add(1);
                         bcx.notify();
                     });

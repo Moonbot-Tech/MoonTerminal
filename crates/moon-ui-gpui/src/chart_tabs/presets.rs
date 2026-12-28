@@ -265,7 +265,7 @@ impl ChartTabs {
         if self.custom.iter().any(|(n, b, s)| {
             s.read(cx).default_kind() != ChartTabKind::Compare
                 && specs.iter().any(|spec| {
-                    spec.matches(&self.group, &self.host, *n, b)
+                    spec.matches(&self.group, &s.read(cx).origin_host, *n, b)
                         && spec.custom_coins.as_ref().is_some_and(|c| !c.is_empty())
                 })
         }) {

@@ -15,18 +15,85 @@ fn cover(s: &mut Stand, name: &str, covered: bool) {
         .update(|w, c| host.update(c, |t, c| moon_ui::Panel::set_active(t, !covered, w, c)));
 }
 
-/// Leave the old chart on screen while the rail has already changed core.
+/// Use the mode switch and the actual editor dock so both strips survive rail changes.
+fn run(name: &str, check: impl FnOnce(&mut Stand) + Send + 'static) {
+    use moon_core::config::{
+        paths,
+        presets::{Axis, DockEngine, PresetMode, PresetNode, PresetTopology, Sections, user},
+    };
+    with_cores(&format!("{}::{name}", module_path!()), |app, b| {
+        app.update(|c| crate::persistence::dock_persist::register_panels(c, b.clone(), 0.));
+        b.update(app, |b, _| {
+            *b.session.store_mut() = fixtures::core_store(4, 1, 0, 0, 0);
+            b.presets.group_mut(GROUP);
+            b.presets_writable = true;
+            b.config.charts_split_by_core = false;
+        });
+        let mut s = Stand::group(app, b.clone());
+        s.register_group();
+        event(&mut s, |b, c| {
+            assert!(b.set_workspace_mode(GROUP, WorkspaceMode::AutoTrading, c))
+        });
+        s.draw();
+        let tree = PresetTopology {
+            engine: Some(DockEngine::Editor),
+            center: PresetNode::Split {
+                axis: Axis::Horizontal,
+                children: [BARE, COPY]
+                    .into_iter()
+                    .map(|name| {
+                        (
+                            PresetNode::Panel {
+                                name: name.into(),
+                                fixed_px: None,
+                                bare: false,
+                            },
+                            None,
+                        )
+                    })
+                    .collect(),
+                fixed_px: None,
+            },
+            ..Default::default()
+        };
+        let preset = user::snapshot(
+            "Pair",
+            PresetMode::Auto,
+            Sections::from([("auto_dock".into(), serde_json::json!(tree))]),
+        )
+        .unwrap();
+        let id = b.update(app, |b, _| {
+            b.presets
+                .add_user(&paths::user_presets_dir(), preset, &[], false)
+                .unwrap()
+        });
+        let Keys::Group(shell) = &s.keys else {
+            unreachable!()
+        };
+        s.visual.update(|w, c| {
+            shell.update(c, |s, c| {
+                assert!(s.switch_preset(PresetMode::Auto, &id, w, c))
+            })
+        });
+        s.draw();
+        let copy = view(&s, COPY);
+        s.visual.update(|_, c| {
+            let main = copy.read(c).main.clone();
+            main.update(c, |m, c| m.replace_or_focus(SECOND.0, SECOND.1.into(), c));
+        });
+        s.draw();
+        check(&mut s);
+        drop(copy);
+        finish(s);
+    });
+}
+
+/// Move the actual rail and let the Shell consume the revision before pressing a key.
 fn rail(s: &mut Stand, core: CoreId) {
-    s.visual.update(|_, c| {
-        s.backend.update(c, |b, _| {
-            b.layout
-                .workspace_mode_by_group
-                .insert(GROUP.into(), WorkspaceMode::AutoTrading);
-            b.layout
-                .auto_workspace_core_by_group
-                .insert(GROUP.into(), core);
-            assert!(b.workspace_action_allows_core(Some(GROUP), core));
-        })
+    event(s, |b, c| {
+        b.select_auto_workspace_core(GROUP, Some(core), c);
+        assert!(b.workspace_action_allows_core(Some(GROUP), core));
+        assert_eq!(b.scoped_trade_core(GROUP), Some(core));
     });
 }
 
@@ -48,9 +115,10 @@ fn exits(s: &mut Stand, market: (CoreId, &str), allowed: bool) {
             assert!(b.hovered_chart.is_none());
         });
         take_sent_core_commands();
-        let (_, warnings) = s.press(action, HotkeyPress::POINTER);
+        let (aimed, warnings) = s.press(action, HotkeyPress::POINTER);
         let sent = take_sent_core_commands();
         if allowed {
+            assert_eq!(aimed, [key(market)], "{command}: {warnings:?}");
             assert_eq!(sent.len(), 1, "{command}: {sent:?}, {warnings:?}");
             assert_eq!(sent[0].core, market.0);
             assert_eq!(sent[0].command, command);
@@ -67,7 +135,7 @@ fn exits(s: &mut Stand, market: (CoreId, &str), allowed: bool) {
 /// The first strip's unanchored Add must not grant an exit on the second strip's stale Main.
 #[test]
 fn fallback_scope_belongs_to_the_visible_pane() {
-    run("trading::fallback_scope_belongs_to_the_visible_pane", |s| {
+    run("fallback_scope_belongs_to_the_visible_pane", |s| {
         s.point_off_charts();
         rail(s, FIRST.0);
         cover(s, BARE, true);
@@ -101,7 +169,7 @@ fn fallback_scope_belongs_to_the_visible_pane() {
 #[test]
 fn fallback_scope_belongs_to_the_visible_pane_beside_empty_add() {
     run(
-        "trading::fallback_scope_belongs_to_the_visible_pane_beside_empty_add",
+        "fallback_scope_belongs_to_the_visible_pane_beside_empty_add",
         |s| {
             s.add_tab(8, &[]);
             s.point_off_charts();
@@ -117,7 +185,7 @@ fn fallback_scope_belongs_to_the_visible_pane_beside_empty_add() {
 #[test]
 fn fallback_scope_belongs_to_the_visible_pane_after_parking() {
     run(
-        "trading::fallback_scope_belongs_to_the_visible_pane_after_parking",
+        "fallback_scope_belongs_to_the_visible_pane_after_parking",
         |s| {
             s.add_tab(9, &[SECOND]);
             s.point_off_charts();
@@ -131,8 +199,6 @@ fn fallback_scope_belongs_to_the_visible_pane_after_parking() {
             rail(s, FIRST.0);
             s.visual.update(|_, c| {
                 s.backend.update(c, |b, _| {
-                    b.presets.live_auto.engine =
-                        Some(moon_core::config::presets::DockEngine::Editor);
                     assert_eq!(b.preset_charts[GROUP].live().next().unwrap().0, COPY);
                     assert_eq!(b.window_target(GROUP), WindowTarget::Market(key(SECOND)));
                     b.set_tab_charts(GROUP, stale);
@@ -147,7 +213,7 @@ fn fallback_scope_belongs_to_the_visible_pane_after_parking() {
 #[test]
 fn fallback_scope_belongs_to_the_visible_pane_on_ordinary_add() {
     run(
-        "trading::fallback_scope_belongs_to_the_visible_pane_on_ordinary_add",
+        "fallback_scope_belongs_to_the_visible_pane_on_ordinary_add",
         |s| {
             s.add_tab(7, &[THIRD]);
             rail(s, FIRST.0);
@@ -169,6 +235,138 @@ fn fallback_scope_belongs_to_the_visible_pane_on_ordinary_add() {
             }
         },
     );
+}
+
+/// The real mode switch parks the copy with its set, even across repeated rail changes.
+#[test]
+fn mode_flip_parks_its_only_set() {
+    run("mode_flip_parks_its_only_set", |s| {
+        let copy = view(s, COPY);
+        let (num, _, stack) = s
+            .visual
+            .update(|_, c| copy.update(c, |t, c| t.ordinary_tab(vec![key(THIRD)], c).unwrap()));
+        for core in [FIRST.0, SECOND.0] {
+            rail(s, core);
+            event(s, |b, c| {
+                assert!(b.set_workspace_mode(GROUP, WorkspaceMode::Classic, c))
+            });
+            s.draw();
+            s.tabs(|t, c| {
+                let b = t.backend.read(c);
+                assert!(
+                    b.preset_charts[GROUP]
+                        .parked
+                        .iter()
+                        .any(|name| name == COPY)
+                );
+                assert!(t.add_stack(num, &ChartBucket::Shared).is_none());
+                assert_eq!(b.chart_specs.iter().filter(|s| s.num == num).count(), 1);
+            });
+            event(s, |b, c| {
+                assert!(b.set_workspace_mode(GROUP, WorkspaceMode::AutoTrading, c))
+            });
+            s.draw();
+            let owner = view(s, COPY);
+            s.visual.read(|c| {
+                assert_eq!(
+                    owner.read(c).add_stack(num, &ChartBucket::Shared),
+                    Some(stack.clone())
+                );
+                assert_eq!(stack.read(c).coins(c), [key(THIRD)]);
+            });
+        }
+    });
+}
+
+/// With neither strip exposed the refusal must explain why no exit reached a core.
+#[test]
+fn covered_strips_explain_refusal() {
+    run("covered_strips_explain_refusal", |s| {
+        rail(s, FIRST.0);
+        s.point_off_charts();
+        cover(s, BARE, true);
+        cover(s, COPY, true);
+        for action in [HotkeyAction::CancelBuy, HotkeyAction::PanicSell] {
+            take_sent_core_commands();
+            let (aimed, warnings) = s.press(action, HotkeyPress::POINTER);
+            assert!(aimed.is_empty());
+            assert!(take_sent_core_commands().is_empty());
+            assert_eq!(
+                warnings,
+                [rust_i18n::t!("hotkeys.market_entry.no_market").to_string()]
+            );
+        }
+    });
+}
+
+/// Reuse the same account, dock and previous exit presses through a park and return.
+#[test]
+fn add_exits_after_parking() {
+    run("add_exits_after_parking", |s| {
+        rail(s, FIRST.0);
+        s.add_tab(7, &[THIRD]);
+        s.point_off_charts();
+        cover(s, COPY, true);
+        let started = std::time::Instant::now();
+        exits(s, THIRD, true);
+        cover(s, COPY, false);
+        event(s, |b, c| {
+            b.sync_chart_hosts(GROUP, &[COPY.into()], &[BARE.into()], c)
+        });
+        exits(s, SECOND, false);
+        order(s, &[BARE, COPY]);
+        cover(s, COPY, true);
+        s.point_off_charts();
+        take_sent_core_commands();
+        let (aimed, warnings) = s.press(HotkeyAction::CancelBuy, HotkeyPress::POINTER);
+        assert_eq!(aimed, [key(THIRD)]);
+        assert!(warnings.is_empty());
+        let sent = take_sent_core_commands();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].core, THIRD.0);
+        assert_eq!(
+            sent[0].command,
+            format!("CancelMarketBuys {{ market: {:?} }}", THIRD.1)
+        );
+        let (aimed, warnings) = s.press(HotkeyAction::PanicSell, HotkeyPress::POINTER);
+        assert_eq!(aimed, [key(THIRD)]);
+        assert!(warnings.is_empty());
+        let sent = take_sent_core_commands();
+        // A fast second press reaches the market but cannot disarm it.
+        if started.elapsed() < Duration::from_millis(500) {
+            assert!(sent.is_empty(), "{sent:?}");
+        }
+        if sent.is_empty() {
+            assert!(
+                s.visual
+                    .read(|c| s.backend.read(c).is_panic_armed(THIRD.0, THIRD.1))
+            );
+        } else {
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].core, THIRD.0);
+            assert_eq!(
+                sent[0].command,
+                format!("PanicSellMarket {{ market: {:?}, on: false }}", THIRD.1)
+            );
+        }
+    });
+}
+
+/// The rail still controls a marked coin in AUTO.
+#[test]
+fn auto_rail_owns_marked_leverage() {
+    run("auto_rail_owns_marked_leverage", |s| {
+        rail(s, MAIN.0);
+        event(s, |b, _| {
+            let hosts = b.preset_charts.get_mut(GROUP).unwrap();
+            hosts.rested = Some(hosts.by_name[COPY].panes[0].clone());
+        });
+        s.visual.read(|c| {
+            let target = TradeMetric::Lev.target(s.backend.read(c), GROUP).unwrap();
+            assert_eq!(target.core, Some(MAIN.0));
+            assert_eq!(target.market.as_deref(), Some(SECOND.1));
+        });
+    });
 }
 
 /// Each core has a private size selection and reports leverage for just its own coin.
@@ -286,13 +484,6 @@ fn marked_leverage_click() {
             sent[0].command,
             format!("SetLeverage {{ market: {:?}, leverage: 7 }}", SECOND.1)
         );
-        rail(s, MAIN.0);
-        s.visual.read(|c| {
-            assert_eq!(
-                lev.target(s.backend.read(c), GROUP).unwrap().core,
-                Some(MAIN.0)
-            )
-        });
         cover(s, COPY, true);
         s.visual.read(|c| {
             let b = s.backend.read(c);
@@ -302,7 +493,79 @@ fn marked_leverage_click() {
     });
 }
 
-/// A change event from the previous editor must never follow a moving mark.
+/// A covered Main cannot supply leverage to an unanchored tab of several coins.
+#[test]
+fn covered_leverage_is_not_a_fallback() {
+    header("covered_leverage_is_not_a_fallback", |s| {
+        event(s, |b, _| {
+            let h = b.preset_charts.get_mut(GROUP).unwrap();
+            h.rested = Some(h.by_name[BARE].panes[0].clone());
+        });
+        let old = s
+            .visual
+            .read(|c| TradeMetric::Lev.target(s.backend.read(c), GROUP).unwrap());
+        let copy = view(s, COPY);
+        s.visual.update(|_, c| {
+            copy.update(c, |t, c| {
+                let stack = t.restored_add_stack(7, ChartBucket::Shared, c);
+                stack.update(c, |p, c| fill(p, &[FIRST, THIRD], c));
+                t.add.push((7, ChartBucket::Shared, stack));
+                t.active = Tab::Add(7, ChartBucket::Shared);
+                t.sync_main_chart_target(c);
+            })
+        });
+        cover(s, BARE, true);
+        s.visual.read(|c| {
+            let b = s.backend.read(c);
+            assert!(!old.is_live(TradeMetric::Lev, b, GROUP));
+            assert!(TradeMetric::Lev.current(b, GROUP).is_none());
+            assert!(TradeMetric::Lev.target(b, GROUP).is_none());
+        });
+    });
+}
+
+/// A rejection on a different core must not be attributed to the sizes on screen.
+#[test]
+fn size_tip_uses_the_marked_core() {
+    use moon_core_settings::{
+        CoreConfigArea, CoreConfigEditPhase, CoreConfigEditRow, CoreConfigRejection, FieldMask,
+        SharedConfig, core_config_from_proto,
+    };
+    header("size_tip_uses_the_marked_core", |s| {
+        let mismatch = CoreConfigRejection::Areas(vec![CoreConfigArea::Manual]);
+        let edit = CoreConfigEditRow {
+            phase: CoreConfigEditPhase::GaveUp,
+            submitted_at_ms: 1,
+            config: core_config_from_proto(&SharedConfig::default()),
+            touched: FieldMask::EMPTY,
+            mismatches: Some(mismatch.clone()),
+        };
+        s.visual.update(|_, c| {
+            s.backend.update(c, |b, _| {
+                let tip = |b: &Backend| crate::controls::toolbar::size_rejection(b, GROUP, MAIN.0);
+                b.session
+                    .store_mut()
+                    .core_mut(MAIN.0)
+                    .unwrap()
+                    .core_config_edit = Some(edit.clone());
+                assert_eq!(tip(b), None);
+                b.session
+                    .store_mut()
+                    .core_mut(SECOND.0)
+                    .unwrap()
+                    .core_config_edit = Some(edit);
+                assert_eq!(
+                    tip(b).unwrap(),
+                    crate::controls::core_config_rejection_caption(Some(&mismatch))
+                        .unwrap()
+                        .to_string()
+                );
+            })
+        });
+    });
+}
+
+/// Typed digits stay together on the original core until Blur or Enter.
 #[test]
 fn size_editor_stays_with_its_owner() {
     header("size_editor_stays_with_its_owner", |s| {
@@ -312,7 +575,7 @@ fn size_editor_stays_with_its_owner() {
         s.visual
             .update(|w, c| shell.update(c, |shell, c| shell.open_preset_edit(5, false, w, c)));
         s.draw();
-        s.visual.simulate_input("321");
+        s.visual.simulate_input("2");
         let value = |s: &Stand, core| {
             s.visual.read(|c| {
                 s.backend
@@ -321,10 +584,11 @@ fn size_editor_stays_with_its_owner() {
                     .0[5]
             })
         };
-        assert_eq!(value(s, SECOND.0), 321.);
+        assert_eq!(value(s, SECOND.0), 2.);
         cover(s, COPY, true);
-        s.visual.simulate_input("9");
+        s.draw();
+        s.visual.simulate_input("51");
         assert_eq!(value(s, MAIN.0), 250.);
-        assert_eq!(value(s, SECOND.0), 321.);
+        assert_eq!(value(s, SECOND.0), 251.);
     });
 }
