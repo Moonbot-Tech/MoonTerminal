@@ -14,8 +14,7 @@ fn local_install_passes_the_chosen_package_to_the_installer() {
     let path = std::path::Path::new("development.zip");
     let capture = |package: Package<'_>| match package {
         Package::Url(url) => Ok(url.to_owned()),
-        #[cfg(windows)]
-        Package::WindowsRelease => Ok("release mirrors".to_owned()),
+        Package::WindowsRelease(name) => Ok(format!("mirrors/{name}")),
         Package::File(_) => panic!("a development ZIP replaced a published download"),
     };
     for (version, expected) in [
@@ -39,24 +38,18 @@ fn local_install_passes_the_chosen_package_to_the_installer() {
         },
         capture,
     );
-    let release = if cfg!(windows) {
-        "release mirrors"
-    } else {
-        "https://api.moonbot.pro/files/win-core/MoonBot.zip"
-    };
-    assert_eq!(stable.unwrap(), release);
-    let test_url = "https://api.moonbot.pro/files/win-core/MoonBot-A5.zip";
+    assert_eq!(stable.unwrap(), "mirrors/MoonBot.zip");
     for development in [None, Some(path)] {
         let picked = with_windows_package(
             CoreVersion::Test,
             development,
             |version| {
                 assert_eq!(version, CoreVersion::Test);
-                Ok(test_url.to_owned())
+                Ok("MoonBot-A5.zip".to_owned())
             },
             capture,
         );
-        assert_eq!(picked.unwrap(), test_url);
+        assert_eq!(picked.unwrap(), "mirrors/MoonBot-A5.zip");
     }
     let file = with_windows_package(
         CoreVersion::Stable,
@@ -65,6 +58,22 @@ fn local_install_passes_the_chosen_package_to_the_installer() {
         |package| Ok(matches!(package, Package::File(file) if file == path)),
     );
     assert!(file.unwrap());
+}
+
+/// Failed metadata must stop before installation and keep mirror diagnostics out of the wizard.
+#[test]
+fn failed_test_lookup_never_calls_the_installer() {
+    let _locale = crate::test_locale::force("en");
+    let result: Result<(), _> = super::with_windows_package(
+        super::CoreVersion::Test,
+        Some(std::path::Path::new("development.zip")),
+        |_| anyhow::bail!("private mirror diagnostics"),
+        |_| panic!("unexpected install"),
+    );
+    let Err(super::Error::Download(reason)) = result else {
+        panic!("expected a download failure");
+    };
+    assert_eq!(reason, rust_i18n::t!("connect_wizard.version.unavailable"));
 }
 
 /// An order of `coin`, filled by `fill_pct` percent.

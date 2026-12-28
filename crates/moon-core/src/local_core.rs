@@ -84,13 +84,36 @@ const POLL: Duration = Duration::from_millis(250);
 pub enum Package<'a> {
     /// A Windows package on this computer, for development; Linux refuses it.
     File(&'a Path),
-    /// The Windows wizard's release, available from several official mirrors.
-    #[cfg(windows)]
-    WindowsRelease,
-    /// The published package, downloaded over https. On Windows the terminal computes its SHA-256,
-    /// and the installer inside checks the archive by it once it runs as the administrator; on
-    /// Linux the server's own install script fetches it and checks its `SHA256SUMS`.
+    /// A Windows ZIP by file name, available from several official mirrors.
+    WindowsRelease(&'a str),
+    /// The Linux package URL. The server's install script fetches it and checks its `SHA256SUMS`.
     Url(&'a str),
+}
+
+/// Try the same Windows core file on each official host until the caller accepts its contents.
+/// Return the last error if every host fails, keeping the caller's download or validation error.
+pub fn from_windows_mirrors<T, E: std::fmt::Display>(
+    file: &str,
+    mut fetch: impl FnMut(&str) -> Result<T, E>,
+) -> Result<T, E> {
+    let [first, mirrors @ ..] = [
+        "api.moonbot.pro",
+        "api.moonbot.eu",
+        "api.moonbot.tech",
+        "api.moon-bot.com",
+    ];
+    let mut attempt = |host: &str| {
+        fetch(&format!("https://{host}/files/win-core/{file}"))
+            .inspect_err(|error| log::warn!("local core install: {host}: {error}"))
+    };
+    let mut result = attempt(first);
+    for host in mirrors {
+        if result.is_ok() {
+            break;
+        }
+        result = attempt(host);
+    }
+    result
 }
 
 /// Why this Linux computer cannot run the core, which is built for x86-64 and glibc 2.38 on, and

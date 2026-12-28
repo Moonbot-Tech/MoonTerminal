@@ -69,7 +69,7 @@ fn linux_package(version: CoreVersion) -> Package<'static> {
     Package::Url(version.linux_package())
 }
 
-/// Pass the chosen ZIP to the signed installer. An explicit test pick always uses the publisher.
+/// Pass the chosen ZIP name to the mirror downloader. Only stable allows a local override.
 #[cfg(any(windows, test))]
 fn with_windows_package<T>(
     version: CoreVersion,
@@ -80,16 +80,11 @@ fn with_windows_package<T>(
     if let (CoreVersion::Stable, Some(path)) = (version, development) {
         return install(Package::File(path));
     }
-    // The release is read from whichever official mirror answers.
-    #[cfg(windows)]
-    if version == CoreVersion::Stable {
-        return install(Package::WindowsRelease);
-    }
-    let url = resolve(version).map_err(|error| {
+    let name = resolve(version).map_err(|error| {
         log::warn!(target: CORE_MOVE_TARGET, "Windows test package lookup: {error:#}");
         Error::Download(t!("connect_wizard.version.unavailable").to_string())
     })?;
-    install(Package::Url(&url))
+    install(Package::WindowsRelease(&name))
 }
 
 /// Put a new core on this computer, on Moonbot's demo settings or on its own defaults, at none of the
