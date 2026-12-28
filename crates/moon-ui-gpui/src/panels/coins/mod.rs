@@ -534,7 +534,7 @@ impl Render for CoinsPanel {
                         ))
                     })
                     .when(
-                        missing.is_none() && (matches!(state, CoinsState::Rows) || has_rows),
+                        missing.is_none() && matches!(state, CoinsState::Rows),
                         |band| {
                             band.child(crate::panels::common::whole_rows::figure(
                                 div()

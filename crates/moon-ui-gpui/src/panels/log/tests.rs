@@ -429,3 +429,189 @@ fn table_copy_log_kept_dock_returns_to_file() {
         },
     );
 }
+
+/// A second Log with the same production binding as a restored dock tab.
+fn second_log(t: &mut crate::panels::common::tests::PanelTest) -> gpui::Entity<LogPanel> {
+    use gpui::AppContext as _;
+    t.step(|b, w, cx| {
+        cx.new(|cx| {
+            let mut panel = LogPanel::new(b.clone(), "UNIT_01".into(), w, cx);
+            panel.set_block(crate::panels::common::tests::instance("Log~ab12"), cx);
+            panel
+        })
+    })
+}
+
+/// A core pick must not remove Local from the menu or leave its buffer pinned to the core.
+#[test]
+fn table_regression_log_sources() {
+    use gpui::IntoElement as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_log_sources"),
+        |t| {
+            t.publish("Log~ab12", serde_json::json!({"label":"Archive"}));
+            let panel = second_log(t);
+            panel.update(&mut t.app, |p, cx| p.set_source(LogSource::Core(2), cx));
+            let trigger = panel.clone();
+            t.choose(
+                move |app| {
+                    trigger.update(app, |p, cx| {
+                        let sources = p.sources(p.backend.read(cx));
+                        p.source_combo(&sources, cx).into_any_element()
+                    })
+                },
+                "log-source:menu:item:1",
+            );
+            panel.update(&mut t.app, |p, cx| {
+                assert_eq!(p.loaded_selection, Some((LogSource::Local, LogFile::Live)));
+                let entry = p
+                    .backend
+                    .read(cx)
+                    .block("UNIT_01", "Log~ab12")
+                    .expect("label retained");
+                assert_eq!(entry.label.as_deref(), Some("Archive"));
+                assert!(entry.settings.is_none());
+                p.set_source(LogSource::Core(2), cx);
+                let exchange = LogSource::Exchange(super::ExchangeId::new(4));
+                p.set_source(exchange.clone(), cx);
+                assert_eq!(p.loaded_selection, Some((exchange, LogFile::Live)));
+                assert!(!p.block.owns_display());
+                p.set_source(LogSource::Aggregate, cx);
+                assert_eq!(
+                    p.block.table(p.backend.read(cx)).expect("group").cores,
+                    moon_core::config::presets::sections::blocks::TableCores::All
+                );
+            });
+        },
+    );
+}
+
+/// A restored pick may differ from the dormant source when a named file takes over.
+#[test]
+fn table_regression_log_file() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_log_file"),
+        |t| {
+            let (_dir, _, name) = named_page_fixture();
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[2]}}}),
+            );
+            let panel = second_log(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_file(LogFile::Named(name.clone()), cx);
+                assert!(!p.block.owns_display());
+            });
+            t.app.run_until_parked();
+            panel.update(&mut t.app, |p, cx| {
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(2), LogFile::Named(name)))
+                );
+                assert_eq!(p.buf.total(), 2);
+                p.set_source(LogSource::Core(2), cx);
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(2), LogFile::Live))
+                );
+                assert!(p.block.owns_display());
+            });
+        },
+    );
+}
+
+/// An inactive configured core still owns its label and files, never the group or app logs.
+#[test]
+fn table_regression_log_stopped() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_log_stopped"),
+        |t| {
+            t.backend
+                .update(&mut t.app, |b, _| b.config.servers[1].active = false);
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[2]}}}),
+            );
+            let panel = second_log(t);
+            panel.read_with(&t.app, |p, _| {
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(2), LogFile::Live))
+                );
+                assert_eq!(p.available_files_label.as_deref(), Some("CORE_B"));
+            });
+            let mut visual = t.draw_panel(panel);
+            assert!(visual.debug_bounds("log-missing-source").is_some());
+        },
+    );
+}
+
+/// Read-only persistence must not swallow a source pick with or without a preexisting entry.
+#[test]
+fn table_regression_log_read_only() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_log_read_only"),
+        |t| {
+            let panel = second_log(t);
+            for configured in [false, true] {
+                if configured {
+                    t.backend
+                        .update(&mut t.app, |b, _| b.presets_writable = true);
+                    t.publish(
+                        "Log~ab12",
+                        serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
+                    );
+                }
+                t.backend
+                    .update(&mut t.app, |b, _| b.presets_writable = false);
+                panel.update(&mut t.app, |p, cx| {
+                    let before = p.backend.read(cx).block("UNIT_01", "Log~ab12").cloned();
+                    p.set_source(LogSource::Core(2), cx);
+                    assert_eq!(
+                        p.loaded_selection,
+                        Some((LogSource::Core(2), LogFile::Live))
+                    );
+                    assert_eq!(
+                        p.backend.read(cx).block("UNIT_01", "Log~ab12"),
+                        before.as_ref()
+                    );
+                });
+            }
+        },
+    );
+}
+
+/// A dormant AUTO selection cannot hide a stopped Classic source or change its missing-data reason.
+#[test]
+fn table_regression_log_dormant_rail() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_log_dormant_rail"),
+        |t| {
+            t.backend.update(&mut t.app, |b, _| {
+                b.config.servers[1].active = false;
+                b.layout
+                    .auto_workspace_core_by_group
+                    .insert("UNIT_01".into(), 1);
+            });
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[2]}}}),
+            );
+            let panel = second_log(t);
+            panel.read_with(&t.app, |p, cx| {
+                let b = p.backend.read(cx);
+                assert_eq!(b.valid_auto_workspace_core("UNIT_01"), Some(1));
+                assert_eq!(
+                    p.effective_selection(b),
+                    (LogSource::Core(2), LogFile::Live, false)
+                );
+                let scope = p.block.scope(b, super::RetainedCoreScope::All);
+                let reason = p.block.missing(b, &scope).expect("stopped core");
+                assert_eq!(
+                    reason,
+                    format!("— {}", rust_i18n::t!("telegram.mini_core_disconnected"))
+                );
+            });
+        },
+    );
+}

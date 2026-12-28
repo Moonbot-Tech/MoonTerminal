@@ -57,7 +57,7 @@ pub(crate) fn report_order(layout: &moon_core::config::WindowLayout, group: &str
         .unwrap_or_default()
 }
 
-/// Wake docked tables after the shared visibility and group order have both been updated.
+/// Wake docked tables after shared visibility or group order changes.
 pub(crate) struct PresetColumns {
     pub group: String,
     pub orders: Vec<String>,
@@ -169,11 +169,23 @@ pub fn visible(backend: &Backend, id: &str) -> Option<Vec<String>> {
 /// Callers invoke this after a visibility toggle. Updates the in-memory layout and marks
 /// `layout_dirty` only when the list differs. This function does not reject an empty list; callers
 /// must keep at least one column visible to avoid persisting an unusable empty table.
+/// Manual dock edits wake followers without publishing a group column order.
 pub fn set_visible(backend: &Entity<Backend>, id: &str, keys: Vec<String>, cx: &mut App) {
-    backend.update(cx, |b, _| {
+    backend.update(cx, |b, cx| {
         if b.layout.table_visible_columns.get(id) != Some(&keys) {
             b.layout.table_visible_columns.insert(id.to_string(), keys);
             b.layout_dirty = true;
+            let orders_visibility = id == "orders-table:dock";
+            let report_visibility = id == "report-table-v2:dock";
+            if orders_visibility || report_visibility {
+                cx.emit(PresetColumns {
+                    group: String::new(),
+                    orders: Vec::new(),
+                    report: false,
+                    orders_visibility,
+                    report_visibility,
+                });
+            }
         }
     });
 }
@@ -558,13 +570,20 @@ impl BlockCx {
         self.table(b).and_then(|t| t.filter_row).unwrap_or(true)
     }
 
-    /// An absent list inherits the current dock or window preference.
+    /// Orders and Alerts keep their dock columns until the first window preference is saved.
     pub(crate) fn visible(&self, b: &Backend, id: &str) -> Option<Vec<String>> {
         self.table(b)
             .and_then(|t| t.columns.as_ref())
             .map(|c| c.visible.clone())
             .filter(|v| !v.is_empty())
-            .or_else(|| visible(b, &self.defaults_id(id)))
+            .or_else(|| {
+                let context = self.defaults_id(id);
+                visible(b, &context).or_else(|| match context.as_ref() {
+                    "orders-table:win" => visible(b, "orders-table:dock"),
+                    "alerts-table:win" => visible(b, "alerts-table:dock"),
+                    _ => None,
+                })
+            })
     }
 
     /// A portable order follows a panel across dock and detached contexts.

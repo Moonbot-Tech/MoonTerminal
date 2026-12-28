@@ -185,3 +185,30 @@ fn tablefix_whole_footer() {
         },
     );
 }
+
+/// The first detached window inherits the dock mask. A saved window mask then takes precedence.
+#[test]
+fn table_regression_alerts_detach() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_alerts_detach"),
+        |t| {
+            let first = t.step(|b, w, cx| {
+                cx.new(|cx| super::AlertsPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            let hidden = super::AlCol::Core.bit() | super::AlCol::Coin.bit();
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&first, cx, |v| v.columns &= !hidden));
+            let expected = first.read_with(&t.app, |p, _| p.view.columns);
+            for name in ["Alerts", "Alerts~ab12"] {
+                let window = t.detached::<super::AlertsPanel>(name);
+                window.read_with(&t.app, |p, _| {
+                    assert_eq!(p.view.columns, expected, "{name}")
+                });
+            }
+            let window = t.detached::<super::AlertsPanel>("Alerts");
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&window, cx, |v| v.columns |= hidden));
+            let reopened = t.detached::<super::AlertsPanel>("Alerts");
+            reopened.read_with(&t.app, |p, _| assert_eq!(p.view.columns, expected | hidden));
+        },
+    );
+}

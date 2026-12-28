@@ -2612,3 +2612,84 @@ fn table_copy_report_visibility_follows_preset() {
         },
     );
 }
+
+/// Changing the first Report through its menu must reach a retained unconfigured copy.
+#[test]
+fn table_regression_report_menu() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::IntoElement as _;
+    with_panel(
+        concat!(module_path!(), "::table_regression_report_menu"),
+        |t| {
+            let first = retained_report(t);
+            let copy = retained_report(t);
+            copy.update(&mut t.app, |p, cx| p.set_block(instance("Report~ab12"), cx));
+            for panel in [&first, &copy] {
+                panel.update(&mut t.app, |p, _| {
+                    p.cols = std::rc::Rc::new(vec!["coin".into(), "buydate".into()]);
+                    p.visible = p.cols.iter().cloned().collect();
+                });
+            }
+            let trigger = first.clone();
+            t.choose(
+                move |app| trigger.update(app, |p, cx| p.columns_menu(cx).into_any_element()),
+                "rep-cols:menu:item:1",
+            );
+            for panel in [first, copy] {
+                panel.read_with(&t.app, |p, _| {
+                    assert_eq!(p.visible, ["buydate".to_string()].into());
+                    assert!(!p.block.owns_display());
+                });
+            }
+        },
+    );
+}
+
+/// Exercise the actual revision observer, both with a typed range and after a menu replaces it.
+#[test]
+fn table_regression_report_rail_period() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_report_rail_period"),
+        |t| {
+            t.rail(1);
+            t.backend.update(&mut t.app, |b, _| {
+                let prefs = b
+                    .layout
+                    .report_filters
+                    .entry(super::filters_ctx_id(false))
+                    .or_default();
+                prefs.period_overview = Some("rp-today".into());
+                prefs.period = Some("rp-yesterday".into());
+            });
+            let panel = retained_report(t);
+            for pick in [true, false] {
+                panel.update(&mut t.app, |p, cx| {
+                    let date = if pick {
+                        "2025-01-03T08:30:00"
+                    } else {
+                        "2025-01-04T08:30:00"
+                    };
+                    p.apply_bound_change(
+                        super::Bound::From,
+                        Some(date.parse().expect("date")),
+                        p.from.clone(),
+                        cx,
+                    );
+                    assert!(p.period == Period::All);
+                    if pick {
+                        p.set_period(Period::Yesterday, cx);
+                    }
+                });
+                for (core, expected) in [(None, Period::Today), (Some(1), Period::Yesterday)] {
+                    t.backend.update(&mut t.app, |b, cx| {
+                        assert!(b.select_auto_workspace_core("UNIT_01", core, cx))
+                    });
+                    panel.read_with(&t.app, |p, _| {
+                        assert!(p.from_query.is_some());
+                        assert!(p.period == expected, "rail {core:?}, menu pick {pick}");
+                    });
+                }
+            }
+        },
+    );
+}

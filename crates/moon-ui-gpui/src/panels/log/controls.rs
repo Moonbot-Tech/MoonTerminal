@@ -35,7 +35,8 @@ impl LogPanel {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let b = self.backend.read(cx);
-        let owned = self.block.entry(b).is_some();
+        let owned = self.uses_entry(b);
+        let live_only = self.live_only(b);
         let (effective_source, _, workspace_owned) =
             self.effective_selection(self.backend.read(cx));
         let venues = self.backend.read(cx).session.core_venues();
@@ -75,6 +76,8 @@ impl LogPanel {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 SOURCE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&cur);
             return crate::panels::pinned_scope_host(
                 "log-source-tip",
                 "log-source",
@@ -98,7 +101,7 @@ impl LogPanel {
             .iter()
             .filter(|item| {
                 !matches!(item.source, LogSource::Core(_))
-                    && (!owned || !matches!(item.source, LogSource::Local))
+                    && (!live_only || !matches!(item.source, LogSource::Local))
             })
             .enumerate()
         {
@@ -119,7 +122,7 @@ impl LogPanel {
         }
         for (section_index, (venue, members)) in sections.into_iter().enumerate() {
             let exchange_label = crate::controls::venue_section_label(venue);
-            if let Some(venue) = venue.filter(|_| !owned) {
+            if let Some(venue) = venue.filter(|_| !live_only) {
                 let exchange = venue.id;
                 let selected = matches!(&effective_source, LogSource::Exchange(current) if *current == exchange);
                 let item_view = view.clone();

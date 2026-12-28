@@ -507,6 +507,11 @@ fn tablefix_whole_footer() {
                 "Coins",
                 serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
             );
+            t.backend.update(&mut t.app, |b, _| {
+                let store = b.session.store_mut();
+                store.ensure(1);
+                store.core_mut(1).expect("configured").status = moon_core::feed::ConnStatus::Ready;
+            });
             panel.update(&mut t.app, |p, _| {
                 p.rows = std::rc::Rc::new(vec![row("XALPHA", 1., 1.)]);
                 p.order = std::rc::Rc::new(vec![0]);
@@ -546,6 +551,47 @@ fn table_copy_coins_ignores_monitor() {
                     moon_core::config::presets::sections::blocks::TableCores::All
                 );
             });
+        },
+    );
+}
+
+/// Cached rows from a previous scan must not advertise a count or exchange during a gap.
+#[test]
+fn table_regression_coins_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_coins_footer"),
+        |t| {
+            let panel = t.step(|b, _, cx| {
+                cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx))
+            });
+            let core = panel.read_with(&t.app, |p, cx| {
+                p.followed_core(p.backend.read(cx)).expect("scope")
+            });
+            for (ready, loaded) in [(false, true), (true, false), (true, true)] {
+                if ready {
+                    t.backend.update(&mut t.app, |b, _| {
+                        let store = b.session.store_mut();
+                        store.ensure(core);
+                        store.core_mut(core).expect("configured").status =
+                            moon_core::feed::ConnStatus::Ready;
+                    });
+                }
+                panel.update(&mut t.app, |p, cx| {
+                    p.rows = std::rc::Rc::new(vec![row("XALPHA", 1., 1.)]);
+                    p.order = std::rc::Rc::new(vec![0]);
+                    p.loaded_for = loaded.then_some(core);
+                    cx.notify();
+                });
+                let mut visual = t.draw_panel(panel.clone());
+                for id in ["coins-total-count", "coins-footer-exchange"] {
+                    assert_eq!(
+                        visual.debug_bounds(id).is_some(),
+                        ready && loaded,
+                        "{id} {ready} {loaded}"
+                    );
+                }
+            }
         },
     );
 }

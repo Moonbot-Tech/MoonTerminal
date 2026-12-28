@@ -270,12 +270,11 @@ impl AssetsView {
             crate::workspace::EffectiveScopeLabel::All
             | crate::workspace::EffectiveScopeLabel::Selection(_) => None,
         });
-        let selection =
-            if workspace_owned || self.block.owns_display() && !self.sel_cores.is_empty() {
-                &effective_selection
-            } else {
-                &self.sel_cores
-            };
+        let selection = if workspace_owned {
+            &effective_selection
+        } else {
+            &self.sel_cores
+        };
         if workspace_owned {
             let p = MoonPalette::active(cx);
             let label = pinned_label.unwrap_or_else(|| {
@@ -294,6 +293,8 @@ impl AssetsView {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 crate::controls::PINNED_SCOPE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&label);
             crate::panels::pinned_scope_host("assets-core-tip", "assets-core", label, width, p, cx)
         } else {
             let view = cx.entity();
@@ -301,6 +302,17 @@ impl AssetsView {
             let venues = self.backend.read(cx).session.core_venues();
             let extras =
                 crate::controls::core_combo_extras(!workspace_owned, &view, &self.backend, cx);
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(
+                &crate::controls::core_selection_summary(
+                    cores,
+                    selection,
+                    crate::controls::CoreAllRowMode::ImplicitOrComplete,
+                    t!("assets.all_cores").as_ref(),
+                    &|n| t!("assets.cores_n", n = n).to_string(),
+                )
+                .label,
+            );
             crate::controls::core_combo(
                 "assets-core",
                 cores,

@@ -114,7 +114,7 @@ impl BlockCx {
         }
     }
 
-    /// A disconnected source can still have local results, including an empty completed query.
+    /// Only a live AUTO rail can exclude a core. Classic ignores its remembered selection.
     pub(crate) fn missing(&self, b: &Backend, scope: &EffectiveCoreScope) -> Option<String> {
         let table = self.table(b)?;
         if scope.ids().is_empty() {
@@ -127,7 +127,9 @@ impl BlockCx {
             });
             let reason = if !known {
                 rust_i18n::t!("tables.no_core")
-            } else if b.valid_auto_workspace_core(&self.group).is_some() {
+            } else if scope.is_workspace_owned()
+                && b.valid_auto_workspace_core(&self.group).is_some()
+            {
                 rust_i18n::t!("tables.outside_scope")
             } else {
                 rust_i18n::t!("telegram.mini_core_disconnected")

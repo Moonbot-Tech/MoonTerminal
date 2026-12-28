@@ -1149,8 +1149,8 @@ impl ReportPanel {
                 period_bucket_for_scope(this.workspace_scope(this.backend.read(cx)).as_ref());
             if period_bucket != this.last_period_bucket {
                 this.last_period_bucket = period_bucket;
-                // Keep tracking the bucket while manual dates take precedence over its preset.
-                if !this.uses_typed_period()
+                // Only an instance with its own filters can keep typed dates across buckets.
+                if (!this.block.owns_display() || !this.uses_typed_period())
                     && let Some(stored) = this
                         .block_filters(this.backend.read(cx), &filters_ctx_id(this.detached))
                         .as_ref()

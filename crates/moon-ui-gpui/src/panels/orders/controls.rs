@@ -82,6 +82,8 @@ impl OrdersPanel {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 AUTO_CORE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&label);
             crate::panels::pinned_scope_host(
                 "orders-source-tip",
                 "orders-source",

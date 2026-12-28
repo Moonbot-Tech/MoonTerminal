@@ -785,7 +785,11 @@ impl ReportPanel {
             // The whole Overview reads as the Overview word, a narrowing as its group or count;
             // the menu's All row keeps "All cores", the gesture that restores the Overview.
             let combo = match overview_label.clone() {
-                Some(label) => combo.label(label).trigger_width(full_w),
+                Some(label) => {
+                    #[cfg(test)]
+                    crate::panels::common::tests::record_scope_label(&label);
+                    combo.label(label).trigger_width(full_w)
+                }
                 None => combo,
             };
             let combo = if compact {

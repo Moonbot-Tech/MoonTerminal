@@ -1395,3 +1395,69 @@ fn table_copy_orders_ban_and_restarted_totals() {
         },
     );
 }
+
+/// A hand-hidden column must disappear immediately in an untouched copy.
+#[test]
+fn table_regression_orders_menu() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::{AppContext as _, IntoElement as _};
+    with_panel(
+        concat!(module_path!(), "::table_regression_orders_menu"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first =
+                    cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx));
+                let copy = cx.new(|cx| {
+                    super::OrdersPanel::for_block(
+                        b.clone(),
+                        instance("Orders~ab12"),
+                        &moon_ui::PanelInfo::panel(serde_json::json!({})),
+                        w,
+                        cx,
+                    )
+                });
+                (first, copy)
+            });
+            let trigger = first.clone();
+            t.choose(
+                move |app| trigger.update(app, |p, cx| p.columns_menu(cx).into_any_element()),
+                "orders-columns:menu:item:1",
+            );
+            for panel in [first, copy] {
+                panel.read_with(&t.app, |p, cx| {
+                    assert!(!p.view.shows(OrdCol::Core));
+                    assert!(p.view.shows(OrdCol::Side));
+                    assert!(!p.block.owns_display());
+                    assert!(p.block.entry(p.backend.read(cx)).is_none());
+                });
+            }
+        },
+    );
+}
+
+/// The first detached window inherits the dock mask. A saved window mask then takes precedence.
+#[test]
+fn table_regression_orders_detach() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_orders_detach"),
+        |t| {
+            let first = t.step(|b, w, cx| {
+                cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            let hidden = OrdCol::Core.bit() | OrdCol::Side.bit();
+            t.step(|_, _, cx| super::OrdersPanel::mutate(&first, cx, |v| v.columns &= !hidden));
+            let expected = first.read_with(&t.app, |p, _| p.view.columns);
+            for name in ["Orders", "Orders~ab12"] {
+                let window = t.detached::<super::OrdersPanel>(name);
+                window.read_with(&t.app, |p, _| {
+                    assert_eq!(p.view.columns, expected, "{name}")
+                });
+            }
+            let window = t.detached::<super::OrdersPanel>("Orders");
+            t.step(|_, _, cx| super::OrdersPanel::mutate(&window, cx, |v| v.columns |= hidden));
+            let reopened = t.detached::<super::OrdersPanel>("Orders");
+            reopened.read_with(&t.app, |p, _| assert_eq!(p.view.columns, expected | hidden));
+        },
+    );
+}

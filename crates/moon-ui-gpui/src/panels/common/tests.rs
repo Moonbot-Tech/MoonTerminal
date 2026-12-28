@@ -558,3 +558,169 @@ impl PanelTest {
         });
     }
 }
+
+/// Render a real selector in isolation so background queries cannot change its menu mid-click.
+struct MenuHost<F>(F);
+
+impl<F: Fn(&mut gpui::App) -> gpui::AnyElement + 'static> gpui::Render for MenuHost<F> {
+    /// Size the hit target to the trigger, independently of its localized width.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+        moon_ui::h_flex().child(
+            gpui::div()
+                .flex_none()
+                .debug_selector(|| "selector-trigger".into())
+                .child((self.0)(cx)),
+        )
+    }
+}
+
+impl PanelTest {
+    /// Draw a retained panel in the same slot used for footer checks.
+    pub(in crate::panels) fn draw_panel(
+        &mut self,
+        panel: impl Into<gpui::AnyView>,
+    ) -> gpui::VisualTestContext {
+        self.host.update(&mut self.app, |host, cx| {
+            host.width = 800.;
+            host.panel = Some(panel.into());
+            cx.notify();
+        });
+        let mut visual = gpui::VisualTestContext::from_window(self.window.into(), &self.app);
+        visual.update(|w, cx| {
+            w.refresh();
+            let _ = w.draw(cx);
+        });
+        visual
+    }
+
+    /// Drive both clicks through MoonUI, including the production menu item's callback.
+    pub(in crate::panels) fn choose(
+        &mut self,
+        menu: impl Fn(&mut gpui::App) -> gpui::AnyElement + 'static,
+        item: &'static str,
+    ) {
+        use gpui::AppContext as _;
+        let host = self.app.new(|_| MenuHost(menu));
+        let mut visual = self.draw_panel(host);
+        for selector in ["selector-trigger", item] {
+            let at = visual.debug_bounds(selector).expect(selector).center();
+            visual.simulate_click(at, gpui::Modifiers::none());
+            visual.run_until_parked();
+            visual.update(|w, cx| {
+                let _ = w.draw(cx);
+            });
+        }
+    }
+
+    /// Exercise both registry paths used by the detached window.
+    pub(in crate::panels) fn detached<P: gpui::Render>(&mut self, name: &str) -> gpui::Entity<P> {
+        use crate::panels::registry;
+        use moon_core::config::presets::ids::{is_copy, kind_of};
+        self.step(|b, w, cx| {
+            let content = if is_copy(name) {
+                registry::build_copy(
+                    kind_of(name).expect("known panel"),
+                    b,
+                    &instance(name),
+                    &moon_ui::PanelInfo::panel(serde_json::json!({})),
+                    true,
+                    w,
+                    cx,
+                )
+                .content
+            } else {
+                registry::find(name)
+                    .expect("panel")
+                    .build_detached(b, "UNIT_01", w, cx)
+            };
+            content
+                .view
+                .downcast::<P>()
+                .unwrap_or_else(|_| panic!("wrong panel type for {name}"))
+        })
+    }
+}
+
+thread_local! {
+    static SCOPE_LABEL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Observe the actual localized caption at the trigger, before MoonUI erases its type.
+pub(in crate::panels) fn record_scope_label(label: &str) {
+    SCOPE_LABEL.set(Some(label.to_string()));
+}
+
+/// Draw the copy through the production dock factory, including its scope control.
+fn copy_caption(t: &mut PanelTest, name: &str) -> String {
+    use moon_core::config::presets::ids::kind_of;
+    let panel = t.step(|b, w, cx| {
+        crate::panels::registry::build_copy(
+            kind_of(name).expect("known panel"),
+            b,
+            &instance(name),
+            &moon_ui::PanelInfo::panel(serde_json::json!({})),
+            false,
+            w,
+            cx,
+        )
+        .content
+        .view
+    });
+    SCOPE_LABEL.set(None);
+    t.draw_panel(panel);
+    SCOPE_LABEL.take().expect(name)
+}
+
+/// A restricted Overview is never labelled as an unrestricted group or as one core.
+#[test]
+fn table_regression_pair_captions() {
+    with_panel(
+        concat!(module_path!(), "::table_regression_pair_captions"),
+        |t| {
+            let _locale = crate::test_locale::force("en");
+            t.rail(999);
+            for name in [
+                "Orders~ab12",
+                "Assets~ab12",
+                "Alerts~ab12",
+                "Report~ab12",
+                "Log~ab12",
+            ] {
+                let table = serde_json::json!({"cores":{"uids":[1,3]}});
+                let settings = if name == "Report~ab12" {
+                    serde_json::json!({"kind":"report","table":table})
+                } else {
+                    serde_json::json!({"kind":"table","cores":{"uids":[1,3]}})
+                };
+                t.publish(name, serde_json::json!({"settings":settings}));
+                let expected = if name == "Log~ab12" {
+                    "2 cores"
+                } else {
+                    "Cores: 2"
+                };
+                assert_eq!(copy_caption(t, name), expected, "{name}");
+            }
+        },
+    );
+}
+
+/// A saved pick with no available members must not check All on an empty Assets table.
+#[test]
+fn table_regression_assets_stopped() {
+    with_panel(
+        concat!(module_path!(), "::table_regression_assets_stopped"),
+        |t| {
+            let _locale = crate::test_locale::force("en");
+            t.publish(
+                "Assets~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[77]}}}),
+            );
+            assert_eq!(copy_caption(t, "Assets~ab12"), "Cores: 0");
+        },
+    );
+}

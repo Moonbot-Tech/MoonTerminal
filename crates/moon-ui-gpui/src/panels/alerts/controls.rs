@@ -108,6 +108,8 @@ impl AlertsPanel {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 crate::controls::PINNED_SCOPE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&label);
             crate::panels::pinned_scope_host(
                 "alerts-cores-tip",
                 "alerts-cores",
