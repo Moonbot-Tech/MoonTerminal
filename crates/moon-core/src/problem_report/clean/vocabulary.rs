@@ -62,9 +62,57 @@ pub(super) const COUNTERS: &[&str] = &[
     "id",
 ];
 
+/// Exact stream names in subscription diagnostics.
+pub(super) const STREAMS: &[&str] = &[
+    "aggtrade",
+    "trade",
+    "bookticker",
+    "ticker",
+    "miniticker",
+    "depth",
+    "markprice",
+    "forceorder",
+];
+
+/// The entire suffix of a resolved value must consist of errors. Trading terms can be names.
+pub(super) fn error_word(word: &str) -> bool {
+    matches!(
+        word,
+        "lost"
+            | "failed"
+            | "timeout"
+            | "denied"
+            | "refused"
+            | "reset"
+            | "closed"
+            | "connection"
+            | "connected"
+            | "disconnected"
+            | "stopped"
+            | "not"
+            | "found"
+            | "unknown"
+            | "error"
+            | "code"
+            | "os"
+            | "busy"
+            | "missing"
+            | "unavailable"
+            | "offline"
+            | "rejected"
+            | "ошибка"
+            | "отказ"
+            | "отключено"
+            | "недоступно"
+            | "недоступна"
+            | "остановлена"
+    )
+}
+
 /// A case-folded collision with a trading term or log heading alone is weak evidence of a name.
 pub(super) fn diagnostic_word(word: &str) -> bool {
     COUNTERS.contains(&word)
+        || error_word(word)
         || matches!(
             word,
             "long"
@@ -85,31 +133,12 @@ pub(super) fn diagnostic_word(word: &str) -> bool {
                 | "fill"
                 | "filled"
                 | "pending"
-                | "failed"
-                | "lost"
-                | "connection"
-                | "timeout"
-                | "denied"
-                | "refused"
-                | "connected"
-                | "disconnected"
                 | "started"
-                | "stopped"
                 | "restarted"
                 | "sent"
-                | "rejected"
-                | "closed"
                 | "opened"
-                | "missing"
-                | "offline"
                 | "online"
-                | "unavailable"
-                | "ошибка"
-                | "отключено"
-                | "недоступно"
-                | "недоступна"
                 | "запущена"
-                | "остановлена"
                 | "info"
                 | "warn"
                 | "warning"

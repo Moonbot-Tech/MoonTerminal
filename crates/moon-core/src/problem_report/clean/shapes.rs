@@ -7,30 +7,35 @@ use regex::Regex;
 
 use super::record::Record;
 use super::vocabulary::{COUNTERS, EXTENSIONS, Kind};
-use super::{fixed, word};
+use super::{Known, fixed, word};
 
 /// Cover URL and path tails before looking for domains, tokens or monetary values inside them.
-pub(super) fn hide(record: &mut Record, coins: &HashSet<String>) {
+pub(super) fn hide(record: &mut Record, known: &Known) {
     paths(record);
     record.addresses();
-    people(record);
+    people(record, known);
     hosts(record);
     keys(record);
-    sums(record, coins);
+    sums(record, &known.coins);
 }
 
-/// A space can separate words in a dotted folder. Only a known file suffix may end there.
+/// A dotted folder can contain commas or apostrophes, even inside a JSON string.
 fn path_end(tail: &str) -> usize {
     static END: LazyLock<Regex> = LazyLock::new(|| fixed(r#"\.[a-zA-Z0-9]+(?:["'»\s,;:)]|$)"#));
+    let tail = tail
+        .split_once(['"', '»'])
+        .map_or(tail, |(s, _)| s.trim_end_matches('\\'));
     let file = tail.rfind(['/', '\\']).map_or(0, |i| i + 1);
     for m in END.find_iter(tail) {
+        if m.as_str().ends_with('\'') && tail[m.end()..].starts_with(char::is_alphabetic) {
+            continue;
+        }
         let ext = m
             .as_str()
             .trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-        if m.as_str().ends_with([':', ',', ';'])
-            || (m.start() >= file
-                && (!m.as_str().ends_with(char::is_whitespace)
-                    || EXTENSIONS.contains(&ext[1..].to_ascii_lowercase().as_str())))
+        if (m.start() >= file && !m.as_str().ends_with(char::is_whitespace))
+            || ((m.start() >= file || m.as_str().ends_with([':', ',', ';']))
+                && EXTENSIONS.contains(&ext[1..].to_ascii_lowercase().as_str()))
         {
             return m.start() + ext.len();
         }
@@ -51,7 +56,10 @@ fn paths(record: &mut Record) {
             .filter(|m| {
                 let before = text[..m.start()].chars().next_back();
                 if m.as_str() == r"\\" {
-                    return before.is_none_or(|c| c.is_whitespace() || "\"'«=([{,;".contains(c));
+                    return before.is_none_or(|c| c.is_whitespace() || "\"'«=([{,;".contains(c))
+                        && !text[m.end()..]
+                            .trim_start_matches('\\')
+                            .starts_with(['"', '\'']);
                 }
                 !m.as_str().starts_with(['/', '.'])
                     || !before.is_some_and(|c| word(c) || ":/.<>%".contains(c))
@@ -85,7 +93,7 @@ fn paths(record: &mut Record) {
     });
 }
 
-/// A field-like domain suffix still names a host before a colon unless it names credentials.
+/// A domain before an equals sign is public only when it names a recognized field.
 fn hosts(record: &mut Record) {
     static HOST: LazyLock<Regex> = LazyLock::new(|| {
         fixed(r"(?i-u)<addr>|(?:[a-z0-9-]+\.)+[a-z]{2,}(?::[0-9]+)?|[a-z][a-z0-9_-]*:[0-9]{1,5}")
@@ -104,10 +112,12 @@ fn hosts(record: &mut Record) {
                 }
                 let name = host.split(':').next().unwrap_or(host);
                 if let Some((_, ext)) = name.rsplit_once('.') {
-                    let tail = text[m.end()..].trim_start_matches(['"', '\'', ' ', '\t']);
-                    if EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
-                        || tail.starts_with('=')
-                        || (tail.starts_with(':')
+                    let tail =
+                        text[m.end()..].trim_start_matches(['\\', '"', '\'', ']', ' ', '\t']);
+                    let assignment = tail.starts_with(['=', '＝']);
+                    if (!assignment && EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+                        || (assignment && super::fields::classify(name).is_some())
+                        || (tail.starts_with([':', '：'])
                             && super::fields::classify(name) == Some(Kind::Key))
                     {
                         continue;
@@ -125,8 +135,25 @@ fn hosts(record: &mut Record) {
     });
 }
 
+/// A stream, venue, known market or numeric price print can vouch for the left side of '@'.
+fn public_market(local: &str, domain: &str, known: &Known) -> bool {
+    let domain = domain.to_lowercase();
+    let symbol = local.to_ascii_uppercase();
+    let pair = crate::symbol::parse::split_market(&symbol, crate::symbol::Exchange::Unknown);
+    let price = domain.split_once('.').map_or((domain.as_str(), "0"), |p| p);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    super::vocabulary::STREAMS.contains(&domain.as_str())
+        || known.exchanges.contains(&domain)
+        || crate::venue::Brand::ALL.iter().any(|b| b.slug() == domain)
+        || known.coins.contains(&symbol)
+        || (!pair.quote.is_empty() && known.coins.contains(pair.base))
+        || (digits(price.0)
+            && digits(price.1)
+            && (digits(local) || (!pair.quote.is_empty() && local == symbol)))
+}
+
 /// An SSH login is private even after the sink or a previous pass masked its host.
-fn people(record: &mut Record) {
+fn people(record: &mut Record, known: &Known) {
     static USER: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
             r"(?i)[\w.+-]+@(?:[\w.-]+|<addr>|<адрес>|\x00)(?::[0-9]+)?|@\w{4,}|(?:chat|user|чат)(?:[ _-]?id)?[ \t]+-?[0-9]{5,}",
@@ -135,7 +162,7 @@ fn people(record: &mut Record) {
     record.edit(|text, out| {
         for m in USER.find_iter(text) {
             if let Some((local, domain)) = m.as_str().split_once('@') {
-                if !local.is_empty() && domain.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+                if !local.is_empty() && public_market(local, domain, known) {
                     continue;
                 }
             }

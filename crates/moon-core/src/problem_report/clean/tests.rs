@@ -87,10 +87,10 @@ fn golden_own_log() {
         ("group «DESK 9»", "группа"),
         ("preset «NIGHT DESK»", "свой пресет"),
         ("preset «Скальпинг»", "пресет «Скальпинг»"),
-        ("size=1.37, order sent", "size=<сумма>, order sent"),
+        ("size=1.37, order sent", "size=<сумма>"),
         (
             "ignore strat sell price failed: core=3: no session",
-            "ignore strat sell price failed: core=Ядро 3: no session",
+            "ignore strat sell price failed: core=Ядро ?",
         ),
         ("core 1 done", "core 1 done"),
     ] {
@@ -320,7 +320,7 @@ fn credentials_before_splitting() {
             ("api_key:    a b c core 1 «TEST» tail", "api_key:    <ключ>"),
             (
                 "password=\"first\\\" core 1 «TEST»\nsecond\" other=tail\nok",
-                "password=<ключ>\nok",
+                "password=<ключ> other=tail\nok",
             ),
         ],
     );
@@ -404,7 +404,7 @@ fn builds() {
     assert_eq!(Cleaner::new(values()).unwrap().words(line), line);
 }
 
-/// Time Unicode and secret searches, including a chain of fields with no intervening space.
+/// Long escape runs, nested brackets and empty fields must scale like ordinary log records.
 #[test]
 #[ignore = "timing on a full synthetic report"]
 fn three_mb() {
@@ -420,12 +420,13 @@ fn three_mb() {
     for (prefix, noise) in [
         ("", "XCORE_60 CORE_60X XUNIT_500 "),
         ("", "x"),
+        ("password=", "\\"),
         ("password: ", "(\"«["),
         ("", "«««\"[[("),
     ] {
         block.push_str("11:22:16.418 ");
         block.push_str(prefix);
-        block.push_str(&noise.repeat((200 * 1024usize).div_ceil(noise.len())));
+        block.push_str(&noise.repeat((160 * 1024usize).div_ceil(noise.len())));
         block.push('\n');
     }
     block.push_str("11:22:16.418 ");
@@ -441,7 +442,8 @@ fn three_mb() {
         let elapsed = start.elapsed();
         eprintln!("{} bytes in {elapsed:?}", log.len());
         assert_eq!(clean.dropped, 0);
-        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>, order sent\n").count(), count * copies);
+        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>\n").count(), count * copies);
+        assert_eq!(clean.text.matches("password=<ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("password: <ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("core=Ядро ?\n").count(), copies);
         assert!(!clean.text.contains("XALPHA"));

@@ -46,6 +46,7 @@ pub(super) struct Known {
     pub cores: HashSet<u64>,
     pub shipped: HashSet<String>,
     pub coins: HashSet<String>,
+    pub exchanges: HashSet<String>,
     core_names: HashMap<String, u64>,
     strategies: HashMap<String, Option<(u64, u64)>>,
     names: HashMap<String, Name>,
@@ -68,7 +69,7 @@ pub(super) fn compile(pattern: String) -> Result<Option<Regex>, &'static str> {
 /// A custom heading followed by a colon introduces prose unless it names credentials.
 fn header_kind(name: &str, key: &str, tail: &str) -> Option<Kind> {
     let class = super::fields::classify(name);
-    if tail.starts_with('=') {
+    if tail.starts_with(['=', '＝']) {
         return class.or(Some(Kind::Name));
     }
     class.filter(|&class| class == Kind::Key || kind(key).is_some())
@@ -132,6 +133,9 @@ impl Known {
         known
             .coins
             .extend(input.coins.iter().map(|s| s.to_uppercase()));
+        known
+            .exchanges
+            .extend(input.exchanges.iter().map(|s| normalized(s)));
         known
             .shipped
             .extend(input.shipped_presets.iter().map(|s| normalized(s)));
@@ -221,8 +225,8 @@ impl Known {
                 let name = self.names.get(&key);
                 let before = text[..m.start()].chars().next_back();
                 let after = text[m.end()..].chars().next();
-                let tail = text[m.end()..].trim_start_matches(['"', '\'', ' ', '\t']);
-                let header = tail.starts_with(['=', ':']) && !tail.starts_with("::");
+                let tail = text[m.end()..].trim_start_matches(['\\', '"', '\'', ']', ' ', '\t']);
+                let header = tail.starts_with(['=', ':', '＝', '：']) && !tail.starts_with("::");
                 let quoted = before == Some('«') && after == Some('»');
                 if !quoted && diagnostic_word(&key) && !self.exact_words.contains(m.as_str()) {
                     continue;

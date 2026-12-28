@@ -1,6 +1,9 @@
 //! Keep generated aliases out of the input of every later pass.
 
 use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 /// Single-character slots have no printable index for a later rule to mistake for data.
 pub(super) const MASK: char = '\0';
@@ -21,10 +24,18 @@ impl Record {
         }
     }
 
-    /// Remove invisible formatting and reserve the slot characters before any search.
+    /// Strip terminal control sequences before matching even a single field or literal.
     pub fn new(input: &str) -> Self {
+        static ANSI: LazyLock<Regex> = LazyLock::new(|| {
+            super::fixed(
+                r"(?:\x1b\[|\u009b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]",
+            )
+        });
         let mut text = input.replace([MASK, LABEL], "�");
         text.retain(|c| !crate::venue::is_invisible_format(c));
+        if text.contains(['\x1b', '\u{9b}']) {
+            text = ANSI.replace_all(&text, "").into_owned();
+        }
         Self {
             text,
             saved: Vec::new(),
@@ -94,7 +105,7 @@ impl Edits<'_> {
         self.put(span, alias, MASK);
     }
 
-    /// Mark a label boundary so terminal amounts can stop before it.
+    /// Keep a structured label distinct from a name matched in free text.
     pub fn label(&mut self, span: Range<usize>, alias: &str) {
         self.put(span, alias, LABEL);
     }

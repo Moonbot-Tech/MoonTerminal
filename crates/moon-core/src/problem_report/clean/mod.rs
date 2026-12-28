@@ -22,7 +22,7 @@ mod vocabulary;
 #[cfg(test)]
 mod tests;
 
-/// The terminal writes structured labels. Foreign log values require more conservative bounds.
+/// The origin of a record never vouches for free text inside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Own,
@@ -119,8 +119,8 @@ impl Cleaner {
         secrets::hide(&mut record, self.secrets.as_ref());
         self.labels(&mut record);
         let headers = self.known.hide(&mut record);
-        self.fields(&mut record, source == Some(Source::Own), &headers);
-        shapes::hide(&mut record, &self.known.coins);
+        self.fields(&mut record, &headers);
+        shapes::hide(&mut record, &self.known);
         let suspect = leftovers::hide(&mut record);
         (!suspect || source.is_none()).then(|| record.finish())
     }

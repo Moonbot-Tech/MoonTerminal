@@ -16,13 +16,26 @@ fn twice(cleaner: &mut Cleaner, input: &str, mode: Option<Source>) -> String {
     }
 }
 
-/// A header-like final word or a numeric prefix must never split a private value.
+/// A header spelling or a plausible prefix must never expose any word of a longer name.
 #[test]
 fn private_fields() {
     let mut cleaner = Cleaner::new(values()).unwrap();
     for field in [
-        "account", "name", "group", "core", "strategy", "preset", "host", "folder", "chat_id",
-        "amount", "password",
+        "account",
+        "name",
+        "group",
+        "core",
+        "strategy",
+        "preset",
+        "host",
+        "folder",
+        "chat_id",
+        "amount",
+        "password",
+        "core.name",
+        "user.login",
+        "settings.host",
+        "cfg.password",
     ] {
         for value in [
             "XALPHA",
@@ -33,6 +46,10 @@ fn private_fields() {
             "731 XALPHA",
             "Иван Петров",
             "XALPHA'YDELTA",
+            "CORE_A Long NIGHT",
+            "CORE_A failed XALPHA",
+            "CORE_A YDELTA",
+            "XROOT.XALPHA, YDELTA",
         ] {
             for body in [
                 format!("{field}={value}"),
@@ -41,12 +58,23 @@ fn private_fields() {
                 format!("State {{ {field}: {value:?} }}"),
                 format!(r#"{{"{field}":"{value}"}}"#),
                 format!(r#"{{"{field}":"XROOT\\{value}\\XLEAF"}}"#),
+                format!(r#"{{\"{field}\":\"{value}\"}}"#),
+                format!(r#"{{\\\"{field}\\\":\\\"{value}\\\"}}"#),
+                format!(r#"map["{field}"] = "{value}""#),
+                format!("{field}\x1b[0m={value}"),
+                format!("{field}：{value}"),
+                format!("{field}＝{value}"),
+                format!("{field}=[{value}]"),
             ] {
                 for tail in ["", ": error", ", next=1", ")", ".", "\"", "\nnext"] {
                     let input = format!("{body}{tail}");
                     for mode in [None, Some(Source::Own), Some(Source::Core)] {
                         let result = twice(&mut cleaner, &input, mode);
-                        for part in value.split([' ', '-', '.', '\'']).chain(["XROOT", "XLEAF"]) {
+                        for part in value
+                            .split([' ', '-', '.', '\'', ','])
+                            .filter(|p| !p.is_empty())
+                            .chain(["XROOT", "XLEAF"])
+                        {
                             assert!(!result.contains(part), "{input:?} -> {result:?}");
                         }
                     }
@@ -56,15 +84,103 @@ fn private_fields() {
     }
 }
 
+/// Escaping, syntax highlighting or a credential wrapper must not bypass field recognition.
+#[test]
+fn private_wrappers() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let mut leaks = Vec::new();
+    for (input, needles) in [
+        (
+            r#"body: "{\"password\":\"hunter2!\",\"login\":\"petrov\",\"host\":\"my-box\"}""#,
+            "hunter2 petrov my-box",
+        ),
+        (r#"map["password"] = "hunter2x""#, "hunter2x"),
+        (r#"Password("hunter2x")"#, "hunter2x"),
+        ("<password>hunter2x</password>", "hunter2x"),
+        ("password\x1b[0m=hunter2x", "hunter2x"),
+        ("pass\x1b[1;31mword=hunter2x", "hunter2x"),
+        ("пароль：hunter2x", "hunter2x"),
+        (
+            r#"{\"field\":\"C:\\Users\\St.Petrov, Ivan\\bot.log\"}"#,
+            "Users Petrov Ivan bot.log",
+        ),
+        (r#"{\\\"field\\\":\\\"vps1.petrov.net\\\"}"#, "vps1 petrov"),
+        (
+            r#"{\"password\":\"before\\\"middle\\\"after\"}"#,
+            "before middle after",
+        ),
+        (
+            r#"password={"nested": ["XALPHA", "YDELTA"]} code=5"#,
+            "XALPHA YDELTA",
+        ),
+    ] {
+        for mode in [None, Some(Source::Own), Some(Source::Core)] {
+            let result = twice(&mut cleaner, input, mode);
+            if needles.split_whitespace().any(|part| result.contains(part)) {
+                leaks.push(format!("{input:?} -> {result:?}"));
+                break;
+            }
+        }
+    }
+    assert!(leaks.is_empty(), "{}", leaks.join("\n"));
+}
+
 /// Compare complete records so a rule that also eats the error cannot pass.
 #[test]
 fn private_shapes_and_diagnostics() {
     let mut known = values();
     known.strategies.push((1, 9, "UNIT_01".into()));
+    known.strategies.push((1, 8, "PUMP".into()));
+    known.cores.push((1, "ALPHA".into()));
+    known.exchanges.push("XALPHA".into());
     let mut cleaner = Cleaner::new(known).unwrap();
     let mut failures = Vec::new();
     for (input, expected) in [
         ("account=Main Desk: denied", "account=<имя>"),
+        ("account=Main Binance: denied", "account=<имя>"),
+        ("account=Main, Desk: denied", "account=<имя>"),
+        ("password=hunter2==", "password=<ключ>"),
+        ("password=hunter2=YDELTA", "password=<ключ>"),
+        ("password=before next=1", "password=<ключ> next=1"),
+        ("size=2 core 1 «TEST» ok", "size=<сумма> Ядро 1 ok"),
+        (
+            "size=2 core 1 «TEST» login: XALPHA",
+            "size=<сумма> Ядро 1 login: <имя>",
+        ),
+        ("login=CORE_A, code: 5", "login=Ядро 1, code: 5"),
+        ("strategy=5 failed XALPHA", "strategy=стратегия ?"),
+        ("core=CORE_A failed code 503", "core=Ядро 1 failed code 503"),
+        ("core=CORE_A lost not found", "core=Ядро 1 lost not found"),
+        ("core=CORE_A lost error 5 NIGHT", "core=Ядро ?"),
+        ("core.name: OLDNAME stopped", "<адрес>: <имя>"),
+        ("user.login: petrov failed", "<адрес>: <имя>"),
+        ("settings.host: my-box", "<адрес>: <адрес>"),
+        ("settings.host=my-box", "settings.host=<адрес>"),
+        ("vps1.petrov.net=timeout", "<адрес>=timeout"),
+        ("petrov.net = refused", "<адрес> = refused"),
+        ("C:/Users/St.Petrov, Ivan/bot.log", "<путь>"),
+        ("C:/Users/J.O'Brien", "<путь>"),
+        (r#""D:\\Moonbot 7.73 NIGHT\\MoonBot.exe""#, "\"<путь>\""),
+        ("strategy=PUMP Long NIGHT failed", "strategy=стратегия ?"),
+        ("strategy=PUMP NIGHT failed", "strategy=стратегия ?"),
+        ("core=ALPHA lost connection", "core=Ядро 1 lost connection"),
+        (
+            "core=CORE_A failed os error 5",
+            "core=Ядро 1 failed os error 5",
+        ),
+        ("core=CORE_A failed 5", "core=Ядро ?"),
+        ("strategy=none failed XALPHA", "strategy=стратегия ?"),
+        ("login=<имя> lost XALPHA", "login=<имя>"),
+        ("core=3 timeout, code: 5", "core=Ядро 3 timeout, code: 5"),
+        ("core=3 отказ", "core=Ядро 3 отказ"),
+        ("core=3 lost connection", "core=Ядро 3 lost connection"),
+        ("ivan@3", "<id>"),
+        ("ivan@37.2", "<id>"),
+        ("ivan@aggTrade.net", "<id>"),
+        ("ivan@Binance.local", "<id>"),
+        ("ivanUSDT@my-box", "<id>"),
+        ("sol_usdt@book", "sol_usdt@book"),
+        ("UNIT_01X@XALPHA", "UNIT_01X@XALPHA"),
         ("group=MY DESK: moved", "group=группа"),
         ("core=12-MAIN: lost", "core=Ядро ?"),
         ("name: Иван Петров: ошибка", "name: <имя>"),
@@ -85,8 +201,8 @@ fn private_shapes_and_diagnostics() {
         ("ivan@10.0.0.7:22 refused", "<id> refused"),
         ("ivan@<addr> refused", "<id> refused"),
         ("ivan@[2001:db8::1]:22 refused", "<id> refused"),
-        ("vps.ivan.host: timeout", "<адрес>: timeout"),
-        ("vps.ivan.name: timeout", "<адрес>: timeout"),
+        ("vps.ivan.host: timeout", "<адрес>: <адрес>"),
+        ("vps.ivan.name: timeout", "<адрес>: <имя>"),
         (
             "my-box:3000: connection refused",
             "<адрес>: connection refused",
@@ -94,12 +210,9 @@ fn private_shapes_and_diagnostics() {
         ("connect my-box:3000.", "connect <адрес>."),
         ("folder: Ivan Petrov", "folder: <путь>"),
         ("core=CORE_A lost connection", "core=Ядро 1 lost connection"),
-        (
-            "core=CORE_A lost login: YDELTA",
-            "core=Ядро 1 lost login: <имя>",
-        ),
+        ("core=CORE_A lost login: YDELTA", "core=Ядро ?"),
         ("strategy=UNIT_01 failed", "strategy=Стратегия 9 failed"),
-        ("strategy=UNIT_01 YDELTA: failed", "strategy=Стратегия 9"),
+        ("strategy=UNIT_01 YDELTA: failed", "strategy=стратегия ?"),
         ("core=Ядро 1 Петров lost", "core=Ядро ?"),
         (
             "login=Name\ncontinuation login: YDELTA",
@@ -123,11 +236,19 @@ fn private_shapes_and_diagnostics() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Only the terminal can vouch for a numeric id followed directly by prose.
+/// A leading number or a trading term cannot establish an identity in any source.
 #[test]
 fn numbers_in_names() {
     let mut cleaner = Cleaner::new(values()).unwrap();
-    for mode in [None, Some(Source::Core)] {
+    for mode in [None, Some(Source::Core), Some(Source::Own)] {
+        for word in [
+            "long", "short", "buy", "sell", "stop", "limit", "live", "order", "take",
+        ] {
+            for start in ["CORE_A", "Ядро 1", "1", "true"] {
+                let input = format!("core={start} {word} failed");
+                assert_eq!(twice(&mut cleaner, &input, mode), "core=Ядро ?", "{input}");
+            }
+        }
         for (input, expected) in [
             ("strategy=5 MIN PUMP failed", "strategy=стратегия ?"),
             ("core=5 MIN PUMP failed", "core=Ядро ?"),
@@ -137,10 +258,6 @@ fn numbers_in_names() {
             assert_eq!(twice(&mut cleaner, input, mode), expected, "{input}");
         }
     }
-    assert_eq!(
-        twice(&mut cleaner, "core=3 lost connection", Some(Source::Own)),
-        "core=Ядро 3 lost connection"
-    );
 }
 
 /// A padded key can appear before another run or a footer without a separating space.
@@ -187,6 +304,9 @@ fn trading_facts() {
         "live::order::Long",
         "48190@3",
         "SOLUSDT@37.2",
+        "subscribe btcusdt@aggTrade failed",
+        "SOLUSDT@Binance",
+        "CORE_A::error",
         "USDT 5m candle",
         "Srv: insufficient balance",
     ];

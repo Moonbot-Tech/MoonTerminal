@@ -15,6 +15,7 @@ struct Header {
     from: usize,
     kind: Option<Kind>,
     colon: bool,
+    counter: bool,
     spaced_file: bool,
 }
 
@@ -46,26 +47,37 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
     result
 }
 
-/// A dotted colon heading can be a host in an error. Credential headers take priority.
+/// Read escaped and indexed names without decoding the contents of the record.
 fn headers<'a>(
     text: &'a str,
     hidden: &'a HashMap<usize, Kind>,
 ) -> impl Iterator<Item = Header> + 'a {
-    static HEADER: LazyLock<Regex> =
-        LazyLock::new(|| fixed(r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|\x00)["']?[ \t]*[=:][ \t]*"#));
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|\x00)(?:\\*["'])?\]?[ \t]*[=:＝：(>][ \t]*"#)
+    });
+    let xml_key_end = text.rfind("</ключ>");
     HEADER.find_iter(text).filter_map(move |m| {
-        let before = text[..m.start()].chars().next_back();
-        if before.is_some_and(|c| word(c) || matches!(c, ':' | '.' | '/' | '\\'))
-            || (m.as_str().ends_with(':') && text[m.end()..].starts_with([':', '/', '\\']))
+        let before = &text[..m.start()];
+        let quoted = before.ends_with(['"', '\'']);
+        let start = if quoted {
+            before[..before.len() - 1].trim_end_matches('\\').len()
+        } else {
+            m.start()
+        };
+        let head = m.as_str().trim_end();
+        let sep = head.chars().next_back()?;
+        let colon = matches!(sep, ':' | '：');
+        if before
+            .chars()
+            .next_back()
+            .is_some_and(|c| word(c) || ":./\\".contains(c))
+            || (colon && text[m.end()..].starts_with(':'))
         {
             return None;
         }
-        let name = m
-            .as_str()
-            .trim_end_matches(['"', '\'', ' ', '\t', '=', ':']);
-        let quoted = before.is_some_and(|c| matches!(c, '"' | '\''));
-        let colon = m.as_str().trim_end().ends_with(':');
-        let spaced = colon && !m.as_str().ends_with(':') && !quoted;
+        let name =
+            head[..head.len() - sep.len_utf8()].trim_end_matches(['\\', '"', '\'', ']', ' ', '\t']);
+        let spaced = colon && head.len() < m.len() && !quoted;
         let kind = if name.starts_with(MASK) {
             hidden.get(&m.start()).copied()
         } else if spaced && name.eq_ignore_ascii_case("srv") {
@@ -73,105 +85,159 @@ fn headers<'a>(
         } else {
             classify(name)
         };
-        if colon && !quoted && name.contains('.') && kind != Some(Kind::Key) {
+        if matches!(sep, '(' | '>') && kind != Some(Kind::Key) {
+            return None;
+        }
+        if sep == '>'
+            && (!before.ends_with('<')
+                || (name == "ключ" && xml_key_end.is_none_or(|end| end < m.end())))
+        {
             return None;
         }
         Some(Header {
-            start: m.start() - usize::from(quoted),
-            from: m.end(),
+            start,
+            from: if sep == '(' {
+                m.start() + head.len() - 1
+            } else {
+                m.end()
+            },
             kind,
             colon,
+            counter: colon
+                && super::vocabulary::COUNTERS.contains(&name.to_ascii_lowercase().as_str()),
             spaced_file: spaced && matches!(name.to_lowercase().as_str(), "file" | "файл"),
         })
     })
 }
 
-/// Find the end of a leading quoted value, honoring escaped quotes and embedded line breaks.
-fn quoted_end(value: &str) -> Option<usize> {
-    let mut chars = value.char_indices();
-    let close = match chars.next()?.1 {
-        '"' => '"',
-        '\'' => '\'',
-        '«' => '»',
-        _ => return None,
-    };
-    while let Some((i, c)) = chars.next() {
-        if c == '\\' {
-            chars.next();
-        } else if c == close {
-            return Some(i + c.len_utf8());
-        }
-    }
-    Some(value.len())
-}
-
-/// Only a quote at a value boundary can protect a newline. Contractions are ordinary text.
-fn credential_end(value: &str) -> usize {
-    let mut depth = 0usize;
-    let mut at = value.len() - value.trim_start().len();
+/// Match the opening escape depth, including Debug strings containing JSON containing quotes.
+fn enclosure(value: &str) -> Option<(usize, usize)> {
+    let value_start = value.strip_prefix("Some(").map_or(0, |_| 4);
+    let mut stack = Vec::new();
+    let mut quote = None;
+    let mut slashes = 0;
     let mut boundary = true;
-    while let Some(c) = value[at..].chars().next() {
-        if let Some(len) = boundary.then(|| quoted_end(&value[at..])).flatten() {
-            at += len;
-            boundary = false;
+    for (i, c) in value.char_indices().skip(value_start) {
+        if c == '\\' {
+            slashes += 1;
             continue;
         }
-        boundary = c.is_whitespace() || "([{,:=".contains(c);
-        match c {
-            '(' | '{' | '[' => depth += 1,
-            ')' | '}' | ']' => depth = depth.saturating_sub(1),
-            '\r' | '\n' if depth == 0 => break,
-            _ => {}
-        }
-        at += c.len_utf8();
-    }
-    at
-}
-
-/// A credential consumes the rest of its line, even past apparent fields and labels.
-pub(super) fn keys(record: &mut Record) {
-    record.edit(|text, out| {
-        for h in headers(text, &HashMap::new()) {
-            if h.start < out.at || h.kind != Some(Kind::Key) {
+        let escapes = std::mem::take(&mut slashes);
+        if let Some((close, depth)) = quote {
+            if c != close
+                || !(escapes == depth || (depth == 0 && escapes & 1 == 0))
+                || (c == '\'' && value[i + 1..].starts_with(char::is_alphabetic))
+            {
                 continue;
             }
-            let to = h.from + credential_end(&text[h.from..]);
-            out.hide(h.from..to, "<ключ>");
+            quote = None;
+            if stack.is_empty() {
+                return Some((depth + c.len_utf8(), i + c.len_utf8()));
+            }
+        } else if boundary && matches!(c, '"' | '\'' | '«') {
+            quote = Some((if c == '«' { '»' } else { c }, escapes));
+        } else if escapes == 0 {
+            match c {
+                '(' => stack.push(')'),
+                '[' => stack.push(']'),
+                '{' => stack.push('}'),
+                _ if stack.last() == Some(&c) => {
+                    stack.pop();
+                    if stack.is_empty() {
+                        return Some((usize::from(value_start == 0), i + 1));
+                    }
+                }
+                _ if stack.is_empty() => return None,
+                _ => {}
+            }
+        } else if stack.is_empty() {
+            return None;
         }
-    });
-}
-
-/// Terminal punctuation is meaningful after a quantity, but commas are legal in private names.
-fn terminal_end(value: &str) -> usize {
-    for (i, c) in value.char_indices() {
-        if c == LABEL
-            || (matches!(c, ',' | ';' | '!' | '?' | ':' | '.')
-                && value[i + 1..]
-                    .chars()
-                    .next()
-                    .is_none_or(char::is_whitespace))
-        {
-            return i;
-        }
+        boundary = c.is_whitespace() || "([{,:=".contains(c);
     }
-    value.len()
+    (quote.is_some() || !stack.is_empty()).then_some((0, value.len()))
 }
 
-/// A numeric prefix in untrusted text is a name unless the field or a clause ends here.
-fn uid_prefix(value: &str, own: bool) -> Option<&str> {
-    let rest = value.trim_start_matches(|c: char| c.is_ascii_digit());
-    let len = value.len() - rest.len();
-    (len > 0
-        && (rest.is_empty()
-            || (own && diagnostic_tail(rest))
-            || rest.starts_with([')', ']', '}', '"', '\'', '»'])
-            || rest
-                .strip_prefix([',', ';', ':', '!', '?', '.'])
-                .is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace))))
-    .then(|| &value[..len])
+/// A separate writer label ends a quantity. Recognize its printed form on repeat export.
+fn quantity_end(part: &str) -> Option<usize> {
+    static PRINTED: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(r"^<сумма>\s+(?:(?:Ядро|стратегия) (?:\?[0-9]*|[0-9]+)|группа|свой пресет|пресет «)")
+    });
+    part.find(LABEL)
+        .filter(|&i| i > 0)
+        .or_else(|| PRINTED.is_match(part).then_some("<сумма>".len()))
 }
 
-/// A spaced path heading can introduce an OS diagnostic instead of a file.
+/// Yield disjoint private spans. A comma can separate the two halves of a private name,
+/// so a following colon needs a recognized heading to end the field.
+fn spans<'a>(
+    text: &'a str,
+    hidden: &'a HashMap<usize, Kind>,
+    keys: bool,
+) -> impl Iterator<Item = (Kind, std::ops::Range<usize>)> + 'a {
+    let mut fields = headers(text, hidden).peekable();
+    std::iter::from_fn(move || {
+        while let Some(h) = fields.next() {
+            let Some(kind) = h.kind else { continue };
+            if keys != (kind == Kind::Key) {
+                continue;
+            }
+            let mut from = h.from;
+            let mut end = from;
+            if let Some((width, len)) = enclosure(&text[from..]) {
+                end += len;
+                while fields.next_if(|next| next.start < end).is_some() {}
+                // Keep the delimiters when stripping them would pull following prose into
+                // this value on the next export.
+                let after = text[end..].trim_start_matches([' ', '\t']);
+                if width > 0
+                    && len > width * 2
+                    && !after.is_empty()
+                    && !after.starts_with(['\r', '\n'])
+                    && fields
+                        .peek()
+                        .is_none_or(|next| next.start != text.len() - after.len())
+                {
+                    from += width;
+                    end -= width;
+                }
+            } else {
+                loop {
+                    let limit = fields.peek().map_or(text.len(), |next| next.start);
+                    let part = &text[end..limit];
+                    let line = part.split(['\r', '\n']).next().unwrap_or_default();
+                    let length = match kind {
+                        Kind::Sum => quantity_end(line).unwrap_or(line.len()),
+                        _ => line.len(),
+                    };
+                    if length < part.len() {
+                        end += length;
+                        break;
+                    }
+                    end = limit;
+                    let Some(next) = fields.peek() else { break };
+                    let before = part.trim_end();
+                    // A word glued to the separator can itself be a padded credential.
+                    if (!next.colon && (next.start > from || (!keys && next.kind.is_some())))
+                        || ((next.kind.is_some() || next.counter)
+                            && (before.ends_with([',', ';', '"', '\'', '»'])
+                                || before.starts_with('<') && before.ends_with('>')))
+                    {
+                        break;
+                    }
+                    fields.next();
+                }
+                end = from + text[from..end].trim_end().len();
+            }
+            if end > from && (!h.spaced_file || looks_like_path(&text[from..end])) {
+                return Some((kind, from..end));
+            }
+        }
+        None
+    })
+}
+
+/// A spaced file heading can introduce an OS diagnostic instead of a file.
 fn looks_like_path(value: &str) -> bool {
     value.contains(['/', '\\', MASK])
         || value.starts_with('<')
@@ -183,147 +249,83 @@ fn looks_like_path(value: &str) -> bool {
         })
 }
 
-/// A removed name can itself begin with a printed alias. Trust only a diagnostic continuation.
-fn resolved_label(value: &str) -> bool {
-    ["Ядро ", "Стратегия ", "стратегия "].iter().any(|prefix| {
-        value.strip_prefix(prefix).is_some_and(|id| {
-            let rest = id.strip_prefix('?').unwrap_or(id);
-            uid_prefix(rest, true).is_some() || (rest != id && !rest.starts_with(word))
-        })
-    })
+/// A single foreign word invalidates the entire identification, including any inferred id.
+fn resolved(value: &str, kind: Kind) -> Option<&str> {
+    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(
+            r"^(?:[\x00\x01]|<(?:ключ|имя|адрес|путь|id|сумма|скрыто)>|(?:Ядро|[Сс]тратегия) (?:\?[0-9]*|[0-9]+)|группа|свой пресет|(?i:none|true|false)|\?|[0-9]+)",
+        )
+    });
+    let head = PREFIX.find(value)?.as_str();
+    if kind == Kind::Key && !head.starts_with(['<', MASK]) {
+        return None;
+    }
+    if head.starts_with(|c: char| c.is_ascii_digit())
+        && !matches!(kind, Kind::Core | Kind::Strategy)
+    {
+        return None;
+    }
+    let tail = &value[head.len()..];
+    if !tail.is_empty() && !tail.starts_with(|c: char| c.is_whitespace() || ":,;.!?".contains(c)) {
+        return None;
+    }
+    let mut number = false;
+    for token in tail.split_whitespace() {
+        let term = token
+            .trim_matches([':', ',', ';', '.', '!', '?'])
+            .to_lowercase();
+        if term.is_empty() {
+            continue;
+        }
+        if !(super::vocabulary::error_word(&term)
+            || number && term.bytes().all(|c| c.is_ascii_digit()))
+        {
+            return None;
+        }
+        number = matches!(term.as_str(), "code" | "error");
+    }
+    Some(head)
 }
 
-/// Recognize a diagnostic after a resolved number without trusting arbitrary name suffixes.
-fn diagnostic_tail(tail: &str) -> bool {
-    tail.starts_with(char::is_whitespace)
-        && tail.split_whitespace().next().is_some_and(|s| {
-            super::vocabulary::diagnostic_word(&s.trim_end_matches(':').to_lowercase())
-        })
-}
-
-/// Stop the sentinel lookup at the first delimiter, even in a long chain of empty fields.
-fn complete_identity(tail: &str) -> bool {
-    tail.starts_with(LABEL)
-        || resolved_label(tail)
-        || tail.strip_prefix(MASK).is_some_and(diagnostic_tail)
-        || tail
-            .split_once(|c: char| !c.is_ascii_alphabetic() && c != '?')
-            .is_some_and(|(first, _)| {
-                matches!(
-                    first.to_ascii_lowercase().as_str(),
-                    "none" | "false" | "true" | "?"
-                ) && diagnostic_tail(&tail[first.len()..])
-            })
-}
-
-/// A replacement already includes the comma or closing quote that ended the original field.
-fn masked(value: &str) -> bool {
-    matches!(
-        value,
-        "<ключ>" | "<имя>" | "<адрес>" | "<путь>" | "<id>" | "<сумма>" | "<скрыто>"
-    )
-}
-
-/// A colon in an unquoted name belongs to its value until an explicit separator intervenes.
-fn continues_value(text: &str, from: usize, next: &Header) -> bool {
-    let before = text[from..next.start].trim_end_matches([' ', '\t']);
-    next.colon
-        && !before.ends_with([',', ';', '"', '\'', '»'])
-        && !masked(before)
-        && !matches!(before, "группа" | "свой пресет" | "Ядро ?" | "стратегия ?")
+/// Hide credentials before names or labels can consume their headers.
+pub(super) fn keys(record: &mut Record) {
+    record.edit(|text, out| {
+        for (kind, span) in spans(text, &HashMap::new(), true) {
+            if resolved(&text[span.clone()], kind).is_none() {
+                out.hide(span, "<ключ>");
+            }
+        }
+    });
 }
 
 impl Cleaner {
-    /// Bound a private field before interpreting numeric ids, resolved slots or sentinels.
-    pub(super) fn fields(&mut self, record: &mut Record, own: bool, hidden: &HashMap<usize, Kind>) {
+    /// Resolve whole identities and hide unknown values through the same bounds in every source.
+    pub(super) fn fields(&mut self, record: &mut Record, hidden: &HashMap<usize, Kind>) {
         record.edit(|text, out| {
-            let mut fields = headers(text, hidden).peekable();
-            while let Some(h) = fields.next() {
-                let Some(kind) = h.kind else { continue };
-                if h.start < out.at || kind == Kind::Key {
-                    continue;
-                }
-                let tail = &text[h.from..];
-                let identity = matches!(kind, Kind::Core | Kind::Strategy);
-                if (identity || matches!(kind, Kind::Group | Kind::Preset))
-                    && complete_identity(tail)
-                {
-                    continue;
-                }
-                let after = h.from + quoted_end(tail).unwrap_or_default();
-                let mut scanned = after;
-                while let Some(next) = fields.peek() {
-                    if next.start >= after {
-                        if !continues_value(text, h.from, next)
-                            || text[scanned..next.start].contains(['\r', '\n'])
-                        {
-                            break;
-                        }
-                        scanned = next.start;
-                    }
-                    fields.next();
-                }
-                let limit = fields.peek().map_or(text.len(), |f| f.start);
-                let rest = &text[after..limit];
-                let line = rest.split(['\r', '\n']).next().unwrap_or_default();
-                let end = if own && kind == Kind::Sum {
-                    terminal_end(line)
-                } else {
-                    line.len()
-                };
-                let raw = text[h.from..after + end].trim_end();
-                if identity {
-                    if resolved_label(raw) {
-                        continue;
-                    }
-                    if raw
-                        .strip_prefix(MASK)
-                        .is_some_and(|s| s.starts_with(char::is_whitespace))
-                    {
-                        // Keep the number even if the remaining words could be part of a name.
-                        out.hide(h.from + MASK.len_utf8()..h.from + raw.len(), "");
-                        continue;
-                    }
-                    if let Some(id) = uid_prefix(raw, own) {
-                        let alias = if kind == Kind::Core {
-                            self.core_number(id)
-                        } else {
-                            format!("стратегия {id}")
-                        };
-                        out.hide(h.from..h.from + id.len(), &alias);
-                        continue;
-                    }
-                }
+            for (kind, span) in spans(text, hidden, false) {
+                let raw = &text[span.clone()];
                 let value = raw
                     .trim_end_matches(['}', ']', ',', ' ', '\t'])
                     .trim_matches(['"', '\'', '«', '»', ',', '.', ';', '!'])
                     .trim();
-                if value.is_empty()
-                    || (h.spaced_file && !looks_like_path(value))
-                    || masked(value)
-                    || (matches!(
-                        kind,
-                        Kind::Core | Kind::Strategy | Kind::Group | Kind::Preset
-                    ) && matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "none" | "true" | "false" | "?"
-                    ))
-                {
+                if let Some(head) = resolved(raw, kind) {
+                    if head.starts_with(|c: char| c.is_ascii_digit()) {
+                        let alias = if kind == Kind::Core {
+                            self.core_number(head)
+                        } else {
+                            format!("стратегия {head}")
+                        };
+                        out.hide(span.start..span.start + head.len(), &alias);
+                    }
+                    continue;
+                }
+                if value.len() == 1 && value.starts_with([MASK, LABEL]) {
+                    let offset = span.start + raw.find(value).unwrap_or_default();
+                    out.hide(span.start..offset, "");
+                    out.hide(offset + 1..span.end, "");
                     continue;
                 }
                 let alias = match kind {
-                    Kind::Core | Kind::Strategy
-                        if value.len() == 1 && value.starts_with([MASK, LABEL]) =>
-                    {
-                        if raw == value {
-                            continue;
-                        }
-                        // Discard the quotes but keep the resolved identity.
-                        let offset = raw.find(value).unwrap_or_default();
-                        out.hide(h.from..h.from + offset, "");
-                        out.hide(h.from + offset + value.len()..h.from + raw.len(), "");
-                        continue;
-                    }
                     Kind::Core => self.known.core(value),
                     Kind::Strategy => self.known.strategy(value),
                     Kind::Group => "группа".into(),
@@ -338,7 +340,7 @@ impl Cleaner {
                     Kind::Sum => "<сумма>".into(),
                     Kind::Key => continue,
                 };
-                out.hide(h.from..h.from + raw.len(), &alias);
+                out.hide(span, &alias);
             }
         });
     }
