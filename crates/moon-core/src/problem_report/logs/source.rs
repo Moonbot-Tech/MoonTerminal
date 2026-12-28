@@ -15,6 +15,8 @@ struct CopyLine {
     stamp: i64,
     at: i64,
     fields: String,
+    /// Only the oldest row of a full copy can have a missing predecessor.
+    truncated_start: bool,
 }
 
 /// Inputs shared by every file of one source.
@@ -36,10 +38,11 @@ impl Selection<'_> {
             return;
         };
         if let Some(core) = core {
-            for row in core
+            for (index, row) in core
                 .memory
                 .iter()
-                .skip(core.memory.len().saturating_sub(200))
+                .skip(core.memory.len().saturating_sub(super::CORE_TAIL))
+                .enumerate()
             {
                 if !live.contains(row.recv_ms) {
                     continue;
@@ -48,22 +51,26 @@ impl Selection<'_> {
                 let at = if self.periods.is_empty() {
                     stamp
                 } else {
-                    let Some(at) =
-                        clock::resolve(&self.periods, stamp, Some(row.recv_ms), true, notes)
-                    else {
-                        continue;
-                    };
-                    if !live.contains(at) {
+                    let Some(at) = clock::received(&self.periods, stamp, row.recv_ms, live) else {
                         notes.unresolved_near_window += 1;
                         continue;
-                    }
+                    };
                     at
                 };
                 let fields = applog::clock::core_fields(&row.msg);
-                self.memory.push(CopyLine { stamp, at, fields });
+                self.memory.push(CopyLine {
+                    stamp,
+                    at,
+                    fields,
+                    truncated_start: index == 0 && core.memory.len() >= super::CORE_TAIL,
+                });
             }
         } else {
-            for line in terminal.iter().skip(terminal.len().saturating_sub(400)) {
+            for (index, line) in terminal
+                .iter()
+                .skip(terminal.len().saturating_sub(super::TERMINAL_TAIL))
+                .enumerate()
+            {
                 let Some(at) = applog::clock::parse(&line.ts) else {
                     notes.malformed += 1;
                     continue;
@@ -73,31 +80,22 @@ impl Selection<'_> {
                         stamp: at,
                         at,
                         fields: applog::clock::fields(line),
+                        truncated_start: index == 0 && terminal.len() >= super::TERMINAL_TAIL,
                     });
                 }
             }
         }
     }
 
-    /// Reject command fields before retaining text. Match occurrences before any cleaning or cuts.
+    /// Reject command fields before retaining text for cleaning or cuts.
     fn admit(
         &mut self,
-        stamp: i64,
         at: i64,
         fields: &str,
         writer: Option<i64>,
         notes: &mut Notes,
         rows: &mut Pending<String>,
     ) {
-        if writer.is_some() {
-            if let Some(index) = self
-                .memory
-                .iter()
-                .position(|m| m.stamp == stamp && m.fields == fields)
-            {
-                self.memory.remove(index);
-            }
-        }
         let mut parts = fields.splitn(3, '\t').skip(1);
         let (Some(target), Some(message)) = (parts.next(), parts.next()) else {
             notes.malformed += 1;
@@ -196,11 +194,15 @@ impl Selection<'_> {
         } else {
             None
         };
-        let days = clock::days(&self.periods);
         for (name, mut allowed) in files {
-            if let (Source::Core(uid), Some(last)) = (self.source, self.periods.last()) {
+            // A new launch or a different writer can end the allowance inside a day.
+            let mut periods = self.periods.clone();
+            let mut cutoff = None;
+            if let (Source::Core(uid), Some(last)) = (self.source, periods.last_mut()) {
                 if last.utc.to > self.evidence.window.to {
                     let end = self.evidence.tail_end(uid, &name, last.utc.to);
+                    cutoff = Some(end);
+                    last.utc.to = end;
                     for writer in &mut allowed {
                         if writer.to == self.evidence.window.to {
                             writer.to = end;
@@ -209,7 +211,7 @@ impl Selection<'_> {
                 }
             }
             let mut high = None;
-            for day in &days {
+            for day in clock::days(&periods) {
                 if !day.periods.iter().any(|period| {
                     allowed
                         .iter()
@@ -225,16 +227,29 @@ impl Selection<'_> {
                     &mut block.notes,
                     |time, line, notes| {
                         let stamp = day.midnight.saturating_add(time);
-                        clock::observe(&mut high, stamp, notes);
-                        let Some(at) = clock::resolve(
+                        let Some(fields) = line.get(13..) else { return };
+                        // Only repeated wall times need a ring lookup before window filtering.
+                        let copy = || {
+                            self.memory
+                                .iter()
+                                .position(|m| m.stamp == stamp && m.fields == fields)
+                        };
+                        let matched = (day.periods.len() > 1).then(copy);
+                        let joined = matched.flatten().map(|index| self.memory[index].at);
+                        let (at, in_period) = clock::disk_time(
                             &day.periods,
                             stamp,
-                            None,
-                            self.source != Source::Terminal,
-                            notes,
-                        ) else {
+                            self.evidence.live,
+                            &allowed,
+                            joined,
+                        );
+                        if cutoff.is_some_and(|end| at > end) {
                             return;
-                        };
+                        }
+                        clock::observe(&mut high, at, self.evidence.window, notes);
+                        if !in_period {
+                            return;
+                        }
                         let Some(writer) = allowed.iter().find(|span| span.contains(at)) else {
                             if self.source == Source::Terminal {
                                 notes.unlabelled += 1;
@@ -245,16 +260,16 @@ impl Selection<'_> {
                             return;
                         };
                         notes.ownership_unproven |= launch.is_some();
-                        if let Some(fields) = line.get(13..) {
-                            self.admit(
-                                stamp,
-                                if launch.is_some() { stamp } else { at },
-                                fields,
-                                Some(writer.from),
-                                notes,
-                                rows,
-                            );
+                        if let Some(index) = matched.unwrap_or_else(copy) {
+                            self.memory.remove(index);
                         }
+                        self.admit(
+                            if launch.is_some() { stamp } else { at },
+                            fields,
+                            Some(writer.from),
+                            notes,
+                            rows,
+                        );
                     },
                 );
                 if let Err(e) = result {
@@ -294,8 +309,9 @@ fn read_error(error: io::Error, block: &mut LogBlock) {
     }
 }
 
-/// A present writer may have received no lines. Disk state alone never proves completeness.
-fn state(block: &LogBlock, live: bool, disk_off: bool) -> CoverageState {
+/// A matched ring prefix connects recovered rows to disk. A full, unmatched
+/// prefix cannot rule out eviction between the two sources.
+fn state(block: &LogBlock, live: bool, disk_off: bool, memory_gap: bool) -> CoverageState {
     if block.state != CoverageState::Whole {
         return block.state;
     }
@@ -316,6 +332,7 @@ fn state(block: &LogBlock, live: bool, disk_off: bool) -> CoverageState {
         return CoverageState::NoLines;
     }
     if n.incomplete + n.unlabelled + n.malformed + n.outside_writer + n.unresolved_near_window != 0
+        || memory_gap
         || n.ownership_unproven
         || n.read_limit
         || n.clock_ran_back
@@ -380,25 +397,24 @@ pub(in crate::problem_report) fn collect_in(
         let mut rows = Pending::default();
         let all_off = evidence.logging(&mut block.notes);
         let mut disk_off = false;
+        let mut memory_gap = false;
         if core.is_some_and(|c| !c.stream_on) {
             block.state = CoverageState::StreamOff;
         } else {
             selection.memory(core, terminal_memory, &mut block.notes);
             selection.disk(dir, label, &mut block, &mut rows);
+            // Disk matching removes individual occurrences without reordering the rest.
+            memory_gap = selection
+                .memory
+                .first()
+                .is_some_and(|row| row.truncated_start);
             disk_off =
                 block.notes.last_ms.is_none() && (all_off || block.notes.disk_off_from.is_some());
             for line in std::mem::take(&mut selection.memory) {
-                selection.admit(
-                    line.stamp,
-                    line.at,
-                    &line.fields,
-                    None,
-                    &mut block.notes,
-                    &mut rows,
-                );
+                selection.admit(line.at, &line.fields, None, &mut block.notes, &mut rows);
             }
         }
-        block.state = state(&block, evidence.live.is_some(), disk_off);
+        block.state = state(&block, evidence.live.is_some(), disk_off, memory_gap);
         raw.push((block, rows));
         // Share the reserve too, so selecting many noisy cores does not multiply cleaner work.
         limit::fit(&mut raw, budget.saturating_mul(2));

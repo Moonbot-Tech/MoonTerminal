@@ -160,6 +160,7 @@ fn aborted_panic_owns_the_crash_section() {
 fn frames_require_complete_rust_symbols() {
     for symbol in [
         "moon_core::SAMPLE RED",
+        "moon_core::this is a sentence",
         "moon_core::work::call secret",
         "moon_core::work::<SAMPLE RED>::call",
         "moon_core::work::<T",
@@ -194,4 +195,45 @@ fn frames_require_complete_rust_symbols() {
         )
         .is_none()
     );
+}
+
+/// Requiring Rust source identifiers loses MSVC method, closure and type names.
+#[test]
+fn windows_backtrace_symbols_keep_the_call_site() {
+    for path in [
+        "std::backtrace_rs::backtrace::win64::trace",
+        "std::backtrace_rs::backtrace::trace_unsynchronized",
+        "std::backtrace::Backtrace::create",
+        "std::backtrace::Backtrace::force_capture",
+        "m::impl$0::fmt<tuple$<u8,ref$<str$> > >",
+        "core::fmt::impl$82::fmt<m::Panel<tuple$<u8,ref$<str$> > > >",
+        "core::fmt::write",
+        "core::fmt::Write::write_fmt::impl$1::spec_write_fmt",
+        "core::fmt::Write::write_fmt",
+        "alloc::fmt::format::format_inner",
+        "alloc::fmt::format::closure$0",
+        "enum2$<core::option::Option<ref$<str$> > >::map_or_else<ref$<str$>,alloc::string::String,alloc::fmt::format::closure_env$0,alloc::string::String (*)(ref$<str$>)>",
+        "alloc::fmt::format",
+        "m::impl$1::draw::closure$0",
+        "m::impl$1::draw",
+        "m::main",
+        "core::ops::function::FnOnce::call_once<void (*)(),tuple$<> >",
+        "std::sys::backtrace::__rust_begin_short_backtrace<void (*)(),tuple$<> >",
+        "std::rt::lang_start::closure$0<tuple$<> >",
+        "std::rt::lang_start_internal::closure$0",
+        "std::panicking::catch_unwind::do_call",
+        "std::panicking::catch_unwind",
+        "std::panic::catch_unwind",
+        "std::rt::lang_start_internal",
+        "std::rt::lang_start<tuple$<> >",
+        "main",
+        "invoke_main",
+        "__scrt_common_main_seh",
+        "BaseThreadInitThunk",
+        "RtlUserThreadStart",
+        "handler<unsafe extern \"C\" fn(*const u8),dyn Iterator<Item=u8>>",
+    ] {
+        let symbol = format!("moon_core::{path}");
+        assert_eq!(frame(&format!("moon_core {symbol}"), true), Some(symbol));
+    }
 }

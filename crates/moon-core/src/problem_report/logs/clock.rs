@@ -11,11 +11,13 @@ const REMAINDER_MS: i64 = 450_000;
 /// Producers timestamp before acquiring the writer lock. Allow brief scheduling inversions.
 const REORDER_MS: i64 = 3_000;
 
-/// Compare every parsed stamp against the high water mark, including rejected rows.
-pub(super) fn observe(high: &mut Option<i64>, stamp: i64, notes: &mut Notes) {
-    let peak = high.get_or_insert(stamp);
-    notes.clock_ran_back |= peak.saturating_sub(stamp) > REORDER_MS;
-    *peak = (*peak).max(stamp);
+/// Check UTC order before writer filtering. A distant prefix matters only if its peak
+/// is followed by a rollback into the report interval.
+pub(super) fn observe(high: &mut Option<i64>, at: i64, window: Span, notes: &mut Notes) {
+    let peak = high.get_or_insert(at);
+    let near = |t: i64| t.abs_diff(t.clamp(window.from, window.to)) <= REMAINDER_MS as u64;
+    notes.clock_ran_back |= peak.saturating_sub(at) > REORDER_MS && (near(*peak) || near(at));
+    *peak = (*peak).max(at);
 }
 
 /// One contiguous piece of the requested window on the writer's calendar.
@@ -25,64 +27,107 @@ pub(super) struct Period {
     pub shift: i64,
 }
 
-/// Use receipt time to break ties in a repeated hour. An ordinary older disk prefix
-/// is expected, but a missed tail or a missed in-window receipt is evidence of loss.
-pub(super) fn resolve(
-    periods: &[Period],
-    stamp: i64,
-    receipt: Option<i64>,
-    core: bool,
-    notes: &mut Notes,
-) -> Option<i64> {
-    let mut near = receipt.is_some();
-    let mut best = None;
-    for period in periods {
-        let at = stamp.saturating_sub(period.shift);
-        if period.utc.contains(at) {
-            let Some(recv) = receipt else { return Some(at) };
-            if best.is_none_or(|old: i64| old.abs_diff(recv) > at.abs_diff(recv)) {
-                best = Some(at);
-            }
-        } else if at > period.utc.to && at.abs_diff(period.utc.to) <= REMAINDER_MS as u64 {
-            near = true;
-        }
-    }
-    if core && near && best.is_none() {
-        notes.unresolved_near_window += 1;
-    }
-    best
+/// A ring receipt identifies which side of a repeated interval produced the row.
+pub(super) fn received(periods: &[Period], stamp: i64, receipt: i64, live: Span) -> Option<i64> {
+    periods
+        .iter()
+        .filter_map(|period| {
+            let at = stamp.saturating_sub(period.shift);
+            (period.utc.contains(at) && live.contains(at)).then_some(at)
+        })
+        .min_by_key(|at| at.abs_diff(receipt))
 }
 
-/// Estimate only the live part of the current segment. The largest plausible delta
-/// has the least transport delay. Keep the measured zone separate for display.
+/// Return UTC and whether the row falls in a period. Break ties with a matching
+/// receipt, then live ownership. The nearest shift lets rejected rows expose a rollback.
+pub(super) fn disk_time(
+    periods: &[Period],
+    stamp: i64,
+    live: Option<Span>,
+    allowed: &[Span],
+    joined: Option<i64>,
+) -> (i64, bool) {
+    if let [period] = periods {
+        let at = stamp.saturating_sub(period.shift);
+        return (at, period.utc.contains(at));
+    }
+    periods
+        .iter()
+        .rev()
+        .map(|p| {
+            let at = stamp.saturating_sub(p.shift);
+            let distance = at.abs_diff(at.clamp(p.utc.from, p.utc.to));
+            let priority = if distance != 0 || !allowed.iter().any(|span| span.contains(at)) {
+                3
+            } else if Some(at) == joined {
+                0
+            } else if live.is_some_and(|span| span.contains(at)) {
+                1
+            } else {
+                2
+            };
+            (at, distance, priority)
+        })
+        .min_by_key(|&(_, distance, priority)| (distance, priority))
+        .map(|(at, distance, _)| (at, distance == 0))
+        .expect("day has a period")
+}
+
+/// Split the measured live tail at clock corrections. Within a stable interval the
+/// largest delta has the least transport delay. Keep the zone separate for display.
 pub(super) fn align(periods: &mut Vec<Period>, core: &CoreSource, live: Option<Span>) {
     let Some(last) = periods.last_mut() else {
         return;
     };
     let active = live.and_then(|span| span.intersect(last.utc));
-    let remainder = core
+    let zone = last.shift;
+    let mut samples: Vec<_> = core
         .memory
         .iter()
-        .rev()
-        .take(200)
+        .skip(core.memory.len().saturating_sub(super::CORE_TAIL))
         .filter(|row| active.is_some_and(|span| span.contains(row.recv_ms)))
-        .map(|row| {
-            row.time_ms
-                .saturating_sub(row.recv_ms)
-                .saturating_sub(last.shift)
+        .filter_map(|row| {
+            let delta = row.time_ms.saturating_sub(row.recv_ms).saturating_sub(zone);
+            (delta.unsigned_abs() <= REMAINDER_MS as u64).then_some((row.recv_ms, delta))
         })
-        .filter(|delta| delta.unsigned_abs() <= REMAINDER_MS as u64)
-        .max();
-    if let (Some(utc), Some(delta)) = (active, remainder) {
-        let shift = last.shift + delta;
-        if utc.from > last.utc.from && delta != 0 {
-            last.utc.to = utc.from - 1;
-            periods.push(Period { utc, shift });
-        } else {
-            last.shift = shift;
-        }
-    } else {
+        .collect();
+    let Some(utc) = active.filter(|_| !samples.is_empty()) else {
         last.utc.to = last.utc.to.saturating_add(REMAINDER_MS);
+        return;
+    };
+    samples.sort_by_key(|&(recv, _)| recv);
+    for (i, part) in samples
+        .chunk_by(|a, b| a.1.abs_diff(b.1) <= REORDER_MS as u64)
+        .enumerate()
+    {
+        let delta = part
+            .iter()
+            .map(|&(_, d)| d)
+            .max()
+            .expect("nonempty clock segment");
+        // The first corrected stamp can precede its receipt by the transport delay.
+        let start = if i == 0 {
+            utc.from
+        } else {
+            part[0].0.saturating_sub(delta - part[0].1).max(utc.from)
+        };
+        let shift = zone + delta;
+        let previous = periods.last_mut().expect("measured period");
+        if shift == previous.shift {
+            continue;
+        }
+        if start > previous.utc.from {
+            previous.utc.to = start - 1;
+            periods.push(Period {
+                utc: Span {
+                    from: start,
+                    to: utc.to,
+                },
+                shift,
+            });
+        } else {
+            previous.shift = shift;
+        }
     }
 }
 

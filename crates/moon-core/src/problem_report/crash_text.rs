@@ -106,51 +106,53 @@ fn own(module: &str) -> bool {
     )
 }
 
-/// The cleaner preserves names beside double colons. Accept only complete demangled
-/// paths there, including type arguments and qualified receivers, never trailing prose.
+/// Accept compiler punctuation and only the spaces used by demanglers. A free sentence
+/// after a module separator would otherwise bypass the report's name cleaner.
 fn rust_symbol(symbol: &str) -> bool {
-    /// Return the unconsumed suffix so callers can check delimiters at their own depth.
-    fn path(mut s: &str, depth: usize) -> Option<&str> {
-        // A crash file can contain arbitrarily nested, untrusted type arguments.
-        if depth > 32 {
-            return None;
+    let mut angles = 0usize;
+    let mut rest = symbol;
+    while let Some(c) = rest.chars().next() {
+        let before = &symbol[..symbol.len() - rest.len()];
+        if let Some(after) = rest.strip_prefix("extern \"C\" ") {
+            rest = after;
+            continue;
         }
-        s = s.trim_start_matches('&');
-        s = s.strip_prefix("mut ").unwrap_or(s);
-        s = s.strip_prefix("dyn ").unwrap_or(s);
-        loop {
-            if let Some(rest) = s.strip_prefix('<') {
-                let implementation = rest.strip_prefix("impl ");
-                s = path(implementation.unwrap_or(rest), depth + 1)?;
-                if implementation.is_some() {
-                    s = path(s.strip_prefix(" for ")?, depth + 1)?;
-                } else if let Some(rest) = s.strip_prefix(" as ") {
-                    s = path(rest, depth + 1)?;
-                } else {
-                    while let Some(rest) = s.strip_prefix(',') {
-                        s = path(rest.trim_start_matches(' '), depth + 1)?;
-                    }
-                }
-                s = s.strip_prefix('>')?;
-            } else if let Some(rest) = s.strip_prefix("{{closure}}") {
-                s = rest;
-            } else {
-                let first = s.chars().next()?;
-                if first != '_' && !first.is_alphabetic() {
-                    return None;
-                }
-                s = s.trim_start_matches(|c: char| c == '_' || c.is_alphanumeric());
-                if s.starts_with('<') {
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '<' => angles += 1,
+            '>' if !before.ends_with('-') => {
+                let Some(depth) = angles.checked_sub(1) else {
+                    return false;
+                };
+                angles = depth;
+            }
+            // Associated type bindings occur inside type arguments, never after the path.
+            '=' if angles == 0 => return false,
+            ' ' => {
+                if let Some(after) = rest
+                    .strip_prefix("as ")
+                    .or_else(|| rest.strip_prefix("for "))
+                {
+                    rest = after;
                     continue;
                 }
+                let keyword = before
+                    .rsplit(|c: char| c != '_' && !c.is_alphanumeric())
+                    .next();
+                if !(before.ends_with(',')
+                    || before.ends_with("<impl")
+                    || before.ends_with('>') && rest.starts_with('>')
+                    || rest.starts_with("(*)")
+                    || matches!(keyword, Some("dyn" | "mut" | "const" | "unsafe")))
+                {
+                    return false;
+                }
             }
-            let Some(rest) = s.strip_prefix("::") else {
-                return Some(s);
-            };
-            s = rest;
+            _ if c.is_alphanumeric() || "_$#>{}()[],:;&*'+=-.".contains(c) => {}
+            _ => return false,
         }
     }
-    path(symbol, 0) == Some("")
+    angles == 0
 }
 
 /// The writer repeats the root before the symbol, including any trait qualifiers.

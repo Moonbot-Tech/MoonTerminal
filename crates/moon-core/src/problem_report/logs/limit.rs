@@ -246,7 +246,7 @@ impl Pending<String> {
 }
 
 impl Pending {
-    /// Only memory rows that survived both budgets count toward coverage.
+    /// Count surviving memory rows separately from actual losses to the budgets.
     fn finish(self, mut block: LogBlock) -> LogBlock {
         let rows = self.ordered();
         block.notes.memory_lines = rows.iter().filter(|r| r.memory).count();
@@ -257,8 +257,7 @@ impl Pending {
             .filter(|r| r.dropped_bytes != 0)
             .count();
         if block.state == CoverageState::Whole
-            && (block.notes.memory_lines != 0
-                || block.notes.shortened != 0
+            && (block.notes.shortened != 0
                 || block.notes.middle.is_some()
                 || block.notes.protected.is_some())
         {

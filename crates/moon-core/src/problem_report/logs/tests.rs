@@ -975,8 +975,8 @@ fn fast_live_clock_joins_masked_ring_before_cleaning() -> io::Result<()> {
     );
     assert_eq!(b[0].notes.memory_lines, 1);
     assert_eq!(b[0].notes.offset_secs, Some(10_800));
-    assert_eq!(b[0].notes.unresolved_near_window, 1);
-    assert_eq!(b[0].state, CoverageState::Cut);
+    assert_eq!(b[0].notes.unresolved_near_window, 0);
+    assert_eq!(b[0].state, CoverageState::Whole);
     Ok(())
 }
 
@@ -1008,8 +1008,8 @@ fn fast_crashed_clock_respects_later_owners() -> io::Result<()> {
     let mut runs = vec![run];
     let b = read(dir.path(), &req, &runs, BUDGET);
     assert_eq!(b[0].records.len(), 3);
-    assert_eq!(b[0].notes.unresolved_near_window, 1);
-    assert_eq!(b[0].state, CoverageState::Cut);
+    assert_eq!(b[0].notes.unresolved_near_window, 0);
+    assert_eq!(b[0].state, CoverageState::Whole);
     let mut later = launch(end + MINUTE, end + WINDOW_MS);
     writer(&mut later, 1, "CORE_A");
     let check = |runs: &[PreviousRun]| {
@@ -1018,7 +1018,8 @@ fn fast_crashed_clock_respects_later_owners() -> io::Result<()> {
             lines(&b[0]),
             ["23:59:30.000\tINFO\t\tbefore", "00:00:20.000\tINFO\t\tlast"]
         );
-        assert_eq!(b[0].notes.outside_writer, 1);
+        assert_eq!(b[0].notes.outside_writer, 0);
+        assert_eq!(b[0].state, CoverageState::Whole);
     };
     runs.push(later);
     check(&runs);
@@ -1036,6 +1037,213 @@ fn fast_crashed_clock_respects_later_owners() -> io::Result<()> {
             to: None,
         });
     check(&runs);
+    Ok(())
+}
+
+/// Collect a single core with an active writer and a real dated disk file.
+fn live_log(start: i64, c: CoreSource, log: &str) -> io::Result<LogBlock> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let mut run = launch(start, end);
+    writer(&mut run, c.uid, &c.label);
+    let mut req = LogRequest::ending_at(end, &Verdict::None);
+    req.terminal = false;
+    fs::write(dir.path().join(format!("2024-01-02_{}.log", c.label)), log)?;
+    req.cores.push(c);
+    Ok(collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        &[],
+        BUDGET,
+        |_, s| Some(s.into()),
+        |_, _| {},
+    )
+    .remove(0))
+}
+
+/// A full copy needs a disk anchor before the first recovered occurrence. A partial
+/// copy reaches the beginning of the launch even when it has no disk match.
+#[test]
+fn recovered_lines_need_a_contiguous_prefix() -> io::Result<()> {
+    let prefix = "00:01:00.000\tINFO\t\tdisk\n";
+    let first = "00:02:00.000\tINFO\t\tfirst\n";
+    let last = "00:02:00.199\tINFO\t\tlast\n";
+    for (count, overlap, expected, recovered) in [
+        (199, String::new(), CoverageState::Whole, 199),
+        (200, String::new(), CoverageState::Cut, 200),
+        (200, first.to_string(), CoverageState::Whole, 199),
+        (200, format!("{first}{last}"), CoverageState::Whole, 198),
+        (200, last.to_string(), CoverageState::Cut, 199),
+    ] {
+        let mut c = core(1, "A");
+        c.memory = (0..count)
+            .map(|i| {
+                let t = MIDNIGHT + 2 * MINUTE + i;
+                raw(
+                    t,
+                    t,
+                    match i {
+                        0 => "first",
+                        199 => "last",
+                        _ => "middle",
+                    },
+                )
+            })
+            .collect();
+        let b = live_log(MIDNIGHT, c, &format!("{prefix}{overlap}"))?;
+        assert_eq!(b.notes.memory_lines, recovered);
+        assert_eq!(b.records.len(), count as usize + 1);
+        assert_eq!(b.state, expected, "{overlap:?}");
+    }
+    Ok(())
+}
+
+/// Only a missing in-window receipt proves loss, even when disk has a later record.
+#[test]
+fn post_click_disk_rows_are_not_missing_receipts() -> io::Result<()> {
+    let end = MIDNIGHT + WINDOW_MS;
+    for missing in [false, true] {
+        let mut c = core(1, "A");
+        c.memory.push(raw(end, end, "joined"));
+        if missing {
+            c.memory.push(raw(end + 600_000, end, "unresolved"));
+        }
+        let b = live_log(
+            MIDNIGHT,
+            c,
+            "00:30:00.000\tINFO\t\tjoined\n00:30:00.001\tINFO\t\tlater\n",
+        )?;
+        assert_eq!(lines(&b), ["00:30:00.000\tINFO\t\tjoined"]);
+        assert_eq!(b.notes.unresolved_near_window, usize::from(missing));
+        assert_eq!(
+            b.state,
+            if missing {
+                CoverageState::Cut
+            } else {
+                CoverageState::Whole
+            }
+        );
+    }
+    Ok(())
+}
+
+/// Adding a second clock allowance would blame the next launch for incomplete coverage.
+#[test]
+fn restart_after_crash_leaves_complete_log() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let mut req = LogRequest::ending_at(end, &Verdict::Crash { at: end });
+    req.terminal = false;
+    req.cores.push(core(1, "A"));
+    for (delay, next) in [(20_000, "00:30:20"), (10 * MINUTE, "00:40:00")] {
+        let mut run = launch(MIDNIGHT, end);
+        writer(&mut run, 1, "A");
+        run.crash = Some(CrashRecord {
+            native: Some(Incident {
+                at: end,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut later = launch(end + delay, end + WINDOW_MS);
+        writer(&mut later, 1, "A");
+        fs::write(
+            dir.path().join("2024-01-02_A.log"),
+            format!("00:30:00.000\tINFO\t\tlast\n{next}.000\tINFO\t\trestart\n"),
+        )?;
+        let b = read(dir.path(), &req, &[run, later], BUDGET);
+        assert_eq!(lines(&b[0]), ["00:30:00.000\tINFO\t\tlast"]);
+        assert_eq!(b[0].state, CoverageState::Whole, "{:?}", b[0].notes);
+    }
+    Ok(())
+}
+
+/// A backward scan can include a clock step hours before this report.
+#[test]
+fn old_step_is_outside_the_window() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + 180 * MINUTE;
+    let req = LogRequest::ending_at(end, &Verdict::None);
+    fs::write(
+        dir.path().join("2024-01-02_app.log"),
+        "01:00:00.000\tINFO\tapp\told\n00:59:00.000\tINFO\tapp\tolder\n02:55:00.000\tINFO\tapp\tcurrent\n",
+    )?;
+    let b = read(dir.path(), &req, &[launch(MIDNIGHT, end)], BUDGET);
+    assert_eq!(b[0].state, CoverageState::Whole);
+    Ok(())
+}
+
+/// The autumn hour changes the writer's calendar without stepping UTC backwards.
+#[test]
+fn explained_zone_change_is_not_a_rollback() -> io::Result<()> {
+    let mut c = core(1, "A");
+    c.offsets.push(OffsetSegment {
+        from_utc: MIDNIGHT / 1000,
+        offset_secs: 3600,
+    });
+    c.clock.observed_at_utc = MIDNIGHT + 20 * MINUTE;
+    let b = live_log(
+        MIDNIGHT,
+        c,
+        "01:19:00.000\tINFO\t\tfirst\n00:21:00.000\tINFO\t\tlast\n",
+    )?;
+    assert_eq!(
+        lines(&b),
+        ["00:19:00.000\tINFO\t\tfirst", "00:21:00.000\tINFO\t\tlast"]
+    );
+    assert_eq!(b.state, CoverageState::Whole);
+    Ok(())
+}
+
+/// Diluting a correction with older ring samples prints recent events too early.
+#[test]
+fn live_clock_correction_keeps_each_shift() -> io::Result<()> {
+    let mut c = core(1, "A");
+    let first = MIDNIGHT + MINUTE;
+    let last = MIDNIGHT + 25 * MINUTE;
+    c.memory = vec![
+        raw(first + 40_000, first, "first"),
+        raw(last, last, "last"),
+        raw(last + 1000, last + 2500, "tail"),
+    ];
+    let b = live_log(
+        MIDNIGHT,
+        c,
+        "00:01:40.000\tINFO\t\tfirst\n00:25:00.000\tINFO\t\tlast\n00:25:01.000\tINFO\t\ttail\n",
+    )?;
+    assert_eq!(
+        lines(&b),
+        [
+            "00:01:00.000\tINFO\t\tfirst",
+            "00:25:00.000\tINFO\t\tlast",
+            "00:25:01.000\tINFO\t\ttail"
+        ]
+    );
+    assert_eq!(b.state, CoverageState::Whole);
+    Ok(())
+}
+
+/// The unaligned history before launch cannot claim the slow writer's first seconds.
+#[test]
+fn slow_live_writer_at_launch() -> io::Result<()> {
+    let start = MIDNIGHT + 10 * MINUTE;
+    let mut c = core(1, "A");
+    c.memory.push(raw(start + 20_000, start + MINUTE, "joined"));
+    let b = live_log(
+        start,
+        c,
+        "00:09:20.000\tINFO\t\tfirst\n00:10:20.000\tINFO\t\tjoined\n",
+    )?;
+    assert_eq!(
+        lines(&b),
+        [
+            "00:10:00.000\tINFO\t\tfirst",
+            "00:11:00.000\tINFO\t\tjoined"
+        ]
+    );
+    assert_eq!(b.state, CoverageState::Whole);
     Ok(())
 }
 

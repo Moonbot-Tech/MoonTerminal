@@ -19,6 +19,10 @@ pub(super) use source::collect_in;
 /// Maximum lookback for a report, including both endpoints.
 pub const WINDOW_MS: i64 = 30 * 60 * 1000;
 
+/// A full snapshot may have evicted the line connecting its oldest row to disk.
+const TERMINAL_TAIL: usize = 400;
+const CORE_TAIL: usize = 200;
+
 /// Sources chosen at the click, in report order.
 pub struct LogRequest {
     pub until_utc_ms: i64,
@@ -105,7 +109,7 @@ pub struct Notes {
     pub labelled_from: Option<i64>,
     pub commands: usize,
     pub outside_writer: usize,
-    /// Rows close enough to the requested interval to be affected by clock uncertainty.
+    /// In-window ring receipts that could not be placed on the measured live clock.
     pub unresolved_near_window: usize,
     /// File freshness alone cannot identify the first row written by this launch.
     pub ownership_unproven: bool,
@@ -152,7 +156,7 @@ pub fn collect(
         Some(id)
     });
     let memory = if request.terminal && live.is_some() {
-        applog::snapshot(400)
+        applog::snapshot(TERMINAL_TAIL)
     } else {
         Vec::new()
     };
