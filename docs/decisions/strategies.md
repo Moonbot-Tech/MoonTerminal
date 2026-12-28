@@ -10,7 +10,7 @@ You double a MoonShot entry. Saving the new size can preserve the existing bid�
 | Start only this folder | [Which checks travel](#checked-running-and-allowed-to-trade) → [Compact markets and hooks](#two-effects-of-a-stopped-strategy) → [filters](#a-signal-without-an-order) |
 | Move a setup without losing it | [Which copy](#copy-or-move) → [source retirement](#when-can-the-source-be-removed) → [old worker with a reused ID](#an-old-exit-and-a-restored-id) |
 | Explain an unexpected sale or a blocked next order | [Trigger key lifetime](#what-remains-after-clearing-a-key) → [delayed sale](#when-an-unfilled-bid-can-sell-another-position) → [session limits](#session-limits) |
-| Change protection for one click | [Manual and hook](#manual) → [who writes the setting](#writes) → [per-order stop](exits.md#stop-ownership) |
+| Change protection for manual entries | [Manual and hook](#manual) → [who writes the setting](#writes) → [per-order stop](exits.md#stop-ownership) |
 | Undo a list edit or recover an old setup | [Which ban survives](#what-undo-can-remove) · [version history](#history) · [Station sync](#when-two-observers-disagree) |
 
 A core and `StrategyID` identify a row. Names can link rows. Path and order affect grouping and [who gets a joined exit](exits.md#joining-exits). The worker already managing the trade can outlive all of these choices.
@@ -23,7 +23,7 @@ A core and `StrategyID` identify a row. Names can link rows. Path and order affe
 
 Once submission starts, a local error on B can return before clearing the drafts even though A already accepted a packet. Repeating Apply can send A again.
 
-**What does the receiver get?** `edit_fields` checks the intended kind after a SignalType change. A missing ID, a field absent on that kind and an invalid typed value are separate refusals. Other fields can still go. Six-decimal formatting can hide a change from 0.000123 to 0.00012345. A fractional search result may not fit an integer. [Tuner writes](research.md#which-change-reaches-each-target) need at least one applicable change before adding a comment.
+**What does the receiver get?** `edit_fields` checks the intended kind after a SignalType change. Keeping the ID can also [change replay of older trades](research.md#evidence). A missing ID, a field absent on that kind and an invalid typed value are separate refusals. Other fields can still go. Six-decimal formatting can hide a change from 0.000123 to 0.00012345. A fractional search result may not fit an integer. [Tuner writes](research.md#which-change-reaches-each-target) need at least one applicable change before adding a comment.
 
 ### Why editing SL can put an old TP back
 
@@ -60,18 +60,22 @@ For a remote entry a positive non-Manual strategy size can replace the amount se
 
 ## Checked, running and allowed to trade
 
-A folder contains 100 strategies. You check 65, filter down to five and press Start. **All 65 can start.** Hide every row of that core with a narrowing filter and it can drop out of the plan instead.
+A trader checks 65 of 100 strategies, filters down to five and presses Start. **All 65 can start.** The search narrows the cores in the navigation tree. Within each surviving core, Start follows the checks.
+
+Search for NEW on a stopped core where no strategy matches. The core drops out. Create an empty folder named NEW and repeat. The folder keeps the core in the tree for navigation, so Start can reach all 65 again with no strategy visible.
 
 | Action | What changes | What stays independent |
 |---|---|---|
 | Check the filtered folder | Matching descendants acquire staged checks. The five can all be checked with others still clear. | Confirmed activity, orders already in progress and [Enabled only in Report](reports.md#which-strategies-count-today) need their own updates. |
 | Start checked in Strategies | Navigation selects cores. `core_start_stop_targets` overlays staged checks on **all rows** there. A staged uncheck counts because it needs sending. | Only changed checks accompany Start. Unapplied size, SL and list drafts stay behind. A running core with no targets can still receive Stop. |
 | Phone toggle | Can send just the checks. A combined action that aged out can also lose Start or Stop while keeping checks. | A checked strategy can stay stopped. |
-| Profit Monitor | A row button takes that row’s cores. The [fleet button](cores.md#what-did-start-start) can reach an entire hidden core before the display preset. Dispatch skips offline cores and those confirmed in the requested state. | Neither button picks up the Strategies panel’s edits or checks. |
+| Profit Monitor | A row button takes that row’s cores. The [fleet button](cores.md#what-did-start-start) can reach an entire hidden core before the display preset. Dispatch skips offline cores and those confirmed in the requested state. | Neither button reads unsent drafts in Strategies. A check already passed to the same SDK client can still travel with Start. |
 
-The Strategies click rebuilds the plan. A changed target or workspace generation can invalidate it even after A → B → A. Once queued, `strategies_action` attempts the checks individually and can still attempt Start after a check failure. On the combined path the core applies selection before starting permitted algorithms. Stop leaves selection available for later. Active IDs arrive separately, sometimes before descriptions. Another terminal can change them immediately.
+**Three places can hold a check.** The Strategies button rebuilds its plan from local drafts. A changed target or workspace generation can invalidate it even after A → B → A. `strategies_action` can attempt Start even if setting a check failed.
 
-**Why disabling A checks C.** A and B are active. C has just been checked. To disable A, `disable_running_strategy` would uncheck it and issue Start again. That would also launch C, so the command refuses. It needs a settled list, matching active IDs and checks on the other rows, and no open edits.
+The SDK adds its own `checked_delta` to Start and Stop. Check C on a phone hosted by this PC, then press Trading Start on the PC before the echo. That packet can carry C again even though the button supplied no checks. Another client has no such local change. Once the core has applied C, even an empty delta can start it. Stop preserves the selection. Running IDs arrive separately.
+
+**Why disabling A depends on C.** A and B are active. C has just been checked. To disable A, `disable_running_strategy` would uncheck it and issue Start again. That would also launch C, so the command refuses. It needs a settled list, matching active IDs and checks on the other rows, and no open edits.
 
 `SelectionGuard` tracks queued checks and the request UID. Stop or A's disappearance from active IDs ends the removal wait. With A alone active, `LastActive` returns without sending Stop.
 
@@ -201,12 +205,15 @@ With a named choice on and strategy delivery enabled, compare these outcomes bef
 
 **Turn off strategy delivery after selecting Manual 7.** The missing-name check is now skipped. Reconnecting the same row can keep 7 in memory. `manual_strat_state` still finds it, so entry sends 7 and skips group exit sync. Relaunch with delivery still off. The same click can now send a [bare entry](orders.md#when-is-the-take-priced) and write the group's exit settings to the core.
 
+**What if 7 changed on the core?** The order names an ID. A missing ID blocks placement. An ID that now denotes a different strategy still resolves. A terminal remembering Manual 7 can ask for 100 while the core sizes the entry at the new strategy's 500. The gap is between the type used to prepare the order and the type found at execution.
+
 ### Who owns the next take and stop?
 
 * **Take.** With strategy pricing, zero `SellPrice` on a plain Manual can use the core’s main take. A working hook can derive its own sale from movement. Ignoring the strategy price gives the terminal responsibility for the target. At expected entry 100 and S3 of 1.5%, the planned price is 101.50. A stale overlay of 0.5% would give 100.50. The order therefore reads the effective personal or group exit set including its active S slot. Editing the strategy to fix this one click would affect other trades.
 * **Ignore Sell Price** writes shared configuration. `IgnoreSellLocal::pending` bridges up to 35 seconds using a revision for this field. An unrelated setting cannot confirm a click. One matching change releases the local choice. Two changes can return off → on → off between frames, in which case the current core value wins. Conversely an old off still on screen cannot confirm a new off requested after a pending on.
-* **Stop.** `exit_source_strategy` uses Manual when the hook name is empty or the resolved hook has zero `HookPriceDistance`. Otherwise it follows the named MoonHook. A hook label can preview an edit while the stop still uses the returned strategy. The overlay reads the current source and keeps only explicit local changes for that source. Editing percentage alone leaves a later change to the enable switch effective. Switching to a different hook ignores that override. Clamping a strategy’s −25% stop to the −20% input limit would silently change protection.
-* **Second packet.** With `mb_logic` on, local editing is locked and no extra stop goes out. Even unlocked, `queue_visible_stop` needs an explicit edit, the same readable source and an effective difference. Two disabled stops agree regardless of percentage. A fixed enabled level needs a valid expected price. Follow the [later UID match](exits.md#stop-ownership) before treating the visible stop as protection on the exchange.
+* **Stop.** `exit_source_strategy` uses Manual when the hook name is empty or the resolved hook has zero `HookPriceDistance`. Otherwise it uses that MoonHook. The label can preview an edit before the stop changes source. Clamping an inherited −25% to the editor's −20% limit would change protection.
+* **How long does an edit last?** The terminal remembers the edited fields by core and Manual ID. A local −2% can apply to both BTC and ETH. Changing only the percentage leaves the enable switch with the strategy. Switching from hook H1 to H2 hides H1's edit. Switching back brings it back unless an edit for H2 replaced it. Relaunch clears this local choice.
+* **Each entry needs a fresh match.** With Classic's own stop logic (`mb_logic`) on, local editing is locked and no extra stop goes out. Otherwise `queue_visible_stop` needs a change against the same source. Two disabled stops agree regardless of percentage. Applying a price needs an expected fill and [a match to this order](exits.md#matching-a-later-stop-to-one-order).
 
 ## Writes
 
@@ -216,7 +223,7 @@ Before applying a settings page separate three addresses. Who supplied the draft
 
 Selecting A then B directly can discard the original draft. A → A+B → B retains an overlapping recipient at every step. When lifting a coin from A’s blacklist while editing both, the immediate action goes to A. If the list was untouched, advance the baseline as well as the draft. Otherwise applying an unrelated field can copy A’s blacklist to B. With a common list **already staged**, lifting the coin changes that draft and the list must remain selected. Each recipient needs its own fresh page with pending changes and selected fields overlaid.
 
-The compact settings queue composes additions and removals up to the next order. The echo must match the resulting ban per affected coin. An unrelated reply cannot settle it. Even starring a market can use a whole configuration write. Sending a page captured before a compact SL echo can put the old SL back. The usual wait for that queue to drain has an [automation exception](runtime.md#feed). A second terminal can still write between reading and sending.
+The compact settings queue combines list changes up to the next order. Its echo must match the resulting ban per affected coin. An unrelated reply cannot settle it. Even starring a market can use a [full configuration write](cores.md#whose-edit-reaches-the-core). Transactions in another terminal have their own queues.
 
 ### What Undo can remove
 
@@ -252,6 +259,6 @@ A version starts at observation time, at least one millisecond after the previou
 * `merge_chain` aligns significant contents in sequence, with the station first on both sides. It can take the earlier start for a shared row, preserve each observer’s own dump and return missing versions to the station. A local purge excludes incoming observations before its cutoff. Newer ones can still arrive. Each chain keeps up to 4,096 versions.
 * Two observers ignoring size can therefore agree on version boundaries while retaining different raw sizes. A match on formatted version, author or time alone cannot establish the terms of a particular entry.
 
-`version_at` takes the latest start at or before an instant for the core and ID. In a gap after deletion it can identify the last preceding version. `load_raw_json_at` seeks a covering interval and can fall back to the **earliest** record.
+**Entry in a gap.** The terminal saw A, then B, deletion, then a changed C under the same ID. For a trade recorded between deletion and C, [version statistics](reports.md#same-last-record-three-results) find no interval. The trade window’s `version_at` finds the last start, B. [Replay](research.md#evidence) needs a covering interval, so `load_raw_json_at` falls back to the earliest row, A. Restoring B unchanged can reopen its interval and erase the gap.
 
 Version statistics count entries inside each stored interval, including open rows and hidden trades, but sum profit only for closed ones in one known currency. They do not inherit the visible report filters. A liquidation with no stored ID can acquire a name in Report while remaining absent from those statistics. Compare [attribution within one second](reports.md#time), the actual captured inputs and the [replay basis](research.md#evidence) before reading any version as the settings that governed a particular order.

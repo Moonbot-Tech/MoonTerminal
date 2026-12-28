@@ -8,7 +8,7 @@
 
 **Example — fewer requests for candles.** Two terminals share one core. One opens ETH after BTC. The other presses Cancel All in core settings. On Binance Futures and Bybit that command can use the engine's last selected market. A cache hit can leave BTC selected. A miss can select ETH before the fetch succeeds. Identical charts, different positions left without their takes.
 
-[The command names no coin](decisions/exits.md#which-symbol-reaches-cancel-all). The link requires the [same engine](decisions/market.md#when-a-candle-request-changes-cancel-all) with no intervening selection or override. A [chart provider on another core](decisions/market.md#provider) breaks it. A trader should be able to predict which orders will be withdrawn independently of cache state.
+[The command names no coin](decisions/exits.md#which-symbol-reaches-cancel-all). The link requires the [same engine](decisions/market.md#when-a-candle-request-changes-cancel-all) with no intervening selection or override. A [chart provider on another core](decisions/market.md#provider) breaks it. The scope of cancellation depends on an unrelated read. This is a defect in how the target is chosen.
 
 ## Start from a change
 
@@ -19,7 +19,7 @@
 | You're changing | Follow this consequence |
 |---|---|
 | Window preset, Lite, visible buttons | [Hiding a slot](decisions/workspace.md#when-hiding-a-button-changes-the-next-order) can change the selected size and take. Restoring the layout can leave the [next order](decisions/orders.md#target) different. |
-| Hiding depth or saving chart space | Hiding the [last trading strip](decisions/market.md#where-a-gesture-lands) can disable line cancellation and change New Long from a limit at the cursor to [immediate entry](decisions/orders.md#price-and-size). |
+| Hiding depth or saving chart space | What protects a [double-click on a preview](decisions/market.md#where-a-gesture-lands)? The [New Long key](decisions/orders.md#which-price-did-the-pointer-choose) can still trade there. |
 | Active core, chart tabs, window focus | [Commands and books](decisions/workspace.md#one-pointer-three-decisions) can follow different charts. Carry the selected account through [sizing](decisions/orders.md#price-and-size) and [exit commands](decisions/exits.md#scope). |
 | Adding a chart to a preset | [Which panel receives the change?](decisions/workspace.md#how-many-main-charts-can-take-a-command) A button, a key and a close request can have different recipients. |
 | Coin menu or blacklist | [Where the menu opened](decisions/workspace.md#which-cores-does-the-coin-menu-reach) matters. A [Report filter](decisions/reports.md#from-a-report-row-to-main) can hide a core without excluding it from a ban. Check [Undo](decisions/strategies.md#what-undo-can-remove). |
@@ -33,7 +33,7 @@
 | You're changing | Follow this consequence |
 |---|---|
 | Coin matching, venue or connection order | [Which contract survives a switch?](decisions/workspace.md#when-the-same-coin-changes-contract) Check [quote and book](decisions/market.md#which-book), [order units](decisions/orders.md#price-and-size) and [whether two cores share a wallet](decisions/cores.md#one-wallet-two-connections). |
-| Reducing traffic on a connection | [Turning off Strategies](decisions/strategies.md#when-the-pinned-manual-disappears) can leave a selected Manual in use until relaunch. Turning off Orders can let a buy through without its [individual stop](decisions/exits.md#matching-a-later-stop-to-one-order). |
+| Reducing traffic on a connection | [Turning off Strategies](decisions/strategies.md#when-the-pinned-manual-disappears) can leave a selected Manual in use until relaunch. With Orders off, a buy can still go out while the terminal cannot [pin its stop](decisions/exits.md#matching-a-later-stop-to-one-order). |
 | Subscriptions, history requests or a cache hit | [Who still needs the market?](decisions/market.md#who-still-wants-the-market) A different fetch can even change [Cancel All](decisions/market.md#when-a-candle-request-changes-cancel-all). |
 | Sorting, merging or replaying trades | An older, higher trade arriving last can move the [entry limit](decisions/market.md#which-price-is-last) without advancing the [phone chart](decisions/channels.md#phone-chart). Check [what was recorded](decisions/research.md#coverage) too. |
 | Strategy identity, copy, restore or reorder | [An old exit can meet a restored ID](decisions/strategies.md#an-old-exit-and-a-restored-id). Follow both participants in a [Join](decisions/exits.md#joining-exits) to the next [session limit](decisions/strategies.md#session-limits) and [report](decisions/reports.md#identity). |
@@ -78,11 +78,12 @@
 
 | What the trader sees | What would distinguish the explanations? |
 |---|---|
-| Right coin, wrong account | Separate [quote provider](decisions/market.md#provider), [recipient of the action](decisions/workspace.md#scope) and [owner of the line](decisions/exits.md#a-command-in-flight). |
+| Right coin, wrong account | Separate [quote provider](decisions/market.md#provider), [recipient of the action](decisions/workspace.md#scope) and [owner of the line](decisions/exits.md#a-command-in-flight). After a move, who owns the [phone tab’s saved number](decisions/channels.md#phone-chart)? |
 | Panic Sell affected another chart | Was it a [button or a binding](decisions/exits.md#panic)? Did the [target change](decisions/workspace.md#one-pointer-three-decisions) between presses? |
 | Another core banned the same coin | Trace [the menu's target set](decisions/workspace.md#which-cores-does-the-coin-menu-reach) from the control that opened it. |
 | The same position shows two profits | Separate the [valuation price](decisions/market.md#which-price-values-the-position) from the [quantity](decisions/exits.md#phase) used by each reader. |
 | A BUY is 30% filled but profit uses the whole amount | Compare [worker phase and quantity basis](decisions/exits.md#phase) with [what the phone received](decisions/channels.md#whose-line-and-whose-money). |
+| The phone shows a profit on a losing position | Does [the percentage](decisions/channels.md#whose-line-and-whose-money) cover the same orders as the size? For daily totals compare [whose midnight](decisions/channels.md#same-trade-different-clocks) starts the day. |
 | The phone opened a trade for my cancelled bid | A [buy leg's closing timestamp](decisions/channels.md#when-the-order-disappears) can survive cancellation without an execution. |
 | I tapped Take and bought more | Was the gesture aimed at a [specific order or a market](decisions/channels.md#dragging-and-tapping-at-the-same-price)? What [could move](decisions/exits.md#moving-a-price-or-a-group) at dispatch? |
 | A limit appeared after cancellation | Which [worker or market](decisions/exits.md#cancel-which-orders) did the action address? What was [still waiting for settings](decisions/orders.md#why-a-later-cancel-can-run-first)? |
@@ -98,11 +99,13 @@
 | Restored the same cores, got a different report | Did [clearing Profit Monitor](decisions/workspace.md#what-does-clearing-profit-monitor-restore) also release a strategy filter? |
 | Unchecking a strategy changed past profit | Follow [the filter applied now](decisions/reports.md#which-strategies-count-today) back to the [strategy at entry](decisions/strategies.md#history). |
 | Deleted history returned | Check [who can resupply rows](decisions/reports.md#why-deleted-history-can-return) and [whose ID they carry](decisions/cores.md#identity). |
+| I can see a trade in Report but cannot open it | Does the [trade window](decisions/reports.md#from-a-report-row-to-main) use the same UTC offset as Report for that day? |
 | Totals changed without a new trade | Compare [an older open record](decisions/reports.md#same-last-record-three-results), [valuation](decisions/reports.md#money) and [a date boundary](decisions/reports.md#time). |
 | Replay missed a stop I see on the chart | Compare [ticker and print times](decisions/market.md#what-price-did-the-stop-see) with the [orders and fills we observed](decisions/reports.md#what-filled). |
 | Verification agrees with a stop but replay reports profit | A [touch of a resting take](decisions/research.md#did-the-model-reproduce-the-original) can end a simulation early. |
 | Replay sold above my limit | Was the order [already through the market on arrival](decisions/research.md#what-the-exit-needs-from-before-the-fill)? Did the [recording cover the wait](decisions/research.md#coverage)? |
 | Adding a strategy removed a run | [How each venue picks its strategies](decisions/research.md#why-adding-a-strategy-can-remove-a-run) also determines which fees apply. |
+| Changed only the exit, got a new entry in Backtest | Did [both sides of Count](decisions/research.md#what-count-can-reuse) use the same [market observations](decisions/research.md#what-did-the-model-know-then)? |
 | Same tapes, different Backtest search | [Jobs and samples](decisions/research.md#sample) grow differently. The [estimate can change the algorithm](decisions/research.md#how-much-work-will-the-search-do). |
 | Results with zero tapes complete | A [current/variant pair](decisions/research.md#a-result-with-zero-tapes-complete) and an entire tape can finish at different times. |
 | Download timed out | [Who fetched the package?](decisions/cores.md#which-machine-changes) Was this an install, an update or [a wait for the new process](decisions/cores.md#updating-three-cores)? |
@@ -131,12 +134,12 @@ For a complex change extend the affected part in **four successive passes**. A s
 1. **Start from the trader.** What should still be possible at the next price change? Trace what the application already does. Which part of the request would go unmet if you changed nothing?
 2. **Follow the first difference.** Track the value, owner, units, ordering, frequency and lifetime through each reader until a decision changes or the paths become equivalent. Find two similar cases that should diverge, and one that must stay unchanged. Predict each outcome from the trader’s intent before checking the implementation.
 3. **Have a fresh reader work backwards.** Start at the open order, the balance or the restored display. Find its producers through the application's own registrations and callers, independently of the first trace. Which other path could produce it? What evidence would tell them apart?
-4. **Resolve differences in code.** Follow each path through the actual callers in the application. Check what work disappears and what it costs at idle. Separate unrelated defects. Write the deciding condition beside its consequence. Link to it both where someone would start making the change and where the trader would notice it.
+4. **Explain the difference.** Follow the actual callers through to the next decision. Check what work disappears and what it costs at idle. Can a later step reconcile the two results before anyone uses them? Do the controls serve different purposes? If the contradiction reaches the trader, describe the flaw where the paths diverge.
 
 ### Before changing a shared mechanism
 
 * **Same first result, different next action.** A bare remote entry can work with the core's Manual switch on or off. Before removing the Manual switch write, check [SL before the first fill](decisions/exits.md#before-the-first-fill) and [which strategy inherits the next Join](decisions/exits.md#joining-exits).
-* **Same query, different answers.** Removing the last selected core can expand a filter during [one Assets rebuild](decisions/workspace.md#when-removing-one-core-adds-another). Reusing the earlier result for balances could hide the remaining account. Hiding a core and removing it are different operations.
+* **Same query, different answers.** [Disable the only selected connection](decisions/workspace.md#when-removing-one-core-adds-another). Which accounts should remain visible? Does the sell badge use the same selection as the balance? Now hide that connection without disabling it.
 * **Same action, another way in.** Open the [same menu](decisions/workspace.md#which-cores-does-the-coin-menu-reach) from two controls. Keep the coin fixed and change cores between opening and clicking. Which targets were captured and which permissions are checked again?
 * **One more instance.** Put a [second chart in Main](decisions/workspace.md#how-many-main-charts-can-take-a-command), then consider a second Main stack in the same group. Who can overwrite a shared value? Which request can both stacks consume?
 * **No reader, no work.** With [SellLevel](decisions/research.md#where-a-gap-matters) off, replay can skip sorting its private list of bars. EMA may still need the source bars. A negative delay can still schedule an adjustment.
@@ -147,7 +150,7 @@ A quantity helper may be tested with 25% progress and the filled flag off, while
 
 ### What belongs here?
 
-Can a developer use this connection to predict a consequence in a **different** case? Keep the deciding condition beside the effect, give a searchable name and link from both the change and the symptom. Leave source locations and the investigation trail out.
+Can a developer use this connection to predict a consequence in a **different** case? The map describes how the system works. A side effect can be crucial to understanding a change without being a requirement to preserve. Keep the deciding condition beside the effect, give a searchable name and link from both the change and the symptom. Leave source locations and the investigation trail out.
 
 ### Cross-checks
 

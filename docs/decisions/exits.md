@@ -83,7 +83,9 @@ A strategy fixing its own stop can preclude that general preview before a fill. 
 
 The entry ticket has no worker UID. `StopDesk` captures known market UIDs and the process identity at registration. The feed adds the SDK's known market UIDs at handoff. An order already visible in either set is excluded. A command lost before successful handoff drops its sender. It cannot start a fresh match on a later trade. A successful local handoff starts the **search clock**, separate from [queue admission and settings echoes](orders.md#dispatch).
 
-**Turn off Orders on the connection.** A desktop click can still send a buy and start that clock. Without a [new line](runtime.md#rows), the terminal cannot bind its individual stop to the new worker. A bare order's [shared level](#before-the-first-fill) can still change on the next buy. Hiding the Orders panel leaves the feed running.
+**A buy without the Orders feed.** The trader sets −3% for this entry. A bare buy first gets the core's shared −3%. The terminal needs the new worker's UID to keep that stop independent of the next buy.
+
+**The terminal accepts a stop it cannot pin.** Turning off Orders in Connections still allows the buy, but suppresses the [lines and rows](runtime.md#rows) that `StopDesk` needs. The host can warn only after the match fails. Another buy with −1% can already have [moved the first stop](#before-the-first-fill). Merely hiding the Orders panel leaves matching intact.
 
 | Intent | Evidence needed | What can remain afterwards |
 |---|---|---|
@@ -91,7 +93,11 @@ The entry ticket has no worker UID. `StopDesk` captures known market UIDs and th
 | `Carry` | A limit close from [Assets](#the-account-view) with one stop price per eligible side. The new line also needs a matching **filled table row** before 15 seconds. | No entry-price or strategy comparison. A fresh unrelated filled worker on the same side can compete. A single absolute price cannot restore separate rules. |
 | `AtFill` | A bare order with SL enabled and negative on the wire grid. Find a strategy-free UID within 60 seconds. Once bound, wait for a table row in SellSet, SellAlmostDone or SellFail. | Through a partial BuySet and BuyDone the shared level can change. On a usable entry, `pin_at_fill_step` prices from that entry. A fixed or disabled SL at the decision, a finished worker, or loss of both row and active line ends the wait. The first write attempt consumes it even on failure. |
 
-`wire_stop_loss_pct` clamps the editable percentage to −20…+1 and rounds to tenths. A nonzero value that would round to zero keeps 0.1 with its sign. At entry 100, −0.04 can pin 99.90. Zero or a positive percentage gets no such pin. The per-Manual edit path uses its own percentage and expected entry. A [remote trigger](orders.md#a-trigger-is-already-a-worker) skips both follow-ups.
+`wire_stop_loss_pct` clamps to −20…+1 and rounds to tenths. A small nonzero level keeps its sign and at least 0.1 in magnitude. A bare long at 100 with −0.04 can pin 99.90. Zero and positive values request no pin on a bare entry. A [remote pending order](orders.md#a-trigger-is-already-a-worker) skips both follow-ups.
+
+**On a Manual**, a local override of either +1% or −1% against a strategy SL of −5% requests 99 on a long at 100. The editor shows a sign but `stop_price` takes the absolute distance.
+
+**On a bare long, a price can become a percentage by mistake.** Set the shared SL to +1%, with limit and fill at 50. The core tests just below 50 but reports an unfixed `SLLevel` of 50.50. The terminal skips the nonnegative setting. `stop_loss_line_price` sees a level above entry, treats it as 50.5% and shows 24.75. If this is the sole source for a futures [Assets → Order](#two-sides-of-one-close) and Carry succeeds, the replacement gets **24.75 as a fixed stop**.
 
 Exactly 15 seconds of feed queue age can still pass admission in the same Ready interval. Exactly 15 seconds **after handoff** expires Now and Carry. AtFill's 60 seconds limit discovery only. A reconnect to the same process can preserve a wait. Replacement invalidates a pending match by `operation_incarnation`.
 
@@ -136,15 +142,19 @@ For a long three seconds into a 60-second delay, assume enough trades, turnover 
 
 **The same take at 97 can be a limit or a conditional order.** Virtual supervision requires the core. Only an accepted exchange order can provide that protection while it is stopped. `CanUseMarketStop` takes a Manual's strategy flag or a UDP strategy's request flag. A bare request flag alone is insufficient. Venue and shared Stop Market permission also matter.
 
-Take a Binance USDT-M long filled at 100, Manual TP +2%, exchange stop −3%, SellDelay two seconds and no hook, join or other price adjustments. Another terminal submits a bare entry on a different coin on this core with Stop Market off. The worker sets the price before the pause. `NeedUseMarketStop` checks permission when submitting.
+Take a Binance USDT-M long filled at 100, Manual TP +2%, exchange stop −3%, SellDelay two seconds, no hook or Join. The worker prices the exit **before** the pause. `NeedUseMarketStop` checks permission **again** at submission.
 
-| When the other [settings write](orders.md#dispatch) takes effect | First request on the original long |
+The same PC can change that permission. Untick Stop Market locally while the core still permits it. A Manual entry uses the strategy flag and skips group exit sync. A later [bare entry](orders.md#dispatch) on a different coin can send the new shared setting while the first exit waits.
+
+| When the shared switch turns off | First request on the original long |
 |---|---|
 | Before pricing | LIMIT at 102. |
 | After pricing, during the pause | LIMIT at 97. A bid at 100 can fill it immediately, before any decline. |
 | After submission | A STOP has gone out with trigger 97 and a separate limit. No second take at 102 was placed. |
 
-The [phone Take](channels.md#phone-chart) can show 97 in the last two cases. Moving the conditional exit to 102 above last can replace it with a plain limit and remove the exchange stop. Moving virtual SL edits the worker separately. On refusal, the Binance Futures retry can become an ordinary limit. An immediate-trigger refusal can keep 97. A stop-count refusal with average 100 can produce 101. Even after a successful trigger, execution depends on available bids and the limit.
+**The middle case breaks the stop's purpose.** The order loses its trigger but keeps the trigger price. The [phone Take](channels.md#phone-chart) can show 97 for both the last two rows. Moving the conditional exit above last to 102 can replace it with a plain limit and remove the exchange stop. Moving virtual SL edits the worker separately.
+
+A refusal on Binance Futures can also lead to a plain limit. An immediate-trigger refusal can keep 97. A stop-count refusal with average 100 can produce 101. Even a successful trigger still needs bids at the limit or better.
 
 ## Scope
 
@@ -199,7 +209,7 @@ An acknowledgement or identical chart cannot establish which position kept its t
 
 Keys and mouse bindings share `panic_sell_hotkey`. Held key repeats are suppressed. A new press less than 500 ms later is absorbed only for the **same core and market**. Accepted and absorbed presses restart that interval. A refused command leaves an immediate retry possible.
 
-**Leave a detached numbered chart on A and select B in Auto.** The button rechecks the group and refuses A. A Panic key over the chart or a bound click can still address A. All three controls toggle by core and market. The host can show a local override until the snapshot agrees or three seconds pass.
+**Leave a detached numbered chart on A and select B in Auto.** The button checks the group and refuses A. The [key over that chart](workspace.md#one-pointer-three-decisions) and a bound click can still address A. They have a market but lack the button's Auto check. This discrepancy arises before the same market toggle. The host can show a local override until the snapshot agrees or three seconds pass.
 
 One automatic panic and another quiet take can turn a market toggle into **Off for the whole market**. For an automatically triggered worker the SDK can also request disabling SL, trailing and VStop.
 

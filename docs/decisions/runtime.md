@@ -23,11 +23,11 @@ One connection has a loop serving SDK events and local commands. `recv_fresh` te
 | Refresh a service page vs change its observer | A refresh can ask the current session. A tracked WatchDog or outgoing Telegram action belongs to the old one. A drop can end a waiting UI operation here, before any [core receipt](channels.md#ownership). |
 | Change chart subscriptions vs place two orders | Each market role replaces the complete demand. The newest can stand for earlier ones. Each click still needs its own [price, exit settings and sequence](orders.md#dispatch). |
 
-`drain_commands` yields to events after 256 admitted commands. Discarding stale actions inside the receive loop can consume more queue entries. Empty and budget-exhausted turns both adopt the latest market role, drive the compact client settings and let ordinary full writes proceed when that sequence is idle. A pending automation write can still progress. Only the empty path here tries due chart text outside an agent probe and permits sleep. Closing the command channel ends this loop.
+`drain_commands` yields to events after 256 admitted commands. Discarding stale actions inside the receive loop can consume more queue entries. Empty and budget-exhausted turns both adopt the latest market role, drive the compact client settings and let ordinary full writes proceed when that sequence is idle. An [agent settings write](cores.md#whose-edit-reaches-the-core) already sent can still receive its answer. Only the empty path here tries due chart text outside an agent probe and permits sleep. Closing the command channel ends this loop.
 
-[**A new order waits, a cancellation overtakes it.**](orders.md#why-a-later-cancel-can-run-first) Compact edits can combine up to an order. Moving two different sets of exits ahead of two buys changes the first buy. Sending a full snapshot built before the compact echo can undo the change. Meanwhile Cancel and an edit to an existing stop can reach the SDK directly.
+[**A new order waits, a cancellation overtakes it.**](orders.md#why-a-later-cancel-can-run-first) Compact edits can combine up to an order. Moving two different sets of exits ahead of two buys changes the first buy. This feed waits before sending an ordinary full write. [Another client](cores.md#whose-edit-reaches-the-core) can still restore an older value. Meanwhile Cancel and an edit to an existing stop can reach the SDK directly.
 
-On losing Ready the feed drops outstanding client work tied to that connection and cancels automation waiting for a full echo. Follow [which edits remain queued](cores.md#whose-edit-reaches-the-core) separately. For a transfer, dust conversion or folder deletion, distinguish SDK refusal at dispatch from a later balance or folder list.
+**Where was OK when the core restarted?** The feed drains its inbox before processing connection events. A restart clears the [two settings writers](cores.md#whose-edit-reaches-the-core). A settings OK still in the inbox can enter a writer on the next pass. `recv_fresh` checks the Ready interval for a manual Buy or a temporary ban, but passes that settings edit through.
 
 ### Can a history change leave a live entry on the exchange?
 
@@ -109,7 +109,9 @@ For a repaint complaint follow three different paths in the counters. Observe th
 | Many `chart_frame`, few `chart_present` | Distinguish idle and non-presentable frames. A call to frame need not produce a draw. |
 | Many presentations with unchanged prices | Compare camera motion, cursor, book, [overlay and cache](market.md#canvas) work. A presentation can reuse the expensive part. Compare time per actual draw as well as frequency. |
 
-A feed batch illustrates the same distinction earlier. A book event names a market. A trade event without a market can wake the whole wanted set. With no current demand the latter can yield an empty list of markets even though a relevant event arrived. Check demand and the panel's own input revision before increasing polling.
+**Only A is on screen. Why does B work harder?** Rendering Assets sets one process-wide timestamp. For three seconds, account feeds can republish valuations on incoming events as often as once a second instead of once in five. A Balance event bypasses that interval. No event, no timed refresh. Even the [phone](channels.md#who-supplies-this-market) can read B's newer valuation if this PC hosts it. A separate Station never sees the PC's timestamp.
+
+A book event names a market. A trade event without a market can wake the entire wanted set, or none with no current demand. Check demand and the panel's own input revision before increasing polling.
 
 Trace `orders_obs_fire → orders_obs_notify → orders_render` and `chart_frame → chart_frame_request → chart_present` in `logs/render_diag.log`. Compare rates over the same interval. Summed microseconds are also per second. In D3D11 compare `base_bake` when moving the camera and moving the cursor over an unchanged base. Shell FPS does not measure chart work. A missing `chart_mouse_move_entity` or `chart_input_notify` sample says nothing about zero input cost.
 

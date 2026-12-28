@@ -16,9 +16,11 @@ Price recovered after the stop. Would a wider stop have kept the position alive?
 
 A bid rested under version A. B was recorded before it filled. The trader then moved the stop by hand and now sees C. Follow three independent decisions.
 
-1. **Which settings?** A stored version supplies the kind by core and ID. `replay_row_with` reads values at **entry**, here B. A gap can select the earliest version. Missing fields can use defaults. Missing **kind** excludes the deal before replay. A fresh run can use C. The [version boundary](strategies.md#when-two-observers-disagree) dates neither actual application nor a later order override.
+1. **Which settings?** `strategy_kinds_checked` takes the latest stored kind for the core and ID. `replay_row_with` looks up the fields at **entry**, here B, falling back to the earliest version in a gap and defaults for missing fields. The [version boundary](strategies.md#when-two-observers-disagree) dates neither actual application nor a later override.
 2. **Which deals?** `read_traded` starts from visible closed rows in the close period. It needs millisecond stamps, a ReportUID or fallback record key and a strategy ID. Funding, liquidation, joined exits and a sale materially larger than the purchase drop out before model checks. Using a record number cannot make [an archive request](reports.md#identity) possible.
-3. **Which consumer?** `read_deals` then filters kind and reason for Entry/Exit. Manual, Alerts, Watcher and NewListing do not pass. Tape badges use the broader read. A manually exited MoonShot may mark a tape even when excluded from individual tuning. Other eligible owners can keep that tape on disk.
+3. **Which consumer?** `read_deals` filters kind and exit reason. A missing kind, Manual, Alerts, Watcher and NewListing drop out. Tape badges use the broader read. A manually exited MoonShot can still mark a tape.
+
+**Changing the type can change the past.** Save C as Manual under the same ID. Even with version B still on disk, the old MoonShot can disappear from replay and [stop protecting its tape](#which-tapes-survive-cleanup). A different supported kind can pair today's entry model with yesterday's fields. A [copy with a new ID](strategies.md#copy-or-move) leaves the original lookup alone.
 
 ### Who decided to sell?
 
@@ -106,7 +108,7 @@ The selected period, the retained data and the interval in which the strategy ca
 | Action | What can happen before midnight? |
 |---|---|
 | Choose Today | `tapes_of` selects overlapping stretches without clipping them. An entry at 23:58 can count. |
-| Save a collection covering 00:02–00:05 | Earlier prints can warm the run. `TapeTask::trade` restricts trading to the cut and the input ends at 00:05. A gesture over a gap can create several stretches. |
+| Save a collection covering 00:02–00:05 | Earlier prints can warm the run. `TapeTask::trade` restricts trading to the cut. Prints stop at 00:05. A [venue delta](#what-did-the-model-know-then) can still come from later in the parent tape. A gesture over a gap can create several stretches. |
 | Keep the collection through cleanup | The collection also protects ten minutes before the cut wherever held. That can preserve 23:58 without admitting a trade there. A saved condition selects again from available data and protects no prints by itself. |
 
 ### Why adding a strategy can remove a run
@@ -162,9 +164,9 @@ Older Station spans can need inference. With a linear contract and step both 0.0
 
 ### What did the model know then?
 
-**Venue delta.** ETH starts at noon. At 12:03 everything passes except possibly `Delta_Market_Max` of +2%. The first observation comes from another coin at 12:08 and is +4%. `held_through` extends the first observation to the start and holds later values from their own times. The 12:03 signal fails. An older report point of +1% at 12:01 can make it pass with identical ETH trades. `marked` collects these points by venue at entry even if the donor coin has no matching tape.
+**A short cut can still look ahead.** Keep 12:02–12:05 of an ETH tape spanning 12:00–12:10. At 12:03 the only possible veto is a +2% market-delta ceiling (`Delta_Market_Max`). The first recorded delta on this venue in the parent interval is +4%, from a reported trade on another coin entered at 12:08. It blocks the entry.
 
-An individual library check can instead carry the deal’s recorded delta throughout.
+`marked` collects venue deltas at entry from report trades, even for coins without tapes. `TapeFacts` selects those observations over the **parent** tape. `held_through` extends the first value back to the start, even from beyond the cut. A +1% observation at 12:01 would let the same entry through. Splitting [training and holdout](#training-and-holdout) by trading times cannot make that first +4% knowable at 12:03. Individual replay can instead carry the trade's recorded delta throughout.
 
 **BTC path.** A rising or flat candle supplies synthetic open, low, high, close. A falling candle supplies open, high, low, close. The points occur at quarter-interval steps, so even the close can appear before the candle actually ended. One available minute can suppress the five-minute bar for that whole interval and lose an extreme from a different missing minute. OHLC does not establish which extreme came first.
 
@@ -188,7 +190,7 @@ Before accepting a higher result compare **membership, time and units**. A [curr
 |---|---|
 | Ten trades of one strategy all close together | A 30% [what-if report](channels.md#agent-requests) can reserve three. Batch coin picking groups by core and strategy and excludes funding and unvalued rows. `train_split` moves to a change in close time, looking forward first, then back. Without a boundary it can reserve zero. |
 | Individual replay | `purged_train` excludes training reads extending past the earliest validation input. If validation starts reading at 12:00:30, a trade closed at 12:00 with 60 seconds of alternative exit time is too late. An end exactly at 12:00:30 survives. The first validation **close** need not own the earliest read. |
-| Whole tapes | The overlap test uses trading intervals. Their warm-up may overlap. The task can still read older candles and [construct an earlier delta](#what-did-the-model-know-then). |
+| Whole tapes | The overlap test uses trading intervals. Their warm-up may overlap. The task can still read older candles and [import a later delta](#what-did-the-model-know-then). |
 
 **Which clock orders the sample?** A at UTC+3 closes from 10:00 to 10:19 UTC. B at UTC closes from 11:00 to 11:19. Coin and threshold searches comparing raw closes put B’s 11 before A’s 13. A pooled half split can train on the later group.
 
@@ -202,8 +204,9 @@ With the corridor restriction enabled, keep the near edge fixed and modifiers of
 
 ### What Count can reuse
 
-On Backtest, Count works by tape, strategy and side of the comparison. Change only V1 and the current side may be reusable. A cached cell needs the matching settings signature **and** terms. A missing candle-store response or unresolved contract size makes `Cell::stands` false. A successful run with short candle history can stand until fresh input invalidates it. The five-minute history job marks affected stretches stale, including a cut whose start lies inside the changed parent tape.
+On Backtest, Count works by tape, strategy and side of the comparison. Change only V1 and the current side may be reusable. A cached cell needs the matching settings signature **and** terms. A missing candle-store response or unresolved contract size makes `Cell::stands` false. Short but usable history can leave a reusable result. The five-minute history job marks affected stretches stale, including a cut whose start lies inside the changed parent tape.
 
+* **An exit edit appears to add an entry.** Count Current, then reload after the [earlier +1% observation](#what-did-the-model-know-then) arrives. With unchanged job keys, settings and costs, Count can reuse Current while calculating the edited V1 with the new delta. Different inputs alone can explain the new entry. Changed terms invalidate both sides.
 * `is_behind_store` looks for actual removals on listed intervals. An unrelated market can let the page advance its cleanup cursor without reloading. A cleanup touching a counted tape can invalidate the count even if the strategy is identical.
 * A count can notice loss before or after its batches. The idle page checks on return and then at intervals of at least five minutes while eligible. A completed current count can be scheduled again after a reload. A stopped partial count keeps settled answers without requiring automatic continuation. A deferred count rechecks the selected set and V1 after loading.
 * Individual Entry/Exit replay uses a different decision. `ReloadKey` includes scope, period, model, sample requirements, refusal revision, tape revision and routing. A settled miss can be reused only while its address, eligibility and short-tail decision still agree. Seeing new prints in a [deal window](reports.md#how-opening-one-trade-changes-another-replay) alone cannot certify that an old scored result used them.

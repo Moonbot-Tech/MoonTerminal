@@ -59,7 +59,7 @@ Compact's trade list limits local retention while each subscribed core still sen
 
 An hourly BTC chart and a minute ETH chart share a provider. Reading history uses the finest native interval requested there in the last 30 seconds. On its next read BTC can switch to minutes and build hours from them. Move ETH to another provider and the effect disappears. A separate backfill for native hours need not change the live subscription. At the serving core the live interval is shared **per market** across clients. Another terminal can change which interval is ready for the next request.
 
-**Follow an actual candle request to the receiving core.** In the Binance Futures and Bybit paths, Cancel All in core settings can reach just one symbol even though the request names none. Suppose B last handled a request that required fetching BTC candles from the venue. Ask for ETH history next, then confirm Cancel All on B with no temporary override or intervening change of market.
+**Why can fewer requests change which orders survive?** Cancel All in core settings names no coin. On Binance Futures and Bybit the exchange call needs one. The same engine also fetches candles for every connected terminal. Its last selection fills that gap. Suppose B fetched BTC candles. Ask for ETH history, then confirm Cancel All on B with no override or intervening market selection.
 
 | What happens to the ETH request | Symbol that can reach cancellation |
 |---|---|
@@ -67,9 +67,9 @@ An hourly BTC chart and a minute ETH chart share a provider. Reading history use
 | B answers from its own fresh continuous ETH candles of the requested interval | B can still cancel BTC |
 | B must fetch ETH because the interval differs, the series has a gap or the last update is over a minute old | B can cancel ETH. The choice can change even before the fetch succeeds. |
 
-Another client of B can make the intervening request. A visible ETH candle tells you neither who fetched it nor which orders remain. A take and an additional entry on the affected symbol can both disappear while the other entry can still fill. Check the surviving orders on **both** symbols against [the cancellation scopes](exits.md#cancel-which-orders).
+**The scope error is in cancellation.** A data request gets to choose which position loses its take. A second terminal on the same engine can change that selection too. Follow [which orders survive](exits.md#which-symbol-reaches-cancel-all) on both symbols.
 
-Exchange Entries asks the core to inspect outstanding entries. The all-cores shortcut starts from unfinished rows of Ready cores. Neither enumerates symbols from candle history. Changing which charts prefetch or reuse candles can change this outcome without touching any button.
+Exchange Entries inspects open exchange orders. The all-cores shortcut starts from unfinished rows of Ready cores. [Neither action](exits.md#cancel-which-orders) relies on the last candle request.
 
 ## Time and units
 
@@ -109,12 +109,13 @@ A list arrives at 12:00:02 with bid 98, ask 102 and Mark 99. A sell printed at 1
 * A deal chart draws recorded **Last = 100**, the midpoint, and **Mark = 99** at receipt time. `overlay_stored_price_lines` replaces ring points inside each recorded interval, holds values to its edges and breaks the line where a neighbouring point outside lies over ten seconds away. The ring still supplies points elsewhere.
 * In [individual replay](research.md#what-the-exit-needs-from-before-the-fill), `QuoteTrack::recorded` subtracts one second from the list time. Suppose an armed long stop samples the book, with no smoothing, after both observations. With the sell stamped 12:00:01.000 the tie goes to bid 98. With the same sell one millisecond later the proxy wins at 100. A level of 99 can separate the outcomes.
 
-  A short compares the ask and a buy print. The next sample itself can move to a quote update within one and a half sampling periods. A fast stop follows its own rules. None of these numbers proves an exchange fill.
+  A short compares the ask with buys. Sampling can shift to a quote update within one and a half sampling periods. A fast stop follows its own rules.
+* **Same prices, different stop.** Keep the later sell at 100. At 12:00:04 the list repeats in the same recording, with no intervening trades. Identical data adds no point. Change just the funding rate. Only that change is stored, but `codec::decode` restores a full sample with a fresh timestamp for the same bid of 98. At the first unsmoothed check after both lists, 98 now outranks 100 and can trigger 99. Last and Mark look identical in both runs.
 * The entry model also asks whether Mark can change the shot corridor. `anchor_mark` requires a nonzero report value within 0.5 percentage points at the reference instant, fill for MoonShot and placement for other kinds. With 0.6% the model keeps that report value at the matching point and can follow subsequent readings. With 0.4% it lacks that anchor. A working ticker for exits can coexist with a fixed report delta for entry.
 
 **How could the ticker be absent?** The price recorder elects one source per exchange and currency group on market-list arrivals. A fresh full owner keeps the group, a Compact owner yields immediately to a full one, and another sender can take over after more than five seconds of silence. This election does not split two Compact catalogues by coin.
 
-A can keep publishing ETH while only B sees SOL. Even on the owner, `on_prices_updated` keeps only routed markets with a mark flag. A run of lists normally vouches for eight seconds beyond its last update. An explicit break cuts it at the last update.
+A can keep publishing ETH while only B sees SOL. `on_prices_updated` takes only routed markets with a mark flag. The eight-second grace period runs from the group's last list. More ETH updates can extend a previously recorded SOL price without another SOL row. They cannot supply its first price. An explicit break ends the stretch.
 
 A [saved deal chart](reports.md#how-opening-one-trade-changes-another-replay) can return Last and Mark for viewing without restoring the missing bid and ask. The tuner reads price history separately. Its deal loader reads quotes in the candle-cache branch. Check both inputs before concluding that adding trades reproduced the stop.
 
@@ -202,7 +203,13 @@ Pan without prints and check the high and low within the displayed cap. Includin
 
 ### Where a gesture lands
 
-**Hide the book.** An enabled trading strip can still take a [limit at the cursor](orders.md#which-price-did-the-pointer-choose). Hide both on a live chart. [Tab](exits.md#a-command-in-flight) loses the order line. A New Long mouse binding refuses outside the zone, yet the same action on the keyboard can send an [aggressive limit](orders.md#price-and-size) on the hovered market.
+**Open a detect in Main without buying it.** Hiding depth can leave a strip for limit orders. Hide the strip too. The live plot now reaches the edge. The pointer still names a market, but no longer picks an order price. [Tab](exits.md#a-command-in-flight) and line drags lose their targets too.
+
+| Same spot on that preview | Who takes the input? |
+|---|---|
+| Ordinary double-click | `try_place_order_click` finds no price zone and lets navigation open Main. |
+| Double-click explicitly bound to New Long | `try_action_click` consumes the binding even on refusal. No purchase and no navigation. |
+| [New Long key](orders.md#which-price-did-the-pointer-choose) | Outside the price zone the key requests immediate entry on the hovered market. Hiding the strip leaves this shortcut active. |
 
 * Wheel dispatch can leave a book scroll to Main, reserve a numbered chart's left axis or scroll a label column. Over the plot it zooms.
 * A left press passes controls and labels, drawing tools, assigned actions, trading, then ruler and pan. A deferred book press needs its own release. A tick can move under a stationary pointer. Recheck the line on release. Even a 0.001% fill can leave the entry [cancellable but immovable](exits.md#phase).

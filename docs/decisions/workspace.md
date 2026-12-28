@@ -46,9 +46,11 @@ In Classic Assets, select only A. B is also in the group. Compare two ways of lo
 | Change | First query | After `reconcile_retained_assets_state` |
 |---|---|---|
 | Hide A by workspace membership and leave its session in place | Empty intersection | A is still a valid retained selection. B stays out. |
-| Remove A's session | Empty intersection | Pruning the last retained ID restores this panel's convention for All. The second query includes B. |
+| Disable A in Connections without removing the row | Empty intersection | Its session disappears. Pruning the last retained ID restores this panel's convention for All. The second query includes B. |
 
-In the second case `AssetsView::rebuild_cache` keeps the first list as `cached_cores` for sell marks, the Compact note, initial wallet requests and the idle-money calculation. It takes the second list for assets and per-core aggregates. B can show a balance without the badge for its working sell. A subsequent signature change can rebuild both. Reusing either list everywhere changes the first observation. Follow [the wallet owner](exits.md#wallets-and-transfers) before diagnosing a missing exchange order.
+**Why B can have a balance but no sell badge.** Disabling A keeps the window. `AssetsView::rebuild_cache` takes the cores for sell marks, wallet requests, Compact and idle money **before** pruning, then collects holdings and totals **afterwards**. The badge and balance can therefore describe different accounts.
+
+A visible panel can rebuild twice before the next frame. A hidden panel folds pending work into a single rebuild on return and can expose the mismatch. Deleting the connection can recreate the window altogether. Check [which wallets count](cores.md#one-wallet-two-connections) separately.
 
 Elsewhere an explicitly restricted empty query must stay empty. `query_core_ids` can supply a no-match ID to a reader that interprets an empty list as unrestricted. Membership captions count eligible members before and after display rules. Distinguish a zero balance, a futures-only group and a preset showing zero of three.
 
@@ -96,7 +98,7 @@ The single-coin permanent toggle reads the lists again at the click. If every ta
 
 ### One pointer, three decisions
 
-**A has keyboard focus. The pointer is over B in another group.** New Long tries Exchange Books first, even in another window. The panel can claim the key over its picker or an empty band and report no row. On a chart the price row can claim the limit. A refusal there ends this route. Falling through would turn a rejected limit into an immediate [entry](orders.md#target). Outside that zone the chart can supply B's market **and its workspace**. A historical trade viewer handles scale and SuperZoom but declines trading.
+**A has keyboard focus. The pointer is over B in another group.** New Long tries Exchange Books first, even in another window. The panel can claim the key over its picker or an empty band and report no row. On a chart the price row can claim the limit. A refusal there ends this route. Falling through would turn a rejected limit into an immediate [entry](orders.md#target). Outside the [order zone](market.md#where-a-gesture-lands) the same key asks for immediate entry. B still supplies the market **and its workspace**. A historical trade viewer handles scale and SuperZoom but declines trading.
 
 For Cancel Buy, [Panic](exits.md#panic) and Join keys, `aimed_target` uses a hovered market if its core belongs to the receiving group, even across windows. Otherwise it tries the [receiving window's target](#how-many-main-charts-can-take-a-command).
 

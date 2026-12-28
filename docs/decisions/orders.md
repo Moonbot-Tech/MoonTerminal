@@ -20,7 +20,7 @@ Start from the surface that consumed the action. The core in the header, the cor
 |---|---|---|
 | Desktop chart | Live pane, row or immediate price, side and destination workspace. `send_book_order` checks that workspace and resolves terms for the pane's core. Historical inspection excludes trading. | [Key routing](workspace.md#one-pointer-three-decisions) · [Auto contract choice](workspace.md#when-the-same-coin-changes-contract) |
 | Separate Exchange Books | The column's own tradable account and market. A view-only column gives no trading target. The chart can set the grid even when another account supplies size. | [Row validation](#which-price-did-the-pointer-choose) · [depth and freshness](market.md#which-book) |
-| [Phone chart](channels.md#phone-chart) | `chart_order` checks the chat and trading core, takes explicit USD, side and price, and requires a known futures market for Short. It starts with the core's exit settings, sends no desktop Manual ID and requests exit sync. | Omitting the stop keeps the core setting. Supplying zero fails. A positive stop replaces the percentage and enables SL. A positive take sends a price from expected entry without replacing the core's main TP field. Check [which host owns the wait](exits.md#matching-a-later-stop-to-one-order). |
+| [Phone chart](channels.md#phone-chart) | `chart_order` checks the chat and trading core, takes explicit USD, side and price, and requires a known futures market for Short. It sends no desktop Manual ID and requests exit sync. | [SL off](channels.md#which-price-and-which-stop-leave-the-phone) reuses the host's last copy of the core's stop settings. Supplying zero fails. A positive stop replaces the percentage and enables SL. A positive take sends a price from expected entry without replacing the core's main TP field. Check [which host owns the wait](exits.md#matching-a-later-stop-to-one-order). |
 | [Agent](channels.md#agent-requests) | `OrderPlace` takes account currency and can name a strategy and exits. Its preview, apply and operation tracking bypass the panel's USD preset and exit sequence. | A copied B2 amount can have different units. The preview's catalogue constraints and emulator warning are estimates. Check [actual worker identity](#which-order-appeared). |
 
 `manual_order_refusal` is common to desktop and phone. A Compact core's own catalogue can exclude the market even with an excellent [external quote](market.md#provider). On spot, a known mismatch between account currency and quote blocks this route when fresh configuration explicitly disables automatic margin borrowing. Unknown borrowing or incomplete identity does not establish that refusal. A later [trading check](#what-can-change-without-a-buy) still applies.
@@ -31,6 +31,8 @@ Editing B2 on A changes the group scale unless A keeps personal settings. Openin
 
 The toolbar can render a hovered core while writes go to the active one. `manual_display_matches_write` compares the actual owners. Two shared cores can agree, two personal cores cannot. For a wheel step, seed from the scale about to be overwritten. For Enter or blur, also check which Manual and hook the field was editing. Writing a rounded 1% label back can erase a saved 0.56%.
 
+**Open TP on A and type nothing.** With S3 active, clicking TP selects the main take (`EngageMainTakeProfit`). A and B share exits. With S3 at 5% and main TP at 2%, the next bare limit buy placed below the ask at 100 on B can target 102. A bid already submitted with a planned 105 keeps that target. Opening SL leaves its value alone.
+
 Hotkeys can already use a [Settings preview](workspace.md#where-a-draft-stops-being-private) while the order still reads live trading settings.
 
 On a fresh profile `write_newcomer_exit` checks the first connection's group when the first save with a connection consumes the flag. A neutral exit can become S1 at 1% with SL −2% enabled. A different existing exit survives. Later groups and a reset to defaults can have no selected S and disabled SL.
@@ -39,7 +41,9 @@ On load, a compatible TP mode preserves valid amounts. An unknown mode with 1.5%
 
 ### Which price did the pointer choose?
 
-New Long first offers the key to Exchange Books, then to the chart's price zone. A claimed attempt ends there even if refused. [Hiding the chart's trading strip](market.md#where-a-gesture-lands) can convert the key to immediate entry on a unique market. A configured mouse gesture for Market follows the aggressive-price calculation even in a separate column. A mouse binding to the New Long action over that column chooses a row limit.
+**New Long has two jobs.** In the chart's order zone the trader supplies the price. Anywhere else on the live plot the **key** asks for [immediate entry](#price-and-size) on the market under the pointer. A refused price order never falls through to this path. A mouse binding uses only the price action. See [who consumes the double-click](market.md#where-a-gesture-lands).
+
+The separate Exchange Books panel gets the key first. New Long there needs a price row even on the keyboard. A mouse gesture explicitly set to Market can instead use the aggressive price.
 
 In Exchange Books, `RowBinding` carries a grid row and its target. At submission the panel resolves the column again, checks Ready and a fresh midpoint, then compares account, market, process, provider generation, USD size and grid geometry. A changed amount alone can produce a price-moved refusal. A volume update at the same target need not. TP and SL are resolved later by the entry path. Equal target values do not freeze those settings.
 
@@ -70,15 +74,15 @@ Leverage can affect available margin and position capacity. It does not multiply
 
 ### When one click exceeds the preset
 
-Consider a Binance spot buy at 100 with an ask of 100 and a ten-coin per-order maximum. The terminal sends **100 USDT**. Assume stable prices, funds and order capacity, a Manual with one order per signal, splitting available, `AutoSplitBuy` on, `OneOrderPerMarket` off and no hook or modifiers. The core has its own order budget, for example from a balance percentage.
+`AutoSplitBuy` is meant to divide a Manual order too large for one exchange order. **The core measures two different budgets.** `OnPumpSignalChoose` sizes full pieces from the core's budget. The worker uses a fixed quantity for each full piece but reverts to the terminal's amount for a remainder. The sum can exceed **both** budgets.
+
+On Binance spot let the ask and limit be 100, maximum ten coins per order. The terminal requests **100 USDT**. Assume splitting available, enough funds and slots, one order per signal, `OneOrderPerMarket` off and no hook or modifiers.
 
 | Core budget | Possible quantities submitted | Deciding condition |
 |---|---|---|
 | 1,000 | 1 coin | Equality with the maximum skips the split. The remote amount applies. |
-| 2,000 | 10 + 10 coins | `OnPumpSignalChoose` counts full pieces from the core budget at the ask. Each fixed quantity overrides the remote amount. With splitting off this example buys at most one coin. |
-| 2,500 | 10 + 10 + 1 coins | More than 3% remains. The extra worker has no fixed quantity. It uses the terminal's 100 again although 500 of the core budget remains. |
-
-The last piece can even **exceed** the leftover budget. With 2,080 the two full pieces leave 80, more than 3% of 2,080. The same final 100 can bring the total to 2,100 if all three placements succeed.
+| 2,000 | 10 + 10 coins | Two full pieces override the requested amount. With splitting off this example buys at most one coin. |
+| 2,080 | 10 + 10 + 1 coins | The remaining 80 exceeds 3% of 2,080. The last worker spends 100 if filled at the limit, bringing the total to 2,100. |
 
 Pausing strategy grids does not disable this split. Distinct workers can share the request tag. One local override can reach at most one of them, and [seeing both together can prevent either match](exits.md#when-one-click-produces-two-candidates).
 
@@ -90,7 +94,7 @@ Pausing strategy grids does not disable this split. Distinct workers can share t
 |---|---|
 | Saved Manual ID 1 renamed A → B, ID 2 now named A | `resolve_manual_selection` keeps ID 1 while it still denotes a Manual. Once it stops resolving, the saved name can find ID 2. A [key change](cores.md#identity) can discard the numeric pin. |
 | Two Manual strategies named A | A named slot takes the first matching trimmed name. The picker can still select the second by ID. Keep the picker reachable when no visible slot resolves to that ID. Build the assignment menu only for the open slot. [No slot table](workspace.md#follow-an-imported-value-into-the-order) has another meaning. |
-| An enabled choice without a matching ID or name | An empty list can block entry while a list containing only non-Manual strategies allows a bare buy. Check [what was received](strategies.md#when-the-pinned-manual-disappears). |
+| An enabled choice without a matching ID or name | With strategy delivery enabled, an empty list can block entry while a list containing only non-Manual strategies allows a bare buy. [Turning delivery off](strategies.md#when-the-pinned-manual-disappears) can leave an older match in use. |
 
 ### When is the take priced?
 
@@ -164,7 +168,7 @@ The saved remote pending record carries its side and spread. Strategy lookup can
 
 ### Which account was live?
 
-A worker chooses its engine on creation. On a live core a direct Manual with emulation enabled and no hook can get an emulated engine. A **remote pending** worker with the same requested ID can get a live engine **before** the Manual attaches. The later sizing decision does not recreate the engine. This path can reach live placement on Binance spot and futures.
+**One emulated Manual, two execution modes.** On a live core a direct entry with that Manual and no hook uses an emulated engine. For a pending entry, `AddRemotePendingOrder` sets the Manual aside until the trigger. The worker can already have a live engine. Sizing can then see emulation while the engine still sends a real order on Binance spot or futures. The selection came too late to isolate the pending trade.
 
 A live Manual can hand off to an emulated hook before first publication. The row can reflect the hook while the [report](reports.md#identity) and [manual Join](exits.md#joining-exits) follow the worker's live engine.
 
