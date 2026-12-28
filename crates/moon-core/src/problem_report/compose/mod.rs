@@ -11,7 +11,7 @@ mod origin;
 mod system;
 
 use super::{
-    DAY_MS, UNKNOWN,
+    DAY_MS, MAX_REPORT_BYTES as LIMIT, UNKNOWN,
     clean::{self, Cleaner},
     crash_text::{self, Field},
     input::*,
@@ -21,7 +21,6 @@ use super::{
 use format::*;
 use std::ops::Range;
 
-const LIMIT: usize = 3_000_000;
 const CUT: &str = "\n  … файл урезан";
 
 /// A preview entry excludes the whitespace separating adjacent sections.

@@ -5,12 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use super::MAX_REPORT_BYTES;
 use crate::config::{paths, write_file_atomic};
 use crate::util::utc_stamp_compact;
 
 const KEEP: usize = 5;
 const UNFINISHED: &str = ".moonterminal-unfinished";
-const MAX_REPORT_BYTES: usize = 3_000_000;
 static SAVING: Mutex<()> = Mutex::new(());
 
 /// The UI has a dedicated recovery path for exhausted storage.

@@ -103,10 +103,20 @@ pub enum Reason {
 pub struct Notes {
     pub offset_secs: Option<i32>,
     pub memory_lines: usize,
+    /// Every row taken from memory follows the last row taken from disk.
+    pub memory_is_tail: bool,
+    /// A full memory copy shares no row with the disk, so rows may be missing between them.
+    pub join_unproven: bool,
+    /// Rows printed at their receipt time because the core's clock was never measured.
+    pub receipt_rows: usize,
+    /// The rows needed more than one clock correction.
+    pub clock_shifted: bool,
     pub incomplete: usize,
     pub malformed: usize,
     pub unlabelled: usize,
     pub labelled_from: Option<i64>,
+    /// Rows written between two known launches, with the times of that gap.
+    pub between_launches: Option<Omission>,
     pub commands: usize,
     pub outside_writer: usize,
     /// In-window ring receipts that could not be placed on the measured live clock.

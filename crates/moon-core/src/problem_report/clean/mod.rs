@@ -80,6 +80,11 @@ impl Cleaner {
         self.words(text)
     }
 
+    /// Clean a code place or a stack frame that `crash_text` has already validated.
+    pub fn code(&mut self, text: &str) -> String {
+        self.words(text)
+    }
+
     /// Group continuations with their timestamp. Discard a torn last record before exporting it.
     pub fn log(&mut self, text: &str, source: Source) -> Cleaned {
         static HEADER: LazyLock<Regex> = LazyLock::new(|| {

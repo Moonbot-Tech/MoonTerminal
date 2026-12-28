@@ -18,6 +18,8 @@ pub mod store;
 pub use compose::{Report, compose};
 pub use feed_record::enable;
 
+/// One ceiling for the composed text and for the saved file.
+const MAX_REPORT_BYTES: usize = 3_000_000;
 const UNKNOWN: &str = "неизвестно";
 const DAY_MS: i64 = 86_400_000;
 
