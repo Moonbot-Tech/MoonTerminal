@@ -2,7 +2,7 @@
 
 [Change](#start-from-a-change) · [Trader's action](#follow-a-request) · [Symptom](#start-from-the-symptom) · [How to extend the map](#experimental-method)
 
-**What else changes if we do this?** Pick a route below. Follow it until you can predict what the trader can still do, what can still fill and where the effect stops. Keep the request fixed and change one condition to check your prediction.
+**What else changes if we do this?** Pick a route below. Follow it until you can predict what the trader can still do, what can still fill and where the effect stops.
 
 [Product names](PRODUCT_MAP.md) · [Components](ARCHITECTURE.md)
 
@@ -132,11 +132,13 @@ Three units fill on a bid for ten at 100. At 101 the [row](decisions/exits.md#ph
 For a complex change extend the affected part in **four successive passes**. A small change can fit in a review. Let the links determine how far to investigate and the trader's request determine what to change.
 
 1. **Start from the trader.** What should still be possible at the next price change? Trace what the application already does. Which part of the request would go unmet if you changed nothing?
-2. **Follow the first difference.** Track the value, owner, units, ordering, frequency and lifetime through each reader until a decision changes or the paths become equivalent. Find two similar cases that should diverge, and one that must stay unchanged. Predict each outcome from the trader’s intent before checking the implementation.
+2. **Trace each significant connection.** How does it arise and when does it matter? Follow the order, position or data through each decision it affects. Check ownership, units, timing, ordering, frequency and lifetime along the way. Continue until you can explain the consequence for the trader or why the effect stops.
 3. **Have a fresh reader work backwards.** Start at the open order, the balance or the restored display. Find its producers through the application's own registrations and callers, independently of the first trace. Which other path could produce it? What evidence would tell them apart?
-4. **Explain the difference.** Follow the actual callers through to the next decision. Check what work disappears and what it costs at idle. Can a later step reconcile the two results before anyone uses them? Do the controls serve different purposes? If the contradiction reaches the trader, describe the flaw where the paths diverge.
+4. **Reconcile the findings.** Follow the actual callers through to the next decision. Check what work disappears and what it costs at idle. If results appear to conflict, can a later step reconcile them before anyone uses them? Do the controls serve different purposes? If the contradiction reaches the trader, describe the flaw where the paths diverge.
 
 ### Before changing a shared mechanism
+
+Comparing similar situations is one way to discover a connection. Sometimes it is easier to trace who writes a shared value and who reads it next.
 
 * **Same first result, different next action.** A bare remote entry can work with the core's Manual switch on or off. Before removing the Manual switch write, check [SL before the first fill](decisions/exits.md#before-the-first-fill) and [which strategy inherits the next Join](decisions/exits.md#joining-exits).
 * **Same query, different answers.** [Disable the only selected connection](decisions/workspace.md#when-removing-one-core-adds-another). Which accounts should remain visible? Does the sell badge use the same selection as the balance? Now hide that connection without disabling it.
