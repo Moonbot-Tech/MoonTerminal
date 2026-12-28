@@ -18,8 +18,9 @@ Current factories:
 - `trading_window_options` - the main group/terminal window.
 - `tool_window_options` - owned tool/secondary windows such as Settings,
   Strategies and Assets.
-- `detached_panel_window_options` - detached non-chart panels
-  (`Orders`, `Assets`, `Log`, `Report`).
+- `detached_panel_window_options` - detached non-chart panels: every entry of
+  `panels/registry.rs` (`Orders`, `Assets`, `Report`, `Alerts`, `News`, `CoreStatus`, `Log`,
+  `BtcMini`, `Coins`, `ExchangeBooks`).
 - `detached_chart_window_options` - detached chart windows; deliberately
   independent of the main/group window.
 - `debug_window_options` - debug/perf/chart diagnostic windows.
@@ -97,12 +98,14 @@ edge on the UI executor and repaints; before that edge headings render without r
 then each distinct exchange is resolved once while the flattened item list is built. Unknown
 brands keep their label and receive no fabricated logo.
 
-Auto uses one shared topology-only `auto_dock.json`: stable panel names encode split tree, sides,
-sizes, and tab order, but panel payload, group IDs, active tabs, zoom, and `Rc` identities never
-cross windows. Each Shell applies the topology to its own live panels; Backend revisions propagate
-user topology edits to other Auto windows without feedback. `ChartTabs` remains first, visually
-separate, drag-pinned, and protected against insertion before it. Other operational panels may be
-reordered, split, and resized. Detaching an ordinary panel or chart tab is rejected before window
+Auto uses one shared name-only `auto_dock.json`: stable panel names encode split tree, sides,
+sizes, and tab order, and `shares` keeps a sized slot's fraction of its parent beside its pixels.
+Panel payload, group IDs, zoom, and `Rc` identities never cross windows; active tabs cross only when
+an Auto preset is applied, which activates its tabs in every open Auto window. Each Shell
+applies the topology to its own live panels and fits the sizes to its own window; Backend revisions
+propagate user topology edits to other Auto windows without feedback. `ChartTabs` is drag-pinned
+and stays first in its tab strip and in horizontal splits; a panel may still be split above it.
+Other operational panels may be reordered, split, and resized. Detaching an ordinary panel or chart tab is rejected before window
 creation or persistence changes.
 
 Classic keeps a separate local `DockNamedLayout` containing stable-name topology plus active-tab,
@@ -335,7 +338,7 @@ If a new window kind is needed, for example a non-standard round titlebar or
 controls in the centre, add a new `MoonWindowFrameKind`/layout in MoonUI and
 one factory in `windowing.rs`, rather than editing individual screens.
 
-Generic detached panels (`Orders`, `Assets`, `Log`, `Report`) also count as
+Generic detached panels (every entry of `panels/registry.rs`) also count as
 `DetachedPanel`, not "just a separate window with content". They must have a
 custom titlebar through `MoonWindowFrame::detached_panel(...)` and open
 through `detached_panel_window_options(...)`; otherwise we get a fourth
@@ -408,7 +411,8 @@ Final taskbar policy:
 - `profit_monitor_window_options` - the same combination: always independent, but hidden from the taskbar;
 - `login_window_options` - always independent, and shown on the taskbar.
 
-The current `Settings`, `Strategies` and `Assets` windows count as
+The current `Settings`, `Strategies`, `Assets`, `Report`, `Analytics`, Screener, expert core
+settings, core commands, connect wizard and tape download windows count as
 `Tool/secondary`, so they open through `tool_window_options(...)`. If
 a screen visually uses `MoonWindowFrame::tool(...)` but opens through
 a standalone `WindowOptions` branch, that is an architectural error: the window looks
