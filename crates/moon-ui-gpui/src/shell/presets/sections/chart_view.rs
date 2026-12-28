@@ -79,10 +79,12 @@ pub(crate) fn apply_views(
     keep_tabs: bool,
     cx: &mut App,
 ) {
-    if backend
-        .read(cx)
-        .block(group, crate::persistence::chart_persist::FIRST_HOST)
-        .is_some()
+    if crate::chart_tabs::blocks::chart(
+        backend.read(cx),
+        group,
+        crate::persistence::chart_persist::FIRST_HOST,
+    )
+    .is_some()
     {
         return;
     }

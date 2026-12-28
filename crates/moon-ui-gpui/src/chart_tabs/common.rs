@@ -458,6 +458,8 @@ pub(super) trait LayoutPopupHost: super::apply_row::ApplyRowHost + Sized + 'stat
     fn spec_host(&self) -> &str;
     /// Target persistence key: `(num, bucket)`.
     fn spec_key(&self) -> (u32, ChartBucket);
+    /// Snapshot the live popup target when an edit first materializes its preset view.
+    fn block_view(&self, cx: &App) -> moon_core::config::presets::sections::chart_view::KindView;
     /// Current target layout: `(mode, height_fit, height_scroll)`.
     fn current_layout(&self, cx: &App) -> (Option<StackLayoutMode>, Option<u16>, Option<u16>);
     fn current_orientation(&self, cx: &App) -> Option<StackOrientation>;
@@ -649,9 +651,22 @@ pub(super) trait LayoutPopupHost: super::apply_row::ApplyRowHost + Sized + 'stat
     fn apply_tab_setting(&mut self, v: StackSetting, cx: &mut Context<Self>) {
         self.set_on_stacks(v.clone(), cx);
         let (num, bucket) = self.spec_key();
-        self.backend().update(cx, |b, c| {
-            super::blocks::remember_setting(b, self.spec_group(), self.spec_host(), num, &v, c);
-        });
+        let view =
+            super::blocks::chart(self.backend().read(cx), self.spec_group(), self.spec_host())
+                .map(|_| self.block_view(cx));
+        if let Some(view) = view {
+            self.backend().update(cx, |b, c| {
+                super::blocks::remember_setting(
+                    b,
+                    self.spec_group(),
+                    self.spec_host(),
+                    num,
+                    &view,
+                    &v,
+                    c,
+                );
+            });
+        }
         upsert_spec(
             self.backend(),
             self.spec_group(),

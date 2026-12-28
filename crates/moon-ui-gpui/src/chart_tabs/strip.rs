@@ -228,6 +228,11 @@ impl ChartTabs {
     }
 }
 
+/// Keep Main first whenever the strip has one.
+pub(super) fn shortcut_index(tabs: &[Option<Tab>]) -> usize {
+    usize::from(tabs.first() == Some(&Some(Tab::Main)))
+}
+
 impl Render for ChartTabs {
     /// Renders the chart tabs and the grouped toolbar shared by the docked chart surface.
     ///
@@ -282,15 +287,10 @@ impl Render for ChartTabs {
                 (Some(tab), item)
             })
             .unzip();
-        if tab_keys.first().is_none_or(|key| *key != Some(Tab::Main)) {
-            tab_keys.insert(0, None);
-            items.insert(0, MoonTabItem::new("+").closable(false));
-            tab_widths.insert(0, strip_fit::tab_width(cx, "+", None, false));
-        } else {
-            tab_keys.insert(1, None);
-            items.insert(1, MoonTabItem::new("+").closable(false));
-            tab_widths.insert(1, strip_fit::tab_width(cx, "+", None, false));
-        }
+        let shortcut = shortcut_index(&tab_keys);
+        tab_keys.insert(shortcut, None);
+        items.insert(shortcut, MoonTabItem::new("+").closable(false));
+        tab_widths.insert(shortcut, strip_fit::tab_width(cx, "+", None, false));
         let tab_keys = Rc::new(tab_keys);
         let view = cx.entity();
         // Match the strip height to `fit_height` so UI or font scaling keeps its underline aligned.

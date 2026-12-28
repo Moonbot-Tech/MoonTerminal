@@ -28,10 +28,11 @@ impl Backend {
         cx: &mut Context<Self>,
     ) {
         let hosts = self.preset_charts.entry(group.to_owned()).or_default();
-        if hosts.ordered && hosts.order == ordered {
+        if hosts.ordered && hosts.order == ordered && !hosts.ready() {
             return;
         }
         let removed = hosts.reorder(ordered);
+        hosts.refresh_mark(self.group_windows.get(group).copied().map(Into::into), cx);
         self.refresh_chart_window(group, true);
         let backend = cx.entity();
         let group = group.to_owned();
@@ -378,7 +379,9 @@ impl Backend {
 
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
     pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
-        if let Some(hosts) = self.preset_charts.get(group) {
+        if let Some(hosts) = self.preset_charts.get(group)
+            && hosts.live().take(2).count() != 1
+        {
             return match hosts.window_target() {
                 WindowTarget::Market((core, _)) if !self.core_belongs_to_group(group, core) => {
                     WindowTarget::NoChart

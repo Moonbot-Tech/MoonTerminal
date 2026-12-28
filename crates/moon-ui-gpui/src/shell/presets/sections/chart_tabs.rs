@@ -14,7 +14,7 @@ pub(in crate::shell::presets) fn strip(
 ) -> Option<Entity<ChartTabs>> {
     let b = backend.read(cx);
     let name = crate::persistence::chart_persist::FIRST_HOST;
-    if b.block(group, name).is_some() {
+    if crate::chart_tabs::blocks::chart(b, group, name).is_some() {
         return None;
     }
     b.preset_charts.get(group)?.named(name)

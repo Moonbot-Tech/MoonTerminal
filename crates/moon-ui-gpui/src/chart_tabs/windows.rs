@@ -111,6 +111,7 @@ impl ChartTabs {
         // The geometry the window ACTUALLY opened with, which is not the requested one for a first
         // detach: its cascade point is resolved onto the chosen display. Persisting the request
         // instead would move the window on the next launch.
+        panel.update(cx, |stack, _| stack.origin_host.clone_from(&self.host));
         let Some((geom, window)) = self.open_chart_window(
             n,
             panel.clone(),
@@ -247,9 +248,8 @@ impl ChartTabs {
             display_uuid: crate::window::windowing::display_identity(display_id, cx)
                 .or(geom.display_uuid),
         };
-        panel.update(cx, |stack, _| stack.origin_host.clone_from(&self.host));
         let title = {
-            let origin = self.host.clone();
+            let origin = panel.read(cx).origin_host.clone();
             let (backend, group, bucket) =
                 (self.backend.clone(), self.group.clone(), bucket.clone());
             move |cx: &App| {
@@ -383,6 +383,17 @@ impl ChartTabs {
             let Some((num, c, pnl)) = held else {
                 continue;
             };
+            if owner != self.host {
+                super::common::upsert_spec(
+                    &self.backend,
+                    &self.group,
+                    &owner,
+                    n,
+                    &bucket,
+                    cx,
+                    |s| s.detached = None,
+                );
+            }
             self.rehome_spec(&owner, n, &bucket, cx);
             let is_custom = self.backend.read(cx).chart_specs.iter().any(|s| {
                 s.matches(&self.group, &self.host, n, &bucket) && s.custom_coins.is_some()
@@ -447,22 +458,52 @@ impl ChartTabs {
         owner_display: Option<DisplayId>,
         cx: &mut Context<Self>,
     ) {
-        if self.restore_pending.is_empty() {
-            return;
-        }
-        let pending = std::mem::take(&mut self.restore_pending);
         let this = cx.entity();
         cx.defer(move |app| {
             this.update(app, |this, cx| {
+                if !this.docked(cx) {
+                    return;
+                }
+                this.restore_absent_sets(cx);
+                let b = this.backend.read(cx);
+                let hosts = b.preset_charts.get(&this.group);
+                let main = this.owns_main(cx);
+                let pending: Vec<_> = b
+                    .chart_specs
+                    .iter()
+                    .filter(|s| {
+                        s.group == this.group
+                            && s.num >= 1
+                            && (s.host == this.host
+                                || (main && hosts.and_then(|h| h.named(&s.host)).is_none()))
+                    })
+                    .filter_map(|s| Some((s.host.clone(), s.num, s.bucket(), s.detached?, s.scale)))
+                    .collect();
                 let (epoch, theme) = (this.epoch, this.theme.clone());
                 // Detached charts are always independent because ownership would raise Main when
                 // clicking a chart on another display. Policy plus a Windows fallback hides taskbar entries.
-                for (n, bucket, geom, scale) in pending {
+                for (owner, n, bucket, geom, scale) in pending {
+                    if this.detached_slot(&owner, n, &bucket, cx).is_some()
+                        || this.peer_strips(cx).iter().any(|peer| {
+                            peer.read(cx)
+                                .detached_slot(&owner, n, &bucket, cx)
+                                .is_some()
+                        })
+                        || this
+                            .backend
+                            .read(cx)
+                            .preset_charts
+                            .get(&this.group)
+                            .is_some_and(|h| h.holds_detached(&owner, n, &bucket, cx))
+                    {
+                        continue;
+                    }
                     let backend = this.backend.clone();
                     let workspace_group = this.group.clone();
                     let panel = cx.new(|_| {
                         AddChartStack::new(backend, workspace_group, n, epoch, theme.clone())
                     });
+                    panel.update(cx, |s, _| s.origin_host.clone_from(&owner));
                     if scale.is_some() {
                         panel.update(cx, |p, pcx| p.set_scale(scale, pcx));
                     }
@@ -489,7 +530,7 @@ impl ChartTabs {
                         let specs = &this.backend.read(cx).chart_specs;
                         specs
                             .iter()
-                            .find(|s| s.matches(&this.group, &this.host, n, &bucket))
+                            .find(|s| s.matches(&this.group, &owner, n, &bucket))
                             .and_then(|s| {
                                 s.custom_coins.clone().map(|coins| {
                                     (

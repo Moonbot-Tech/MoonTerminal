@@ -9,6 +9,8 @@ use moon_core::config::presets::sections::{
     chart_tabs::TabKind,
 };
 
+mod regression;
+
 const BARE: &str = "ChartTabs";
 const COPY: &str = "ChartTabs~copy";
 

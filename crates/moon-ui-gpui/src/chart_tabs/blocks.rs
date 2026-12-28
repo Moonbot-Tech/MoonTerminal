@@ -15,7 +15,7 @@ use super::{
 use crate::Backend;
 
 /// Resolve the window's local layer before a shared AUTO entry.
-fn chart<'a>(b: &'a Backend, group: &str, host: &str) -> Option<&'a ChartBlock> {
+pub(crate) fn chart<'a>(b: &'a Backend, group: &str, host: &str) -> Option<&'a ChartBlock> {
     match b.block(group, host)?.settings.as_ref()? {
         BlockSettings::Chart(block) => Some(block),
         _ => None,
@@ -62,10 +62,76 @@ fn numbered(block: &ChartBlock) -> impl Iterator<Item = (&ChartTab, u32)> {
     })
 }
 
-/// Resolve ownership even when a sibling has not yet processed the same preset notification.
-pub(super) fn has_number(b: &Backend, group: &str, host: &str, n: u32) -> bool {
-    chart(b, group, host)
-        .is_some_and(|block| numbered(block).any(|(t, num)| t.kind == TabKind::Add && num == n))
+/// Main needs a free address when the numbered tab cannot accept this detect.
+pub(super) enum DetectRoute {
+    Declared(ChartBucket),
+    Fallback(ChartBucket),
+    Ordinary,
+}
+
+/// Resolve declared bindings before a sibling has processed its preset notification.
+pub(super) fn detect_bucket(
+    b: &Backend,
+    group: &str,
+    host: &str,
+    n: u32,
+    core: CoreId,
+) -> DetectRoute {
+    let Some(block) = chart(b, group, host) else {
+        return DetectRoute::Ordinary;
+    };
+    let mut rejected = None;
+    for (tab, num) in numbered(block) {
+        if tab.kind != TabKind::Add || num != n {
+            continue;
+        }
+        if matches!(tab.coin, CoinRef::Stack) && !matches!(tab.core, CoreRef::Uid(id) if id != core)
+        {
+            return DetectRoute::Declared(bucket_for(tab));
+        }
+        rejected = Some(if bucket_for(tab) == ChartBucket::Core(core) {
+            ChartBucket::Shared
+        } else {
+            ChartBucket::Core(core)
+        });
+    }
+    rejected.map_or(DetectRoute::Ordinary, DetectRoute::Fallback)
+}
+
+/// A missing set is still a reserved group address, including on an absent block.
+pub(super) fn declared_sets<'a>(b: &'a Backend, group: &str) -> impl Iterator<Item = u32> + 'a {
+    let local = b.presets.groups.get(group);
+    local
+        .into_iter()
+        .flat_map(|g| {
+            g.live_manual
+                .blocks
+                .entries
+                .values()
+                .chain(g.live_auto.blocks.entries.values())
+        })
+        .chain(b.presets.live_auto.blocks.entries.values())
+        .filter_map(|entry| match entry.settings.as_ref()? {
+            BlockSettings::Chart(block) => Some(block),
+            _ => None,
+        })
+        .flat_map(numbered)
+        .filter_map(|(tab, n)| (tab.kind == TabKind::Custom).then_some(n))
+}
+
+/// A bound Add uses its declared core even when global chart splitting is off.
+fn bucket_for(tab: &ChartTab) -> ChartBucket {
+    match tab.core {
+        CoreRef::Uid(id) if tab.kind == TabKind::Add => ChartBucket::Core(id),
+        _ => ChartBucket::Shared,
+    }
+}
+
+/// A symbolic display must not overwrite the saved set it temporarily covers.
+pub(super) fn stores_coins(b: &Backend, group: &str, host: &str, n: u32) -> bool {
+    chart(b, group, host).is_none_or(|block| {
+        numbered(block).all(|(tab, num)| num != n || matches!(tab.coin, CoinRef::Stack))
+    })
 }
 
 /// Only a preset tab has an id to store with its spec.
@@ -74,12 +140,78 @@ pub(super) fn tab_id(b: &Backend, group: &str, host: &str, n: u32) -> Option<Str
     Some(tab.id.clone())
 }
 
+/// Replace just the mandatory fields whose defaults changed in effective block views.
+pub(super) fn clear_views(
+    b: &mut Backend,
+    targets: super::apply_all::KindTargets,
+    slots: &[super::common::GlobalSlot],
+    cx: &mut Context<Backend>,
+) {
+    use super::common::GlobalSlot;
+    let groups: Vec<_> = b.presets.groups.keys().cloned().collect();
+    for group in groups {
+        let local = &b.presets.groups[&group];
+        let names: std::collections::BTreeSet<_> = local
+            .live_manual
+            .blocks
+            .entries
+            .keys()
+            .chain(local.live_auto.blocks.entries.keys())
+            .chain(b.presets.live_auto.blocks.entries.keys())
+            .cloned()
+            .collect();
+        for name in names {
+            let Some(mut block) = chart(b, &group, &name).cloned() else {
+                continue;
+            };
+            let numbers: Vec<_> = numbered(&block).map(|(_, n)| n).collect();
+            for (tab, num) in block.tabs.iter_mut().zip(numbers) {
+                let bucket = bucket_for(tab);
+                let Some(view) = &mut tab.view else {
+                    continue;
+                };
+                let kind = b
+                    .chart_specs
+                    .iter()
+                    .find(|s| s.matches(&group, &name, num, &bucket))
+                    .map_or(ChartTabKind::Main, super::apply_all::spec_kind);
+                if !targets.has(kind) {
+                    continue;
+                }
+                let defaults = super::presets::kind_view(
+                    &b.layout,
+                    kind,
+                    None,
+                    None,
+                    None,
+                    view.orderbook_enabled,
+                    view.show_zone,
+                );
+                for slot in slots {
+                    match slot {
+                        GlobalSlot::CandleView => view.candle_view = defaults.candle_view,
+                        GlobalSlot::Graphics => view.chart_graphics = defaults.chart_graphics,
+                        GlobalSlot::Labels => view.chart_labels.clone_from(&defaults.chart_labels),
+                    }
+                }
+            }
+            b.edit_block(
+                &group,
+                &name,
+                |entry| entry.settings = Some(BlockSettings::Chart(block)),
+                cx,
+            );
+        }
+    }
+}
+
 /// Copy only the field that the popup changed. Opening a tab never materializes its defaults.
 pub(super) fn remember_setting(
     b: &mut Backend,
     group: &str,
     host: &str,
     num: u32,
+    current: &moon_core::config::presets::sections::chart_view::KindView,
     value: &StackSetting,
     cx: &mut Context<Backend>,
 ) {
@@ -97,13 +229,6 @@ pub(super) fn remember_setting(
     ) {
         return;
     }
-    let kind = ChartTabKind::of(
-        false,
-        b.chart_specs.iter().any(|s| {
-            s.group == group && s.host == host && s.num == num && s.compare_anchor.is_some()
-        }),
-    );
-    let defaults = super::presets::kind_view(&b.layout, kind, None, None, None, None, None);
     b.edit_block(
         group,
         host,
@@ -118,7 +243,7 @@ pub(super) fn remember_setting(
                 tab.main_detects = Some(*on);
                 return;
             }
-            let view = tab.view.get_or_insert(defaults);
+            let view = tab.view.get_or_insert_with(|| current.clone());
             match value {
                 StackSetting::CandleView(v) => view.candle_view = *v,
                 StackSetting::Graphics(v) => view.chart_graphics = *v,
@@ -166,7 +291,7 @@ impl ChartTabs {
     }
 
     /// Look up the exact preset tab rather than the first tab of its kind.
-    fn definition(&self, tab: &Tab) -> Option<&ChartTab> {
+    pub(super) fn definition(&self, tab: &Tab) -> Option<&ChartTab> {
         let (id, _) = self.bindings.iter().find(|(_, key)| key == tab)?;
         self.block.as_ref()?.tabs.iter().find(|t| t.id == *id)
     }
@@ -177,17 +302,10 @@ impl ChartTabs {
             .is_none_or(|t| !matches!(t.coin, CoinRef::Fixed(_)))
     }
 
-    /// A fixed or core-scoped Add tab only admits its own source.
-    pub(super) fn accepts_detect(&self, num: u32, core: CoreId) -> bool {
-        let Some(block) = &self.block else {
-            return true;
-        };
-        numbered(block)
-            .find(|(t, n)| t.kind == TabKind::Add && *n == num)
-            .is_none_or(|(t, _)| {
-                matches!(t.coin, CoinRef::Stack)
-                    && !matches!(t.core, CoreRef::Uid(id) if id != core)
-            })
+    /// A follower cannot supply the source for another follower.
+    pub(super) fn follows_active(&self) -> bool {
+        self.definition(&self.active)
+            .is_some_and(|tab| matches!(tab.coin, CoinRef::Shared))
     }
 
     /// Unknown local sets remain identifiable without manufacturing a saved custom spec.
@@ -355,53 +473,66 @@ impl ChartTabs {
         }
         let previous = self.block.take();
         self.block = current.cloned();
+        if self.block.is_none() {
+            self.followed.clear();
+        }
         self.bindings.clear();
         let Some(block) = self.block.clone() else {
             cx.notify();
             return;
         };
         for (tab, num) in numbered(&block) {
-            let Some(key) = self.bind(tab, num, cx) else {
-                continue;
-            };
+            let key = self.bind(tab, num, cx);
             if previous.as_ref().is_none_or(|b| !b.tabs.contains(tab)) {
                 self.apply_definition(&key, tab, cx);
             }
             self.bindings.push((tab.id.clone(), key));
         }
-        if let Some((_, key)) = self
-            .bindings
-            .iter()
-            .find(|(id, _)| Some(id) == block.shown.as_ref())
-            .or_else(|| self.bindings.iter().find(|(_, key)| *key == Tab::Main))
-            .or_else(|| self.bindings.first())
+        let keep = previous
+            .as_ref()
+            .is_some_and(|old| old.shown == block.shown)
+            && self.includes_tab(&self.active)
+            && (self.active == Tab::Main || self.active_stack().is_some());
+        if !keep
+            && let Some((_, key)) = self
+                .bindings
+                .iter()
+                .filter(|(_, key)| match key {
+                    Tab::Add(n, b) | Tab::Custom(n, b) => self.add_stack(*n, b).is_some(),
+                    Tab::Main => true,
+                })
+                .find(|(id, _)| Some(id) == block.shown.as_ref())
+                .or_else(|| self.bindings.iter().find(|(_, key)| *key == Tab::Main))
+                .or_else(|| self.bindings.first())
         {
             self.active = key.clone();
         }
+        self.select_available();
         self.follow_coins(cx);
         self.sync_inactive_chart_visibility(cx);
         self.publish_host(true, cx);
         cx.notify();
     }
 
-    /// Bind one local tab to the correct numbered bucket, excluding detached windows.
-    fn bind(&mut self, tab: &ChartTab, num: u32, cx: &mut Context<Self>) -> Option<Tab> {
+    /// Keep a detached tab bound to its definition without opening a second copy.
+    fn bind(&mut self, tab: &ChartTab, num: u32, cx: &mut Context<Self>) -> Tab {
         if tab.kind == TabKind::Main {
-            return Some(Tab::Main);
+            return Tab::Main;
         }
-        let bucket = match tab.core {
-            CoreRef::Uid(id) if tab.kind == TabKind::Add => ChartBucket::Core(id),
-            _ => ChartBucket::Shared,
-        };
-        if self
-            .detached
-            .iter()
-            .any(|(n, b, _)| *n == num && *b == bucket)
-        {
-            return None;
-        }
+        let bucket = bucket_for(tab);
         let custom = tab.kind == TabKind::Custom;
-        if self.add_stack(num, &bucket).is_none() {
+        if self.add_stack(num, &bucket).is_none()
+            && !self
+                .detached
+                .iter()
+                .any(|(n, b, _)| *n == num && *b == bucket)
+            && !self
+                .backend
+                .read(cx)
+                .chart_specs
+                .iter()
+                .any(|s| s.matches(&self.group, &self.host, num, &bucket) && s.detached.is_some())
+        {
             let stack = self.restored_add_stack(num, bucket.clone(), cx);
             if custom {
                 self.watch_custom_stack(num, &bucket, &stack, cx);
@@ -411,25 +542,20 @@ impl ChartTabs {
                 self.add.push((num, bucket.clone(), stack));
             }
         }
-        Some(if custom {
+        if custom {
             Tab::Custom(num, bucket)
         } else {
             Tab::Add(num, bucket)
-        })
+        }
     }
 
     /// Load only the fields the definition owns, without manufacturing an override on disk.
     fn apply_definition(&self, key: &Tab, tab: &ChartTab, cx: &mut Context<Self>) {
-        let mut values = Vec::new();
-        if let Some(v) = &tab.view {
-            values.extend([
-                StackSetting::CandleView(v.candle_view),
-                StackSetting::Graphics(v.chart_graphics),
-                StackSetting::Labels((*v.chart_labels).clone()),
-            ]);
-            values.extend(v.orderbook_enabled.map(StackSetting::Orderbook));
-            values.extend(v.show_zone.map(StackSetting::ShowZone));
-        }
+        let mut values = tab
+            .view
+            .as_ref()
+            .map(super::presets::kind_settings)
+            .unwrap_or_default();
         values.extend(tab.main_detects.map(StackSetting::MainDetects));
         match key {
             Tab::Main => self.main.update(cx, |s, c| {
@@ -450,20 +576,31 @@ impl ChartTabs {
     }
 
     /// Resolve symbolic coin references from the window snapshot, never a sibling entity lease.
-    fn follow_coins(&self, cx: &mut Context<Self>) {
+    fn follow_coins(&mut self, cx: &mut Context<Self>) {
         let Some(block) = self.block.as_ref() else {
             return;
         };
-        for tab in &block.tabs {
-            if matches!(tab.coin, CoinRef::Stack) {
-                continue;
-            }
-            let Some((_, key)) = self.bindings.iter().find(|(id, _)| *id == tab.id) else {
-                continue;
-            };
+        let symbolic: Vec<_> = block
+            .tabs
+            .iter()
+            .filter(|t| !matches!(t.coin, CoinRef::Stack))
+            .map(|t| (&t.id, &t.coin, &t.core))
+            .filter_map(|(id, coin, core)| {
+                self.bindings
+                    .iter()
+                    .find(|(i, _)| i == id)
+                    .map(|(_, key)| (key.clone(), coin.clone(), core.clone()))
+            })
+            .collect();
+        self.followed
+            .retain(|(key, _)| symbolic.iter().any(|(k, _, _)| k == key));
+        for (key, reference, source_core) in symbolic {
             let b = self.backend.read(cx);
-            let active = b.preset_charts.get(&self.group).and_then(|h| h.active());
-            let (source, coin) = match &tab.coin {
+            let active = b.preset_charts.get(&self.group).and_then(|h| {
+                h.active()
+                    .filter(|p| h.by_name.get(&p.host).is_some_and(|s| !s.following))
+            });
+            let (source, coin) = match &reference {
                 CoinRef::Stack => continue,
                 CoinRef::Fixed(coin) => (None, coin.clone()),
                 CoinRef::Shared => {
@@ -476,7 +613,7 @@ impl ChartTabs {
                     (Some(core), coin)
                 }
             };
-            let core = match tab.core {
+            let core = match source_core {
                 CoreRef::Uid(core) => Some(core),
                 CoreRef::Active => b.active_trade_core(&self.group).or(source),
                 CoreRef::All => source.or_else(|| b.active_trade_core(&self.group)),
@@ -488,7 +625,8 @@ impl ChartTabs {
                 continue;
             }
             let target = (core, coin);
-            match key {
+            self.preserve_displaced(&key, &target, cx);
+            match &key {
                 Tab::Main => {
                     if self.main.read(cx).active_target(cx).as_ref() != Some(&target) {
                         self.main

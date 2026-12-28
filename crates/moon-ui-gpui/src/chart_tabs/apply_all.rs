@@ -261,6 +261,7 @@ impl super::ChartTabs {
                     specs_changed |= clear_spec_slot(*slot, spec);
                 }
             }
+            super::blocks::clear_views(b, targets, &slots, bcx);
             if moved {
                 b.layout_dirty = true;
             }
@@ -351,7 +352,7 @@ impl super::ChartTabs {
                 }
             });
             if include_detached {
-                self.remember_values(0, &values, cx);
+                self.remember_values(0, None, &values, cx);
             }
             self.upsert_spec(cx, 0, &ChartBucket::Shared, |s| {
                 for v in &values {
@@ -379,7 +380,7 @@ impl super::ChartTabs {
                 }
             });
             if include_detached {
-                self.remember_values(num, &values, cx);
+                self.remember_values(num, Some(&stack), &values, cx);
             }
             self.upsert_spec(cx, num, &bucket, move |s| {
                 for v in &values {
@@ -390,13 +391,31 @@ impl super::ChartTabs {
     }
 
     /// Keep a block's view in sync when the press came from another strip.
-    fn remember_values(&self, num: u32, values: &[StackSetting], cx: &mut Context<Self>) {
+    fn remember_values(
+        &self,
+        num: u32,
+        stack: Option<&Entity<super::AddChartStack>>,
+        values: &[StackSetting],
+        cx: &mut Context<Self>,
+    ) {
         if self.block.is_none() {
             return;
         }
+        let current = stack.map_or_else(
+            || self.main_view(cx),
+            |s| super::presets::stack_view(s.read(cx), &self.backend.read(cx).layout),
+        );
         self.backend.update(cx, |b, c| {
             for value in values {
-                super::blocks::remember_setting(b, &self.group, &self.host, num, value, c);
+                super::blocks::remember_setting(
+                    b,
+                    &self.group,
+                    &self.host,
+                    num,
+                    &current,
+                    value,
+                    c,
+                );
             }
         });
     }

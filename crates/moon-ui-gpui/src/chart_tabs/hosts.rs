@@ -18,6 +18,8 @@ pub(crate) struct HostState {
     pub view: Option<WeakEntity<ChartTabs>>,
     pub visible: bool,
     pub shared: bool,
+    pub following: bool,
+    pub custom: Vec<u32>,
     pub target: Option<Market>,
     pub tab: Option<TabCharts>,
     pub panes: Vec<ActiveChart>,
@@ -35,6 +37,8 @@ pub(crate) struct ChartHosts {
     pub rested: Option<ActiveChart>,
     pub revision: u64,
     next_custom: u32,
+    cursors: HashMap<CoreId, u64>,
+    multiple_visible: bool,
     waiting: Vec<Transfer>,
 }
 
@@ -81,28 +85,64 @@ impl ChartHosts {
         panes.next().is_none().then_some(first)
     }
 
-    /// A plain window retains its comparison anchor and Main stack semantics.
+    /// With multiple hosts, count visible panes even if just one host is uncovered.
     pub(crate) fn window_target(&self) -> WindowTarget {
-        let mut shown = self.live().filter(|(_, s)| s.visible);
-        let Some((_, first)) = shown.next() else {
-            return WindowTarget::NoChart;
-        };
-        let Some((_, second)) = shown.next() else {
-            return first
-                .tab
-                .as_ref()
-                .map_or_else(|| first.target.clone().into(), |t| t.keys.clone());
-        };
-        let mut panes = first
-            .panes
-            .iter()
-            .chain(&second.panes)
-            .chain(shown.flat_map(|(_, s)| &s.panes));
+        let mut panes = self
+            .live()
+            .filter(|(_, s)| s.visible)
+            .flat_map(|(_, s)| &s.panes);
         match (panes.next(), panes.next()) {
             (None, _) => WindowTarget::NoChart,
             (Some(pane), None) => WindowTarget::Market(pane.market.clone()),
             _ => WindowTarget::SeveralCharts,
         }
+    }
+
+    /// A window held in transit already has its own live OS surface.
+    pub(super) fn holds_detached(
+        &self,
+        owner: &str,
+        n: u32,
+        bucket: &ChartBucket,
+        cx: &App,
+    ) -> bool {
+        self.waiting
+            .iter()
+            .flat_map(|t| &t.detached)
+            .any(|(num, b, s)| *num == n && b == bucket && s.read(cx).origin_host == owner)
+    }
+
+    /// Waiting charts can outlive an empty dock whose order is already up to date.
+    pub(crate) fn ready(&self) -> bool {
+        !self.waiting.is_empty() && self.live().next().is_some()
+    }
+
+    /// The accent is window-wide. Redraw it without invalidating the data of every chart.
+    pub(crate) fn refresh_mark(
+        &mut self,
+        window: Option<gpui::AnyWindowHandle>,
+        cx: &mut Context<Backend>,
+    ) {
+        let multiple = self
+            .live()
+            .filter(|(_, s)| s.visible)
+            .flat_map(|(_, s)| &s.panes)
+            .nth(1)
+            .is_some();
+        if std::mem::replace(&mut self.multiple_visible, multiple) != multiple
+            && self.rested.is_some()
+            && let Some(window) = window
+        {
+            cx.defer(move |app| {
+                let _ = window.update(app, |_, window, _| window.refresh());
+            });
+        }
+    }
+
+    /// Keep the window watermark independent of observer order and panel lifetime.
+    pub(super) fn advance(&mut self, core: CoreId, seq: u64) {
+        let seen = self.cursors.entry(core).or_default();
+        *seen = (*seen).max(seq);
     }
 
     /// Keep first occurrence order, including when two hosts show the same coin.
@@ -144,6 +184,19 @@ impl ChartTabs {
                 .iter()
                 .filter(|s| s.group == self.group && s.num >= CUSTOM_NUM_BASE)
                 .map(|s| s.num)
+                .chain(super::blocks::declared_sets(b, &self.group))
+                .chain(
+                    b.preset_charts
+                        .get(&self.group)
+                        .into_iter()
+                        .flat_map(|hosts| hosts.by_name.values())
+                        .flat_map(|s| s.custom.iter().copied()),
+                )
+                .chain(self.custom.iter().chain(&self.detached).map(|s| s.0))
+                .chain(self.bindings.iter().filter_map(|(_, key)| match key {
+                    Tab::Custom(num, _) => Some(*num),
+                    _ => None,
+                }))
                 .max()
                 .unwrap_or(CUSTOM_NUM_BASE - 1)
                 .checked_add(1)?;
@@ -155,7 +208,7 @@ impl ChartTabs {
     }
 
     /// Register before restoring stacks so each publication already has an address.
-    pub(super) fn register_host(&self, cx: &mut Context<Self>) {
+    pub(super) fn register_host(&mut self, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         let open = self
             .main
@@ -166,6 +219,7 @@ impl ChartTabs {
         self.backend.update(cx, |b, _| {
             let hosts = b.preset_charts.entry(self.group.clone()).or_default();
             hosts.prune();
+            self.add_seq.clone_from(&hosts.cursors);
             if !hosts.ordered && !hosts.order.contains(&self.host) {
                 hosts.order.push(self.host.clone());
             }
@@ -181,42 +235,69 @@ impl ChartTabs {
         });
         let id = cx.entity_id();
         cx.on_release(move |this, cx| {
-            // A close can drop the last strong handle before the dock reports its new order.
-            // Keep the published markets and numbered stacks until that report arrives.
-            this.backend.update(cx, |b, c| {
+            // The dock can replace this name before the release callback runs.
+            let main: Vec<_> = this
+                .main
+                .read(cx)
+                .chart_panels()
+                .filter_map(|p| p.read(cx).active_target())
+                .collect();
+            this.backend.clone().update(cx, |b, c| {
                 let Some(hosts) = b.preset_charts.get_mut(&this.group) else {
                     return;
                 };
-                let Some(state) = hosts.by_name.get_mut(&this.host) else {
-                    return;
-                };
-                if state.view.as_ref().map(|view| view.entity_id()) != Some(id) {
-                    return;
+                if hosts
+                    .by_name
+                    .get(&this.host)
+                    .and_then(|s| s.view.as_ref())
+                    .is_some_and(|v| v.entity_id() == id)
+                {
+                    hosts.by_name.remove(&this.host);
                 }
                 if !b.quitting
                     && b.group_windows.contains_key(&this.group)
-                    && (!state.open.is_empty()
+                    && (!main.is_empty()
                         || !this.add.is_empty()
                         || !this.custom.is_empty()
                         || !this.detached.is_empty())
                 {
-                    hosts.waiting.push(Transfer {
-                        from: this.host.clone(),
-                        main: std::mem::take(&mut state.open),
-                        add: std::mem::take(&mut this.add),
-                        custom: std::mem::take(&mut this.custom),
-                        detached: std::mem::take(&mut this.detached),
-                        cursors: std::mem::take(&mut this.add_seq),
-                    });
+                    hosts.waiting.push(this.transfer(main));
                     let group = this.group.clone();
                     let backend = c.entity();
                     c.defer(move |app| handover(&backend, &group, Vec::new(), app));
                 }
-                hosts.by_name.remove(&this.host);
+                hosts.refresh_mark(b.group_windows.get(&this.group).copied().map(Into::into), c);
                 b.refresh_chart_window(&this.group, true);
             });
         })
         .detach();
+    }
+
+    /// Taking stacks once makes a later release of a parked entity a no-op.
+    fn transfer(&mut self, main: Vec<Market>) -> Transfer {
+        Transfer {
+            from: self.host.clone(),
+            main,
+            add: std::mem::take(&mut self.add),
+            custom: std::mem::take(&mut self.custom),
+            detached: std::mem::take(&mut self.detached),
+            cursors: self.add_seq.clone(),
+        }
+    }
+
+    /// Ignore presses and detects already handled while this strip was absent.
+    pub(super) fn resume(&mut self, b: &Backend) {
+        self.last_super_zoom_rev = b.super_zoom_rev;
+        self.last_switch_charts_rev = b.switch_charts_rev;
+        self.last_close_all_charts_rev = b.close_all_charts_rev;
+        self.last_center_chart_rev = b.center_chart_rev;
+        self.last_close_active_chart_rev = b.close_active_chart_rev;
+        self.last_market_switch_seq = b.market_switch_seq();
+        self.last_x_sync_rev = b.chart_x_sync_rev;
+        self.last_defaults_rev = b.chart_defaults_rev;
+        if let Some(hosts) = b.preset_charts.get(&self.group) {
+            self.add_seq.clone_from(&hosts.cursors);
+        }
     }
 
     /// A parked panel is not a consumer of requests or detects.
@@ -251,11 +332,16 @@ impl ChartTabs {
         let owner = hosts
             .live()
             .find(|(name, s)| {
-                s.numbers.contains(&n) || super::blocks::has_number(b, &self.group, name, n)
+                use super::blocks::DetectRoute;
+                match super::blocks::detect_bucket(b, &self.group, name, n, core) {
+                    DetectRoute::Declared(_) => true,
+                    DetectRoute::Fallback(_) => false,
+                    DetectRoute::Ordinary => s.numbers.contains(&n),
+                }
             })
             .map(|(name, _)| name)
             .or_else(|| b.main_host(&self.group));
-        owner == Some(&self.host) && self.accepts_detect(n, core)
+        owner == Some(&self.host)
     }
 
     /// Apply All walks other strips directly, never re-entering this entity.
@@ -300,6 +386,13 @@ impl ChartTabs {
                     )
                 })
             });
+            state.following = self.follows_active();
+            state.custom = self
+                .custom
+                .iter()
+                .chain(&self.detached)
+                .filter_map(|s| (s.0 >= CUSTOM_NUM_BASE).then_some(s.0))
+                .collect();
             state.visible = self.host_visible;
             state.panes = panes;
             state.numbers = numbers;
@@ -308,6 +401,12 @@ impl ChartTabs {
                 state.tab = None;
             } else {
                 state.tab = Some(TabCharts { keys, books });
+            }
+            if changed {
+                hosts.refresh_mark(
+                    b.group_windows.get(&self.group).copied().map(Into::into),
+                    bcx,
+                );
             }
             if changed && hosts.live().any(|(_, state)| state.shared) {
                 bcx.notify();
@@ -349,15 +448,11 @@ pub(crate) fn handover(
                 tabs.host_visible = visible;
                 tabs.active = Tab::Main;
                 tabs.bindings.clear();
+                tabs.followed.clear();
                 tabs.block = None;
-                Transfer {
-                    from: tabs.host.clone(),
-                    main: tabs.main.update(cx, |stack, cx| stack.take_markets(cx)),
-                    add: std::mem::take(&mut tabs.add),
-                    custom: std::mem::take(&mut tabs.custom),
-                    detached: std::mem::take(&mut tabs.detached),
-                    cursors: std::mem::take(&mut tabs.add_seq),
-                }
+                tabs.parked = true;
+                let markets = tabs.main.update(cx, |stack, cx| stack.take_markets(cx));
+                tabs.transfer(markets)
             }))
         })
         .collect();
@@ -368,12 +463,15 @@ pub(crate) fn handover(
         let view = hosts.named(&main?)?;
         Some((view, std::mem::take(&mut hosts.waiting)))
     });
-    if let Some((view, transfers)) = next
-        && !transfers.is_empty()
-    {
+    if let Some((view, transfers)) = next {
         view.update(cx, |tabs, cx| {
+            let moved = !transfers.is_empty();
             for transfer in transfers {
                 tabs.receive(transfer, cx);
+            }
+            tabs.restore_absent_sets(cx);
+            if !moved {
+                return;
             }
             tabs.sync_main_chart_target(cx);
             tabs.sync_inactive_chart_visibility(cx);
@@ -391,7 +489,9 @@ impl ChartTabs {
                 .and_modify(|s| *s = (*s).max(seq))
                 .or_insert(seq);
         }
-        if !transfer.main.is_empty() {
+        if !transfer.main.is_empty() && !self.main_accepts_external() {
+            self.relocate(transfer.main, cx);
+        } else if !transfer.main.is_empty() {
             self.ensure_main(cx);
             self.main.update(cx, |stack, cx| {
                 let active = stack.active_target(cx);
@@ -428,7 +528,7 @@ impl ChartTabs {
         self.refresh_orderbook_gates(cx);
     }
 
-    /// Keep a detached address until repin, then move its settings with its charts.
+    /// Leave the original settings intact for a returning block.
     pub(super) fn rehome_spec(
         &self,
         from: &str,
@@ -451,10 +551,11 @@ impl ChartTabs {
                 .iter()
                 .any(|s| s.matches(&self.group, &self.host, num, bucket))
             {
-                b.chart_specs.remove(pos);
-            } else {
-                b.chart_specs[pos].host.clone_from(&self.host);
+                return;
             }
+            let mut spec = b.chart_specs[pos].clone();
+            spec.host.clone_from(&self.host);
+            b.chart_specs.push(spec);
             b.chart_specs_dirty = true;
         });
     }

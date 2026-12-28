@@ -362,6 +362,14 @@ impl super::candle_popup::CandlePopupHost for ChartTabs {
 /// `active_stack_key` supplies the persistence key; trait default methods provide shared popup and
 /// application logic.
 impl LayoutPopupHost for ChartTabs {
+    /// A popup edits the active tab, which can differ from the preset's selection.
+    fn block_view(&self, cx: &App) -> moon_core::config::presets::sections::chart_view::KindView {
+        self.active_stack().map_or_else(
+            || self.main_view(cx),
+            |s| super::presets::stack_view(s.read(cx), &self.backend.read(cx).layout),
+        )
+    }
+
     fn popup_slot(&self) -> super::popup_slot::PopupSlot {
         self.popup
     }

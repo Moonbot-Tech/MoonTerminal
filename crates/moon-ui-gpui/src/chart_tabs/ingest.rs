@@ -12,7 +12,7 @@
 
 use gpui::*;
 
-use super::{AddChartStack, ChartTabs};
+use super::{AddChartStack, ChartTabs, blocks::DetectRoute};
 use moon_core::config::ChartBucket;
 use moon_core::session::CoreId;
 
@@ -134,23 +134,18 @@ impl ChartTabs {
                         // `KeepInChart = 0` means Moonbot holds the chart INDEFINITELY, so the
                         // TTL is infinite: `prune_ttl` never takes that pane and no close timer
                         // is armed for it.
-                        let bucket = self
-                            .add
-                            .iter()
-                            .chain(&self.detached)
-                            .find(|(num, _, _)| {
-                                *num == det.add_to_chart
-                                    && super::blocks::has_number(b, &self.group, &self.host, *num)
-                            })
-                            .map_or(&bucket, |(_, bucket, _)| bucket);
-                        let ttl = det.keep_in_chart_ttl_ms();
-                        fresh.push((
+                        let destination = match super::blocks::detect_bucket(
+                            b,
+                            &self.group,
+                            &self.host,
                             det.add_to_chart,
                             id,
-                            bucket.clone(),
-                            det.market.clone(),
-                            ttl,
-                        ));
+                        ) {
+                            DetectRoute::Declared(key) | DetectRoute::Fallback(key) => key,
+                            DetectRoute::Ordinary => bucket.clone(),
+                        };
+                        let ttl = det.keep_in_chart_ttl_ms();
+                        fresh.push((det.add_to_chart, id, destination, det.market.clone(), ttl));
                     }
                 }
                 if mx != last {
@@ -159,8 +154,14 @@ impl ChartTabs {
             }
             (split, fresh, main_fresh, cursors)
         };
-        for (id, mx) in cursors {
-            self.add_seq.insert(id, mx);
+        if !cursors.is_empty() {
+            self.backend.update(cx, |b, _| {
+                let hosts = b.preset_charts.entry(self.group.clone()).or_default();
+                for (id, mx) in cursors {
+                    self.add_seq.insert(id, mx);
+                    hosts.advance(id, mx);
+                }
+            });
         }
         if !main_fresh.is_empty() {
             moon_core::detect_diag::line(&format!(

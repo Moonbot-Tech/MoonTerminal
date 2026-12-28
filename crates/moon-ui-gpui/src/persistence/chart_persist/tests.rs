@@ -3,6 +3,35 @@
 
 use super::*;
 
+/// A protected companion must not requeue every successful primary write.
+#[test]
+fn sealed_companion_does_not_retry_the_primary() {
+    use crate::persistence::coordinator::{PersistenceCoordinator, PersistenceSnapshot};
+    crate::test_support::fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::sealed_companion_does_not_retry_the_primary"
+        ),
+        || {
+            assert!(save_all(&[]));
+            let path = paths::chart_hosts_path();
+            let future = r#"{"version":2,"charts":[]}"#;
+            std::fs::write(&path, future).unwrap();
+            let mut tabs = load_all();
+            tabs.push(ChartTabSpec::new("UNIT_01".into(), 0, ChartBucket::Shared));
+            for scale in [0.1, 0.2] {
+                tabs[0].scale = Some(scale);
+                let mut worker = PersistenceCoordinator::start();
+                assert!(worker.dispatch(PersistenceSnapshot::empty().with_charts(tabs.clone())));
+                let ack = worker.finish_pending().unwrap();
+                assert!(!ack.failed().charts);
+                assert_eq!(load_all()[0].scale, Some(scale));
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+            }
+        },
+    );
+}
+
 /// A startup fallback must not erase saved tabs when a parse or read failure later disappears.
 #[test]
 fn failed_chart_load_does_not_replace_stored_tabs() {

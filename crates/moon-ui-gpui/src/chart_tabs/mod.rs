@@ -26,6 +26,7 @@ pub(crate) mod coin_search;
 mod common;
 mod custom;
 mod detached_host;
+mod displaced;
 pub(crate) use detached_host::DetachedChartHost;
 mod fig_tools;
 mod ingest;
@@ -299,6 +300,8 @@ pub struct ChartTabs {
     host: String,
     block: Option<moon_core::config::presets::sections::blocks::ChartBlock>,
     bindings: Vec<(String, Tab)>,
+    parked: bool,
+    followed: Vec<(Tab, (CoreId, String))>,
     /// Markets checked in the search dropdown for Open in New Tab, each once, in the order they
     /// were checked: the new tab places its charts in that order and saves it.
     coin_selected: Vec<(CoreId, String)>,
@@ -354,10 +357,6 @@ pub struct ChartTabs {
     /// Last observed `chart_x_sync_rev`; Shift+middle-click in this window applies the scale to all
     /// its stacks and persists `layout.chart_x_ppm_by_group`, exactly once.
     last_x_sync_rev: u64,
-    /// Detached tabs pending restoration from `charts.json`; regular Add tabs start empty for
-    /// ingest, while Custom tabs seed from their specs. The constructor begins restoration and
-    /// defers actual OS-window creation through `cx.defer`.
-    restore_pending: Vec<(u32, ChartBucket, chart_persist::WinGeom, Option<f32>)>,
     /// Group-window handle used by backend observers that lack `&mut Window`; opening, activating,
     /// and restoring detached windows must happen outside `render()`.
     window_handle: AnyWindowHandle,
@@ -466,7 +465,7 @@ impl ChartTabs {
                 });
             }
         }
-        // Load Main scale (`number == 0`) and this group's detached tabs from `charts.json`.
+        // Load the Main settings before the first chart is shown.
         // Constructor-deferred restoration leaves Add tabs empty for ingest and seeds Custom from specs.
         #[allow(clippy::type_complexity)]
         let (
@@ -483,7 +482,6 @@ impl ChartTabs {
             main_chart_graphics,
             main_chart_labels,
             main_grid,
-            restore_pending,
         ): (
             Option<f32>,
             (Option<StackLayoutMode>, Option<u16>, Option<u16>),
@@ -498,7 +496,6 @@ impl ChartTabs {
             Option<moon_core::config::ChartGraphicsCfg>,
             Option<moon_core::config::ChartLabelsCfg>,
             (Option<u8>, Option<bool>, Option<u16>),
-            Vec<_>,
         ) = {
             let specs = &backend.read(cx).chart_specs;
             let main_spec = specs
@@ -521,13 +518,6 @@ impl ChartTabs {
             let main_grid = main_spec.map_or((None, None, None), |s| {
                 (s.layout_columns, s.layout_columns_exact, s.layout_min_slot)
             });
-            let pending = specs
-                .iter()
-                .filter(|s| {
-                    s.group == group && s.host == host && s.num >= 1 && s.detached.is_some()
-                })
-                .map(|s| (s.num, s.bucket(), s.detached.unwrap(), s.scale))
-                .collect();
             (
                 main_scale,
                 main_layout,
@@ -542,7 +532,6 @@ impl ChartTabs {
                 main_chart_graphics,
                 main_chart_labels,
                 main_grid,
-                pending,
             )
         };
         // Main's detect switch and the cap that goes with it. Read apart from the tuple above only
@@ -671,7 +660,15 @@ impl ChartTabs {
         cx.observe(&backend, |this, backend, cx| {
             // Drain apply-to-all requests from detached windows before the signature early return.
             if !this.docked(cx) {
+                this.parked = true;
                 return;
+            }
+            if std::mem::take(&mut this.parked) {
+                this.resume(backend.read(cx));
+                this.restore_custom_tabs(cx);
+                let group = this.group.clone();
+                let state = backend.clone();
+                cx.defer(move |app| hosts::handover(&state, &group, Vec::new(), app));
             }
             this.sync_block(cx);
             if this.has_pending_add(cx) {
@@ -761,6 +758,8 @@ impl ChartTabs {
             host,
             block: None,
             bindings: Vec::new(),
+            parked: false,
+            followed: Vec::new(),
             coin_selected: Vec::new(),
             custom_gate_gen: HashMap::new(),
             detached: Vec::new(),
@@ -783,7 +782,6 @@ impl ChartTabs {
             last_center_chart_rev: initial_center_chart_rev,
             last_close_active_chart_rev: initial_close_active_rev,
             last_x_sync_rev: initial_x_sync_rev,
-            restore_pending,
             window_handle: window.window_handle(),
             focus: cx.focus_handle(),
             body_focus: cx.focus_handle(),
@@ -915,14 +913,15 @@ impl ChartTabs {
             // keyboard below; every other `activate: false` producer — detect, log, screener,
             // plain table navigation — keeps the documented no-focus-change contract.
             self.ensure_main(cx);
-            if !self.main_accepts_external() {
-                self.open_compare_tab(core, market, cx);
-                return;
-            }
             let from_report = matches!(history, crate::backend::ChartHistoryScope::Report { .. });
-            self.main
-                .update(cx, |p, pcx| p.open_or_focus(core, market, history, pcx));
-            self.active = Tab::Main;
+            let focus = if self.main_accepts_external() {
+                self.main
+                    .update(cx, |p, pcx| p.open_or_focus(core, market, history, pcx));
+                self.active = Tab::Main;
+                self.main.read(cx).active_focus_handle(cx)
+            } else {
+                self.open_single(core, market, history, cx)
+            };
             if let Some(tf) = tf {
                 self.show_candles_of(tf, cx);
             }
@@ -936,7 +935,7 @@ impl ChartTabs {
                 });
             } else if allow_window_activation
                 && from_report
-                && let Some(focus) = self.main.read(cx).active_focus_handle(cx)
+                && let Some(focus) = focus
             {
                 // The Report coin click must still hand the chart the keyboard. Escape is a
                 // window-root hotkey, so it reaches nothing while focus stays in the table that
@@ -1318,6 +1317,7 @@ impl ChartTabs {
                 .read(cx)
                 .preset_charts
                 .get(&self.group)
+                .filter(|hosts| hosts.live().nth(1).is_some())
                 .and_then(|hosts| hosts.active())
                 .filter(|chart| chart.host == self.host)
                 .map(|chart| chart.pane.entity_id());

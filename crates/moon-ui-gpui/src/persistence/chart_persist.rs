@@ -455,11 +455,21 @@ fn save_tabs(path: &std::path::Path, label: &str, tabs: &impl Serialize) -> bool
 /// Preserve legacy bytes and avoid creating an empty companion on a single-host profile.
 /// A migration may set its completion flag only after both writes have succeeded.
 pub fn save_all(list: &[ChartTabSpec]) -> bool {
+    save_writable(list)
+        && !moon_core::config::is_sealed(&paths::charts_path())
+        && !moon_core::config::is_sealed(&paths::chart_hosts_path())
+}
+
+/// Autosave retries only failed writes to writable files. Migration requires both files.
+pub(super) fn save_writable(list: &[ChartTabSpec]) -> bool {
     let (first, copies): (Vec<_>, Vec<_>) = list.iter().partition(|s| s.host == FIRST_HOST);
-    let primary = save_tabs(&paths::charts_path(), "charts.json", &first);
+    let primary = moon_core::config::is_sealed(&paths::charts_path())
+        || save_tabs(&paths::charts_path(), "charts.json", &first);
     let path = paths::chart_hosts_path();
-    if copies.is_empty() && matches!(path.try_exists(), Ok(false)) {
-        return primary && !moon_core::config::is_sealed(&path);
+    if moon_core::config::is_sealed(&path)
+        || (copies.is_empty() && matches!(path.try_exists(), Ok(false)))
+    {
+        return primary;
     }
     let file = HostFile {
         version: 1,

@@ -259,9 +259,15 @@ impl PresetCx<'_, '_> {
         for other in others {
             self.group.clone_from(&other);
             let destination = state.resolved(&other, id, |id| factory(mode, id));
-            state.group_mut(&other).pending_auto_add =
-                sections::chart_tabs::strip(&self.shell.backend, &other, self.app).is_none()
-                    && sections::chart_tabs::requests_add(&destination);
+            state.group_mut(&other).pending_auto_add = self
+                .shell
+                .backend
+                .read(self.app)
+                .preset_charts
+                .get(&other)
+                .and_then(|hosts| hosts.named(crate::persistence::chart_persist::FIRST_HOST))
+                .is_none()
+                && sections::chart_tabs::requests_add(&destination);
             self.apply(mode, id, &destination, false);
         }
         self.group = group;

@@ -737,6 +737,11 @@ impl super::candle_popup::CandlePopupHost for DetachedChartHost {
 /// The window's fixed `(num, bucket)` is the persistence key. Trait default methods provide shared
 /// popup and application logic.
 impl LayoutPopupHost for DetachedChartHost {
+    /// A detached window uses its own stack and kind defaults.
+    fn block_view(&self, cx: &App) -> moon_core::config::presets::sections::chart_view::KindView {
+        super::presets::stack_view(self.panel.read(cx), &self.backend.read(cx).layout)
+    }
+
     fn popup_slot(&self) -> super::popup_slot::PopupSlot {
         self.popup
     }

@@ -99,8 +99,8 @@ pub(super) struct StripNeeds {
 }
 
 impl StripNeeds {
-    /// Main and the add-tab shortcut are the two permanent tabs. Leave both beside
-    /// the overflow menu before spending room on a tool name or even its mark.
+    /// Reserve up to two leading tabs beside overflow. A block without Main
+    /// can shrink to the shortcut alone when its final chart detaches.
     pub(super) fn beside_tabs(
         tabs: &[f32],
         padding: f32,
@@ -109,7 +109,7 @@ impl StripNeeds {
         cx: &App,
     ) -> Self {
         let width = |tabs: &[f32]| tabs_width(cx, tabs, padding, gap);
-        let floor = width(&tabs[..2]);
+        let floor = width(&tabs[..tabs.len().min(2)]);
         Self::new(width(tabs), floor, floor, lite, cx)
     }
 
