@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://moonbot.pro">
+  <a href="https://moonbot.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonterminal_logo_ru">
     <img src="assets/moonbot-logo-full.svg" alt="Moonbot" height="44">
   </a>
 </p>
@@ -33,11 +33,11 @@
 </p>
 
 <p align="center">
-  <a href="https://moonterminal.pro/ru/"><b>moonterminal.pro</b></a> — скачивание, инструкция и FAQ на восьми языках ·
+  <a href="https://moonterminal.pro/ru/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonterminal_site_ru"><b>moonterminal.pro</b></a> — скачивание, инструкция и FAQ на восьми языках ·
   <a href="https://moonbot-tech.github.io/MoonTerminal/">Тур по интерфейсу</a>
 </p>
 
-MoonTerminal — десктопная оболочка для Windows, macOS и Linux, через которую трейдер управляет ядрами **[Moonbot](https://moonbot.pro)**: графики, ордера, отчёты и стратегии в одном окне. Сам терминал не торгует: он подключается к ядру Moonbot по ключу. Исходный код открыт на GitHub. Не связан с сайтом moonterminal.io и со сторонними торговыми Telegram-ботами под похожими именами.
+MoonTerminal — десктопная оболочка для Windows, macOS и Linux, через которую трейдер управляет ядрами **[Moonbot](https://moonbot.pro/?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_readme_ru)**: графики, ордера, отчёты и стратегии в одном окне. Сам терминал не торгует: он подключается к ядру Moonbot по ключу. Исходный код открыт на GitHub. Не связан с сайтом moonterminal.io и со сторонними торговыми Telegram-ботами под похожими именами.
 
 В MoonStation, серверной части MoonTerminal, есть встроенный MCP-сервер. Подключите Codex, Claude или ChatGPT, чтобы читать отчёты и логи своих торговых ядер Moonbot. В разделе **Настройки → Доступ ИИ** выберите, какие ядра увидит ассистент и на каких из них он сможет менять стратегии, торговать или менять настройки. Без станции сам MoonTerminal, пока он открыт, даёт программам с ИИ на этом же компьютере читать ваши ядра. [Как подключить ИИ к своей станции](https://github.com/Moonbot-Tech/MoonDoc/blob/main/reference/station-mcp-guide.md#connection-and-permissions) · [Диагностика рынка](docs/STATION_MARKET_READS.md)
 
@@ -200,7 +200,7 @@ Get-FileHash .\MoonTerminal.exe -Algorithm SHA256
 
 | Документ | Что внутри |
 |---|---|
-| [Инструкция для пользователей](https://moonterminal.pro/ru/) | Сайт: скачивание, справочник по интерфейсу, FAQ и история версий на восьми языках |
+| [Инструкция для пользователей](https://moonterminal.pro/ru/?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_guide_ru) | Сайт: скачивание, справочник по интерфейсу, FAQ и история версий на восьми языках |
 | [Тур по интерфейсу](https://moonbot-tech.github.io/MoonTerminal/) | Интерактивный тур: карта главного окна, первое подключение, панели, хоткеи |
 | [Архитектура](docs/ARCHITECTURE.md) | Крейты, платформенный GPU-рендеринг и живой data path |
 | [Карта решений MoonTerminal](docs/DECISIONS.md) | [От вашей правки](docs/DECISIONS.md#start-from-a-change) до её последствий в других частях терминала. Например, как кеш свечей может повлиять на отмену ордеров (на английском) |
@@ -212,5 +212,5 @@ Get-FileHash .\MoonTerminal.exe -Algorithm SHA256
 ---
 
 <p align="center">
-  Moonbot · Продвинутый терминал для торговли криптовалютой · <a href="https://moonbot.pro">moonbot.pro</a>
+  Moonbot · Продвинутый терминал для торговли криптовалютой · <a href="https://moonbot.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonterminal_footer_ru">moonbot.pro</a>
 </p>
