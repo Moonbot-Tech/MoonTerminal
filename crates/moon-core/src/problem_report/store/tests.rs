@@ -218,6 +218,86 @@ fn retire_only_matching_generated_siblings() -> io::Result<()> {
     Ok(())
 }
 
+/// A locked sibling must not promote a rollback or prevent removal of other pictures.
+#[test]
+fn interrupted_retirement_keeps_retry_evidence() -> io::Result<()> {
+    let text = "MoonTerminal-01-01-0000.txt";
+    let picture = "MoonTerminal-01-01-0000-1.png";
+    let second = "MoonTerminal-01-01-0000-2.png";
+    let temp = "MoonTerminal-01-01-0000.txt.tmp.7";
+    for locked in [picture, text, UNFINISHED] {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().join("1");
+        fs::create_dir(&folder)?;
+        for name in [UNFINISHED, text, picture, second, temp] {
+            fs::write(folder.join(name), "")?;
+        }
+        let error = retire_with(&folder, Some("MoonTerminal-01-01-0000"), |path| {
+            if path == folder.join(locked) {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                fs::remove_file(path)
+            }
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(folder.join(UNFINISHED).exists());
+        assert_eq!(folder.join(text).exists(), locked != UNFINISHED);
+        assert_eq!(folder.join(picture).exists(), locked == picture);
+        assert!(!folder.join(second).exists() && !folder.join(temp).exists());
+        assert_eq!(folders(dir.path())?, [(1, folder.clone(), true)]);
+        prune_in(dir.path(), None, None)?;
+        assert!(!folder.exists());
+    }
+    Ok(())
+}
+
+/// A scanner holding the empty directory must not make successful file removal look failed.
+#[cfg(windows)]
+#[test]
+fn directory_sharing_violation_after_cleanup_is_harmless() -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("1");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join(UNFINISHED), "")?;
+    let _held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&folder)?;
+    retire(&folder, None)?;
+    assert_eq!(fs::read_dir(&folder)?.count(), 0);
+    Ok(())
+}
+
+/// Orphans left by an interrupted deletion are safe only in a wholly generated folder.
+#[test]
+fn unmarked_leftovers_require_one_generated_family() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for number in 1..=4 {
+        let folder = dir.path().join(number.to_string());
+        fs::create_dir(&folder)?;
+        fs::write(folder.join("MoonTerminal-01-01-0000-1.png"), "")?;
+        match number {
+            1 => continue,
+            2 => fs::write(folder.join("MoonTerminal-01-01-0000-2.png.tmp.7"), "")?,
+            3 => fs::write(folder.join("MoonTerminal-02-01-0000-1.png"), "")?,
+            _ => fs::write(folder.join("notes.txt"), "")?,
+        }
+    }
+    prune_in(dir.path(), None, None)?;
+    for number in 1..=4 {
+        let path = dir
+            .path()
+            .join(number.to_string())
+            .join("MoonTerminal-01-01-0000-1.png");
+        assert_eq!(path.exists(), number > 2);
+    }
+    Ok(())
+}
+
 /// Unclassified children keep their numbers and late discoveries cannot evict this save.
 #[test]
 fn invisible_reports_and_late_numbers() -> io::Result<()> {

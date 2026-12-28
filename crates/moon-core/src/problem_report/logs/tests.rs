@@ -838,7 +838,7 @@ fn noisy_core_retains_task() -> io::Result<()> {
 #[ignore = "manual 3 and 60 source report timing"]
 fn three_logs_timing() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    for (count, mib, width) in [(3, 20, 1024), (3, 20, 100), (60, 6, 100)] {
+    for (count, mib, width) in [(3, 20, 1024), (3, 20, 100), (60, 6, 100), (3, 20, 8192)] {
         let (req, run) = noisy(dir.path(), count, mib, width)?;
         use crate::problem_report::clean::{Cleaner, KnownValues, Source as Origin};
         let known = KnownValues {
@@ -867,7 +867,11 @@ fn three_logs_timing() -> io::Result<()> {
             "{count} logs ({mib} MiB each, {width} bytes per row): {:?}",
             start.elapsed()
         );
-        assert!((BUDGET..=2 * BUDGET).contains(&bytes));
+        if width == 8192 {
+            assert!((BUDGET..=12 * 1024 * 1024).contains(&bytes));
+        } else {
+            assert!((BUDGET..=2 * BUDGET).contains(&bytes));
+        }
         assert!(b.iter().map(LogBlock::bytes).sum::<usize>() <= BUDGET);
         assert!(b.iter().all(|v| !v.records.is_empty()));
     }
@@ -1351,7 +1355,7 @@ fn fast_live_clock_joins_masked_ring_before_cleaning() -> io::Result<()> {
     Ok(())
 }
 
-/// A quiet clock cannot admit a speculative fast tail, even across midnight.
+/// A fast tail can cross midnight but cannot cross the next possible owner.
 #[test]
 fn fast_crashed_clock_respects_later_owners() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -1378,19 +1382,30 @@ fn fast_crashed_clock_respects_later_owners() -> io::Result<()> {
     )?;
     let mut runs = vec![run];
     let b = read(dir.path(), &req, &runs, BUDGET);
-    assert_eq!(lines(&b[0]), ["23:59:30.000\tINFO\t\tbefore"]);
+    assert_eq!(
+        lines(&b[0]),
+        [
+            "23:59:30.000\tINFO\t\tbefore",
+            "00:00:20.000\tINFO\t\tlast",
+            "00:00:40.000\tINFO\t\tnext"
+        ]
+    );
     assert_eq!(b[0].notes.unresolved_near_window, 0);
     assert_eq!(b[0].state, CoverageState::Whole);
     let mut later = launch(end + MINUTE, end + WINDOW_MS);
     writer(&mut later, 1, "CORE_A");
-    let check = |runs: &[PreviousRun]| {
-        let b = read(dir.path(), &req, runs, BUDGET);
-        assert_eq!(lines(&b[0]), ["23:59:30.000\tINFO\t\tbefore"]);
+    let check = |req: &LogRequest, runs: &[PreviousRun]| {
+        let b = read(dir.path(), req, runs, BUDGET);
+        assert_eq!(
+            lines(&b[0]),
+            ["23:59:30.000\tINFO\t\tbefore", "00:00:20.000\tINFO\t\tlast"]
+        );
         assert_eq!(b[0].notes.outside_writer, 0);
-        assert_eq!(b[0].state, CoverageState::Whole);
+        assert_eq!(b[0].notes.unresolved_near_window, 1);
+        assert_eq!(b[0].state, CoverageState::Cut);
     };
     runs.push(later);
-    check(&runs);
+    check(&req, &runs);
     runs.pop();
     runs[0]
         .run
@@ -1405,8 +1420,18 @@ fn fast_crashed_clock_respects_later_owners() -> io::Result<()> {
             to: None,
         });
     let b = read(dir.path(), &req, &runs, BUDGET);
-    assert_eq!(b[0].state, CoverageState::NotTaken(Reason::Shared));
+    assert!(b[0].records.is_empty());
+    assert_eq!(b[0].notes.unresolved_near_window, 2);
+    assert_eq!(b[0].state, CoverageState::Cut);
     assert_eq!(b[0].notes.outside_writer, 1);
+    req.peers.push((
+        2,
+        vec![OffsetSegment {
+            from_utc: end / 1000,
+            offset_secs: 0,
+        }],
+    ));
+    check(&req, &runs);
     Ok(())
 }
 
@@ -1500,9 +1525,9 @@ fn post_click_disk_rows_are_not_missing_receipts() -> io::Result<()> {
     Ok(())
 }
 
-/// Adding a second clock allowance would blame the next launch for incomplete coverage.
+/// Only a restart within the fast-clock allowance creates uncertain rows.
 #[test]
-fn restart_after_crash_leaves_complete_log() -> io::Result<()> {
+fn restart_after_crash_bounds_the_tail() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let end = MIDNIGHT + WINDOW_MS;
     let mut req = LogRequest::ending_at(end, &Verdict::Crash { at: end });
@@ -1526,7 +1551,18 @@ fn restart_after_crash_leaves_complete_log() -> io::Result<()> {
         )?;
         let b = read(dir.path(), &req, &[run, later], BUDGET);
         assert_eq!(lines(&b[0]), ["00:30:00.000\tINFO\t\tlast"]);
-        assert_eq!(b[0].state, CoverageState::Whole, "{:?}", b[0].notes);
+        let uncertain = delay == 20_000;
+        assert_eq!(b[0].notes.unresolved_near_window, usize::from(uncertain));
+        assert_eq!(
+            b[0].state,
+            if uncertain {
+                CoverageState::Cut
+            } else {
+                CoverageState::Whole
+            },
+            "{:?}",
+            b[0].notes
+        );
     }
     Ok(())
 }
@@ -1579,6 +1615,8 @@ fn live_clock_correction_keeps_each_shift() -> io::Result<()> {
         raw(first + 41_000, first + 1000, "confirmed"),
         raw(last, last, "last"),
         raw(last + 1000, last + 2500, "tail"),
+        raw(last + 70_000, last + MINUTE, "later"),
+        raw(last + 71_000, last + MINUTE + 1000, "later confirmed"),
     ];
     let b = live_log(
         MIDNIGHT,
@@ -1591,7 +1629,9 @@ fn live_clock_correction_keeps_each_shift() -> io::Result<()> {
             "00:01:00.000\tINFO\t\tfirst",
             "00:01:01.000\tINFO\t\tconfirmed",
             "00:25:00.000\tINFO\t\tlast",
-            "00:25:01.000\tINFO\t\ttail"
+            "00:25:01.000\tINFO\t\ttail",
+            "00:26:00.000\tINFO\t\tlater",
+            "00:26:01.000\tINFO\t\tlater confirmed"
         ]
     );
     assert_eq!(b.state, CoverageState::Whole);
@@ -1623,6 +1663,510 @@ fn slow_live_writer_at_launch() -> io::Result<()> {
     );
     assert!(!b.notes.clock_shifted);
     assert_eq!(b.state, CoverageState::Whole);
+    Ok(())
+}
+
+/// A change in placement must preserve both exported times and the explanation of any loss.
+#[test]
+fn ordinary_days() -> io::Result<()> {
+    use CoverageState::{Cut, NotTaken, Whole};
+    use Day::*;
+    /// Common changes in ownership and clock evidence across the report window.
+    #[derive(Debug, Clone, Copy)]
+    enum Day {
+        Busy,
+        Quiet,
+        RestartedUnknown,
+        Renamed,
+        Readded,
+        CoreRestart,
+        TwoLaunches,
+        OldBuild,
+        FastPair,
+        FastSingle,
+        FastCrash,
+        Turn,
+        NoTurn,
+    }
+
+    // Scenario, displayed time and message, state, (receipts, outside, unresolved, gap, unproven).
+    for (scenario, expected, state, notes) in [
+        (Busy, "02:19 old,00:30 joined", Cut, (1, 0, 0, 0, true)),
+        (Quiet, "02:19 old,00:20 joined", Cut, (1, 0, 0, 0, true)),
+        (
+            RestartedUnknown,
+            "",
+            NotTaken(Reason::UnknownWriter),
+            (0, 0, 0, 0, true),
+        ),
+        (
+            Renamed,
+            "00:05 first,00:20 last",
+            Whole,
+            (0, 0, 0, 0, false),
+        ),
+        (Readded, "00:20 last", Cut, (0, 1, 0, 0, false)),
+        (
+            CoreRestart,
+            "00:05 first,00:20 last",
+            Whole,
+            (0, 0, 0, 0, false),
+        ),
+        (
+            TwoLaunches,
+            "00:05 first,00:20 last",
+            Cut,
+            (0, 0, 0, 1, false),
+        ),
+        (OldBuild, "00:20 last", Cut, (0, 1, 0, 0, false)),
+        (
+            FastPair,
+            "00:29 joined,00:30 last",
+            Whole,
+            (0, 0, 0, 0, false),
+        ),
+        (FastSingle, "00:29 joined", Cut, (0, 0, 1, 0, false)),
+        (
+            FastCrash,
+            "00:29 joined,00:30 last",
+            Whole,
+            (0, 0, 0, 0, false),
+        ),
+        (Turn, "00:55 first,01:05 last", Whole, (0, 0, 0, 0, false)),
+        (NoTurn, "", Cut, (0, 0, 1, 0, false)),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let t = MIDNIGHT;
+        let end = t + if matches!(scenario, Turn | NoTurn) {
+            75 * MINUTE
+        } else {
+            WINDOW_MS
+        };
+        let mut req = LogRequest::ending_at(end, &Verdict::None);
+        req.terminal = matches!(scenario, TwoLaunches);
+        let mut c = core(1, "CORE_A");
+        let mut run = launch(t, end);
+        let mut runs = Vec::new();
+        let mut live = true;
+        let split = t + 15 * MINUTE;
+        let log = match scenario {
+            Busy | Quiet => {
+                c.clock.offset_secs = None;
+                let at = if matches!(scenario, Quiet) {
+                    t + 20 * MINUTE
+                } else {
+                    end
+                };
+                c.memory.push(raw(at + 120 * MINUTE, at, "joined"));
+                if matches!(scenario, Quiet) {
+                    "02:19:00.000\tINFO\t\told\n02:20:00.000\tINFO\t\tjoined\n"
+                } else {
+                    "02:19:00.000\tINFO\t\told\n02:30:00.000\tINFO\t\tjoined\n"
+                }
+            }
+            RestartedUnknown => {
+                live = false;
+                c.clock.offset_secs = None;
+                let mut later = launch(end + MINUTE, end + WINDOW_MS);
+                writer(&mut later, 1, "CORE_A");
+                runs.push(later);
+                "00:32:00.000\tINFO\t\trestart\n"
+            }
+            Renamed | Readded | CoreRestart => {
+                let first = if matches!(scenario, Renamed) {
+                    "CORE_B"
+                } else {
+                    "CORE_A"
+                };
+                let old = if matches!(scenario, Readded) { 2 } else { 1 };
+                run.run.as_mut().unwrap().facts.entries = vec![
+                    Fact::LogFile {
+                        uid: old,
+                        file: first.into(),
+                        from: t,
+                        to: Some(split - 1),
+                    },
+                    Fact::LogFile {
+                        uid: 1,
+                        file: "CORE_A".into(),
+                        from: split,
+                        to: None,
+                    },
+                ];
+                match scenario {
+                    Renamed => {
+                        fs::write(
+                            dir.path().join("2024-01-02_CORE_B.log"),
+                            "00:05:00.000\tINFO\t\tfirst\n",
+                        )?;
+                        "00:20:00.000\tINFO\t\tlast\n"
+                    }
+                    Readded => {
+                        live = false;
+                        c.clock.offset_secs = Some(7200);
+                        req.peers.push((
+                            2,
+                            vec![OffsetSegment {
+                                from_utc: t / 1000,
+                                offset_secs: 7200,
+                            }],
+                        ));
+                        "02:05:00.000\tINFO\t\tfirst\n02:20:00.000\tINFO\t\tlast\n"
+                    }
+                    _ => "00:05:00.000\tINFO\t\tfirst\n00:20:00.000\tINFO\t\tlast\n",
+                }
+            }
+            TwoLaunches => {
+                runs.push(launch(t, split - MINUTE));
+                run = launch(split, end);
+                "00:05:00.000\tINFO\tapp\tfirst\n00:14:30.000\tINFO\tapp\tgap\n00:20:00.000\tINFO\tapp\tlast\n"
+            }
+            OldBuild => {
+                run = launch(split, end);
+                "00:05:00.000\tINFO\t\tfirst\n00:20:00.000\tINFO\t\tlast\n"
+            }
+            FastPair | FastSingle | FastCrash => {
+                live = !matches!(scenario, FastCrash);
+                if matches!(scenario, FastPair) {
+                    c.memory.push(raw(end - 20_000, end - MINUTE, "joined"));
+                }
+                if live {
+                    c.memory.push(raw(end + 40_000, end, "last"));
+                }
+                "00:29:40.000\tINFO\t\tjoined\n00:30:40.000\tINFO\t\tlast\n"
+            }
+            Turn | NoTurn => {
+                c.offsets.push(OffsetSegment {
+                    from_utc: t / 1000,
+                    offset_secs: 7200,
+                });
+                c.clock.offset_secs = Some(3600);
+                c.clock.observed_at_utc = t + 60 * MINUTE;
+                if matches!(scenario, Turn) {
+                    "02:55:00.000\tINFO\t\tfirst\n02:05:00.000\tINFO\t\tlast\n"
+                } else {
+                    "02:05:00.000\tINFO\t\tlast\n"
+                }
+            }
+        };
+        if !live {
+            run.crash = Some(CrashRecord {
+                native: Some(Incident {
+                    at: end,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+        let label = if req.terminal { "app" } else { "CORE_A" };
+        fs::write(dir.path().join(format!("2024-01-02_{label}.log")), log)?;
+        if !req.terminal {
+            if run.run.as_ref().unwrap().facts.entries.is_empty() {
+                writer(&mut run, 1, label);
+            }
+            req.cores.push(c);
+        }
+        let id = run.id.clone();
+        runs.push(run);
+        let b = collect_in(
+            dir.path(),
+            &req,
+            &runs,
+            live.then_some(id.as_str()),
+            &[],
+            BUDGET,
+            |_, s| Some(s.into()),
+            |_, _| {},
+        )
+        .remove(0);
+        let result = lines(&b)
+            .iter()
+            .map(|s| format!("{} {}", &s[..5], s.rsplit('\t').next().unwrap()))
+            .collect::<Vec<_>>()
+            .join(",");
+        let n = &b.notes;
+        assert_eq!(result, expected, "{scenario:?} {n:?}");
+        assert_eq!(b.state, state, "{scenario:?} {n:?}");
+        assert_eq!(
+            (
+                n.receipt_rows,
+                n.outside_writer,
+                n.unresolved_near_window,
+                n.between_launches.as_ref().map_or(0, |gap| gap.lines),
+                n.ownership_unproven
+            ),
+            notes,
+            "{scenario:?}"
+        );
+        assert!(!n.clock_ran_back, "{scenario:?}");
+        match scenario {
+            Quiet => assert_eq!(n.last_ms, Some(t + 20 * MINUTE)),
+            TwoLaunches => {
+                let gap = n.between_launches.as_ref().unwrap();
+                assert_eq!((gap.from_ms, gap.to_ms), (split - 30_000, split - 30_000));
+            }
+            FastPair => assert_eq!(b.records[0].at_ms, end - MINUTE),
+            FastCrash => assert_eq!(n.last_ms, Some(end + 40_000)),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A lost checkpoint cannot establish either silence or exclusive ownership after a restart.
+#[test]
+fn short_off_stream_and_offline_restart() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let mut req = LogRequest::ending_at(end, &Verdict::None);
+    req.terminal = false;
+    req.cores.push(core(1, "CORE_A"));
+    req.cores[0].stream_on = false;
+    let mut run = launch(end - MINUTE, end);
+    for live in [true, false] {
+        let b = collect_in(
+            dir.path(),
+            &req,
+            std::slice::from_ref(&run),
+            live.then_some(run.id.as_str()),
+            &[],
+            BUDGET,
+            |_, s| Some(s.into()),
+            |_, _| {},
+        );
+        assert_eq!(b[0].state, CoverageState::StreamOff);
+        assert!(b[0].notes.skipped_days.is_empty());
+    }
+    run.run.as_mut().unwrap().facts.omitted = true;
+    assert_eq!(
+        read(dir.path(), &req, std::slice::from_ref(&run), BUDGET)[0].state,
+        CoverageState::NotTaken(Reason::UnknownWriter)
+    );
+    run.run.as_mut().unwrap().facts.omitted = false;
+    writer(&mut run, 1, "CORE_A");
+    req.cores[0].stream_on = true;
+    req.cores[0].clock.offset_secs = None;
+    fs::write(
+        dir.path().join("2024-01-02_CORE_A.log"),
+        "02:29:30.000\tINFO\t\tlast\n",
+    )?;
+    let mut later = launch(end + MINUTE, end + WINDOW_MS);
+    writer(&mut later, 2, "CORE_B");
+    let mut runs = [run, later];
+    let b = read(dir.path(), &req, &runs, BUDGET);
+    assert_eq!(lines(&b[0]), ["02:29:30.000\tINFO\t\tlast"]);
+    assert_eq!(b[0].state, CoverageState::Cut);
+    runs[1].run.as_mut().unwrap().facts.omitted = true;
+    assert_eq!(
+        read(dir.path(), &req, &runs, BUDGET)[0].state,
+        CoverageState::NotTaken(Reason::UnknownWriter)
+    );
+    runs[1].run = None;
+    runs[1].id = format!("{}-1", end + MINUTE);
+    assert_eq!(
+        read(dir.path(), &req, &runs, BUDGET)[0].state,
+        CoverageState::NotTaken(Reason::UnknownWriter)
+    );
+    Ok(())
+}
+
+/// A receipt under the previous label must anchor both files, including the newer suffix.
+#[test]
+fn quiet_rename_uses_the_joined_clock_across_files() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let mut req = LogRequest::ending_at(end, &Verdict::None);
+    req.terminal = false;
+    let mut c = core(1, "CORE_B");
+    c.clock.offset_secs = None;
+    c.memory.push(raw(
+        MIDNIGHT + 125 * MINUTE,
+        MIDNIGHT + 5 * MINUTE,
+        "joined",
+    ));
+    req.cores.push(c);
+    let mut run = launch(MIDNIGHT, end);
+    let split = MIDNIGHT + 15 * MINUTE;
+    run.run.as_mut().unwrap().facts.entries = vec![
+        Fact::LogFile {
+            uid: 1,
+            file: "CORE_A".into(),
+            from: MIDNIGHT,
+            to: Some(split - 1),
+        },
+        Fact::LogFile {
+            uid: 1,
+            file: "CORE_B".into(),
+            from: split,
+            to: None,
+        },
+    ];
+    fs::write(
+        dir.path().join("2024-01-02_CORE_A.log"),
+        "01:59:00.000\tINFO\t\tstale\n02:05:00.000\tINFO\t\tjoined\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-02_CORE_B.log"),
+        "02:20:00.000\tINFO\t\tlast\n",
+    )?;
+    let b = collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        &[],
+        BUDGET,
+        |_, s| Some(s.into()),
+        |_, _| {},
+    );
+    assert_eq!(
+        lines(&b[0]),
+        ["00:05:00.000\tINFO\t\tjoined", "02:20:00.000\tINFO\t\tlast"]
+    );
+    assert_eq!(b[0].notes.last_ms, Some(MIDNIGHT + 140 * MINUTE));
+    assert_eq!(b[0].notes.receipt_rows, 1);
+    assert!(!b[0].notes.clock_ran_back);
+    Ok(())
+}
+
+/// Only a matched suffix can clear an unknown peer, and only after that peer closed.
+#[test]
+fn receipt_clears_only_a_closed_peer() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let open = MIDNIGHT + 10 * MINUTE;
+    let mut req = LogRequest::ending_at(end, &Verdict::None);
+    req.terminal = false;
+    let mut c = core(1, "CORE_A");
+    c.memory.push(raw(open + MINUTE, open + MINUTE, "joined"));
+    req.cores.push(c);
+    fs::write(
+        dir.path().join("2024-01-02_CORE_A.log"),
+        "00:10:01.000\tINFO\t\tprefix\n00:11:00.000\tINFO\t\tjoined\n00:12:00.000\tINFO\t\tsuffix\n",
+    )?;
+    for close in [open - 1, open, end] {
+        let mut run = launch(MIDNIGHT, end);
+        run.run.as_mut().unwrap().facts.entries = vec![
+            Fact::LogFile {
+                uid: 2,
+                file: "CORE_A".into(),
+                from: MIDNIGHT,
+                to: Some(close),
+            },
+            Fact::LogFile {
+                uid: 1,
+                file: "CORE_A".into(),
+                from: open,
+                to: None,
+            },
+        ];
+        let b = collect_in(
+            dir.path(),
+            &req,
+            std::slice::from_ref(&run),
+            Some(&run.id),
+            &[],
+            BUDGET,
+            |_, s| Some(s.into()),
+            |_, _| {},
+        );
+        if close < open {
+            assert_eq!(
+                lines(&b[0]),
+                [
+                    "00:11:00.000\tINFO\t\tjoined",
+                    "00:12:00.000\tINFO\t\tsuffix"
+                ]
+            );
+            assert_eq!(b[0].notes.outside_writer, 1);
+            assert_eq!(b[0].notes.memory_lines, 0);
+        } else {
+            assert_eq!(lines(&b[0]), ["00:11:00.000\tINFO\t\tjoined"]);
+            assert_eq!(b[0].notes.outside_writer, 3);
+            assert_eq!(b[0].notes.memory_lines, 1);
+        }
+        assert_eq!(b[0].state, CoverageState::Cut);
+    }
+    Ok(())
+}
+
+/// Neither a draining backlog nor a stall just before the click proves a new clock.
+#[test]
+fn delayed_groups_use_the_accepted_baseline() -> io::Result<()> {
+    for deltas in [[-20, -20, -15, -15, 0, 0], [0, 0, 0, 0, -20, -20]] {
+        let mut c = core(1, "CORE_A");
+        for (i, delta) in deltas.into_iter().enumerate() {
+            let recv = MIDNIGHT + (i as i64 + 1) * MINUTE;
+            c.memory.push(raw(recv + delta * 1000, recv, "event"));
+        }
+        let b = live_log(
+            MIDNIGHT,
+            c,
+            "00:03:30.000\tINFO\t\tfirst\n00:05:30.000\tINFO\t\tlast\n",
+        )?;
+        assert!(lines(&b).contains(&"00:03:30.000\tINFO\t\tfirst"));
+        assert!(lines(&b).contains(&"00:05:30.000\tINFO\t\tlast"));
+        assert!(!b.notes.clock_shifted);
+    }
+    Ok(())
+}
+
+/// Appending across a block boundary cannot change the measured offsets or rows.
+#[test]
+fn repeated_pass_uses_the_same_byte_range() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("2024-01-02_CORE_A.log");
+    let prefix = "00:01:00.000\tINFO\t\told\n".repeat(16_000);
+    let first = "02:55:00.000\tINFO\t\tfirst\n";
+    fs::write(
+        &file,
+        format!("{prefix}{first}02:05:00.000\tINFO\t\tsecond\n"),
+    )?;
+    let mut notes = Notes::default();
+    let mut snapshot = read::Snapshot::open(&file, 120 * MINUTE, None, &mut notes)?;
+    for _ in 0..2 {
+        let mut offsets = Vec::new();
+        snapshot.visit(&mut notes, |offset, time, _, _| {
+            if time >= 120 * MINUTE {
+                offsets.push(offset);
+            }
+        })?;
+        assert_eq!(
+            offsets,
+            [prefix.len() as u64, (prefix.len() + first.len()) as u64]
+        );
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&file)?
+            .write_all(first.repeat(3000).as_bytes())?;
+    }
+    Ok(())
+}
+
+/// A small reserve must drop long rows before invoking the cleaner on complete TSV lines.
+#[test]
+fn long_rows_only_clean_reserve_survivors() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (req, run) = noisy(dir.path(), 1, 1, 8192)?;
+    let mut calls = 0;
+    let b = collect_in(
+        dir.path(),
+        &req,
+        &[run],
+        None,
+        &[],
+        2100,
+        |_, row| {
+            calls += 1;
+            assert!(row.starts_with("00:") && row.len() > 8100);
+            Some(row.to_owned())
+        },
+        |_, _| {},
+    );
+    assert_eq!(calls, 2);
+    assert_eq!(b[0].records.len(), 1);
+    assert!(b[0].records[0].text.contains("(42)"));
+    assert_eq!(b[0].notes.shortened, 1);
     Ok(())
 }
 

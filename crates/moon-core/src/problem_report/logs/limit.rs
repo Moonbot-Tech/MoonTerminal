@@ -1,10 +1,22 @@
-//! Bound cleaner work on short rows and charge long messages only after cleaning and shortening.
+//! Keep whole raw fields under a separate ceiling and clean only the shared reserve.
 
 use super::{CoverageState, LogBlock, Notes};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
 const MESSAGE_BYTES: usize = 2048;
+/// Leave room for a maximum-sized line even when the report budget is small.
+const RAW_BYTES: usize = 12 * 1024 * 1024;
+const TIME_PREFIX: usize = 13;
+
+/// Compute the same UTF-8 boundaries for budgeting and for shortening after cleaning.
+fn middle(message: &str) -> Option<std::ops::Range<usize>> {
+    if message.len() <= MESSAGE_BYTES {
+        return None;
+    }
+    let edge = (MESSAGE_BYTES - 32) / 2;
+    Some(message.floor_char_boundary(edge)..message.ceil_char_boundary(message.len() - edge))
+}
 
 /// A report row can only come from the cleaner, never the raw retention queue.
 pub struct CleanRecord {
@@ -38,16 +50,14 @@ impl CleanRecord {
             .splitn(4, '\t')
             .nth(3)
             .map_or(0, |m| self.text.len() - m.len());
-        let len = self.text.len() - start;
-        if len <= MESSAGE_BYTES {
+        let Some(range) = middle(&self.text[start..]) else {
             return;
-        }
-        let edge = (MESSAGE_BYTES - 32) / 2;
-        let left = self.text.floor_char_boundary(start + edge);
-        let right = self.text.ceil_char_boundary(self.text.len() - edge);
-        self.dropped_bytes = right - left;
-        self.text
-            .replace_range(left..right, &format!("...[-{} B]...", self.dropped_bytes));
+        };
+        self.dropped_bytes = range.len();
+        self.text.replace_range(
+            start + range.start..start + range.end,
+            &format!("...[-{} B]...", self.dropped_bytes),
+        );
         self.text.shrink_to_fit();
     }
 }
@@ -82,12 +92,6 @@ pub(super) enum Priority {
     Marker,
 }
 
-/// Long records are cleaned immediately so the reserve never holds an oversized raw row.
-pub(super) enum Candidate {
-    Raw(String),
-    Ready(CleanRecord),
-}
-
 /// A wall stamp may have a relative position but no measured UTC equivalent.
 #[derive(Clone, Copy)]
 pub(super) struct Timing {
@@ -105,6 +109,7 @@ struct Row<T> {
     payload: T,
     order: usize,
     bytes: usize,
+    raw_bytes: usize,
 }
 
 /// Preserve both edges of ordinary activity independently of the protected rows.
@@ -116,6 +121,7 @@ pub(super) struct Pending<T = CleanRecord> {
     head_bytes: usize,
     tail_bytes: usize,
     bytes: usize,
+    raw_bytes: usize,
     order: usize,
     cut: bool,
 }
@@ -131,6 +137,7 @@ impl<T> Default for Pending<T> {
             head_bytes: 0,
             tail_bytes: 0,
             bytes: 0,
+            raw_bytes: 0,
             order: 0,
             cut: false,
         }
@@ -143,6 +150,7 @@ impl<T> Pending<T> {
         row.order = self.order;
         self.order += 1;
         self.bytes += row.bytes;
+        self.raw_bytes += row.raw_bytes;
         if row.priority == Priority::Marker {
             self.markers.insert((row.time.position, row.order), row);
         } else if row.priority == Priority::Recent {
@@ -164,7 +172,7 @@ impl<T> Pending<T> {
                 self.head.push(first);
             }
         }
-        while self.bytes > cap {
+        while self.bytes > cap || self.raw_bytes > RAW_BYTES {
             self.remove(notes);
         }
     }
@@ -185,6 +193,7 @@ impl<T> Pending<T> {
         };
         if let Some(row) = row {
             self.bytes -= row.bytes;
+            self.raw_bytes -= row.raw_bytes;
             let gap = if row.priority == Priority::Ordinary {
                 self.cut = true;
                 &mut notes.middle
@@ -221,30 +230,22 @@ impl<T> Pending<T> {
     }
 }
 
-impl Pending<Candidate> {
-    /// Defer small rows to the shared pass. Shortening a raw message could split a secret.
+impl Pending<String> {
+    /// Reserve the shortened TSV size without formatting or exposing a partial secret.
     pub fn retain(
         &mut self,
         time: Timing,
         priority: Priority,
         writer: Option<i64>,
-        line: String,
+        fields: &str,
+        message: &str,
         budget: usize,
         notes: &mut Notes,
-        clean: impl FnOnce(&str) -> Option<String>,
     ) {
-        let (payload, bytes) = if line.len() > MESSAGE_BYTES {
-            let Some(text) = clean(&line) else {
-                notes.cleaner_drops += 1;
-                return;
-            };
-            let record = CleanRecord::cleaned(time.display, text);
-            let bytes = record.bytes();
-            (Candidate::Ready(record), bytes)
-        } else {
-            let bytes = line.len() + 1;
-            (Candidate::Raw(line), bytes)
-        };
+        let raw_bytes = TIME_PREFIX + fields.len() + 1;
+        let bytes = middle(message).map_or(raw_bytes, |range| {
+            raw_bytes - range.len() + "...[- B]...".len() + range.len().ilog10() as usize + 1
+        });
         self.push(
             Row {
                 time,
@@ -252,7 +253,8 @@ impl Pending<Candidate> {
                 writer_start: writer.unwrap_or_default(),
                 memory: writer.is_none(),
                 bytes,
-                payload,
+                raw_bytes,
+                payload: fields.to_owned(),
                 order: 0,
             },
             budget.saturating_mul(2),
@@ -282,16 +284,16 @@ impl Pending<Candidate> {
         }
         let mut result = Pending::default();
         for row in rows {
-            let record = match row.payload {
-                Candidate::Ready(record) => record,
-                Candidate::Raw(line) => {
-                    let Some(text) = clean(block.source, &line) else {
-                        block.notes.cleaner_drops += 1;
-                        continue;
-                    };
-                    CleanRecord::cleaned(row.time.display, text)
-                }
+            let line = format!(
+                "{}\t{}",
+                crate::applog::split_unix_ms(row.time.display).1,
+                row.payload
+            );
+            let Some(text) = clean(block.source, &line) else {
+                block.notes.cleaner_drops += 1;
+                continue;
             };
+            let record = CleanRecord::cleaned(row.time.display, text);
             result.push(
                 Row {
                     time: row.time,
@@ -299,6 +301,7 @@ impl Pending<Candidate> {
                     priority: row.priority,
                     memory: row.memory,
                     bytes: record.bytes(),
+                    raw_bytes: 0,
                     payload: record,
                     order: 0,
                 },
@@ -341,7 +344,8 @@ impl Pending {
 /// ordinary block first keeps a noisy source from evicting every quiet source.
 pub(super) fn fit<T>(blocks: &mut [(LogBlock, Pending<T>)], cap: usize) {
     let mut total: usize = blocks.iter().map(|(_, rows)| rows.bytes).sum();
-    if total <= cap {
+    let mut raw: usize = blocks.iter().map(|(_, rows)| rows.raw_bytes).sum();
+    if total <= cap && raw <= RAW_BYTES {
         return;
     }
     let mut ranked: BinaryHeap<_> = blocks
@@ -350,14 +354,16 @@ pub(super) fn fit<T>(blocks: &mut [(LogBlock, Pending<T>)], cap: usize) {
         .filter(|(_, (_, rows))| rows.bytes > 0)
         .map(|(i, (_, rows))| (rows.rank(), i))
         .collect();
-    while total > cap {
+    while total > cap || raw > RAW_BYTES {
         let Some(mut largest) = ranked.peek_mut() else {
             break;
         };
         let (block, rows) = &mut blocks[largest.1];
         let before = rows.bytes;
+        let raw_before = rows.raw_bytes;
         rows.remove(&mut block.notes);
         total -= before - rows.bytes;
+        raw -= raw_before - rows.raw_bytes;
         if rows.bytes == 0 {
             std::collections::binary_heap::PeekMut::pop(largest);
         } else {

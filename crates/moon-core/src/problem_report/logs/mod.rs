@@ -29,6 +29,8 @@ pub struct LogRequest {
     pub window_ms: i64,
     pub terminal: bool,
     pub cores: Vec<CoreSource>,
+    /// Offset history for other writers, including removed cores still known to storage.
+    pub peers: Vec<(u64, Vec<OffsetSegment>)>,
     pub attached: Option<Attached>,
 }
 
@@ -44,6 +46,7 @@ impl LogRequest {
             window_ms: WINDOW_MS,
             terminal: true,
             cores: Vec::new(),
+            peers: Vec::new(),
             attached: None,
         }
     }
@@ -119,7 +122,7 @@ pub struct Notes {
     pub between_launches: Option<Omission>,
     pub commands: usize,
     pub outside_writer: usize,
-    /// In-window ring receipts that could not be placed on the measured live clock.
+    /// Unplaced receipts, repeated stamps and uncertain rows near an ended launch.
     pub unresolved_near_window: usize,
     /// File freshness alone cannot identify the first row written by this launch.
     pub ownership_unproven: bool,

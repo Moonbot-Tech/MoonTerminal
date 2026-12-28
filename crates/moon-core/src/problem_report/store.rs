@@ -44,12 +44,9 @@ pub struct Saved {
     pub prune_error: Option<SaveError>,
 }
 
-/// Only a regular report with the generated DD-MM-HHMM basename establishes ownership.
-fn report_name(name: &str) -> bool {
-    let Some(stamp) = name
-        .strip_prefix("MoonTerminal-")
-        .and_then(|n| n.strip_suffix(".txt"))
-    else {
+/// Validate the generated DD-MM-HHMM stem independently of the sibling extension.
+fn report_stem(name: &str) -> bool {
+    let Some(stamp) = name.strip_prefix("MoonTerminal-") else {
         return false;
     };
     let [a, b, b'-', c, d, b'-', e, f, g, h] = stamp.as_bytes() else {
@@ -82,56 +79,115 @@ fn atomic_base(name: &str) -> &str {
     }
 }
 
-/// Match the text and picture sequence for this report only.
-fn generated(base: &str, stem: &str) -> bool {
-    base.strip_prefix(stem).is_some_and(|tail| {
-        tail == ".txt"
-            || tail
-                .strip_prefix('-')
-                .and_then(|n| n.strip_suffix(".png"))
-                .and_then(number)
-                .is_some()
-    })
+/// Only canonical report names and numbered pictures can identify a leftover stem.
+fn generated_stem(base: &str) -> Option<&str> {
+    let stem = if let Some(text) = base.strip_suffix(".txt") {
+        text
+    } else {
+        let (stem, index) = base.strip_suffix(".png")?.rsplit_once('-')?;
+        number(index)?;
+        stem
+    };
+    report_stem(stem).then_some(stem)
+}
+
+/// Without a text or marker, require every entry to be a generated sibling of one report.
+#[derive(Default)]
+struct Inventory {
+    names: Vec<String>,
+    stems: Vec<String>,
+    finished: bool,
+    marker: bool,
+    leftovers: bool,
+}
+
+impl Inventory {
+    /// Do not classify a partial listing or follow any links.
+    fn read(folder: &Path) -> io::Result<Self> {
+        let mut files = Self::default();
+        let mut orphan = None;
+        let mut foreign = false;
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                foreign = true;
+                continue;
+            }
+            let Ok(name) = entry.file_name().into_string() else {
+                foreign = true;
+                continue;
+            };
+            let base = atomic_base(&name);
+            if base == UNFINISHED {
+                files.marker |= name == UNFINISHED;
+            } else if let Some(stem) = generated_stem(base) {
+                foreign |= orphan.get_or_insert_with(|| stem.to_owned()) != stem;
+                if base.ends_with(".txt") {
+                    files.finished |= name == base;
+                    files.stems.push(stem.to_owned());
+                }
+            } else {
+                foreign = true;
+                continue;
+            }
+            files.names.push(name);
+        }
+        files.leftovers = !foreign && !files.names.is_empty() && !files.finished;
+        if files.leftovers && files.stems.is_empty() {
+            files.stems.extend(orphan);
+        }
+        Ok(files)
+    }
 }
 
 /// Remove only regular generated siblings. Leave a nonempty directory to its owner.
 fn retire(folder: &Path, reserved: Option<&str>) -> io::Result<()> {
+    retire_with(folder, reserved, |path| fs::remove_file(path))
+}
+
+/// Finish each deletion stage before removing the evidence needed to retry it.
+fn retire_with(
+    folder: &Path,
+    reserved: Option<&str>,
+    mut remove: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     if !folder.symlink_metadata()?.is_dir() {
         return Ok(());
     }
-    let mut files = Vec::new();
-    let mut stems = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() {
+    let files = Inventory::read(folder)?;
+    let mut stages = [Vec::new(), Vec::new(), Vec::new()];
+    for name in files.names {
+        let base = atomic_base(&name);
+        if base != UNFINISHED
+            && !generated_stem(base).is_some_and(|stem| {
+                reserved.map_or_else(|| files.stems.iter().any(|s| s == stem), |s| s == stem)
+            })
+        {
             continue;
         }
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
+        let stage = if name == UNFINISHED {
+            2
+        } else {
+            usize::from(name.ends_with(".txt"))
         };
-        if reserved.is_none() {
-            let base = atomic_base(&name);
-            if report_name(base) {
-                stems.push(base.trim_end_matches(".txt").to_owned());
+        stages[stage].push(name);
+    }
+    for stage in stages {
+        let mut failure = None;
+        for name in stage {
+            if let Err(e) = remove(&folder.join(name)) {
+                if e.kind() != io::ErrorKind::NotFound {
+                    failure.get_or_insert(e);
+                }
             }
         }
-        files.push(name);
-    }
-    if let Some(stem) = reserved {
-        stems.push(stem.into());
-    }
-    for name in files {
-        let base = atomic_base(&name);
-        if base != UNFINISHED && !stems.iter().any(|stem| generated(base, stem)) {
-            continue;
-        }
-        match fs::remove_file(folder.join(name)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
+        if let Some(e) = failure {
+            return Err(e);
         }
     }
     match fs::remove_dir(folder) {
         Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => Ok(()),
         result => result,
     }
 }
@@ -144,17 +200,9 @@ fn report_folder(entry: fs::DirEntry) -> Option<(u64, PathBuf, bool)> {
     if !entry.file_type().ok()?.is_dir() {
         return None;
     }
-    let mut finished = false;
-    let mut unfinished = false;
-    for item in fs::read_dir(entry.path()).ok()? {
-        let item = item.ok()?;
-        if item.file_type().ok()?.is_file() {
-            let name = item.file_name();
-            unfinished |= name == UNFINISHED;
-            finished |= name.to_str().is_some_and(report_name);
-        }
-    }
-    (unfinished || finished).then(|| (number, entry.path(), unfinished))
+    let files = Inventory::read(&entry.path()).ok()?;
+    let unfinished = files.marker || files.leftovers;
+    (unfinished || files.finished).then(|| (number, entry.path(), unfinished))
 }
 
 /// Only failure to open the root prevents saving. Ignore inaccessible or vanished children.

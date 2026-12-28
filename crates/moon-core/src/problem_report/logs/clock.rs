@@ -3,10 +3,10 @@
 use super::span::{DAY, Span};
 use super::{CoreSource, Notes};
 use crate::applog;
-use crate::db::ReportAxis;
+use crate::db::{OffsetSegment, ReportAxis};
 
 /// Ping rounds to a quarter hour, leaving at most half a step on either side.
-const REMAINDER_MS: i64 = 450_000;
+pub(super) const REMAINDER_MS: i64 = 450_000;
 
 /// Producers timestamp before acquiring the writer lock. Allow brief scheduling inversions.
 const REORDER_MS: i64 = 3_000;
@@ -42,12 +42,12 @@ pub(super) fn received(periods: &[Period], stamp: i64, receipt: i64, live: Span)
 #[derive(Default)]
 pub(super) struct Order {
     previous: Option<i64>,
-    turns: Vec<(usize, i64, i64)>,
+    turns: Vec<(u64, i64, i64)>,
 }
 
 impl Order {
     /// A drop larger than a scheduling inversion can separate the two occurrences.
-    pub fn observe(&mut self, index: usize, stamp: i64, periods: &[Period]) {
+    pub fn observe(&mut self, offset: u64, stamp: i64, periods: &[Period]) {
         let Some(prev) = self.previous.replace(stamp) else {
             return;
         };
@@ -61,15 +61,15 @@ impl Order {
                 && b.utc.contains(stamp.saturating_sub(b.shift))
                 && prev.saturating_sub(a.shift) <= stamp.saturating_sub(b.shift)
             {
-                self.turns.push((index, a.utc.to, b.utc.from));
+                self.turns.push((offset, a.utc.to, b.utc.from));
             }
         }
     }
 
     /// Reject a candidate on the wrong side of an observed clock change.
-    fn permits(&self, index: usize, at: i64) -> bool {
+    fn permits(&self, offset: u64, at: i64) -> bool {
         self.turns.iter().all(|&(turn, before, after)| {
-            if index < turn {
+            if offset < turn {
                 at <= before
             } else {
                 at >= after
@@ -84,10 +84,10 @@ pub(super) fn disk_time(
     stamp: i64,
     joined: Option<i64>,
     order: &Order,
-    index: usize,
+    offset: u64,
     window: Span,
 ) -> Option<(i64, bool)> {
-    if let Some(at) = joined.filter(|at| order.permits(index, *at)) {
+    if let Some(at) = joined.filter(|at| order.permits(offset, *at)) {
         return Some((at, true));
     }
     if let [period] = periods {
@@ -98,7 +98,7 @@ pub(super) fn disk_time(
         let at = stamp.saturating_sub(p.shift);
         p.utc.contains(at).then_some(at)
     });
-    let mut candidates = valid.clone().filter(|&at| order.permits(index, at));
+    let mut candidates = valid.clone().filter(|&at| order.permits(offset, at));
     if let Some(at) = candidates.next() {
         if candidates.next().is_none() {
             return Some((at, window.contains(at)));
@@ -120,7 +120,12 @@ pub(super) fn disk_time(
 
 /// Split the measured live tail at clock corrections. Within a stable interval the
 /// largest delta has the least transport delay. Keep the zone separate for display.
-pub(super) fn align(periods: &mut Vec<Period>, core: &CoreSource, live: Option<Span>) {
+pub(super) fn align(
+    periods: &mut Vec<Period>,
+    core: &CoreSource,
+    live: Option<Span>,
+    earlier_launch: bool,
+) {
     let Some(last) = periods.last_mut() else {
         return;
     };
@@ -145,28 +150,33 @@ pub(super) fn align(periods: &mut Vec<Period>, core: &CoreSource, live: Option<S
         if part.len() < 2 {
             continue;
         }
-        // A temporary decrease in wall-minus-receipt is queued transport, even across a batch.
-        let prior = if i == 0 { 0 } else { groups[i - 1][0].1 };
-        if prior > part[0].1
-            && groups[i + 1..]
-                .iter()
-                .any(|g| g[0].1.abs_diff(prior) <= REORDER_MS as u64)
-        {
-            continue;
-        }
         let delta = part
             .iter()
             .map(|&(_, d)| d)
             .max()
             .expect("nonempty clock segment");
+        // The first group establishes the baseline. A trailing drop or a return to
+        // the accepted baseline cannot distinguish a correction from queued delivery.
+        let previous = periods.last_mut().expect("measured period");
+        let prior = previous.shift - zone;
+        if delta < prior
+            && ((i > 0 && i + 1 == groups.len())
+                || groups[i + 1..]
+                    .iter()
+                    .any(|g| g[0].1.abs_diff(prior) <= REORDER_MS as u64))
+        {
+            continue;
+        }
         // The first corrected stamp can precede its receipt by the transport delay.
-        let start = if i == 0 {
+        let start = if i == 0 && !earlier_launch {
+            // The unowned prefix is scanned for losses, not a second clock period.
+            previous.utc.from
+        } else if i == 0 {
             utc.from
         } else {
             part[0].0.saturating_sub(delta - part[0].1).max(utc.from)
         };
         let shift = zone + delta;
-        let previous = periods.last_mut().expect("measured period");
         if shift == previous.shift {
             continue;
         }
@@ -239,27 +249,39 @@ impl Day {
 
 /// Resolve boundaries in UTC, before applying a shift. A wall stamp alone cannot select
 /// its offset on either side of a step across midnight.
-pub(super) fn periods(core: Option<&CoreSource>, window: Span) -> Vec<Period> {
+fn periods(core: Option<&CoreSource>, window: Span) -> Vec<Period> {
     let Some(core) = core else {
         return vec![Period {
             utc: window,
             shift: 0,
         }];
     };
+    measured(core.uid, &core.offsets, Some(core.clock), window)
+}
+
+/// Selected writers can add a live observation to their stored offset history.
+pub(super) fn measured(
+    uid: u64,
+    offsets: &[OffsetSegment],
+    live: Option<super::CoreTimeOffsetStatus>,
+    window: Span,
+) -> Vec<Period> {
     let mut axis = ReportAxis::default();
-    let mut offsets = core.offsets.clone();
+    let mut offsets = offsets.to_vec();
     offsets.sort_by_key(|s| s.from_utc);
     for segment in offsets {
-        axis.observe(core.uid, segment);
+        axis.observe(uid, segment);
     }
-    applog::clock::observe(&mut axis, core.uid, core.clock);
+    if let Some(clock) = live {
+        applog::clock::observe(&mut axis, uid, clock);
+    }
     let mut parts = Vec::new();
     let mut to = window.to;
-    while let Some(segment) = axis.segment_at(core.uid, to.div_euclid(1000)) {
+    while let Some(segment) = axis.segment_at(uid, to.div_euclid(1000)) {
         let boundary = segment.from_utc.saturating_mul(1000);
         let from = if boundary <= window.from
             || boundary > to
-            || axis.segment_at(core.uid, segment.from_utc.saturating_sub(1)) == Some(segment)
+            || axis.segment_at(uid, segment.from_utc.saturating_sub(1)) == Some(segment)
         {
             window.from
         } else {

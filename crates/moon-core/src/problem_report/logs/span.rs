@@ -1,6 +1,6 @@
 //! Intersect the requested interval with independent run and writer evidence.
 
-use super::{CoreSource, LogRequest, Notes, Omission, Reason, Source, WINDOW_MS, clock};
+use super::{LogRequest, Notes, Omission, Reason, Source, WINDOW_MS, clock};
 use crate::applog::sanitize_label;
 use crate::db::{MAX_OFFSET_SECS, MIN_OFFSET_SECS};
 use crate::problem_report::runs::{self, Fact, PreviousRun, RunRecord, Verdict, WriterHistory};
@@ -37,11 +37,32 @@ impl Span {
     }
 }
 
+/// A receipt can clear a past unmeasured writer, never an overlapping or measured one.
+pub(super) struct Conflict {
+    wall: Span,
+    unknown_end: Option<i64>,
+}
+
+impl Conflict {
+    /// Proof is local to this file and starts at the first matching ring occurrence.
+    pub fn covers(&self, stamp: i64, proven_from: Option<i64>) -> bool {
+        self.wall.contains(stamp)
+            && !matches!((self.unknown_end, proven_from), (Some(end), Some(start)) if end < start)
+    }
+}
+
+/// Missing writer pages cannot rule out a competing file.
+fn complete(run: &RunRecord) -> bool {
+    run.labels == 1 && (!run.facts.omitted || run.facts.writers == Some(WriterHistory::Complete))
+}
+
 /// Run intervals clipped to the requested window. The live id alone can extend a heartbeat.
 pub(super) struct Evidence<'a> {
     pub window: Span,
     pub live: Option<Span>,
     next_launch: Option<i64>,
+    unreadable: Vec<i64>,
+    pub ended: bool,
     history: Vec<(&'a RunRecord, i64)>,
     runs: Vec<(Span, &'a RunRecord)>,
 }
@@ -52,6 +73,8 @@ impl<'a> Evidence<'a> {
         let mut live = None;
         let mut spans = Vec::new();
         let mut next_launch = None;
+        let mut unreadable = Vec::new();
+        let mut ended = false;
         let mut history = Vec::new();
         for pair in runs {
             let start = pair
@@ -62,7 +85,11 @@ impl<'a> Evidence<'a> {
             if let Some(at) = start.filter(|at| *at > window.to) {
                 next_launch = Some(next_launch.map_or(at, |old: i64| old.min(at)));
             }
-            let Some(run) = &pair.run else { continue };
+            let Some(run) = &pair.run else {
+                let at = start.unwrap_or(i64::MAX);
+                unreadable.push(at);
+                continue;
+            };
             let active = Some(pair.id.as_str()) == current;
             let to = if active {
                 window.to
@@ -74,6 +101,7 @@ impl<'a> Evidence<'a> {
                 }
             };
             history.push((run, to.max(run.last_alive)));
+            ended |= !active && run.labels == 1 && to == window.to && run.start <= to;
             if let Some(span) = window.intersect(Span {
                 from: run.start,
                 to,
@@ -89,6 +117,8 @@ impl<'a> Evidence<'a> {
             window,
             live,
             next_launch,
+            unreadable,
+            ended: ended && live.is_none(),
             history,
             runs: spans,
         }
@@ -175,11 +205,12 @@ impl<'a> Evidence<'a> {
         labels
     }
 
-    /// Only a complete live writer history can rule out earlier stream activity.
+    /// Short launches and crashes still describe the streams they actually opened.
     pub fn never_opened(&self, source: Source) -> bool {
-        self.live.is_some_and(|s| s.from == self.window.from)
+        !self.runs.is_empty()
+            && !self.unreadable.iter().any(|&at| self.window.contains(at))
             && self.runs.iter().all(|(_, r)| {
-                (!r.facts.omitted || r.facts.writers == Some(WriterHistory::Complete))
+                complete(r)
                     && !r.facts.entries.iter().any(|f| {
                         matches!(f, Fact::LogFile { uid, from, to, .. }
                         if source == Source::Core(*uid) && *from <= self.window.to
@@ -209,7 +240,7 @@ impl<'a> Evidence<'a> {
         }
     }
 
-    /// Keep a repeated hour before the window, but never invent a period before a core opened.
+    /// Retain the whole window so rows predating the first known writer are counted.
     pub fn history_start(&self, source: Source) -> i64 {
         let earliest = self
             .window
@@ -224,7 +255,12 @@ impl<'a> Evidence<'a> {
             })
             .min()
             .unwrap_or(self.window.from)
-            .clamp(earliest, self.window.to)
+            .clamp(earliest, self.window.from)
+    }
+
+    /// An initial live correction must leave earlier launches on their own clock.
+    pub fn earlier_launch(&self) -> bool {
+        self.runs.len() > 1
     }
 
     /// Relative wall-clock history cannot establish a second launch's UTC boundaries.
@@ -236,15 +272,63 @@ impl<'a> Evidence<'a> {
     }
 
     /// A later launch can refresh the very file whose newest stamp would anchor the old run.
-    pub fn later_launch(&self, start: i64, source: Source) -> bool {
-        self.next_launch.is_some() || self.history.iter().any(|(run, _)| {
-            run.start > start || run.facts.entries.iter().any(|f| matches!(f,
-                Fact::LogFile { uid, from, .. } if source == Source::Core(*uid) && *from > self.window.to))
-        })
+    pub fn later_launch(&self, start: i64, source: Source, name: &str) -> bool {
+        let name = key(name);
+        self.unreadable.iter().any(|&at| at > start)
+            || self.history.iter().any(|(run, _)| {
+                (run.start > start && !complete(run))
+                    || run.facts.entries.iter().any(|f| {
+                        matches!(f,
+                Fact::LogFile { uid, file, from, .. }
+                if (run.start > start && (source == Source::Core(*uid) || key(file) == name))
+                    || (source == Source::Core(*uid) && *from > self.window.to))
+                    })
+            })
+    }
+
+    /// An ended launch may own a fast stamp only before the next possible owner.
+    pub fn next_owner(&self, name: &str) -> Option<i64> {
+        let name = key(name);
+        self.history
+            .iter()
+            .flat_map(|(run, _)| &run.facts.entries)
+            .filter_map(|fact| match fact {
+                Fact::LogFile { file, from, .. } if *from > self.window.to && key(file) == name => {
+                    Some(*from)
+                }
+                _ => None,
+            })
+            .chain(self.next_launch)
+            .min()
+    }
+
+    /// Use the real opening time, even when the report clips the writer's prefix.
+    pub fn opened(&self, source: Source, name: &str, at: i64) -> Option<i64> {
+        let name = key(name);
+        self.runs
+            .iter()
+            .filter(|(span, _)| span.contains(at))
+            .flat_map(|(_, run)| &run.facts.entries)
+            .filter_map(|fact| match fact {
+                Fact::LogFile {
+                    uid,
+                    file,
+                    from,
+                    to,
+                } if source == Source::Core(*uid)
+                    && *from <= at
+                    && to.is_none_or(|end| end >= at)
+                    && key(file) == name =>
+                {
+                    Some(*from)
+                }
+                _ => None,
+            })
+            .min()
     }
 
     /// Compare competing writers in the dated file's clock, including facts outside the UTC window.
-    pub fn conflicts(&self, source: Source, name: &str, cores: &[CoreSource]) -> Vec<Span> {
+    pub fn conflicts(&self, source: Source, name: &str, request: &LogRequest) -> Vec<Conflict> {
         let name = key(name);
         let mut conflicts = Vec::new();
         for &(run, end) in &self.history {
@@ -265,20 +349,34 @@ impl<'a> Evidence<'a> {
                     from: *from,
                     to: to.unwrap_or(end.max(*from)),
                 };
-                let periods = cores
-                    .iter()
-                    .find(|c| c.uid == *uid)
-                    .map(|c| clock::periods(Some(c), span))
+                let selected = request.cores.iter().find(|c| c.uid == *uid);
+                let offsets = selected
+                    .filter(|c| !c.offsets.is_empty())
+                    .map(|c| c.offsets.as_slice())
+                    .or_else(|| {
+                        request
+                            .peers
+                            .iter()
+                            .find(|(id, _)| id == uid)
+                            .map(|(_, offsets)| offsets.as_slice())
+                    })
                     .unwrap_or_default();
+                let periods = clock::measured(*uid, offsets, selected.map(|c| c.clock), span);
                 if periods.is_empty() {
-                    conflicts.push(Span {
-                        from: span.from.saturating_add(i64::from(MIN_OFFSET_SECS) * 1000),
-                        to: span.to.saturating_add(i64::from(MAX_OFFSET_SECS) * 1000),
+                    conflicts.push(Conflict {
+                        unknown_end: Some(span.to),
+                        wall: Span {
+                            from: span.from.saturating_add(i64::from(MIN_OFFSET_SECS) * 1000),
+                            to: span.to.saturating_add(i64::from(MAX_OFFSET_SECS) * 1000),
+                        },
                     });
                 } else {
-                    conflicts.extend(periods.iter().map(|p| Span {
-                        from: p.utc.from.saturating_add(p.shift),
-                        to: p.utc.to.saturating_add(p.shift),
+                    conflicts.extend(periods.iter().map(|p| Conflict {
+                        unknown_end: None,
+                        wall: Span {
+                            from: p.utc.from.saturating_add(p.shift),
+                            to: p.utc.to.saturating_add(p.shift),
+                        },
                     }));
                 }
             }

@@ -1,7 +1,7 @@
 //! Read attributable daily files, matching the live tail on the writer's original clock.
 
 use super::clock::{self, Period};
-use super::limit::{self, Candidate, Pending, Priority, Timing};
+use super::limit::{self, Pending, Priority, Timing};
 use super::span::{DAY, Evidence, Span};
 use super::{CoreSource, CoverageState, LogBlock, LogRequest, Notes, Reason, Source, read};
 use crate::applog::{self, LogLine};
@@ -20,20 +20,20 @@ struct CopyLine {
 }
 
 /// Inputs shared by every file of one source.
-struct Selection<'a, F> {
-    clean: &'a mut F,
-    cores: &'a [CoreSource],
+struct Selection<'a> {
+    request: &'a LogRequest,
     source: Source,
     evidence: &'a Evidence<'a>,
     marker: Option<&'a str>,
     attached: Option<u64>,
     budget: usize,
     last_position: Option<i64>,
+    receipt_anchor: bool,
     periods: Vec<Period>,
     memory: Vec<CopyLine>,
 }
 
-impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
+impl Selection<'_> {
     /// Unmeasured clocks use UTC receipts, retaining the wall stamp only for disk matching.
     fn memory(
         &mut self,
@@ -103,7 +103,7 @@ impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
         fields: &str,
         writer: Option<i64>,
         notes: &mut Notes,
-        rows: &mut Pending<Candidate>,
+        rows: &mut Pending<String>,
     ) {
         let mut parts = fields.splitn(3, '\t').skip(1);
         let (Some(target), Some(message)) = (parts.next(), parts.next()) else {
@@ -128,18 +128,51 @@ impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
         } else {
             Priority::Ordinary
         };
-        let line = format!("{}\t{fields}", applog::split_unix_ms(time.display).1);
         if self.last_position.is_none_or(|last| time.position >= last) {
             self.last_position = Some(time.position);
             notes.last_ms = Some(time.display);
         }
-        rows.retain(time, priority, writer, line, self.budget, notes, |line| {
-            (self.clean)(self.source, line)
-        });
+        rows.retain(time, priority, writer, fields, message, self.budget, notes);
     }
 
-    /// Search only the dated days a real core clock can reach. The newest complete stamp
-    /// anchors a relative lookback, never a measured offset or a claim of full coverage.
+    /// A matching receipt anchors even a quiet file. A ring-only row proves no disk offset.
+    fn receipt_shift(
+        &self,
+        file: &Path,
+        midnight: i64,
+        allowed: &[Span],
+        start: i64,
+    ) -> io::Result<Option<i64>> {
+        let mut stamps = std::collections::HashMap::<_, Vec<_>>::new();
+        for row in &self.memory {
+            if allowed.iter().any(|span| span.contains(row.at))
+                && row.stamp.div_euclid(DAY) == midnight.div_euclid(DAY)
+            {
+                stamps.entry(row.stamp).or_default().push(row);
+            }
+        }
+        let Some(first) = stamps.keys().min() else {
+            return Ok(None);
+        };
+        let mut notes = Notes::default();
+        let mut snapshot =
+            read::Snapshot::open(file, first.rem_euclid(DAY), Some(start), &mut notes)?;
+        let mut shift = None;
+        snapshot.visit(&mut notes, |_, time, line, _| {
+            let stamp = midnight.saturating_add(time);
+            if let Some(rows) = stamps.get(&stamp) {
+                if let Some(row) = rows
+                    .iter()
+                    .find(|row| line.and_then(|s| s.get(13..)) == Some(row.fields.as_str()))
+                {
+                    shift = Some(stamp.saturating_sub(row.at));
+                }
+            }
+        })?;
+        Ok(shift)
+    }
+
+    /// Prefer a joined receipt across all names and days of the same launch.
     fn unmeasured(
         &mut self,
         dir: &Path,
@@ -150,39 +183,65 @@ impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
         let mut writers: Vec<_> = files
             .iter()
             .filter_map(|(label, allowed)| {
-                Some((label, allowed.iter().max_by_key(|part| part.to)?))
+                Some((label, allowed, allowed.iter().max_by_key(|part| part.to)?))
             })
             .collect();
-        writers.sort_by_key(|(_, span)| std::cmp::Reverse(span.to));
-        for (label, run) in writers {
+        writers.sort_by_key(|(_, _, span)| std::cmp::Reverse(span.to));
+        let mut fallback: Option<(i64, Period)> = None;
+        for (label, allowed, run) in writers {
             let Some(start) = self.evidence.launch_start(run.to) else {
                 continue;
             };
-            if self.evidence.later_launch(start, self.source) {
+            if fallback.is_some_and(|(anchor, _)| anchor != start) {
+                break;
+            }
+            if self.evidence.later_launch(start, self.source, label) {
                 block.notes.ownership_unproven = true;
                 block.notes.skipped_days.push(Reason::UnknownWriter);
                 return None;
             }
-            let first = run
-                .from
+            let first = start
+                .max(self.evidence.window.from)
                 .saturating_add(i64::from(MIN_OFFSET_SECS) * 1000)
                 .div_euclid(DAY);
             let last = run
                 .to
                 .saturating_add(i64::from(MAX_OFFSET_SECS) * 1000)
                 .div_euclid(DAY);
+            let utc = Span {
+                from: start.max(self.evidence.window.from),
+                to: run.to,
+            };
             for day in (first..=last).rev() {
                 let midnight = day.saturating_mul(DAY);
-                match read::latest(&path(dir, midnight, label), start, &mut block.notes) {
-                    Ok(Some(time)) => {
-                        let stamp = midnight.saturating_add(time);
-                        let shift = stamp.saturating_sub(run.to);
+                let file = path(dir, midnight, label);
+                match self.receipt_shift(&file, midnight, allowed, start) {
+                    Ok(Some(shift)) => {
+                        self.receipt_anchor = true;
                         let utc = Span {
-                            from: start.max(self.evidence.window.from),
-                            to: run.to,
+                            to: self.evidence.window.to,
+                            ..utc
                         };
                         self.periods.push(Period { utc, shift });
                         return Some(start);
+                    }
+                    Ok(None) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => {
+                        read_error(e, block);
+                        return None;
+                    }
+                }
+                if fallback.is_some() {
+                    continue;
+                }
+                match read::latest(&file, start, &mut block.notes) {
+                    Ok(Some(time)) => {
+                        let shift = midnight.saturating_add(time).saturating_sub(run.to);
+                        fallback = Some((start, Period { utc, shift }));
+                        if self.memory.is_empty() {
+                            break;
+                        }
                     }
                     Ok(None) => found = true,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -192,6 +251,13 @@ impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
                     }
                 }
             }
+            if fallback.is_some() && self.memory.is_empty() {
+                break;
+            }
+        }
+        if let Some((start, period)) = fallback {
+            self.periods.push(period);
+            return Some(start);
         }
         if !found && !files.is_empty() {
             block.notes.skipped_days.push(Reason::Missing);
@@ -200,13 +266,7 @@ impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
     }
 
     /// Resolve owners before opening any candidate. Labels from a request alone prove nothing.
-    fn disk(
-        &mut self,
-        dir: &Path,
-        label: &str,
-        block: &mut LogBlock,
-        rows: &mut Pending<Candidate>,
-    ) {
+    fn disk(&mut self, dir: &Path, label: &str, block: &mut LogBlock, rows: &mut Pending<String>) {
         let mut files = Vec::new();
         for name in self.evidence.labels(self.source, label) {
             match self.evidence.allowed(self.source, &name, &mut block.notes) {
@@ -220,112 +280,134 @@ impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
             None
         };
         for (name, allowed) in files {
-            let conflicts = self.evidence.conflicts(self.source, &name, self.cores);
+            let conflicts = self.evidence.conflicts(self.source, &name, self.request);
             let mut high = None;
             let window = self.evidence.window;
-            for day in clock::days(&self.periods) {
-                if !day.periods.iter().any(|period| {
+            let mut scan = window;
+            let mut periods = self.periods.clone();
+            let next = self.evidence.next_owner(&name);
+            if self.evidence.ended
+                && launch.is_none()
+                && self.source != Source::Terminal
+                && allowed.iter().any(|s| s.contains(window.to))
+            {
+                if let Some(last) = periods.last_mut() {
+                    scan.to = window.to.saturating_add(clock::REMAINDER_MS);
+                    last.utc.to = scan.to;
+                }
+            }
+            for day in clock::days(&periods) {
+                let required = day.periods.iter().any(|period| {
                     allowed
                         .iter()
                         .any(|span| period.utc.intersect(*span).is_some())
-                }) {
+                });
+                if !required && (self.source == Source::Terminal || launch.is_some()) {
                     continue;
                 }
+                let mut proven_from = None;
                 let file = path(dir, day.midnight, &name);
                 let mut order = clock::Order::default();
-                let mut index = 0;
+                let mut snapshot =
+                    match read::Snapshot::open(&file, day.since(), launch, &mut block.notes) {
+                        Ok(snapshot) => snapshot,
+                        Err(e) if !required && e.kind() == io::ErrorKind::NotFound => continue,
+                        Err(e) => {
+                            read_error(e, block);
+                            continue;
+                        }
+                    };
                 if day.repeats() {
-                    let result = read::visit(
-                        &file,
-                        day.since(),
-                        launch,
-                        &mut Notes::default(),
-                        |time, _, _| {
-                            index += 1;
-                            order.observe(index, day.midnight.saturating_add(time), &day.periods);
-                        },
-                    );
+                    let result = snapshot.visit(&mut Notes::default(), |offset, time, _, _| {
+                        order.observe(offset, day.midnight.saturating_add(time), &day.periods);
+                    });
                     if let Err(e) = result {
                         read_error(e, block);
                         continue;
                     }
-                    index = 0;
                 }
-                let result = read::visit(
-                    &file,
-                    day.since(),
-                    launch,
-                    &mut block.notes,
-                    |time, line, notes| {
-                        index += 1;
-                        let stamp = day.midnight.saturating_add(time);
-                        let fields = line.and_then(|line| line.get(13..));
-                        let copy = || {
-                            self.memory
-                                .iter()
-                                .position(|m| m.stamp == stamp && Some(m.fields.as_str()) == fields)
-                        };
-                        let matched = (launch.is_some() || day.periods.len() > 1).then(copy);
-                        let joined = matched.flatten().map(|i| self.memory[i].at);
-                        let Some((at, in_period)) =
-                            clock::disk_time(&day.periods, stamp, joined, &order, index, window)
-                        else {
-                            if fields.is_some() {
-                                notes.unresolved_near_window += 1;
-                            }
-                            return;
-                        };
-                        let Some(fields) = fields else {
-                            if in_period || launch.is_some() {
-                                notes.incomplete += 1;
-                            }
-                            return;
-                        };
+                let result = snapshot.visit(&mut block.notes, |offset, time, line, notes| {
+                    let stamp = day.midnight.saturating_add(time);
+                    let fields = line.and_then(|line| line.get(13..));
+                    let copy = || {
+                        self.memory
+                            .iter()
+                            .position(|m| m.stamp == stamp && Some(m.fields.as_str()) == fields)
+                    };
+                    let matched = (launch.is_some() || day.periods.len() > 1).then(copy);
+                    let joined = matched.flatten().map(|i| self.memory[i].at);
+                    let Some((at, in_period)) =
+                        clock::disk_time(&day.periods, stamp, joined, &order, offset, scan)
+                    else {
+                        if fields.is_some() {
+                            notes.unresolved_near_window += 1;
+                        }
+                        return;
+                    };
+                    let Some(fields) = fields else {
+                        if in_period || launch.is_some() {
+                            notes.incomplete += 1;
+                        }
+                        return;
+                    };
+                    if launch.is_none() {
                         clock::observe(&mut high, at, window, notes);
-                        if !in_period {
-                            return;
-                        }
-                        let Some(writer) = allowed.iter().find(|span| span.contains(at)) else {
-                            if self.source == Source::Terminal {
-                                self.evidence.uncovered(at, notes);
-                            } else {
-                                notes.outside_writer += 1;
-                            }
-                            return;
-                        };
-                        if conflicts.iter().any(|span| span.contains(stamp)) {
-                            let reason = if self.source == Source::Terminal {
-                                Reason::TerminalCollision
-                            } else {
-                                Reason::Shared
-                            };
-                            if !notes.skipped_days.contains(&reason) {
-                                notes.skipped_days.push(reason);
-                            }
+                    }
+                    if !in_period {
+                        return;
+                    }
+                    let tail = at > window.to;
+                    if tail
+                        && (next.is_some_and(|start| at >= start)
+                            || conflicts.iter().any(|c| c.covers(stamp, None)))
+                    {
+                        notes.unresolved_near_window += 1;
+                        return;
+                    }
+                    let Some(writer) = allowed.iter().find(|span| span.contains(at.min(window.to)))
+                    else {
+                        if self.source == Source::Terminal {
+                            self.evidence.uncovered(at, notes);
+                        } else {
                             notes.outside_writer += 1;
-                            return;
                         }
-                        let matched = matched
-                            .unwrap_or_else(copy)
-                            .filter(|&i| self.memory[i].at == at);
-                        if let Some(i) = matched {
-                            self.memory.remove(i);
+                        return;
+                    };
+                    let matched = matched
+                        .unwrap_or_else(copy)
+                        .filter(|&i| self.memory[i].at == at);
+                    if matched.is_some() && !conflicts.is_empty() {
+                        proven_from = self.evidence.opened(self.source, &name, at);
+                    }
+                    if conflicts.iter().any(|c| c.covers(stamp, proven_from)) {
+                        let reason = if self.source == Source::Terminal {
+                            Reason::TerminalCollision
+                        } else {
+                            Reason::Shared
+                        };
+                        if !notes.skipped_days.contains(&reason) {
+                            notes.skipped_days.push(reason);
                         }
-                        let relative = launch.is_some() && matched.is_none();
-                        notes.ownership_unproven |= relative;
-                        self.admit(
-                            Timing {
-                                display: if relative { stamp } else { at },
-                                position: at,
-                                receipt: launch.is_some() && matched.is_some(),
-                            },
-                            fields,
-                            Some(writer.from),
-                            notes,
-                            rows,
-                        );
-                    },
-                );
+                        notes.outside_writer += 1;
+                        return;
+                    }
+                    if let Some(i) = matched {
+                        self.memory.remove(i);
+                    }
+                    let relative = launch.is_some() && matched.is_none();
+                    notes.ownership_unproven |= relative;
+                    self.admit(
+                        Timing {
+                            display: if relative { stamp } else { at },
+                            position: at,
+                            receipt: launch.is_some() && matched.is_some(),
+                        },
+                        fields,
+                        Some(writer.from),
+                        notes,
+                        rows,
+                    );
+                });
                 if let Err(e) = result {
                     read_error(e, block);
                 }
@@ -390,6 +472,9 @@ fn state(block: &LogBlock, live: bool, disk_off: bool) -> CoverageState {
     if disk_off {
         return CoverageState::DiskOff;
     }
+    if n.unresolved_near_window != 0 {
+        return CoverageState::Cut;
+    }
     if n.last_ms.is_none() {
         if n.unlabelled != 0 {
             return CoverageState::NotTaken(Reason::Unlabelled);
@@ -400,9 +485,13 @@ fn state(block: &LogBlock, live: bool, disk_off: bool) -> CoverageState {
         if n.skipped_days.contains(&Reason::Missing) && !live {
             return CoverageState::NotTaken(Reason::NoRunLog);
         }
-        return CoverageState::NoLines;
+        return if n.outside_writer > 0 {
+            CoverageState::Cut
+        } else {
+            CoverageState::NoLines
+        };
     }
-    if n.incomplete + n.unlabelled + n.malformed + n.outside_writer + n.unresolved_near_window != 0
+    if n.incomplete + n.unlabelled + n.malformed + n.outside_writer != 0
         || n.join_unproven
         || n.between_launches.is_some()
         || n.ownership_unproven
@@ -444,7 +533,7 @@ pub(in crate::problem_report) fn collect_in(
         let mut periods = clock::for_window(core, evidence.window, evidence.history_start(source));
         let offset_secs = periods.last().map(|p| (p.shift / 1000) as i32);
         if let Some(core) = core {
-            clock::align(&mut periods, core, evidence.live);
+            clock::align(&mut periods, core, evidence.live, evidence.earlier_launch());
         }
         let mut selection = Selection {
             source,
@@ -453,9 +542,9 @@ pub(in crate::problem_report) fn collect_in(
             memory: Vec::new(),
             marker: marker.as_deref(),
             attached: request.attached.map(|a| a.uid),
-            cores: &request.cores,
-            clean: &mut clean,
+            request,
             last_position: None,
+            receipt_anchor: false,
             budget,
         };
         let mut block = LogBlock {
@@ -487,6 +576,10 @@ pub(in crate::problem_report) fn collect_in(
             .first()
             .is_some_and(|row| row.truncated_start);
         let disk_off = block.notes.last_ms.is_none() && all_off;
+        if offset_secs.is_none() && !selection.receipt_anchor {
+            // Start a separate comparison on the receipt scale if no disk join exists.
+            selection.last_position = None;
+        }
         for line in std::mem::take(&mut selection.memory) {
             selection.admit(
                 Timing {
@@ -509,6 +602,7 @@ pub(in crate::problem_report) fn collect_in(
                 && block.notes.skipped_days == [Reason::UnknownWriter]
             {
                 block.state = CoverageState::StreamOff;
+                block.notes.skipped_days.clear();
             }
         }
         raw.push((block, rows));

@@ -124,55 +124,75 @@ pub(super) fn latest(path: &Path, launch: i64, notes: &mut Notes) -> io::Result<
     Ok(None)
 }
 
-/// Ignore growth past the initial EOF. A truncation during either pass is an I/O failure.
-pub(super) fn visit(
-    path: &Path,
-    since: i64,
-    launch: Option<i64>,
-    notes: &mut Notes,
-    mut take: impl FnMut(i64, Option<&str>, &mut Notes),
-) -> io::Result<()> {
-    let mut file = open(path, launch)?;
-    let end = file.metadata()?.len();
-    let pos = start(&mut file, end, since, notes)?;
-    file.seek(SeekFrom::Start(pos))?;
-    let mut input = BufReader::with_capacity(BLOCK, file.take(end - pos));
-    if pos != 0 {
-        input.skip_until(b'\n')?;
+/// Both passes must read the same bytes even while the logger is appending.
+pub(super) struct Snapshot {
+    file: File,
+    pos: u64,
+    end: u64,
+}
+
+impl Snapshot {
+    /// Locate the suffix once on the same handle used to read it.
+    pub fn open(
+        path: &Path,
+        since: i64,
+        launch: Option<i64>,
+        notes: &mut Notes,
+    ) -> io::Result<Self> {
+        let mut file = open(path, launch)?;
+        let end = file.metadata()?.len();
+        let pos = start(&mut file, end, since, notes)?;
+        Ok(Self { file, pos, end })
     }
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let n = input.by_ref().take(MAX_LINE).read_until(b'\n', &mut line)?;
-        if n == 0 {
-            break;
+
+    /// Pass the row's absolute byte offset to the visitor. A short read means truncation.
+    pub fn visit(
+        &mut self,
+        notes: &mut Notes,
+        mut take: impl FnMut(u64, i64, Option<&str>, &mut Notes),
+    ) -> io::Result<()> {
+        self.file.seek(SeekFrom::Start(self.pos))?;
+        let mut input = BufReader::with_capacity(BLOCK, (&mut self.file).take(self.end - self.pos));
+        let mut pos = self.pos;
+        if pos != 0 {
+            pos += input.skip_until(b'\n')? as u64;
         }
-        let Some(raw) = line.strip_suffix(b"\n") else {
-            if n as u64 == MAX_LINE {
-                notes.read_limit = true;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let n = input.by_ref().take(MAX_LINE).read_until(b'\n', &mut line)?;
+            let offset = pos;
+            pos += n as u64;
+            if n == 0 {
+                break;
+            }
+            let Some(raw) = line.strip_suffix(b"\n") else {
+                if n as u64 == MAX_LINE {
+                    notes.read_limit = true;
+                    notes.malformed += 1;
+                    pos += input.skip_until(b'\n')? as u64;
+                    continue;
+                }
+                if line.len() == 12 {
+                    line.push(b'\t');
+                }
+                if let Some(time) = millis(&line) {
+                    take(offset, time, None, notes);
+                } else {
+                    notes.incomplete += 1;
+                }
+                break;
+            };
+            let Some(at) = millis(raw) else {
                 notes.malformed += 1;
-                input.skip_until(b'\n')?;
                 continue;
-            }
-            if line.len() == 12 {
-                line.push(b'\t');
-            }
-            if let Some(time) = millis(&line) {
-                take(time, None, notes);
-            } else {
-                notes.incomplete += 1;
-            }
-            break;
-        };
-        let Some(at) = millis(raw) else {
-            notes.malformed += 1;
-            continue;
-        };
-        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-        take(at, Some(&String::from_utf8_lossy(raw)), notes);
+            };
+            let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+            take(offset, at, Some(&String::from_utf8_lossy(raw)), notes);
+        }
+        if input.get_ref().limit() != 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(())
     }
-    if input.get_ref().limit() != 0 {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    Ok(())
 }
