@@ -140,7 +140,7 @@ pub(super) fn tab_id(b: &Backend, group: &str, host: &str, n: u32) -> Option<Str
     Some(tab.id.clone())
 }
 
-/// Replace just the mandatory fields whose defaults changed in effective block views.
+/// Clear each stored layer in place so a shared AUTO view stays shared.
 pub(super) fn clear_views(
     b: &mut Backend,
     targets: super::apply_all::KindTargets,
@@ -148,60 +148,65 @@ pub(super) fn clear_views(
     cx: &mut Context<Backend>,
 ) {
     use super::common::GlobalSlot;
-    let groups: Vec<_> = b.presets.groups.keys().cloned().collect();
-    for group in groups {
-        let local = &b.presets.groups[&group];
-        let names: std::collections::BTreeSet<_> = local
-            .live_manual
-            .blocks
-            .entries
-            .keys()
-            .chain(local.live_auto.blocks.entries.keys())
-            .chain(b.presets.live_auto.blocks.entries.keys())
-            .cloned()
-            .collect();
-        for name in names {
-            let Some(mut block) = chart(b, &group, &name).cloned() else {
-                continue;
-            };
-            let numbers: Vec<_> = numbered(&block).map(|(_, n)| n).collect();
-            for (tab, num) in block.tabs.iter_mut().zip(numbers) {
-                let bucket = bucket_for(tab);
-                let Some(view) = &mut tab.view else {
+    if !b.presets_writable {
+        return;
+    }
+    let mut changed = false;
+    let mut clear =
+        |group: Option<&str>,
+         blocks: &mut moon_core::config::presets::sections::blocks::BlocksSection| {
+            for (name, entry) in &mut blocks.entries {
+                let Some(BlockSettings::Chart(block)) = entry.settings.as_mut() else {
                     continue;
                 };
-                let kind = b
-                    .chart_specs
-                    .iter()
-                    .find(|s| s.matches(&group, &name, num, &bucket))
-                    .map_or(ChartTabKind::Main, super::apply_all::spec_kind);
-                if !targets.has(kind) {
-                    continue;
-                }
-                let defaults = super::presets::kind_view(
-                    &b.layout,
-                    kind,
-                    None,
-                    None,
-                    None,
-                    view.orderbook_enabled,
-                    view.show_zone,
-                );
-                for slot in slots {
-                    match slot {
-                        GlobalSlot::CandleView => view.candle_view = defaults.candle_view,
-                        GlobalSlot::Graphics => view.chart_graphics = defaults.chart_graphics,
-                        GlobalSlot::Labels => view.chart_labels.clone_from(&defaults.chart_labels),
+                let numbers: Vec<_> = numbered(block).map(|(_, n)| n).collect();
+                for (tab, num) in block.tabs.iter_mut().zip(numbers) {
+                    let bucket = bucket_for(tab);
+                    let Some(view) = &mut tab.view else {
+                        continue;
+                    };
+                    // Detached and comparison state belongs to a window, never to the shared layer.
+                    let kind = group
+                        .and_then(|g| {
+                            b.chart_specs
+                                .iter()
+                                .find(|s| s.matches(g, name, num, &bucket))
+                        })
+                        .map_or(ChartTabKind::Main, super::apply_all::spec_kind);
+                    if !targets.has(kind) {
+                        continue;
                     }
+                    let defaults = super::presets::kind_view(
+                        &b.layout,
+                        kind,
+                        None,
+                        None,
+                        None,
+                        view.orderbook_enabled,
+                        view.show_zone,
+                    );
+                    for slot in slots {
+                        match slot {
+                            GlobalSlot::CandleView => view.candle_view = defaults.candle_view,
+                            GlobalSlot::Graphics => view.chart_graphics = defaults.chart_graphics,
+                            GlobalSlot::Labels => {
+                                view.chart_labels.clone_from(&defaults.chart_labels)
+                            }
+                        }
+                    }
+                    changed = true;
                 }
             }
-            b.edit_block(
-                &group,
-                &name,
-                |entry| entry.settings = Some(BlockSettings::Chart(block)),
-                cx,
-            );
-        }
+        };
+    for (group, local) in &mut b.presets.groups {
+        clear(Some(group), &mut local.live_manual.blocks);
+        clear(Some(group), &mut local.live_auto.blocks);
+    }
+    clear(None, &mut b.presets.live_auto.blocks);
+    if changed {
+        b.presets.invalidate_rows();
+        b.presets_dirty = true;
+        cx.notify();
     }
 }
 
@@ -473,6 +478,7 @@ impl ChartTabs {
         }
         let previous = self.block.take();
         self.block = current.cloned();
+        self.resume_sets(cx);
         if self.block.is_none() {
             self.followed.clear();
         }
@@ -575,8 +581,59 @@ impl ChartTabs {
         }
     }
 
+    /// Detached tabs remain bound to the strip that opened them, even during handover.
+    pub(super) fn bound_stack(
+        &self,
+        n: u32,
+        bucket: &ChartBucket,
+        cx: &App,
+    ) -> Option<gpui::Entity<super::AddChartStack>> {
+        self.add_stack(n, bucket).or_else(|| {
+            self.detached
+                .iter()
+                .find(|(num, b, s)| *num == n && b == bucket && s.read(cx).origin_host == self.host)
+                .map(|s| s.2.clone())
+        })
+    }
+
+    /// Restore the original set before observers may persist changes to an ordinary stack.
+    pub(super) fn resume_sets(&self, cx: &mut Context<Self>) {
+        let sets = self
+            .custom
+            .iter()
+            .map(|s| (s, false))
+            .chain(self.detached.iter().map(|s| (s, true)));
+        for ((num, bucket, stack), detached) in sets {
+            if !stack.read(cx).symbolic {
+                continue;
+            }
+            let b = self.backend.read(cx);
+            let origin = &stack.read(cx).origin_host;
+            let host = if detached { origin } else { &self.host };
+            if !stores_coins(b, &self.group, host, *num) {
+                continue;
+            }
+            let saved = b
+                .chart_specs
+                .iter()
+                .find(|s| s.matches(&self.group, host, *num, bucket))
+                .cloned();
+            stack.update(cx, |s, c| {
+                s.close_all_panes(c);
+                if let Some(spec) = saved {
+                    for (id, coin) in spec.custom_coins.into_iter().flatten() {
+                        s.add_coin(id, &coin, super::coin_search::MANUAL_COIN_TTL_MS, c);
+                    }
+                    s.pin_all(c);
+                    s.restore_compare(spec.compare_anchor, spec.compare_orderbook_only, c);
+                }
+                s.symbolic = false;
+            });
+        }
+    }
+
     /// Resolve symbolic coin references from the window snapshot, never a sibling entity lease.
-    fn follow_coins(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_coins(&mut self, cx: &mut Context<Self>) {
         let Some(block) = self.block.as_ref() else {
             return;
         };
@@ -625,7 +682,9 @@ impl ChartTabs {
                 continue;
             }
             let target = (core, coin);
-            self.preserve_displaced(&key, &target, cx);
+            if !self.preserve_displaced(&key, &target, cx) {
+                continue;
+            }
             match &key {
                 Tab::Main => {
                     if self.main.read(cx).active_target(cx).as_ref() != Some(&target) {
@@ -634,10 +693,12 @@ impl ChartTabs {
                     }
                 }
                 Tab::Add(n, bucket) | Tab::Custom(n, bucket) => {
-                    if let Some(stack) = self.add_stack(*n, bucket)
-                        && stack.read(cx).coins(cx).as_slice() != std::slice::from_ref(&target)
+                    if let Some(stack) = self.bound_stack(*n, bucket, cx)
+                        && (stack.read(cx).coins(cx).as_slice() != std::slice::from_ref(&target)
+                            || matches!(key, Tab::Custom(..)) && !stack.read(cx).symbolic)
                     {
                         stack.update(cx, |s, c| {
+                            s.symbolic = matches!(key, Tab::Custom(..));
                             s.close_all_panes(c);
                             s.add_coin(
                                 target.0,

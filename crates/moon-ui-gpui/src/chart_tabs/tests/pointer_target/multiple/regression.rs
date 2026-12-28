@@ -5,6 +5,8 @@ use crate::backend::ChartHistoryScope;
 use crate::persistence::chart_persist::{self, ChartTabSpec, WinGeom};
 mod paint;
 mod settings;
+mod switching;
+mod trading;
 
 const OTHER: &str = "ChartTabs~more";
 const SET: u32 = 100_006;

@@ -65,7 +65,7 @@ impl Shell {
             (&self.sell_input, text)
         } else {
             let value = b.write_aligned_order_sizes(group).0[ix];
-            self.size_edit = Some((b.manual().manual_write_core(b.active_trade_core(group)), ix));
+            self.size_edit = Some((b.size_owner(group), ix));
             (&self.size_input, value.to_string())
         };
         self.pending_preset_selection = Some(input.clone());
@@ -80,11 +80,10 @@ impl Shell {
     /// Keep a shared group editor but never move typed values into another set.
     pub(super) fn reconcile_presets(&mut self, cx: &App) {
         let b = self.backend.read(cx);
-        if self.size_edit.is_some_and(|(owner, _)| {
-            owner
-                != b.manual()
-                    .manual_write_core(b.active_trade_core(&self.group))
-        }) {
+        if self
+            .size_edit
+            .is_some_and(|(owner, _)| owner != b.size_owner(&self.group))
+        {
             self.size_edit = None;
         }
         if self.sell_edit.as_ref().is_some_and(|(target, ..)| {

@@ -332,6 +332,8 @@ impl ChartBlock {
         if self.tabs.len() > 16
             || self.tabs.iter().any(|tab| {
                 !super::valid_identifier(&tab.id) || !ids.insert(&tab.id) || !tab.coin.valid()
+                    // Leave room for new local sets above every imported address.
+                    || tab.set.is_some_and(|n| n > i32::MAX as u32)
             })
             || self.shown.as_ref().is_some_and(|id| !ids.contains(id))
         {

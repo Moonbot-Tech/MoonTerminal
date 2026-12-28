@@ -17,6 +17,18 @@ use moon_core::config::ChartBucket;
 use moon_ui::MoonInputState;
 
 impl ChartTabs {
+    /// Resolve either Main or a numbered stack from live overrides before the first edit.
+    pub(super) fn view_for_stack(
+        &self,
+        stack: Option<&Entity<AddChartStack>>,
+        cx: &App,
+    ) -> moon_core::config::presets::sections::chart_view::KindView {
+        stack.map_or_else(
+            || self.main_view(cx),
+            |s| super::presets::stack_view(s.read(cx), &self.backend.read(cx).layout),
+        )
+    }
+
     /// Use the same normalized override and fallback as the active graphics popup.
     pub(crate) fn book_kind(&self, cx: &App) -> moon_core::config::BookKind {
         super::graphics_popup::GraphicsPopupHost::graphics_cfg(self, cx).book_kind
@@ -364,10 +376,7 @@ impl super::candle_popup::CandlePopupHost for ChartTabs {
 impl LayoutPopupHost for ChartTabs {
     /// A popup edits the active tab, which can differ from the preset's selection.
     fn block_view(&self, cx: &App) -> moon_core::config::presets::sections::chart_view::KindView {
-        self.active_stack().map_or_else(
-            || self.main_view(cx),
-            |s| super::presets::stack_view(s.read(cx), &self.backend.read(cx).layout),
-        )
+        self.view_for_stack(self.active_stack().as_ref(), cx)
     }
 
     fn popup_slot(&self) -> super::popup_slot::PopupSlot {

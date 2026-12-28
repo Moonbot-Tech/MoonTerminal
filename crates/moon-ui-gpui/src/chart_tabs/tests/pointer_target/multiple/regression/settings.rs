@@ -171,6 +171,23 @@ fn absent_specs_restore_after_restart() {
             });
             s.visual.run_until_parked();
             assert_eq!(coins(&s), expected);
+            let owner = view(&s, OTHER);
+            s.visual.update(|_, c| {
+                let stack = owner.read(c).add_stack(SET, &ChartBucket::Shared).unwrap();
+                stack.update(c, |p, c| {
+                    fill(p, &[FIRST], c);
+                    p.close_core(THIRD.0, c);
+                });
+            });
+            s.visual.run_until_parked();
+            s.visual
+                .read(|c| assert!(chart_persist::save_all(&backend.read(c).chart_specs)));
+            let saved = chart_persist::load_all();
+            let sets: Vec<_> = saved.iter().filter(|s| s.num == SET).collect();
+            assert_eq!(sets.len(), 1);
+            assert_eq!(sets[0].host, OTHER);
+            assert_eq!(sets[0].custom_coins, Some(vec![key(FIRST)]));
+            drop(owner);
             finish(s);
         },
     );
@@ -218,35 +235,180 @@ fn fixed_add_relocates_detect_charts() {
 /// A fixed display over a Custom set is transient even after delayed notifications.
 #[test]
 fn fixed_custom_preserves_the_saved_set() {
-    run("fixed_custom_preserves_the_saved_set", |s| {
-        let n = s.tabs(|t, c| {
-            t.coin_selected.push(key(THIRD));
-            t.open_selected_in_new_tab(c);
-            t.custom[0].0
-        });
+    with_cores(
+        concat!(module_path!(), "::fixed_custom_preserves_the_saved_set"),
+        |app, backend| {
+            let mut stand = pair(app, backend.clone());
+            let s = &mut stand;
+            let n = s.tabs(|t, c| {
+                t.coin_selected.push(key(THIRD));
+                t.coin_selected.push(key(SECOND));
+                t.open_selected_in_new_tab(c);
+                t.custom[0].0
+            });
+            define(
+                s,
+                BARE,
+                TabKind::Custom,
+                Some(n),
+                CoinRef::Fixed(MAIN.1.into()),
+                CoreRef::Uid(1),
+            );
+            s.visual.read(|c| {
+                let b = s.backend.read(c);
+                assert!(chart_persist::save_all(&b.chart_specs));
+                let saved = chart_persist::load_all();
+                assert_eq!(
+                    saved
+                        .iter()
+                        .find(|spec| spec.num == n)
+                        .unwrap()
+                        .custom_coins,
+                    Some(vec![key(THIRD), key(SECOND)])
+                );
+            });
+            assert!(coins(s).contains(&key(THIRD)));
+            define(
+                s,
+                BARE,
+                TabKind::Custom,
+                Some(n),
+                CoinRef::Stack,
+                CoreRef::All,
+            );
+            s.tabs(|t, c| t.apply_tab_setting(StackSetting::Orderbook(false), c));
+            s.tabs(|t, c| assert_eq!(t.custom[0].2.read(c).coins(c), [key(THIRD), key(SECOND)]));
+            restart(app, stand, &backend);
+            let mut restored = pair(app, backend);
+            restored
+                .tabs(|t, c| assert_eq!(t.custom[0].2.read(c).coins(c), [key(THIRD), key(SECOND)]));
+            finish(restored);
+        },
+    );
+}
+
+/// Recreate all chart hosts from the persisted records, keeping only the preset journal.
+fn restart(app: &mut gpui::TestAppContext, stand: Stand, backend: &Entity<Backend>) {
+    stand
+        .visual
+        .read(|c| assert!(chart_persist::save_all(&backend.read(c).chart_specs)));
+    finish(stand);
+    backend.update(app, |b, _| {
+        b.preset_charts.clear();
+        // The pair fixture builds a fresh dock and supplies its panels directly.
+        b.dock_states.clear();
+        b.chart_specs = chart_persist::load_all();
+    });
+}
+
+/// An absent block must not bring a closed borrowed set back at launch.
+#[test]
+fn closing_borrowed_set_removes_original() {
+    with_cores(
+        concat!(module_path!(), "::closing_borrowed_set_removes_original"),
+        |app, backend| {
+            let mut set = ChartTabSpec::new(GROUP.into(), SET, ChartBucket::Shared);
+            set.host = OTHER.into();
+            set.custom_coins = Some(vec![key(THIRD)]);
+            backend.update(app, |b, _| b.chart_specs.push(set));
+            let mut s = pair(app, backend.clone());
+            s.tabs(|t, c| {
+                assert_eq!(t.custom.remove(0).0, SET);
+                t.remove_custom_spec(SET, c);
+            });
+            restart(app, s, &backend);
+            backend.read_with(app, |b, _| {
+                assert!(!b.chart_specs.iter().any(|spec| spec.num == SET));
+            });
+            let mut restored = pair(app, backend);
+            restored.tabs(|t, c| {
+                assert!(t.custom.is_empty());
+                assert!(!t.backend.read(c).chart_specs.iter().any(|s| s.num == SET));
+            });
+            finish(restored);
+        },
+    );
+}
+
+/// The detached observer must see restored contents before it can persist another setting.
+#[test]
+fn detached_fixed_set_resumes_its_saved_coins() {
+    run("detached_fixed_set_resumes_its_saved_coins", |s| {
+        let n = s.tabs(|t, c| t.ordinary_tab(vec![key(THIRD), key(SECOND)], c).unwrap().0);
         define(
             s,
             BARE,
             TabKind::Custom,
             Some(n),
             CoinRef::Fixed(MAIN.1.into()),
-            CoreRef::Uid(1),
+            CoreRef::Uid(MAIN.0),
         );
-        s.visual.read(|c| {
-            let b = s.backend.read(c);
-            assert!(chart_persist::save_all(&b.chart_specs));
-            let saved = chart_persist::load_all();
-            assert_eq!(
-                saved
-                    .iter()
-                    .find(|spec| spec.num == n)
-                    .unwrap()
-                    .custom_coins,
-                Some(vec![key(THIRD)])
-            );
+        s.tabs(|t, c| t.detach(Tab::Custom(n, ChartBucket::Shared), None, c));
+        event(s, |b, c| {
+            b.edit_block(GROUP, BARE, |e| e.settings = None, c)
         });
-        assert!(coins(s).contains(&key(THIRD)));
+        s.tabs(|t, c| t.detached[0].2.update(c, |p, c| p.set_scale(Some(0.2), c)));
+        s.visual.update(|_, c| {
+            let b = s.backend.read(c);
+            let spec = b.chart_specs.iter().find(|s| s.num == n).unwrap();
+            assert_eq!(spec.custom_coins, Some(vec![key(THIRD), key(SECOND)]));
+            let handles = b.detached_chart_windows.clone();
+            for (_, w) in handles {
+                w.update(c, |_, w, _| w.remove_window()).unwrap();
+            }
+        });
     });
+}
+
+/// A symbolic set must not displace its saved membership into a new tab on every boot.
+#[test]
+fn symbolic_custom_is_stable_across_three_restarts() {
+    with_cores(
+        concat!(
+            module_path!(),
+            "::symbolic_custom_is_stable_across_three_restarts"
+        ),
+        |app, backend| {
+            backend.update(app, |b, c| {
+                let mut set = ChartTabSpec::new(GROUP.into(), SET, ChartBucket::Shared);
+                set.custom_coins = Some(vec![key(THIRD)]);
+                b.chart_specs.push(set);
+                b.presets_writable = true;
+                for host in [BARE, COPY] {
+                    b.edit_block(
+                        GROUP,
+                        host,
+                        |e| {
+                            e.settings = Some(entry(
+                                TabKind::Custom,
+                                Some(SET),
+                                CoinRef::Fixed(MAIN.1.into()),
+                            ))
+                        },
+                        c,
+                    );
+                }
+            });
+            for _ in 0..3 {
+                let mut s = pair(app, backend.clone());
+                s.tabs(|t, c| {
+                    assert_eq!(t.custom.len(), 1);
+                    assert_eq!(t.custom[0].2.read(c).coins(c), [key((SECOND.0, MAIN.1))]);
+                    assert_eq!(
+                        t.backend
+                            .read(c)
+                            .chart_specs
+                            .iter()
+                            .filter(|s| s.custom_coins.is_some())
+                            .count(),
+                        1
+                    );
+                });
+                assert!(!coins(&s).contains(&key(THIRD)));
+                restart(app, s, &backend);
+            }
+        },
+    );
 }
 
 /// Distinct values make a reset to the shipped timeframe observable.

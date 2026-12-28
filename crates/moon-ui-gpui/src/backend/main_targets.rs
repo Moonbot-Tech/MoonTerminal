@@ -358,6 +358,29 @@ impl Backend {
         self.live_target(group, shown)
     }
 
+    /// Use the same published mark as the chart accent. When it vanishes the
+    /// sole remaining pane can still identify a market without inheriting the mark.
+    pub(crate) fn header_chart(&self, group: &str) -> Option<(CoreId, &str)> {
+        let hosts = self.preset_charts.get(group)?;
+        hosts.live().nth(1)?;
+        let pane = hosts.active().or_else(|| {
+            let mut visible = hosts.visible_panes();
+            let first = visible.next()?;
+            visible.next().is_none().then_some(first)
+        })?;
+        self.live_target(group, Some(&pane.market))
+    }
+
+    /// The AUTO rail takes precedence over a marked chart of another core.
+    pub(crate) fn header_chart_core(&self, group: &str) -> Option<CoreId> {
+        let (core, _) = self.header_chart(group)?;
+        if self.workspace_mode(group) == WorkspaceMode::AutoTrading {
+            self.scoped_trade_core(group)
+        } else {
+            self.core_displayed_in_group(group, core).then_some(core)
+        }
+    }
+
     /// The last chart that led the group, even while an ordinary tab covers it. Only the header's
     /// fallback core reads it: a covered chart takes no key and is shown by no panel.
     pub(super) fn leading_chart_target(&self, group: &str) -> Option<(CoreId, &str)> {
@@ -388,6 +411,27 @@ impl Backend {
         }
     }
 
+    /// A final editor strip can outlive the leading tab publication it replaced.
+    pub(crate) fn single_editor_strip(
+        &self,
+        group: &str,
+    ) -> Option<&crate::chart_tabs::hosts::HostState> {
+        let mut live = self.preset_charts.get(group)?.live();
+        let (name, state) = live.next()?;
+        if live.next().is_some() {
+            return None;
+        }
+        let marked = match self.workspace_mode(group) {
+            WorkspaceMode::Classic => self
+                .presets
+                .groups
+                .get(group)
+                .is_some_and(|g| g.live_manual.engine.is_some()),
+            WorkspaceMode::AutoTrading => self.presets.live_auto.engine.is_some(),
+        };
+        (marked || name != crate::persistence::chart_persist::FIRST_HOST).then_some(state)
+    }
+
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
     pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
         if self
@@ -397,19 +441,26 @@ impl Backend {
         {
             return WindowTarget::NoChart;
         }
-        if let Some(hosts) = self.preset_charts.get(group)
+        let target = if let Some(hosts) = self.preset_charts.get(group)
             && hosts.live().take(2).count() != 1
         {
-            return match hosts.window_target() {
-                WindowTarget::Market((core, _)) if !self.core_belongs_to_group(group, core) => {
-                    WindowTarget::NoChart
-                }
-                target => target,
+            hosts.window_target()
+        } else if let Some(strip) = self.single_editor_strip(group) {
+            strip
+                .tab
+                .as_ref()
+                .map_or_else(|| strip.target.clone().into(), |tab| tab.keys.clone())
+        } else {
+            return match self.tab_charts.get(group).map(|tab| &tab.keys) {
+                Some(WindowTarget::SeveralCharts) => WindowTarget::SeveralCharts,
+                _ => self.main_chart_target(group).into(),
             };
-        }
-        match self.tab_charts.get(group).map(|tab| &tab.keys) {
-            Some(WindowTarget::SeveralCharts) => WindowTarget::SeveralCharts,
-            _ => self.main_chart_target(group).into(),
+        };
+        match target {
+            WindowTarget::Market((core, _)) if !self.core_belongs_to_group(group, core) => {
+                WindowTarget::NoChart
+            }
+            other => other,
         }
     }
 

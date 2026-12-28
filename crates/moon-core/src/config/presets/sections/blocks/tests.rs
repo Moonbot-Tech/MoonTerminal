@@ -4,6 +4,15 @@ use super::*;
 use crate::config::presets::{parse_local_preset, parse_preset, to_export_json, to_json};
 use serde_json::json;
 
+/// A reserved set must leave space for the next local chart created by the reader.
+#[test]
+fn set_address_cannot_exhaust_the_issuer() {
+    let value = json!({"entries":{"ChartTabs":{"settings":{"kind":"chart","tabs":[
+        {"id":"set","kind":"custom","coin":"stack","core":"active","set":u32::MAX}
+    ]}}}});
+    assert!(BLOCKS.validate(&value, PresetMode::Manual).is_err());
+}
+
 /// A chart with two independent choices and private workspace identifiers.
 fn chart() -> Value {
     json!({"kind":"chart","tabs":[

@@ -40,6 +40,8 @@ pub(crate) struct AddChartStack {
     backend: Entity<Backend>,
     /// Persist against the originating strip for the lifetime of a detached window.
     pub(super) origin_host: String,
+    /// The displayed coin is a preset projection until the saved membership is restored.
+    pub(super) symbolic: bool,
     /// Group whose Auto rail authorizes actions in every chart owned by this stack.
     workspace_group: String,
     num: u32,
@@ -181,6 +183,7 @@ impl AddChartStack {
         Self {
             backend,
             origin_host: crate::persistence::chart_persist::FIRST_HOST.to_owned(),
+            symbolic: false,
             workspace_group,
             num,
             epoch,

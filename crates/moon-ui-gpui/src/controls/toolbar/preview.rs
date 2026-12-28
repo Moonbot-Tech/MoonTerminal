@@ -38,7 +38,7 @@ pub(crate) fn lite_preview(
     let roles = design::theme_installs_roles(cx);
     match control {
         LiteControl::OwnTrade => own_trade_toggle(
-            display_core,
+            state.size_core,
             state.size_source == ManualSource::CoreOwn,
             backend,
             roles,

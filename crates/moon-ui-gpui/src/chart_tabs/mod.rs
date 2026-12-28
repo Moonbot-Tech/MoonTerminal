@@ -918,7 +918,13 @@ impl ChartTabs {
             // plain table navigation — keeps the documented no-focus-change contract.
             self.ensure_main(cx);
             let from_report = matches!(history, crate::backend::ChartHistoryScope::Report { .. });
-            let focus = if self.main_accepts_external() {
+            let focus = if self.main_accepts_external()
+                || self
+                    .main
+                    .read(cx)
+                    .active_target(cx)
+                    .is_some_and(|(id, coin)| id == core && coin == market)
+            {
                 self.main
                     .update(cx, |p, pcx| p.open_or_focus(core, market, history, pcx));
                 self.active = Tab::Main;

@@ -29,7 +29,7 @@ pub(super) fn save_custom_charts(
     stack: &Entity<AddChartStack>,
     cx: &mut App,
 ) {
-    if !super::blocks::stores_coins(backend.read(cx), group, host, num) {
+    if stack.read(cx).symbolic || !super::blocks::stores_coins(backend.read(cx), group, host, num) {
         return;
     }
     let Some(spec) = backend
@@ -712,8 +712,16 @@ impl ChartTabs {
         let group = self.group.clone();
         self.backend.update(cx, |b, _| {
             let before = b.chart_specs.len();
+            let origin = b
+                .chart_specs
+                .iter()
+                .find(|s| s.group == group && s.host == self.host && s.num == n)
+                .and_then(|s| s.borrowed_from.clone());
             b.chart_specs.retain(|s| {
-                !(s.group == group && s.host == self.host && s.num == n && s.custom_coins.is_some())
+                !(s.group == group
+                    && (s.host == self.host || Some(&s.host) == origin.as_ref())
+                    && s.num == n
+                    && s.custom_coins.is_some())
             });
             if b.chart_specs.len() != before {
                 b.chart_specs_dirty = true;
@@ -742,8 +750,37 @@ impl ChartTabs {
         .detach();
     }
 
-    /// Custom addresses are group-wide. Restore orphaned sets once and retire the
-    /// temporary tab when its own host has loaded the original spec again.
+    /// Discard temporary borrowers only after their owner can take over.
+    pub(super) fn retire_borrowed(&mut self, cx: &mut Context<Self>) {
+        let retired = self.backend.update(cx, |b, _| {
+            let mut retired = Vec::new();
+            let hosts = b.preset_charts.get(&self.group);
+            b.chart_specs.retain(|spec| {
+                if spec.group == self.group
+                    && spec.host == self.host
+                    && spec.detached.is_none()
+                    && let Some(origin) = &spec.borrowed_from
+                    && hosts.and_then(|h| h.named(origin)).is_some()
+                {
+                    retired.push((spec.num, spec.bucket()));
+                    return false;
+                }
+                true
+            });
+            retired
+        });
+        if retired.is_empty() {
+            return;
+        }
+        self.custom
+            .retain(|(n, b, _)| !retired.iter().any(|(num, bucket)| num == n && bucket == b));
+        self.select_available();
+        self.sync_inactive_chart_visibility(cx);
+        self.sync_main_chart_target(cx);
+        cx.notify();
+    }
+
+    /// Restore the non-empty sets of absent hosts on Main only.
     pub(super) fn restore_absent_sets(&mut self, cx: &mut Context<Self>) {
         if !self.owns_main(cx) {
             return;
@@ -757,6 +794,7 @@ impl ChartTabs {
             .iter()
             .filter(|s| {
                 s.group == self.group
+                    && s.borrowed_from.is_none()
                     && s.host != self.host
                     && s.detached.is_none()
                     && s.custom_coins
@@ -767,36 +805,8 @@ impl ChartTabs {
             .collect();
         let mut changed = false;
         for (origin, n, bucket, owner) in saved {
-            if let Some(owner) = owner {
-                if owner.read(cx).add_stack(n, &bucket).is_some()
-                    && let Some(i) = self
-                        .custom
-                        .iter()
-                        .position(|(num, b, _)| *num == n && *b == bucket)
-                {
-                    let (_, _, stack) = self.custom.remove(i);
-                    let coins = stack.read(cx).coins(cx);
-                    owner.update(cx, |tabs, c| {
-                        if super::blocks::stores_coins(
-                            tabs.backend.read(c),
-                            &tabs.group,
-                            &tabs.host,
-                            n,
-                        ) && let Some(target) = tabs.add_stack(n, &bucket)
-                        {
-                            target.update(c, |s, c| {
-                                let held = s.coins(c);
-                                for (core, coin) in
-                                    coins.into_iter().filter(|coin| !held.contains(coin))
-                                {
-                                    s.add_coin(core, &coin, coin_search::MANUAL_COIN_TTL_MS, c);
-                                }
-                            });
-                        }
-                    });
-                    changed = true;
-                }
-            } else if self.add_stack(n, &bucket).is_none()
+            if owner.is_none()
+                && self.add_stack(n, &bucket).is_none()
                 && !self
                     .peer_strips(cx)
                     .iter()
@@ -864,19 +874,29 @@ impl ChartTabs {
                             .is_none_or(|(n, b)| s.num == *n && s.bucket() == *b)
                 })
                 .filter_map(|s| {
-                    s.custom_coins.clone().map(|coins| {
+                    s.custom_coins.as_ref().map(|coins| {
+                        let symbolic = !super::blocks::stores_coins(
+                            self.backend.read(cx),
+                            &self.group,
+                            &self.host,
+                            s.num,
+                        );
                         (
                             s.num,
                             s.bucket(),
-                            coins,
+                            if symbolic { Vec::new() } else { coins.clone() },
                             s.scale,
                             (s.layout_mode, s.layout_height_fit, s.layout_height_scroll),
                             s.layout_orientation,
                             s.orderbook_enabled,
                             s.show_zone,
                             s.auto_pin,
-                            s.compare_anchor.clone(),
-                            s.compare_orderbook_only,
+                            if symbolic {
+                                None
+                            } else {
+                                s.compare_anchor.clone()
+                            },
+                            !symbolic && s.compare_orderbook_only,
                             s.price_axis_pos,
                             s.time_axis_visible,
                             s.line_labels,

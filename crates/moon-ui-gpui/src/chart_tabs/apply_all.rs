@@ -401,10 +401,7 @@ impl super::ChartTabs {
         if self.block.is_none() {
             return;
         }
-        let current = stack.map_or_else(
-            || self.main_view(cx),
-            |s| super::presets::stack_view(s.read(cx), &self.backend.read(cx).layout),
-        );
+        let current = self.view_for_stack(stack, cx);
         self.backend.update(cx, |b, c| {
             for value in values {
                 super::blocks::remember_setting(

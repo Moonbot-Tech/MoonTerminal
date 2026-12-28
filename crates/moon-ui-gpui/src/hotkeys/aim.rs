@@ -97,8 +97,25 @@ pub(crate) fn aimed_target(
         chart
             .as_ref()
             .and_then(|panel| panel.read(cx).main_workspace())
+    } else if detached {
+        None
+    } else if let Some(strip) = b.single_editor_strip(group) {
+        strip.tab.is_none().then_some(group)
+    } else if let Some(hosts) = b.preset_charts.get(group)
+        && hosts.live().nth(1).is_some()
+    {
+        // A multi-strip Market comes from the sole visible pane. Only a
+        // numbered stack owns its exits independently of the workspace.
+        let independent = hosts.visible_panes().next().is_some_and(|pane| {
+            matches!(&target, WindowTarget::Market(m) if *m == pane.market)
+                && pane
+                    .pane
+                    .upgrade()
+                    .is_some_and(|p| p.read(cx).main_workspace().is_none())
+        });
+        (!independent).then_some(group)
     } else {
-        (!detached && !b.tab_charts.contains_key(group)).then_some(group)
+        (!b.tab_charts.contains_key(group)).then_some(group)
     };
     if let WindowTarget::Market((core, market)) = &target
         && !b.workspace_action_allows_core(scope, *core)

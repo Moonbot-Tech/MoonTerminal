@@ -1,7 +1,7 @@
 //! Preserve user charts when a preset dedicates a tab to a single market.
 
 use gpui::{App, Context};
-use moon_core::config::presets::sections::blocks::CoinRef;
+use moon_core::config::presets::sections::blocks::{CoinRef, CoreRef};
 use moon_core::session::CoreId;
 
 use super::{ChartTabs, Tab, coin_search::MANUAL_COIN_TTL_MS};
@@ -16,10 +16,12 @@ impl ChartTabs {
         key: &Tab,
         target: &Market,
         cx: &mut Context<Self>,
-    ) {
-        let prior = self.followed.iter().position(|(tab, _)| tab == key);
-        let previous = prior.map(|i| self.followed.swap_remove(i).1);
-        self.followed.push((key.clone(), target.clone()));
+    ) -> bool {
+        let previous = self
+            .followed
+            .iter()
+            .find(|(tab, _)| tab == key)
+            .map(|(_, m)| m);
         let mut coins = match key {
             Tab::Main => self
                 .main
@@ -28,23 +30,27 @@ impl ChartTabs {
                 .filter_map(|p| p.read(cx).active_target())
                 .collect(),
             Tab::Add(n, b) | Tab::Custom(n, b) => {
-                let Some(stack) = self.add_stack(*n, b) else {
-                    return;
+                let Some(stack) = self.bound_stack(*n, b, cx) else {
+                    return false;
                 };
                 stack.read(cx).coins(cx)
             }
         };
-        if coins.len() > 1 && *key == Tab::Main {
+        let clear_main = coins.len() > 1 && *key == Tab::Main;
+        coins.retain(|coin| coin != target && Some(coin) != previous);
+        if !coins.is_empty() && !self.relocate(&coins, cx) {
+            return false;
+        }
+        self.followed.retain(|(tab, _)| tab != key);
+        self.followed.push((key.clone(), target.clone()));
+        if clear_main {
             self.main.update(cx, |stack, cx| stack.take_markets(cx));
         }
-        coins.retain(|coin| coin != target && Some(coin) != previous.as_ref());
-        if !coins.is_empty() {
-            self.relocate(coins, cx);
-        }
+        true
     }
 
     /// The dock order decides which stack takes the displaced coins.
-    pub(super) fn relocate(&mut self, coins: Vec<Market>, cx: &mut Context<Self>) {
+    pub(super) fn relocate(&mut self, coins: &[Market], cx: &mut Context<Self>) -> bool {
         let views: Vec<_> = self
             .backend
             .read(cx)
@@ -56,23 +62,24 @@ impl ChartTabs {
             .collect();
         for view in views {
             let accepted = if view.entity_id() == cx.entity_id() {
-                self.accept_stack(&coins, cx)
+                self.accept_stack(coins, cx)
             } else {
-                view.update(cx, |peer, c| peer.accept_stack(&coins, c))
+                view.update(cx, |peer, c| peer.accept_stack(coins, c))
             };
             if accepted {
-                return;
+                return true;
             }
         }
-        self.ordinary_tab(coins, cx);
+        self.ordinary_tab(coins.to_vec(), cx).is_some()
     }
 
     /// Respect the currently selected market when adding coins to another Main.
     fn accept_stack(&self, coins: &[Market], cx: &mut App) -> bool {
-        let main = self.block.is_none()
-            || self
-                .definition(&Tab::Main)
-                .is_some_and(|tab| matches!(tab.coin, CoinRef::Stack));
+        let accepts = |tab: &moon_core::config::presets::sections::blocks::ChartTab| {
+            matches!(tab.coin, CoinRef::Stack)
+                && !matches!(tab.core, CoreRef::Uid(id) if coins.iter().any(|(core,_)|*core!=id))
+        };
+        let main = self.block.is_none() || self.definition(&Tab::Main).is_some_and(accepts);
         if main {
             self.main.update(cx, |s, c| {
                 let active = s.active_target(c);
@@ -83,10 +90,8 @@ impl ChartTabs {
             return true;
         }
         for (_, key) in &self.bindings {
-            if let Tab::Add(n, bucket) | Tab::Custom(n, bucket) = key
-                && self
-                    .definition(key)
-                    .is_some_and(|tab| matches!(tab.coin, CoinRef::Stack))
+            if let Tab::Add(n, bucket) = key
+                && self.definition(key).is_some_and(accepts)
                 && let Some(stack) = self.add_stack(*n, bucket)
             {
                 stack.update(cx, |s, c| {

@@ -541,9 +541,15 @@ impl ChartTabs {
                             .iter()
                             .find(|s| s.matches(&this.group, &owner, n, &bucket))
                             .and_then(|s| {
-                                s.custom_coins.clone().map(|coins| {
+                                s.custom_coins.as_ref().map(|coins| {
+                                    let symbolic = !super::blocks::stores_coins(
+                                        this.backend.read(cx),
+                                        &this.group,
+                                        &owner,
+                                        n,
+                                    );
                                     (
-                                        coins,
+                                        if symbolic { Vec::new() } else { coins.clone() },
                                         (
                                             s.layout_mode,
                                             s.layout_height_fit,
@@ -553,8 +559,12 @@ impl ChartTabs {
                                         s.orderbook_enabled,
                                         s.show_zone,
                                         s.auto_pin,
-                                        s.compare_anchor.clone(),
-                                        s.compare_orderbook_only,
+                                        if symbolic {
+                                            None
+                                        } else {
+                                            s.compare_anchor.clone()
+                                        },
+                                        !symbolic && s.compare_orderbook_only,
                                         s.price_axis_pos,
                                         s.time_axis_visible,
                                         s.chart_graphics,
@@ -665,6 +675,7 @@ impl ChartTabs {
                         this.detached.push((n, bucket, panel));
                     }
                 }
+                this.follow_coins(cx);
                 cx.notify();
             });
         });

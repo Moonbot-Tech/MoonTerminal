@@ -76,6 +76,9 @@ pub struct ChartTabSpec {
     /// The legacy list omits the address. Copies carry it in a separate envelope.
     #[serde(skip, default = "first_host")]
     pub host: String,
+    /// A temporary address while the owning strip is absent. Only the original goes to disk.
+    #[serde(skip)]
+    pub borrowed_from: Option<String>,
     #[serde(skip)]
     pub tab: String,
     pub group: String,
@@ -277,6 +280,18 @@ pub fn upsert(
         .find(|s| s.matches(group, host, num, bucket))
     {
         f(s);
+        if let Some(origin) = s.borrowed_from.clone() {
+            let mut updated = s.clone();
+            if let Some(original) = specs
+                .iter_mut()
+                .find(|row| row.matches(group, &origin, num, bucket))
+            {
+                updated.host = origin;
+                updated.tab.clone_from(&original.tab);
+                updated.borrowed_from = None;
+                *original = updated;
+            }
+        }
     } else {
         let mut s = ChartTabSpec::new(group.to_string(), num, bucket.clone());
         s.host = host.to_owned();
@@ -462,7 +477,10 @@ pub fn save_all(list: &[ChartTabSpec]) -> bool {
 
 /// Autosave retries only failed writes to writable files. Migration requires both files.
 pub(super) fn save_writable(list: &[ChartTabSpec]) -> bool {
-    let (first, copies): (Vec<_>, Vec<_>) = list.iter().partition(|s| s.host == FIRST_HOST);
+    let (first, copies): (Vec<_>, Vec<_>) = list
+        .iter()
+        .filter(|s| s.borrowed_from.is_none())
+        .partition(|s| s.host == FIRST_HOST);
     let primary = moon_core::config::is_sealed(&paths::charts_path())
         || save_tabs(&paths::charts_path(), "charts.json", &first);
     let path = paths::chart_hosts_path();

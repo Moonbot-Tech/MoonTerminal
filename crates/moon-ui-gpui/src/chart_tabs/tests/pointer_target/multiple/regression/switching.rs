@@ -1,0 +1,346 @@
+//! Chart ownership across preset changes, parking and default broadcasts.
+
+use super::*;
+use crate::chart_tabs::apply_all::{ApplyAll, ApplyMode, KindTargets};
+use crate::chart_tabs::common::StackSetting;
+use moon_core::config::presets::sections::chart_view::KindView;
+use moon_core::config::{ChartTabKind, WorkspaceMode};
+use moon_core::market::CandleViewCfg;
+
+/// Run each profile on the visual stack in the isolated child selected by its exact name.
+fn run(name: &str, check: impl FnOnce(&mut Stand) + Send + 'static) {
+    super::run(&format!("switching::{name}"), check);
+}
+
+/// Give a chart an explicit value distinct from the pending default.
+fn frame(tf_min: u32) -> CandleViewCfg {
+    CandleViewCfg {
+        tf_min,
+        ..Default::default()
+    }
+}
+
+/// Apply through the real strip so the other hosts must drain the revision.
+fn set_default(s: &mut Stand) {
+    s.tabs(|t, c| {
+        t.apply_all(
+            ApplyAll {
+                mode: ApplyMode::SetDefault,
+                values: vec![StackSetting::CandleView(frame(60))],
+                targets: KindTargets::only(ChartTabKind::Main),
+                x_ppm: None,
+            },
+            c,
+        )
+    });
+}
+
+/// Neither the other mode nor the shared entry can retain a stale override.
+#[test]
+fn defaults_reach_all_layers_without_shadowing_shared_auto() {
+    run(
+        "defaults_reach_all_layers_without_shadowing_shared_auto",
+        |s| {
+            event(s, |b, _| {
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(GROUP.into(), WorkspaceMode::AutoTrading);
+            });
+            // Mode entry applies its preset before the user edits individual views.
+            event(s, |b, _| {
+                let BlockSettings::Chart(mut chart) = entry(TabKind::Main, None, CoinRef::Stack)
+                else {
+                    unreachable!()
+                };
+                chart.tabs[0].view = Some(KindView {
+                    candle_view: frame(15),
+                    ..Default::default()
+                });
+                let settings = Some(BlockSettings::Chart(chart));
+                let g = b.presets.group_mut(GROUP);
+                g.live_manual
+                    .blocks
+                    .entries
+                    .entry(BARE.into())
+                    .or_default()
+                    .settings = settings.clone();
+                g.live_auto
+                    .blocks
+                    .entries
+                    .entry(COPY.into())
+                    .or_default()
+                    .settings = settings.clone();
+                b.presets
+                    .live_auto
+                    .blocks
+                    .entries
+                    .entry(BARE.into())
+                    .or_default()
+                    .settings = settings;
+            });
+            s.visual.read(|c| {
+                let p = &s.backend.read(c).presets;
+                let local = &p.groups[GROUP].live_auto.blocks;
+                assert!(local.entries.contains_key(COPY));
+                assert!(!local.entries.contains_key(BARE));
+            });
+            set_default(s);
+            s.visual.read(|c| {
+                let p = &s.backend.read(c).presets;
+                let g = &p.groups[GROUP];
+                assert!(!g.live_auto.blocks.entries.contains_key(BARE));
+                for row in [
+                    &g.live_manual.blocks.entries[BARE],
+                    &g.live_auto.blocks.entries[COPY],
+                    &p.live_auto.blocks.entries[BARE],
+                ] {
+                    let Some(BlockSettings::Chart(chart)) = &row.settings else {
+                        unreachable!()
+                    };
+                    assert_eq!(chart.tabs[0].view.as_ref().unwrap().candle_view.tf_min, 60);
+                }
+            });
+        },
+    );
+}
+
+/// A parked strip missed the notification, but its old override cannot survive the press.
+#[test]
+fn parked_strip_drains_default_on_return() {
+    run("parked_strip_drains_default_on_return", |s| {
+        let copy = view(s, COPY);
+        s.visual.update(|_, c| {
+            copy.read(c)
+                .main
+                .clone()
+                .update(c, |m, c| m.set_candle_view(Some(frame(15)), c));
+            s.backend.update(c, |b, c| {
+                b.sync_chart_hosts(GROUP, &[BARE.into()], &[COPY.into()], c)
+            });
+        });
+        s.visual.run_until_parked();
+        set_default(s);
+        order(s, &[BARE, COPY]);
+        s.visual
+            .read(|c| assert!(copy.read(c).main.read(c).candle_view().is_none()));
+    });
+}
+
+/// Main already displays the clicked market. Neither Report nor timeframe requests need another tab.
+#[test]
+fn fixed_main_receives_history_activation_and_timeframe() {
+    run(
+        "fixed_main_receives_history_activation_and_timeframe",
+        |s| {
+            define(
+                s,
+                BARE,
+                TabKind::Main,
+                None,
+                CoinRef::Fixed(FIRST.1.into()),
+                CoreRef::Uid(FIRST.0),
+            );
+            s.add_tab(8, &[THIRD]);
+            let history = ChartHistoryScope::Report {
+                filter: Default::default(),
+                exact_coin: FIRST.1.into(),
+                focus_record_id: Some(401),
+            };
+            let before = s.tabs(|t, c| t.main.read(c).active_panel().unwrap().entity_id());
+            event(s, |b, _| {
+                assert!(b.open_report_on_main_if_authorized(
+                    Some(GROUP),
+                    key(FIRST),
+                    history.clone(),
+                    true
+                ))
+            });
+            s.visual.update(|w, c| {
+                assert_eq!(
+                    c.active_window().map(|h| h.window_id()),
+                    Some(w.window_handle().window_id())
+                )
+            });
+            s.tabs(|t, c| {
+                assert_eq!(t.active, Tab::Main);
+                let p = t.main.read(c).active_panel().unwrap();
+                assert_eq!(p.entity_id(), before);
+                assert_eq!(p.read(c).installed_history(), &history);
+                assert!(t.custom.is_empty());
+            });
+            event(s, |b, _| {
+                b.open_on_main_at(key(FIRST), Some(moon_core::config::auto_figures::TfId::M15))
+            });
+            s.tabs(|t, c| assert_eq!(t.main.read(c).candle_view().unwrap().tf_min, 15));
+            event(s, |b, _| {
+                assert!(b.open_report_on_main_if_authorized(
+                    Some(GROUP),
+                    key(THIRD),
+                    history.clone(),
+                    true
+                ))
+            });
+            s.tabs(|t, c| {
+                let p = t.active_stack().unwrap();
+                assert_eq!(
+                    p.read(c)
+                        .chart_panels()
+                        .next()
+                        .unwrap()
+                        .read(c)
+                        .installed_history(),
+                    &history
+                );
+            });
+        },
+    );
+}
+
+/// An explicit live block is not a closed strip awaiting a legacy Add request.
+#[test]
+fn live_chart_settings_do_not_queue_auto_add() {
+    run("live_chart_settings_do_not_queue_auto_add", |s| {
+        event(s, |b, _| {
+            b.layout
+                .workspace_mode_by_group
+                .insert(GROUP.into(), WorkspaceMode::AutoTrading);
+        });
+        define(s, BARE, TabKind::Main, None, CoinRef::Stack, CoreRef::All);
+        let Keys::Group(shell) = &s.keys else {
+            unreachable!()
+        };
+        s.visual
+            .update(|w, c| shell.update(c, |shell, c| shell.check_pending_add(GROUP, w, c)));
+        s.tabs(|t, _| assert!(t.add.is_empty()));
+    });
+}
+
+/// A removed host must not leave the market supplied by its definition on another strip.
+#[test]
+fn fixed_main_is_not_handed_over() {
+    run("fixed_main_is_not_handed_over", |s| {
+        define(
+            s,
+            COPY,
+            TabKind::Main,
+            None,
+            CoinRef::Fixed(THIRD.1.into()),
+            CoreRef::Uid(THIRD.0),
+        );
+        order(s, &[BARE]);
+        assert_eq!(coins(s), [key(FIRST), key(SECOND)]);
+        order(s, &[BARE, COPY]);
+        assert_eq!(coins(s), [key(FIRST), key(SECOND), key(THIRD)]);
+    });
+}
+
+/// Detect ingestion must find the original detached entity after an absent preset.
+#[test]
+fn returning_copy_takes_its_detached_add() {
+    run("returning_copy_takes_its_detached_add", |s| {
+        define(s, COPY, TabKind::Add, Some(7), CoinRef::Stack, CoreRef::All);
+        let copy = view(s, COPY);
+        let panel = s.visual.update(|_, c| {
+            copy.update(c, |t, c| {
+                t.detach(Tab::Add(7, ChartBucket::Shared), None, c);
+                t.detached[0].2.clone()
+            })
+        });
+        order(s, &[BARE]);
+        order(s, &[BARE, COPY]);
+        detect(s, THIRD.0, 7);
+        s.visual.update(|_, c| {
+            let t = copy.read(c);
+            assert!(t.add.is_empty());
+            assert_eq!(t.detached.len(), 1);
+            assert_eq!(t.detached[0].2, panel);
+            assert_eq!(panel.read(c).coins(c), [key(THIRD)]);
+            let handles = s.backend.read(c).detached_chart_windows.clone();
+            for (_, w) in handles {
+                w.update(c, |_, w, _| w.remove_window()).unwrap();
+            }
+        });
+        s.visual.run_until_parked();
+    });
+}
+
+/// Neither a saved Custom nor a core-bound Add can become an overflow bin.
+#[test]
+fn displacement_respects_set_and_add_ownership() {
+    run("displacement_respects_set_and_add_ownership", |s| {
+        let n = s.tabs(|t, c| t.ordinary_tab(vec![key(MAIN)], c).unwrap().0);
+        define(
+            s,
+            BARE,
+            TabKind::Custom,
+            Some(n),
+            CoinRef::Stack,
+            CoreRef::All,
+        );
+        define(
+            s,
+            COPY,
+            TabKind::Add,
+            Some(7),
+            CoinRef::Stack,
+            CoreRef::Uid(SECOND.0),
+        );
+        s.add_tab(8, &[THIRD]);
+        event(s, |b, c| {
+            b.edit_block(
+                GROUP,
+                BARE,
+                |e| {
+                    let Some(BlockSettings::Chart(block)) = &mut e.settings else {
+                        unreachable!()
+                    };
+                    block.tabs.push(ChartTab {
+                        id: "extra".into(),
+                        kind: TabKind::Add,
+                        set: Some(8),
+                        coin: CoinRef::Fixed(FIRST.1.into()),
+                        core: CoreRef::All,
+                        view: None,
+                        main_detects: None,
+                    });
+                },
+                c,
+            )
+        });
+        s.tabs(|t, c| {
+            assert_eq!(t.custom[0].2.read(c).coins(c), [key(MAIN)]);
+            assert_eq!(t.custom[1].2.read(c).coins(c), [key(THIRD)]);
+        });
+        let copy = view(s, COPY);
+        s.visual
+            .read(|c| assert!(copy.read(c).add[0].2.read(c).coins(c).is_empty()));
+    });
+}
+
+/// A stale high address in chart storage cannot make a replacement discard an open market.
+#[test]
+fn exhausted_high_water_reuses_free_set_address() {
+    run("exhausted_high_water_reuses_free_set_address", |s| {
+        order(s, &[BARE]);
+        event(s, |b, _| {
+            b.chart_specs.push(ChartTabSpec::new(
+                GROUP.into(),
+                u32::MAX,
+                ChartBucket::Shared,
+            ))
+        });
+        define(
+            s,
+            BARE,
+            TabKind::Main,
+            None,
+            CoinRef::Fixed(THIRD.1.into()),
+            CoreRef::Uid(THIRD.0),
+        );
+        let held = coins(s);
+        assert!(
+            held.contains(&key(FIRST)) && held.contains(&key(SECOND)) && held.contains(&key(THIRD)),
+            "{held:?}"
+        );
+    });
+}

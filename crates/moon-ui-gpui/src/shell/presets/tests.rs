@@ -34,6 +34,35 @@ mod switch_golden;
 mod terminal;
 mod upgrade;
 
+impl super::Shell {
+    /// Apply a sibling's AUTO switch through the same pending-tab decision as the picker.
+    pub(crate) fn check_pending_add(
+        &mut self,
+        group: &str,
+        w: &mut gpui::Window,
+        c: &mut gpui::Context<Self>,
+    ) {
+        use moon_core::config::presets::{Preset, PresetName};
+        let id = PresetId::user("tabs");
+        let mut state = PresetState::default();
+        state.users.push(Preset {
+            id: id.clone(),
+            name: PresetName::Text("Tabs".into()),
+            description: PresetName::default(),
+            mode: PresetMode::Auto,
+            sections: Sections::from([("chart_tabs".into(), json!(["main", "add"]))]),
+        });
+        let mut lease = self.lease(PresetMode::Auto, w, c);
+        lease.apply_auto_groups(
+            &mut state,
+            &id,
+            vec![group.to_owned(), "UNIT_ABSENT".into()],
+        );
+        assert!(state.groups["UNIT_ABSENT"].pending_auto_add);
+        assert!(!state.groups[group].pending_auto_add);
+    }
+}
+
 /// A retired built-in cannot leave the picker without an active row after restart.
 #[test]
 fn live5_missing_builtin_reopens_the_mode_default() {

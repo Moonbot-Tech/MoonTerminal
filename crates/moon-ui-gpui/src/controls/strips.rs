@@ -248,9 +248,7 @@ pub(super) fn preset_group<'a>(
     let owner = if sell {
         super::TradeMetric::Tp.target(backend, group)?.core
     } else {
-        backend
-            .manual()
-            .manual_write_core(backend.active_trade_core(group))
+        backend.size_owner(group)
     };
     (owner == *shown).then_some(group)
 }

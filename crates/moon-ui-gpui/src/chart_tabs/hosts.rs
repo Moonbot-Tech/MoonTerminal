@@ -75,12 +75,16 @@ impl ChartHosts {
         })
     }
 
+    /// Covered and parked strips cannot provide a window command target.
+    pub(crate) fn visible_panes(&self) -> impl Iterator<Item = &ActiveChart> {
+        self.live()
+            .filter(|(_, s)| s.visible)
+            .flat_map(|(_, s)| &s.panes)
+    }
+
     /// A remembered identity suppresses fallback even if the pane is no longer visible.
     pub(crate) fn active(&self) -> Option<&ActiveChart> {
-        let mut panes = self
-            .live()
-            .filter(|(_, s)| s.visible)
-            .flat_map(|(_, s)| &s.panes);
+        let mut panes = self.visible_panes();
         if let Some(last) = &self.rested {
             return panes.find(|p| p.same(last));
         }
@@ -90,10 +94,7 @@ impl ChartHosts {
 
     /// With multiple hosts, count visible panes even if just one host is uncovered.
     pub(crate) fn window_target(&self) -> WindowTarget {
-        let mut panes = self
-            .live()
-            .filter(|(_, s)| s.visible)
-            .flat_map(|(_, s)| &s.panes);
+        let mut panes = self.visible_panes();
         match (panes.next(), panes.next()) {
             (None, _) => WindowTarget::NoChart,
             (Some(pane), None) => WindowTarget::Market(pane.market.clone()),
@@ -189,30 +190,41 @@ impl ChartTabs {
     /// A single counter covers all hosts, including numbers reserved by detached or parked tabs.
     pub(super) fn issue_custom(&self, cx: &mut Context<Self>) -> Option<u32> {
         self.backend.update(cx, |b, _| {
-            let next = b
-                .chart_specs
-                .iter()
-                .filter(|s| s.group == self.group && s.num >= CUSTOM_NUM_BASE)
-                .map(|s| s.num)
-                .chain(super::blocks::declared_sets(b, &self.group))
-                .chain(
-                    b.preset_charts
-                        .get(&self.group)
-                        .into_iter()
-                        .flat_map(|hosts| hosts.by_name.values())
-                        .flat_map(|s| s.custom.iter().copied()),
-                )
-                .chain(self.custom.iter().chain(&self.detached).map(|s| s.0))
-                .chain(self.bindings.iter().filter_map(|(_, key)| match key {
-                    Tab::Custom(num, _) => Some(*num),
-                    _ => None,
-                }))
-                .max()
-                .unwrap_or(CUSTOM_NUM_BASE - 1)
-                .checked_add(1)?;
+            let taken = || {
+                b.chart_specs
+                    .iter()
+                    .filter(|s| s.group == self.group && s.num >= CUSTOM_NUM_BASE)
+                    .map(|s| s.num)
+                    .chain(super::blocks::declared_sets(b, &self.group))
+                    .chain(
+                        b.preset_charts
+                            .get(&self.group)
+                            .into_iter()
+                            .flat_map(|hosts| hosts.by_name.values())
+                            .flat_map(|s| s.custom.iter().copied()),
+                    )
+                    .chain(self.custom.iter().chain(&self.detached).map(|s| s.0))
+                    .chain(self.bindings.iter().filter_map(|(_, key)| match key {
+                        Tab::Custom(num, _) => Some(*num),
+                        _ => None,
+                    }))
+            };
+            let next = taken().max().unwrap_or(CUSTOM_NUM_BASE - 1).checked_add(1);
+            let floor = b
+                .preset_charts
+                .get(&self.group)
+                .map_or(0, |h| h.next_custom);
+            let num = match next.map(|n| n.max(floor)) {
+                Some(n) if n < u32::MAX => n,
+                _ => {
+                    // Legacy storage can contain an extreme address. Only on
+                    // overflow look for a gap among the reserved numbers.
+                    let used: std::collections::HashSet<_> = taken().collect();
+                    (CUSTOM_NUM_BASE..u32::MAX).find(|n| !used.contains(n))?
+                }
+            };
             let hosts = b.preset_charts.entry(self.group.clone()).or_default();
-            let num = next.max(hosts.next_custom);
-            hosts.next_custom = num.checked_add(1)?;
+            hosts.next_custom = num + 1;
             Some(num)
         })
     }
@@ -308,7 +320,6 @@ impl ChartTabs {
         self.last_close_active_chart_rev = b.close_active_chart_rev;
         self.last_market_switch_seq = b.market_switch_seq();
         self.last_x_sync_rev = b.chart_x_sync_rev;
-        self.last_defaults_rev = b.chart_defaults_rev;
         if let Some(hosts) = b.preset_charts.get(&self.group) {
             self.add_seq.clone_from(&hosts.cursors);
         }
@@ -491,7 +502,6 @@ pub(crate) fn handover(
             for transfer in transfers {
                 tabs.receive(transfer, cx);
             }
-            tabs.restore_absent_sets(cx);
             if !moved {
                 return;
             }
@@ -499,10 +509,54 @@ pub(crate) fn handover(
             tabs.sync_inactive_chart_visibility(cx);
             cx.notify();
         });
+        let live: Vec<_> = backend.read(cx).preset_charts[group]
+            .live()
+            .filter_map(|(_, s)| s.view.as_ref()?.upgrade())
+            .collect();
+        for host in live {
+            host.update(cx, |tabs, c| {
+                tabs.retire_borrowed(c);
+                tabs.return_detached(c);
+                tabs.resume_sets(c);
+            });
+        }
+        view.update(cx, |tabs, c| tabs.restore_absent_sets(c));
     }
 }
 
 impl ChartTabs {
+    /// Route future detects back to the original window without reopening it.
+    fn return_detached(&mut self, cx: &mut Context<Self>) {
+        let hosts = &self.backend.read(cx).preset_charts[&self.group];
+        let returned: Vec<_> = self
+            .detached
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, _, stack))| {
+                let origin = &stack.read(cx).origin_host;
+                if origin == &self.host {
+                    return None;
+                }
+                Some((i, hosts.named(origin)?))
+            })
+            .collect();
+        if returned.is_empty() {
+            return;
+        }
+        for (i, owner) in returned.into_iter().rev() {
+            let held = self.detached.remove(i);
+            owner.update(cx, |tabs, c| {
+                tabs.detached.push(held);
+                tabs.resume_sets(c);
+                tabs.follow_coins(c);
+                tabs.publish_host(true, c);
+                c.notify();
+            });
+        }
+        self.publish_host(true, cx);
+        cx.notify();
+    }
+
     /// Preserve the recipient's selected coin and merge only genuinely identical tab keys.
     fn receive(&mut self, transfer: Transfer, cx: &mut Context<Self>) {
         for (core, seq) in transfer.cursors {
@@ -511,9 +565,9 @@ impl ChartTabs {
                 .and_modify(|s| *s = (*s).max(seq))
                 .or_insert(seq);
         }
-        if !transfer.main.is_empty() && !self.main_accepts_external() {
-            self.relocate(transfer.main, cx);
-        } else if !transfer.main.is_empty() {
+        if !transfer.main.is_empty()
+            && (self.main_accepts_external() || !self.relocate(&transfer.main, cx))
+        {
             self.ensure_main(cx);
             self.main.update(cx, |stack, cx| {
                 let active = stack.active_target(cx);
@@ -573,9 +627,19 @@ impl ChartTabs {
                 .iter()
                 .any(|s| s.matches(&self.group, &self.host, num, bucket))
             {
+                if b.chart_specs[pos].borrowed_from.as_deref() == Some(&self.host) {
+                    b.chart_specs.remove(pos);
+                }
                 return;
             }
             let mut spec = b.chart_specs[pos].clone();
+            if spec.custom_coins.is_some() {
+                if spec.borrowed_from.is_some() {
+                    b.chart_specs.remove(pos);
+                } else {
+                    spec.borrowed_from = Some(from.to_owned());
+                }
+            }
             spec.host.clone_from(&self.host);
             b.chart_specs.push(spec);
             b.chart_specs_dirty = true;

@@ -35,9 +35,17 @@ use moon_core::util::fmt;
 ///     group: Group whose leverage control is being resolved.
 ///
 /// Returns:
-///     The active trade core, or `None` in Auto Overview.
+///     The marked core or trading core, and `None` in Auto Overview.
 fn scoped_lev_core(b: &Backend, group: &str) -> Option<CoreId> {
-    b.scoped_trade_core(group)
+    b.header_chart_core(group)
+        .or_else(|| b.scoped_trade_core(group))
+}
+
+/// Keep the marked coin when the pointer leaves for the header.
+fn lev_market<'a>(b: &'a Backend, group: &str) -> Option<&'a str> {
+    b.header_chart(group)
+        .or_else(|| b.main_chart_target_ref(group))
+        .map(|(_, market)| market)
 }
 
 /// Toolbar trading metric with its own slider-and-input popup.
@@ -152,7 +160,7 @@ impl TradeMetric {
         }
         if scoped_lev_core(b, group).is_none() {
             Some("toolbar.lev_unset_no_core")
-        } else if b.main_chart_target(group).is_none() {
+        } else if lev_market(b, group).is_none() {
             Some("toolbar.lev_unset_no_market")
         } else {
             Some("toolbar.lev_unset_unreported")
@@ -164,13 +172,12 @@ impl TradeMetric {
     /// Leverage uses the scope-gated core, so Auto Overview has no editable per-core target.
     pub fn target(self, b: &Backend, group: &str) -> Option<MetricTarget> {
         match self {
-            // Leverage is stored per (core, MARKET) and applied per market, so the coin on the Main
-            // chart is part of the address, not context.
+            // Both the core and coin belong to the popup's address.
             TradeMetric::Lev => {
                 let core = scoped_lev_core(b, group)?;
-                b.main_chart_target(group).map(|(_, market)| MetricTarget {
+                lev_market(b, group).map(|market| MetricTarget {
                     core: Some(core),
-                    market: Some(market),
+                    market: Some(market.to_owned()),
                     manual_stop: None,
                 })
             }
@@ -188,7 +195,7 @@ impl TradeMetric {
 
     /// Return the current group or core value for seeding this metric's slider and input.
     ///
-    /// Leverage depends on both the scope-gated core and the Main chart's current market and is
+    /// Leverage depends on both the scope-gated core and the header's current market and is
     /// read from that core's asset state. TP and SL read through
     /// [`Backend::write_aligned_group_exit`] rather than the plain group-local getter: this seed
     /// feeds a popup whose edits go out through `edit_group_exit`, so it must be resolved against
@@ -214,16 +221,13 @@ impl TradeMetric {
             ),
             TradeMetric::Lev => {
                 let core = scoped_lev_core(b, group)?;
-                // Read the Main chart market's leverage from the per-core map, which includes every
-                // tracked market rather than only open positions. Absence means unknown leverage and
-                // renders as a dash.
-                let (_, market) = b.main_chart_target(group)?;
+                let market = lev_market(b, group)?;
                 b.session
                     .store()
                     .core(core)?
                     .assets
                     .leverage
-                    .get(&market)
+                    .get(market)
                     .map(|l| *l as f32)
             }
         }
@@ -482,7 +486,10 @@ pub(super) fn metric_button(
         })
         .trigger(trigger)
         .content(popup.unwrap_or_else(|| div().into_any_element()));
-    let mut element = div().id(metric.tooltip_id()).child(popover);
+    let mut element = div()
+        .id(metric.tooltip_id())
+        .debug_selector(move || metric.id().into())
+        .child(popover);
     if let Some(tooltip) = tooltip {
         element = element.tooltip(crate::panels::common::text_tooltip(tooltip));
     }
@@ -837,6 +844,8 @@ pub fn metric_popup_content(
                 .label(t!("toolbar.hedge").to_string())
                 .checked(hedge_on)
                 .on_change({
+                    // Hedge mode is a whole-core command even inside the leverage popup.
+                    let shown = backend.read(cx).scoped_trade_core(&group);
                     let backend = backend.clone();
                     let group = group.clone();
                     let target = target.clone();
@@ -846,7 +855,8 @@ pub fn metric_popup_content(
                         if !target.is_live(TradeMetric::Lev, b, &group) {
                             return;
                         }
-                        let Some(core) = target.core else {
+                        let Some(core) = shown.filter(|_| shown == b.scoped_trade_core(&group))
+                        else {
                             return;
                         };
                         if let Err(error) = b.session.set_hedge_mode(core, on) {
@@ -866,38 +876,42 @@ pub fn metric_popup_content(
         // popup stands open — applying the leverage shown for BTC to ETH is a real exchange write.
         let input = input.clone();
         let target = target.clone();
-        content = content.child(
-            MoonButton::new("toolbar-lev-apply")
-                .label(t!("toolbar.apply").to_string())
-                .variant(MoonButtonVariant::Blue)
-                .full_width()
-                .on_click(move |_, _w, app| {
-                    // Leverage is whole: a fraction is refused rather than truncated, the same
-                    // rule the strategy fields follow for an integer parameter. The range is the
-                    // one `parse::<i32>()` accepted before, endpoints included.
-                    let Some(v) = lev_input(&input, app)
-                        .filter(|v| v.fract() == 0.0)
-                        .filter(|v| (i32::MIN as f64..=i32::MAX as f64).contains(v))
-                        .map(|v| v as i32)
-                    else {
-                        return;
-                    };
-                    let b = backend.read(app);
-                    if !target.is_live(TradeMetric::Lev, b, &group) {
-                        return;
-                    }
-                    let Some(core) = target.core else {
-                        return;
-                    };
-                    let Some(market) = target.market.clone() else {
-                        return;
-                    };
-                    if let Err(error) = b.session.set_leverage(core, market, v) {
-                        log::warn!("apply leverage failed: {error:#}");
-                    }
-                })
-                .render(),
-        );
+        let apply = MoonButton::new("toolbar-lev-apply")
+            .label(t!("toolbar.apply").to_string())
+            .variant(MoonButtonVariant::Blue)
+            .full_width()
+            .on_click(move |_, _w, app| {
+                // Leverage is whole: a fraction is refused rather than truncated, the same
+                // rule the strategy fields follow for an integer parameter. The range is the
+                // one `parse::<i32>()` accepted before, endpoints included.
+                let Some(v) = lev_input(&input, app)
+                    .filter(|v| v.fract() == 0.0)
+                    .filter(|v| (i32::MIN as f64..=i32::MAX as f64).contains(v))
+                    .map(|v| v as i32)
+                else {
+                    return;
+                };
+                let b = backend.read(app);
+                if !target.is_live(TradeMetric::Lev, b, &group) {
+                    return;
+                }
+                let Some(core) = target.core else {
+                    return;
+                };
+                let Some(market) = target.market.clone() else {
+                    return;
+                };
+                if let Err(error) = b.session.set_leverage(core, market, v) {
+                    log::warn!("apply leverage failed: {error:#}");
+                }
+            })
+            .render();
+        #[cfg(test)]
+        let apply = div()
+            .w_full()
+            .debug_selector(|| "toolbar-lev-apply".into())
+            .child(apply);
+        content = content.child(apply);
     }
     content.children(lev_transient).into_any_element()
 }
