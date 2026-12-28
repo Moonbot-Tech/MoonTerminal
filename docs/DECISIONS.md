@@ -1,6 +1,6 @@
 # MoonTerminal decision map
 
-[Start from a change](#start-from-a-change) · [Follow a request](#follow-a-request) · [Start from the symptom](#start-from-the-symptom) · [Extend the map](#experimental-method) · [Existing checks](#where-an-existing-check-stops) · [Revision notes](#revision-notes)
+[Start from a change](#start-from-a-change) · [Follow a request](#follow-a-request) · [Start from the symptom](#start-from-the-symptom) · [Extend the map](#experimental-method) · [Existing checks](#where-an-existing-check-stops) · [Cross-checks](#cross-checks)
 
 **What else will change if we fix this here?** Suppose you improve the candle cache. The chart still shows ETH. Should you check which orders Cancel All will remove?
 
@@ -39,21 +39,21 @@ For a complex change, extend the affected part in **four successive passes**. A 
 
 ## Before changing a shared mechanism
 
-Start at [the client settings tests](../crates/moon-core/src/feed/live/client_settings/tests.rs). A bare order switches Manual off first, an explicit strategy leaves the switch alone, and a core that keeps the switch on need not strand the order. These cases establish queue behaviour. To assess removing the write, keep the two entry results identical and vary the switch at [Join](decisions/exits.md#joining-exits). Observe which strategy takes the remainder. Even before a fill, a zero-ID row can [inherit its displayed stop](decisions/exits.md#before-the-first-fill) from that switch.
+Start at the client settings tests. A bare order switches Manual off first, an explicit strategy leaves the switch alone, and a core that keeps the switch on need not strand the order. These cases establish queue behaviour. To assess removing the write, keep the two entry results identical and vary the switch at [Join](decisions/exits.md#joining-exits). Observe which strategy takes the remainder. Even before a fill, a zero-ID row can [inherit its displayed stop](decisions/exits.md#before-the-first-fill) from that switch.
 
-For a local example, [the Assets tests](../crates/moon-ui-gpui/src/panels/assets/tests.rs) cover pruning and scope. When reusing a query, check **when** it ran relative to [pruning the last selected core](decisions/workspace.md#scope). The list can grow from empty to all surviving cores during that call. The first list feeds sell badges. Reusing it for balances would also hide the newly eligible balances. Merely hiding the old core in a Classic preset keeps its selection.
+For a local example, the Assets tests cover pruning and scope. When reusing a query, check **when** it ran relative to [pruning the last selected core](decisions/workspace.md#scope). The list can grow from empty to all surviving cores during that call. The first list feeds sell badges. Reusing it for balances would also hide the newly eligible balances. Merely hiding the old core in a Classic preset keeps its selection.
 
-**Where can we stop?** In [replay](decisions/research.md#where-a-gap-matters), with SellLevel off there is no next adjustment that could read its private list of bars. [Skip collecting and sorting that list](https://github.com/Moonbot-Tech/MoonTerminal/commit/61b0f6482206695ffce4826152d5b0fa76999996). Keep the source bars for EMA. A negative delay still schedules an adjustment, so treating every nonpositive value as off would change the exit. This is enough to remove work without inventing another cache.
+**Where can we stop?** In [replay](decisions/research.md#where-a-gap-matters), with SellLevel off there is no next adjustment that could read its private list of bars. Skip collecting and sorting that list. Keep the source bars for EMA. A negative delay still schedules an adjustment, so treating every nonpositive value as off would change the exit. This is enough to remove work without inventing another cache.
 
 ### Where an existing check stops
 
 | Existing control | What still needs following through |
 |---|---|
-| [Routing tests](../crates/moon-core/src/market/source/routing/tests.rs) distinguish explicit Compact ownership from a quote fallback. | The chosen price source need not own the order. Check which core received the [candle request](decisions/market.md#when-a-candle-request-changes-cancel-all) and which receives Cancel. |
-| [Quantity tests](../crates/moon-core/src/feed/order_math/tests.rs) pass an unfilled flag and 25% into the helper. | [Live conversion](decisions/exits.md#phase) can already set the flag on a partial fill. Check the helper's **actual inputs** before changing its arithmetic. |
-| [Start dispatch](../crates/moon-core/src/session/run_dispatch/tests.rs) distinguishes confirmed from unknown state. | Work back to the [core list and checks](decisions/strategies.md#checked-running-and-allowed-to-trade) sent by this particular button, including hidden rows. |
-| [The report replica](../crates/moon-core/src/db/rep/tests.rs) resumes at its frontier and commits a checkpoint with membership. | A row can close with neither a new ID nor a membership change. Check [the next read of that open row](decisions/reports.md#same-last-record-three-results), then the day total, version and tape. |
-| [Agent trace tests](../crates/moon-core/src/automation/order_trace/tests.rs) cover two new orders and an unaccounted old one. | The [phone's transition to a closed trade](decisions/channels.md#whose-line-and-whose-money) can choose by a different time. Two entries a minute apart can fill in the same second. |
+| Routing tests distinguish explicit Compact ownership from a quote fallback. | The chosen price source need not own the order. Check which core received the [candle request](decisions/market.md#when-a-candle-request-changes-cancel-all) and which receives Cancel. |
+| Quantity tests pass an unfilled flag and 25% into the helper. | [Live conversion](decisions/exits.md#phase) can already set the flag on a partial fill. Check the helper's **actual inputs** before changing its arithmetic. |
+| Start dispatch distinguishes confirmed from unknown state. | Work back to the [core list and checks](decisions/strategies.md#checked-running-and-allowed-to-trade) sent by this particular button, including hidden rows. |
+| The report replica resumes at its frontier and commits a checkpoint with membership. | A row can close with neither a new ID nor a membership change. Check [the next read of that open row](decisions/reports.md#same-last-record-three-results), then the day total, version and tape. |
+| Agent trace tests cover two new orders and an unaccounted old one. | The [phone's transition to a closed trade](decisions/channels.md#whose-line-and-whose-money) can choose by a different time. Two entries a minute apart can fill in the same second. |
 
 ## Where the paths meet
 
@@ -124,14 +124,12 @@ A drawn line does not publish the Orders table. A complete table cannot repair m
 | The agent and desktop give different results | Serving host, replica and measurement time | [Agent evidence](decisions/channels.md#agent-requests) · [version history](decisions/strategies.md#history) |
 | Settings came back after a restart | Last rendered value vs last applied edit vs last durable snapshot | [Persistence](decisions/runtime.md#shutdown) · [window pair](decisions/workspace.md#restore) · [configuration pair](decisions/cores.md#save) |
 
-## Revision notes
+## Cross-checks
 
-The reference tree is [456ec6b07](https://github.com/Moonbot-Tech/MoonTerminal/tree/456ec6b075bf2679085129e6fcc3d216e7a63334). The map follows source paths, including observable behaviour at the peer boundary. Conditions such as a venue, mode or shared provider matter. They describe what **can** happen. To establish what did happen, match the actual request, process, order, reply and subsequent state. Use isolated fixtures without live accounts for trading cases.
+The venue, mode and choice of provider affect what **can** happen. To establish what did happen, match the actual request, process, order, reply and subsequent state. Use isolated fixtures without live accounts for trading cases.
 
-When comparing versions, follow the relevant change with its neighbour. These are separate proposals relative to the reference tree. Check which ones are in your build.
-
-* [Trade commands](https://github.com/Moonbot-Tech/MoonTerminal/pull/1860) and [settings](https://github.com/Moonbot-Tech/MoonTerminal/pull/1861) meet at order terms and assignment of protection.
-* [Moves](https://github.com/Moonbot-Tech/MoonTerminal/pull/1863), [status](https://github.com/Moonbot-Tech/MoonTerminal/pull/1864) and [reports](https://github.com/Moonbot-Tech/MoonTerminal/pull/1869) meet at the last committed trade, the returning process and who can restart.
-* [Replay](https://github.com/Moonbot-Tech/MoonTerminal/pull/1870) and [strategies](https://github.com/Moonbot-Tech/MoonTerminal/pull/1871) meet when a proposal becomes an order.
-* [Station and messaging](https://github.com/Moonbot-Tech/MoonTerminal/pull/1872), [charts](https://github.com/Moonbot-Tech/MoonTerminal/pull/1873) and [workspace](https://github.com/Moonbot-Tech/MoonTerminal/pull/1874) meet at the owner of a line, a delayed action and the first frame after restore.
-* For [simplifications](https://github.com/Moonbot-Tech/MoonTerminal/pull/1887), compare the old and new point of observation, including hidden panels, old files and the first event after inactivity.
+* Trade commands and settings meet at order terms and assignment of protection.
+* Moves, status and reports meet at the last committed trade, the returning process and who can restart.
+* Replay and strategies meet when a proposal becomes an order.
+* Station and messaging, charts and workspace meet at the owner of a line, a delayed action and the first frame after restore.
+* When simplifying, compare the old and new point of observation, including hidden panels, old files and the first event after inactivity.
