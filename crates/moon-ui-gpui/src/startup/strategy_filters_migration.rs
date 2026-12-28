@@ -101,7 +101,7 @@ pub(super) fn migrate_strategy_filters(
             None => {
                 log::warn!(
                     "вкладка {}/{}: нет свободного модуля под фильтры стратегий — перенос пропущен",
-                    spec.group,
+                    moon_core::feed::group_label(&spec.group),
                     spec.num
                 );
             }

@@ -72,7 +72,7 @@ impl Backend {
             self.follow_persistent = true;
         }
         log::info!(
-            "diag auto-open: core={} market={market}",
+            "diag auto-open: {} market={market}",
             moon_core::feed::core_label(core)
         );
         cx.notify();

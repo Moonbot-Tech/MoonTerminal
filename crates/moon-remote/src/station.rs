@@ -69,6 +69,11 @@ pub fn admin_conn(target: &Target) -> anyhow::Result<AdminConn> {
     AdminConn::open(target, admin, app, &host.fingerprint)
 }
 
+/// Keep the server file context without attaching its contents to a failed edit.
+fn station_table(text: &str) -> anyhow::Result<toml::Table> {
+    moon_core::config::parse_toml(text).context("the server's station.toml")
+}
+
 /// Add or update `upsert` by uid, preserving other cores, their unknown fields and all sections.
 /// `tape` seeds only a station without a window; malformed tables return an error.
 pub fn merge_cores(
@@ -77,7 +82,7 @@ pub fn merge_cores(
     tape: Option<TapeWindow>,
 ) -> anyhow::Result<String> {
     let file: toml::Table = match current {
-        Some(text) => toml::from_str(text).context("the server's station.toml")?,
+        Some(text) => station_table(text)?,
         None => toml::Table::new(),
     };
     merge_core_table(file, upsert, tape)
@@ -142,7 +147,7 @@ fn merge_core_table(
 
 /// Return changed config and actually removed uids; absent identities are harmless retries.
 pub fn without_cores(current: &str, uids: &[u64]) -> anyhow::Result<(String, Vec<u64>)> {
-    let mut file: toml::Table = toml::from_str(current).context("the server's station.toml")?;
+    let mut file: toml::Table = station_table(current)?;
     let high_water = config_high_water(&file)?;
     set_high_water(&mut file, high_water)?;
     let cores = file
@@ -264,7 +269,7 @@ fn peer_bot_change(change: &BotChange, status: &str, say: &mut dyn FnMut(Progres
 ///     change: The fields to set; the others keep the server's values.
 ///     off: Remove the section: the station runs no bot.
 pub fn with_telegram(current: &str, change: &BotChange, off: bool) -> anyhow::Result<String> {
-    let mut file: toml::Table = toml::from_str(current).context("the server's station.toml")?;
+    let mut file: toml::Table = station_table(current)?;
     if off {
         file.remove("telegram");
         return Ok(toml::to_string_pretty(&file)?);
@@ -300,7 +305,7 @@ pub fn with_tape(
     switches: Option<CatchupSwitches>,
     keep: Option<TapeKeep>,
 ) -> anyhow::Result<Option<String>> {
-    let mut file: toml::Table = toml::from_str(current).context("the server's station.toml")?;
+    let mut file: toml::Table = station_table(current)?;
     let mut wanted = toml::Table::try_from(tape)?;
     if let Some(switches) = switches {
         wanted.insert("auto_catchup".into(), toml::Value::Boolean(switches.auto));
@@ -571,7 +576,7 @@ fn confirm_tape(
 ///     current: The server's `station.toml`.
 ///     on: Whether the station updates itself from the release.
 pub fn with_auto_update(current: &str, on: bool) -> anyhow::Result<Option<String>> {
-    let mut file: toml::Table = toml::from_str(current).context("the server's station.toml")?;
+    let mut file: toml::Table = station_table(current)?;
     let section = file
         .entry("update")
         .or_insert_with(|| toml::Value::Table(toml::Table::new()))
@@ -671,7 +676,7 @@ pub fn with_terminal_version(
     current: &str,
     version: moon_core::update::ReleaseVersion,
 ) -> anyhow::Result<Option<String>> {
-    let mut file: toml::Table = toml::from_str(current).context("the server's station.toml")?;
+    let mut file: toml::Table = station_table(current)?;
     let section = file
         .entry("terminal")
         .or_insert_with(|| toml::Value::Table(toml::Table::new()))
@@ -1255,7 +1260,7 @@ fn merge_cores_with_add_flags(
         "core add flags do not match selected cores"
     );
     let mut file: toml::Table = match current {
-        Some(text) => toml::from_str(text).context("the server's station.toml")?,
+        Some(text) => station_table(text)?,
         None => toml::Table::new(),
     };
     let high_water = config_high_water(&file)?.max(high_water.unwrap_or(0));

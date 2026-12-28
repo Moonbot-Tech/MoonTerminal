@@ -359,22 +359,26 @@ fn default_true() -> bool {
     true
 }
 
+/// A reload failure must not quote the selected path or invalid configuration data.
+pub(crate) fn load_failure(error: &anyhow::Error) -> String {
+    if let Some(io) = error.downcast_ref::<std::io::Error>() {
+        return format!("{:?}", io.kind());
+    }
+    "invalid configuration".to_owned()
+}
+
 /// The station's configuration: every core of `station.toml` at `path`, or of the terminal's own
 /// files when there is none — or, on a `terminal-config` build, when the file lists none.
 /// Unavailable core credentials skip only that core, with a warning.
 pub fn load(path: &Path) -> anyhow::Result<Station> {
     if path.exists() {
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let text = std::fs::read_to_string(path).context("config not read")?;
         #[cfg(feature = "terminal-config")]
-        if let Some(station) =
-            terminal_config_with(&text).with_context(|| format!("parse {}", path.display()))?
-        {
+        if let Some(station) = terminal_config_with(&text).context("invalid configuration")? {
             return Ok(station);
         }
         let creds = std::env::var_os("CREDENTIALS_DIRECTORY").map(std::path::PathBuf::from);
-        return from_station_file(&text, creds.as_deref())
-            .with_context(|| format!("parse {}", path.display()));
+        return from_station_file(&text, creds.as_deref()).context("invalid configuration");
     }
     terminal_config(path)
 }
@@ -405,17 +409,17 @@ fn high_water_from_reports(
 /// station running and every core listed when one credential cannot be read, while rejecting
 /// malformed configuration. Listings never contain keys.
 fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station> {
-    let file: StationFile = toml::from_str(text)?;
+    let file: StationFile = moon_core::config::parse_toml(text)?;
     anyhow::ensure!(!file.cores.is_empty(), "no [[core]] entries");
     // A uid keys a core's reports, traces and tape: two entries sharing one would merge two
     // cores' histories, and 0 means "unassigned" everywhere in the terminal.
     let mut seen = std::collections::HashSet::new();
     for entry in &file.cores {
-        anyhow::ensure!(entry.uid != 0, "core {:?}: uid 0 is not a uid", entry.name);
+        let label = moon_core::feed::core_snapshot_label(entry.uid, &entry.name);
+        anyhow::ensure!(entry.uid != 0, "{label}: uid 0 is not a uid");
         anyhow::ensure!(
             seen.insert(entry.uid),
-            "core {:?}: uid {} is used twice",
-            entry.name,
+            "{label}: uid {} is used twice",
             entry.uid
         );
     }
@@ -451,15 +455,15 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
         });
         // Every other field keeps the terminal's own default for a new server.
         // `id` alone has no serde default; it is set from the uid below.
-        let mut server: ServerConfig = toml::from_str("id = 0")?;
+        let mut server: ServerConfig = moon_core::config::parse_toml("id = 0")?;
         server.uid = entry.uid;
         if entry.active {
             match key {
                 Ok(key) => server.key = key,
                 Err(e) => {
                     let skipped = format!(
-                        "core {} ({:?}): credential unavailable, skipped",
-                        entry.uid, entry.name
+                        "{}: credential unavailable, skipped",
+                        moon_core::feed::core_snapshot_label(entry.uid, &entry.name)
                     );
                     log::warn!("{skipped}: {e:#}");
                     skipped_cores.push(skipped);
@@ -593,7 +597,7 @@ fn terminal_config(_missing: &Path) -> anyhow::Result<Station> {
 /// Returns:
 ///     `None` when the file lists cores of its own, which then load as on any station.
 fn terminal_config_with(text: &str) -> anyhow::Result<Option<Station>> {
-    let file: StationFile = toml::from_str(text)?;
+    let file: StationFile = moon_core::config::parse_toml(text)?;
     if !file.cores.is_empty() {
         return Ok(None);
     }
@@ -618,11 +622,13 @@ fn terminal_config_with(text: &str) -> anyhow::Result<Option<Station>> {
 }
 
 #[cfg(not(feature = "terminal-config"))]
-fn terminal_config(missing: &Path) -> anyhow::Result<Station> {
-    anyhow::bail!(
-        "{} not found: it lists the cores to connect to",
-        missing.display()
+/// A headless station cannot start without its own configuration.
+fn terminal_config(_missing: &Path) -> anyhow::Result<Station> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "station configuration not found: it lists the cores to connect to",
     )
+    .into())
 }
 
 #[cfg(test)]

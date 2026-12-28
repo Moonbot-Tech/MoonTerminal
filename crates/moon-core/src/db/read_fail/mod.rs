@@ -271,7 +271,7 @@ pub(crate) fn read_fail_at(ctx: &'static str, path: &Path, error: rusqlite::Erro
         super::integrity::record_corruption(&error);
     }
     let code = sqlite_code(&error);
-    log_throttled(ctx, kind, &error, path.to_string_lossy().as_ref(), code);
+    log_throttled(ctx, kind, &error, code);
     ReadFail::failed(kind, format!("{error}"), path, ctx, code)
 }
 
@@ -299,13 +299,7 @@ pub(crate) fn read_fail_on(
     if super::valuation::prove_derived_corruption(conn, &error) {
         let path = paths::db_dir_path().join(paths::VALUATION_DB_FILE_NAMES[0]);
         let code = sqlite_code(&error);
-        log_throttled(
-            ctx,
-            FailKind::Other,
-            &error,
-            path.to_string_lossy().as_ref(),
-            code,
-        );
+        log_throttled(ctx, FailKind::Other, &error, code);
         return ReadFail::failed(
             FailKind::Other,
             format!("historical valuation cache is rebuilding: {error}"),
@@ -386,13 +380,7 @@ pub(super) fn superseded_read(code: FailCode) -> ReadFail {
 pub(super) fn budget_fail(ctx: &'static str) -> ReadFail {
     let path = paths::reports_db_path();
     let msg = "report reader budget exhausted";
-    log_throttled(
-        ctx,
-        FailKind::Exhausted,
-        &msg,
-        path.to_string_lossy().as_ref(),
-        FailCode::None,
-    );
+    log_throttled(ctx, FailKind::Exhausted, &msg, FailCode::None);
     ReadFail::failed(FailKind::Exhausted, msg, path, ctx, FailCode::None)
 }
 
@@ -420,13 +408,7 @@ pub(super) fn classify(e: &rusqlite::Error) -> FailKind {
 /// qualifies as `NotReady`.
 pub(super) fn io_fail(ctx: &'static str, path: &Path, e: &std::io::Error) -> ReadFail {
     let code = os_code(e);
-    log_throttled(
-        ctx,
-        FailKind::Other,
-        e,
-        path.to_string_lossy().as_ref(),
-        code,
-    );
+    log_throttled(ctx, FailKind::Other, e, code);
     ReadFail::failed(FailKind::Other, format!("{e}"), path, ctx, code)
 }
 
@@ -477,39 +459,26 @@ fn descriptor_suffix(kind: FailKind, count: Option<crate::metrics::DescriptorCou
     }
 }
 
-/// One throttled warning line: operation, driver sentence, path and numeric code.
+/// Keep the path on the typed failure alone, outside the log.
 ///
 /// Args:
 ///     ctx: Static operation label.
 ///     e: Driver error text.
-///     path: File the failed operation targeted.
 ///     code: SQLite or OS code.
 ///     suppressed: Repeat count collapsed inside the throttle window; `0` omits it.
 ///
 /// Returns:
 ///     ASCII diagnostic line written to the log sink.
-fn warn_line(
-    ctx: &str,
-    e: &dyn fmt::Display,
-    path: &str,
-    code: FailCode,
-    suppressed: u64,
-) -> String {
+fn warn_line(ctx: &str, e: &dyn fmt::Display, code: FailCode, suppressed: u64) -> String {
     if suppressed > 0 {
-        format!("{ctx}: {e} path={path} code={code} (повторов подавлено: {suppressed})")
+        format!("{ctx}: {e} code={code} (повторов подавлено: {suppressed})")
     } else {
-        format!("{ctx}: {e} path={path} code={code}")
+        format!("{ctx}: {e} code={code}")
     }
 }
 
 /// Log the first failure immediately and summarize repeats after the throttle window.
-fn log_throttled(
-    ctx: &'static str,
-    kind: FailKind,
-    e: &dyn fmt::Display,
-    path: &str,
-    code: FailCode,
-) {
+fn log_throttled(ctx: &'static str, kind: FailKind, e: &dyn fmt::Display, code: FailCode) {
     let map = WARN_SEEN.get_or_init(|| Mutex::new(HashMap::new()));
     let mut seen = match map.lock() {
         Ok(g) => g,
@@ -532,7 +501,7 @@ fn log_throttled(
             None
         },
     );
-    log::warn!("{}{}", warn_line(ctx, e, path, code, n), suffix);
+    log::warn!("{}{}", warn_line(ctx, e, code, n), suffix);
 }
 
 #[cfg(test)]

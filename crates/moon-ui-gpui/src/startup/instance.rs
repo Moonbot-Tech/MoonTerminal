@@ -180,8 +180,12 @@ impl WakeWatch {
     }
 }
 
+pub(super) use crate::diagnostics::watchdog::FinishRun;
+
 impl Drop for InstanceGuard {
+    /// Also cover startup failures and abandoned password prompts before releasing the lock.
     fn drop(&mut self) {
+        drop(FinishRun);
         match &self.inner {
             #[cfg(windows)]
             Inner::Windows { mutex, event } => {

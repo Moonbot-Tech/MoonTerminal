@@ -358,6 +358,7 @@ pub(crate) enum Done {
     /// A server set up before key-only sudo: its old administrator password is needed once.
     NeedsAdminPassword,
     Failed {
+        kind: &'static str,
         reason: String,
         /// The station may still poll the bot token: the terminal's bot stays down.
         station_may_poll: bool,
@@ -418,6 +419,7 @@ fn start_with_group_policy(
                 && sender.join().is_err()
             {
                 let _ = tx.send(Event::Done(Done::Failed {
+                    kind: "notifications pending",
                     station_may_poll: false,
                     reason: t!("station.error.NotifyPending").to_string(),
                 }));
@@ -457,6 +459,7 @@ fn start_with_group_policy(
                     Done::NeedsAdminPassword
                 }
                 Err(e) => Done::Failed {
+                    kind: super::super::core_new::failure_kind(&e),
                     station_may_poll: e
                         .downcast_ref::<moon_remote::station::bot::StationMayStillPoll>()
                         .is_some(),
@@ -909,7 +912,8 @@ fn run(
             // A request that fails is only logged: the station's automatic look catches it later.
             if request_update && let Err(e) = station::update_from_release(&target, say) {
                 log::warn!(
-                    "station: the update after the terminal's own to {version} failed: {e:#}"
+                    "station: the update after the terminal's own to {version} failed: {}",
+                    super::super::core_new::failure_kind(&e)
                 );
             }
             Ok(Done::Ok {

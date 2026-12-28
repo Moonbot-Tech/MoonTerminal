@@ -147,7 +147,8 @@ impl Runtime {
             ));
         }
         firetest_info(&format!(
-            "[firetest] price_scale_verify group={group} value={}",
+            "[firetest] price_scale_verify {} value={}",
+            moon_core::feed::group_label(group),
             scale_label(actual)
         ));
         Ok(())

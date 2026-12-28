@@ -319,7 +319,7 @@ pub(crate) fn unfit_text(unfit: &Unfit) -> String {
 
 /// Log what the system said and word it for the user.
 fn worded(error: Error) -> String {
-    log::warn!(target: CORE_MOVE_TARGET, "local core: {error}");
+    log::warn!(target: CORE_MOVE_TARGET, "local core: {}",super::core_new::local_failure(&error));
     error_text(&error)
 }
 
@@ -606,7 +606,7 @@ impl Backend {
             let uid = match row {
                 Ok(Ok(uid)) => uid,
                 Ok(Err(e)) => {
-                    log::warn!(target: CORE_MOVE_TARGET, "local core: the row was not saved: {e:#}");
+                    log::warn!(target: CORE_MOVE_TARGET, "local core: the row was not saved: {}", moon_core::config::save_error_for_log(&e));
                     // Without its row nothing would ever connect to the core or remove it.
                     let left = cx.background_spawn(async move { core.remove() }).await;
                     if let Err(e) = left {
@@ -946,15 +946,6 @@ mod piped {
     /// The pipe of a core on this computer as a command channel of the wizard's steps.
     struct Pipe {
         core: LocalCore,
-        place: String,
-    }
-
-    impl Pipe {
-        /// The channel of `core`.
-        fn new(core: LocalCore) -> Self {
-            let place = format!("the core at port {}", core.port());
-            Self { core, place }
-        }
     }
 
     impl Channel for Pipe {
@@ -966,10 +957,6 @@ mod piped {
                 .ask(&request, timeout)
                 .map_err(|e| anyhow::anyhow!(error_text(&e)))?;
             core_new::channel_reply(&reply)
-        }
-
-        fn place(&self) -> &str {
-            &self.place
         }
     }
 
@@ -1002,14 +989,17 @@ mod piped {
                 match install(demo, version, reserved, &send) {
                     Ok(core) => core,
                     Err(e) => {
-                        send(Event::Failed(worded(e)));
+                        send(Event::Failed(
+                            super::super::core_new::local_failure(&e),
+                            worded(e),
+                        ));
                         return;
                     }
                 }
             }
         };
         send(Event::Local(core.clone()));
-        let pipe = Pipe::new(core.clone());
+        let pipe = Pipe { core: core.clone() };
         let (host, port) = (Ipv4Addr::LOCALHOST, core.port());
         let dir = core.dir().display().to_string();
         let after = || -> anyhow::Result<_> {
@@ -1036,7 +1026,10 @@ mod piped {
             }
         };
         if let Err(e) = first {
-            send(Event::StepFailed(format!("{e:#}")));
+            send(Event::StepFailed(
+                super::super::core_new::failure_kind(&e),
+                format!("{e:#}"),
+            ));
         }
         // A dropped channel is the backend forgetting the install.
         while let Ok(command) = commands.recv() {
@@ -1056,7 +1049,10 @@ mod piped {
                 NewCommand::Install { .. } | NewCommand::LocalChoice { .. } => Ok(()),
             };
             if let Err(e) = result {
-                send(Event::StepFailed(format!("{e:#}")));
+                send(Event::StepFailed(
+                    super::super::core_new::failure_kind(&e),
+                    format!("{e:#}"),
+                ));
             }
         }
         log::info!(target: CORE_MOVE_TARGET, "local core install: the wizard let go of it");

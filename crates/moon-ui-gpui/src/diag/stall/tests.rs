@@ -7,6 +7,20 @@ fn close(mut guard: StallSpan, end: Instant) {
     guard.active.take().unwrap().finish(end, THRESHOLD);
 }
 
+/// Turning off timing diagnostics must not hide a nested operation or lose its parent.
+#[test]
+fn nested_spans_restore_the_parent() {
+    watch_ui();
+    let outer = span(StallKind::Tick, "outer");
+    {
+        let _inner = span(StallKind::Render, "inner");
+        assert_eq!(operation().as_deref(), Some("render inner"));
+    }
+    assert_eq!(operation().as_deref(), Some("tick outer"));
+    drop(outer);
+    assert!(operation().is_none());
+}
+
 /// Measure a completed operation without changing the process-wide diagnostics config.
 fn capture(start: Instant, duration_ms: u64, kind: StallKind, name: &'static str) {
     close(

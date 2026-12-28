@@ -57,7 +57,7 @@ fn load(slug: &str) -> Option<Arc<RenderImage>> {
             // unreadable file the user put there on purpose — is worth one line, or the override
             // silently does nothing and the embedded logo makes it look like it worked.
             if error.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("exchange logo {}: {error}", path.display());
+                log::warn!("exchange logo {slug}: {:?}", error.kind());
             }
             EMBEDDED.get_file(&file)?.contents().to_vec()
         }

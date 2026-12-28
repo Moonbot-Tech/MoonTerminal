@@ -319,8 +319,8 @@ impl Render for DebugPerfWindow {
                                     b.debug_fill_main_chart_rev =
                                         b.debug_fill_main_chart_rev.wrapping_add(1);
                                     log::info!(
-                                        "debug fill main chart: requested group={} rev={}",
-                                        fill_group,
+                                        "debug fill main chart: requested {} rev={}",
+                                        moon_core::feed::group_label(&fill_group),
                                         b.debug_fill_main_chart_rev
                                     );
                                     bcx.notify();
@@ -555,6 +555,7 @@ pub(crate) fn debug_chart_target(b: &Backend) -> Option<(CoreId, String)> {
         })
 }
 
+/// Open the diagnostic chart windows on the selected core and market.
 #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
 pub(crate) fn spawn_debug_chart_windows(cx: &mut App, backend: Entity<Backend>) {
     let Some((core, group, market, epoch, theme, owner)) = ({
@@ -582,7 +583,7 @@ pub(crate) fn spawn_debug_chart_windows(cx: &mut App, backend: Entity<Backend>) 
         return;
     };
     log::info!(
-        "debug charts: opening 10 windows for core={} market={market}",
+        "debug charts: opening 10 windows for {} market={market}",
         moon_core::feed::core_label(core)
     );
 

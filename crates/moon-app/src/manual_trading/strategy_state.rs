@@ -71,7 +71,7 @@ impl ManualEdit<'_> {
             None => {
                 if id != 0 {
                     log::warn!(
-                        "core {} manual strategy {id} is not in the retained snapshot; keeping the \
+                        "{} manual strategy {id} is not in the retained snapshot; keeping the \
                          previous selection",
                         moon_core::feed::core_label(core)
                     );
@@ -256,16 +256,15 @@ impl ManualEdit<'_> {
             // having decided that nothing is selected.
             if state.strategy.is_empty() {
                 log::debug!(
-                    "core {} manual strategy settled: nothing selected",
+                    "{} manual strategy settled: nothing selected",
                     moon_core::feed::core_label(core)
                 );
             } else {
                 log::info!(
-                    "core {} manual strategy settled: on={} strategy={:?} id={}",
+                    "{} manual strategy settled: on={} {}",
                     moon_core::feed::core_label(core),
                     state.on,
-                    state.strategy,
-                    state.id
+                    moon_core::feed::strat_label(Some(state.id), &state.strategy)
                 );
             }
             self.update_server(core, |server| server.manual_strategy = Some(state.clone()));

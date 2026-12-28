@@ -86,6 +86,7 @@ fn window_ok() -> job::Done {
 /// A failed window write is latched rather than retried immediately from its own end.
 fn window_failed() -> job::Done {
     job::Done::Failed {
+        kind: "test failure",
         reason: "synthetic timeout".into(),
         station_may_poll: false,
     }
@@ -532,6 +533,7 @@ fn tape_min_tail_job_changes_only_the_supported_floor() {
     assert_eq!(latest.min_tail_s, Some(180));
     assert_eq!(queued.min_tail_pending, Some(180));
     queued.apply_quiet(job::Done::Failed {
+        kind: "test failure",
         reason: "synthetic timeout".into(),
         station_may_poll: false,
     });
@@ -1341,6 +1343,7 @@ fn startup_prefetch_fills_station_pages_once_and_never_without_a_station() {
 fn a_failed_startup_read_stays_quiet() {
     let mut jobs = StationJobs::default();
     jobs.apply_quiet(job::Done::Failed {
+        kind: "test failure",
         reason: "synthetic timeout".into(),
         station_may_poll: false,
     });

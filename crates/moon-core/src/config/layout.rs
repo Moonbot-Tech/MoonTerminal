@@ -1174,7 +1174,7 @@ impl WindowLayout {
         }
         match toml::from_str(&text) {
             Ok(layout) => return Some(layout),
-            Err(error) => log::warn!("layout.toml: {error}"),
+            Err(error) => log::warn!("layout.toml: {}", toml_io::parse_diagnostic(&error, &text)),
         }
 
         // Only retry by key when ordinary deserialization failed. Keep the

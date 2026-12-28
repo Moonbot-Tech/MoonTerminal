@@ -1,8 +1,9 @@
 //! Bounded chart reads; blocking tape and report work stays outside the host owner loop.
 
 use moon_core::db::CoreNamesExt;
+use moon_core::problem_report::runs::catch_unwind;
 use std::collections::{BTreeMap, HashMap};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
     Arc, Mutex, PoisonError,

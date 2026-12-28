@@ -5,6 +5,46 @@ use super::{
 };
 use std::path::{Path, PathBuf};
 
+/// A parser message can repeat the key and its table even after the source line is gone.
+#[test]
+fn private_toml_details_stay_out_of_chains() {
+    let text = "[PRIVATE_TABLE]\n'PRIVATE_KEY' = 1\n'PRIVATE_KEY' = 2";
+    let error = super::parse_toml::<toml::Table>(text).expect_err("duplicate key");
+    let chain = format!("{:#}", error.context("settings"));
+    assert!(
+        chain.contains("line 3, column ") && chain.contains("duplicate key"),
+        "{chain}"
+    );
+    assert!(!chain.contains("PRIVATE"), "{chain}");
+    let error = super::parse_toml::<SettingsFile>("version = 'PRIVATE'")
+        .err()
+        .expect("type");
+    assert_eq!(error.to_string(), "line 1, column 11: invalid type");
+    assert_eq!(
+        super::parse_reason("unknown variant `PRIVATE`"),
+        "unknown variant"
+    );
+    assert_eq!(
+        super::parse_reason(r#"unexpected "PR\"IVATE" between 'PRIVATE' and `PRIVATE`!"#),
+        "unexpected  between  and !"
+    );
+}
+
+/// Formatting the parser error directly would reveal the private contents of a broken line.
+#[test]
+fn broken_line_is_not_quoted_in_the_log() {
+    let text = "enabled = true\nname = 'PRIVATE' !!!\n";
+    let error = toml::from_str::<toml::Table>(text).expect_err("trailing data");
+    assert!(error.to_string().contains("PRIVATE"));
+    let diagnostic = super::parse_diagnostic(&error, text);
+    assert!(
+        diagnostic.starts_with("line 2, column 18: "),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains(error.message()));
+    assert!(!diagnostic.contains("PRIVATE"));
+}
+
 /// Holding the process memo during a slow write must not stall an unrelated path's memo check.
 #[test]
 fn a_slow_writer_does_not_block_another_paths_memo_check() {
@@ -264,4 +304,17 @@ fn memo_hit_needs_equal_content_and_an_untouched_file() {
     ));
     assert!(!memo_hit(Some(&memo), 1, 5, None));
     assert!(!memo_hit(Some(&memo), 1, 5, Some((9, None))));
+}
+
+/// Only a missing schema field may keep its name, never a private table or supplied key.
+#[test]
+fn missing_field_keeps_its_schema_name() {
+    assert_eq!(
+        super::parse_reason("missing field `log_enabled`\nin PRIVATE"),
+        "missing field `log_enabled`"
+    );
+    assert_eq!(
+        super::parse_reason("duplicate field `PRIVATE`"),
+        "duplicate field"
+    );
 }

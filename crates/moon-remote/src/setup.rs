@@ -546,6 +546,89 @@ fn supplied_login(
     Ok((conn, privilege))
 }
 
+/// Identify the failed SSH stage without formatting the target or login.
+fn open_failure(error: &OpenError) -> &'static str {
+    match error {
+        OpenError::Refused { .. } => "login refused",
+        OpenError::HostKeyChanged { .. } => "host key changed",
+        OpenError::Unreachable(inner) => cause(inner).unwrap_or("SSH unreachable"),
+        OpenError::Other(inner) => cause(inner).unwrap_or("SSH login interrupted"),
+    }
+}
+
+/// Preserve typed causes across translated worker boundaries without disclosing their payloads.
+pub fn failure_kind(error: &anyhow::Error) -> &'static str {
+    if let Some(open) = error.downcast_ref::<OpenError>() {
+        return open_failure(open);
+    }
+    cause(error).unwrap_or("remote command failed")
+}
+
+/// A transport wrapper can still contain the original operating system or station error.
+fn cause(error: &anyhow::Error) -> Option<&'static str> {
+    use std::io::ErrorKind;
+    if let Some(error) = error.downcast_ref::<StationError>() {
+        return Some(match error {
+            StationError::Timeout => "command timeout",
+            StationError::ConnectTimeout => "SSH connection timeout",
+            StationError::CoreWithoutKey(_) => "missing core key",
+            StationError::CoreMissing(_) => "missing core",
+            StationError::NoCorePicked => "no core selected",
+            StationError::HostKeyUnconfirmed => "host key unconfirmed",
+            StationError::NotifyPending => "notifications pending",
+            StationError::ConfigMissing => "configuration missing",
+            StationError::BotNotReady => "bot not ready",
+            StationError::BotStopped => "bot stopped",
+            StationError::BotAlreadyPresent => "bot already present",
+            StationError::BotTokenMissing => "bot token missing",
+            StationError::NotifyScope(_) => "notification scope unavailable",
+            StationError::SystemdMissing | StationError::SystemdTooOld => "systemd unavailable",
+            StationError::SshdNoInclude => "SSH configuration unsupported",
+            StationError::PasswordStillOffered | StationError::PasswordStillWorks => {
+                "password login still enabled"
+            }
+            StationError::EmptyPassword | StationError::PasswordOneLine => "invalid password",
+            StationError::NoAptGet => "package manager unavailable",
+            StationError::HelperTooOld
+            | StationError::ServiceTooOld
+            | StationError::TerminalTooOld
+            | StationError::MissingCapability(_) => "incompatible version",
+            StationError::InstallUnfinished => "installation incomplete",
+            StationError::StationRemoved => "station removed",
+            StationError::LinuxStale
+            | StationError::LinuxBusy
+            | StationError::LinuxNothing
+            | StationError::LinuxNotOwner
+            | StationError::LinuxFailed => "Linux update unavailable",
+        });
+    }
+    if error.is::<crate::script::SudoPasswordRequired>() {
+        return Some("sudo password required");
+    }
+    if error.is::<crate::core_new::CoreRefusal>() {
+        return Some("core refused command");
+    }
+    if error.is::<serde_json::Error>() {
+        return Some("invalid reply");
+    }
+    if error.is::<russh::Error>() {
+        return Some("SSH protocol error");
+    }
+    let io = error.downcast_ref::<std::io::Error>()?;
+    Some(match io.kind() {
+        ErrorKind::PermissionDenied => "permission denied",
+        ErrorKind::NotFound => "not found",
+        ErrorKind::ConnectionRefused => "connection refused",
+        ErrorKind::ConnectionReset => "connection reset",
+        ErrorKind::TimedOut => "timed out",
+        ErrorKind::StorageFull => "no space left",
+        ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof | ErrorKind::NotConnected => {
+            "disconnected"
+        }
+        _ => "I/O error",
+    })
+}
+
 /// A new login of `user` by the app key, when [`records_app_key_for`] says the key gets that
 /// login in on `target` under `pin`; `None` otherwise, or when the key no longer gets in — the
 /// password is tried then.
@@ -557,11 +640,9 @@ fn recorded_app_login(target: &Target, user: &str, pin: &str) -> Option<Conn> {
     let app = app_key::load_or_create().ok()?;
     match Conn::open(target, &Auth::Key { user, key: &app }, pin) {
         Ok(conn) => Some(conn),
-        Err(e) => {
-            log::info!(
-                "{}: the recorded app key login of {user} failed, trying the password: {e:#}",
-                target.addr()
-            );
+        Err(error) => {
+            let kind = open_failure(&error);
+            log::info!("the recorded app key login failed ({kind}), trying the password");
             None
         }
     }

@@ -29,6 +29,7 @@
 //! OVERFLOW on one does not, and never did.
 
 use std::fmt::Write as _;
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// Signals a native fault arrives as. `SIGTRAP` is what `core::intrinsics::abort` raises on
@@ -81,6 +82,45 @@ const LINE: usize = 512;
 /// `pthread_self()` of the installing thread, so the report can say whether the fault was on it.
 static MAIN_THREAD: AtomicUsize = AtomicUsize::new(0);
 
+/// Both the id and descriptor are owned by the process-lifetime crash log.
+static RUN: std::sync::OnceLock<(&'static str, libc::c_int)> = std::sync::OnceLock::new();
+
+/// Write the independent fault record without opening files, formatting or allocating.
+fn write_run(sig: libc::c_int, info: *mut libc::siginfo_t, thread: usize) {
+    let Some(&(id, fd)) = RUN.get() else { return };
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the OS writes one timespec to the supplied stack object.
+    if unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut time) } != 0 {
+        return;
+    }
+    let ms = (time.tv_sec as u64)
+        .saturating_mul(1000)
+        .saturating_add(time.tv_nsec as u64 / 1_000_000);
+    let mut line = Buf::<LINE>::new();
+    line.push(b"\nrun=");
+    line.push(id.as_bytes());
+    line.number(b" utc=", ms);
+    line.push(b" kind=native\n");
+    line.number(b"thread=", thread as u64);
+    line.number(b"\ncode=", sig as u64);
+    // SAFETY: SA_SIGINFO supplies the fault's siginfo for the duration of this handler.
+    if let Some(info) = unsafe { info.as_ref() } {
+        line.number(b"\naddress=", unsafe { info.si_addr() } as usize as u64);
+    }
+    line.push(b"\n");
+    if let Some(rss) = moon_core::metrics::last_rss_mb() {
+        line.number(b"process=rss_mb=", u64::from(rss));
+        line.push(b"\n");
+    }
+    // SAFETY: the descriptor stays open and the slice is initialized until write returns.
+    unsafe {
+        libc::write(fd, line.as_bytes().as_ptr().cast(), line.len);
+    }
+}
+
 /// Handler entries so far; entry 0 owns the report.
 static ENTRIES: AtomicU32 = AtomicU32::new(0);
 /// Thread of entry 0, and whether its report is complete — what a later entry waits on.
@@ -92,6 +132,10 @@ static FIRST_DONE: AtomicBool = AtomicBool::new(false);
 /// Call once, on the main thread, before any window exists. The previous handler is read and
 /// stored BEFORE ours goes in, so a fault on another thread in between finds it already recorded.
 pub(super) fn install() {
+    if let Some(log) = super::crash_log() {
+        let (id, file) = log.native_file();
+        let _ = RUN.set((id, file.as_raw_fd()));
+    }
     MAIN_THREAD.store(unsafe { libc::pthread_self() } as usize, Ordering::Relaxed);
     for (i, sig) in SIGNALS.iter().enumerate() {
         let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -132,6 +176,19 @@ struct Buf<const N: usize> {
 }
 
 impl<const N: usize> Buf<N> {
+    /// Append bounded bytes without invoking a formatter in the signal path.
+    fn push(&mut self, bytes: &[u8]) {
+        let take = bytes.len().min(N - self.len);
+        self.bytes[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+        self.len += take;
+    }
+
+    /// Append one numeric field using stack storage only.
+    fn number(&mut self, key: &[u8], value: u64) {
+        self.push(key);
+        self.push(super::decimal(value, &mut [0; 20]));
+    }
+
     const fn new() -> Self {
         Self {
             bytes: [0; N],
@@ -150,10 +207,7 @@ impl<const N: usize> Buf<N> {
 
 impl<const N: usize> std::fmt::Write for Buf<N> {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let room = N - self.len;
-        let take = s.len().min(room);
-        self.bytes[self.len..self.len + take].copy_from_slice(&s.as_bytes()[..take]);
-        self.len += take;
+        self.push(s.as_bytes());
         Ok(())
     }
 }
@@ -275,6 +329,7 @@ extern "C" fn handler(sig: libc::c_int, info: *mut libc::siginfo_t, _context: *m
     }
 
     FIRST_THREAD.store(this_thread, Ordering::SeqCst);
+    write_run(sig, info, this_thread);
     // SAFETY: entry 0 is the only writer of `REPORT`, and there is exactly one entry 0.
     let buf = unsafe { &mut *REPORT.0.get() };
 
@@ -287,7 +342,24 @@ extern "C" fn handler(sig: libc::c_int, info: *mut libc::siginfo_t, _context: *m
     let mut index = 0usize;
     unsafe {
         backtrace::trace_unsynchronized(|frame| {
+            let start = buf.len;
             write_frame(buf, index, frame.ip() as usize);
+            // Reuse only the image and relative offset already resolved for panic.log.
+            if let Some(&(_, fd)) = RUN.get()
+                && let Some(bytes) = buf.as_bytes().get(start..)
+                && let Some(image) = bytes.splitn(2, |b| *b == b':').nth(1)
+                && let Some(image) = image.strip_prefix(b" ")
+                && let Some(plus) = image.iter().rposition(|b| *b == b'+')
+                && image.ends_with(b"\n")
+                && image.len() < LINE - 8
+            {
+                let mut line = Buf::<LINE>::new();
+                line.push(b"frame=");
+                line.push(&image[..plus]);
+                line.push(b" ");
+                line.push(&image[plus..]);
+                libc::write(fd, line.as_bytes().as_ptr().cast(), line.len);
+            }
             index += 1;
             index < STACK_FRAMES
         });

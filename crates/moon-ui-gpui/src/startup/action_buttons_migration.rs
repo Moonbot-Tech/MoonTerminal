@@ -187,7 +187,7 @@ pub(super) fn migrate_action_buttons(
             // hand instead of finding it missing and having to guess why.
             log::warn!(
                 "вкладка {}/{}: нет свободного модуля под кнопки чарта — перенос пропущен",
-                spec.group,
+                moon_core::feed::group_label(&spec.group),
                 spec.num
             );
             continue;

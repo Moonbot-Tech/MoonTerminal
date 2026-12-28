@@ -399,7 +399,8 @@ fn read_file() -> FileState {
         Ok(text) => match config::parse(&text) {
             Ok(cfg) => FileState::Parsed(cfg),
             Err(e) => FileState::Unusable(format!(
-                "diagnostics.toml: {e}; используются значения по умолчанию, файл не изменяется"
+                "diagnostics.toml: {}; используются значения по умолчанию, файл не изменяется",
+                crate::config::parse_diagnostic(&e, &text)
             )),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileState::Absent,
@@ -644,10 +645,7 @@ pub fn announce(cfg: &DiagCfg) {
     // nothing — the one failure mode a settings file must never have. The reason comes from the
     // same function that made the decision, so the message cannot name a cause the user never hit.
     if let Some(reason) = filter::filter_rejection(&cfg.log.filter) {
-        log::warn!(
-            "log.filter «{}» игнорируется: {reason}",
-            cfg.log.filter.trim()
-        );
+        log::warn!("log.filter игнорируется: {reason}");
     }
 }
 

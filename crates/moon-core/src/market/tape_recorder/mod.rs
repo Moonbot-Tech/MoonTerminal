@@ -780,8 +780,8 @@ impl Recorder {
         // No size ceiling here: eviction would remove spans before they are compared.
         // Keep them whole until a station runs short of disk
         // ([`free_disk`]), then shrunk by what it must give back.
-        let cache = TradeCache::open_evictable(path.clone())?;
-        line(&format!("started, writing {}", path.display()));
+        let cache = TradeCache::open_evictable(path)?;
+        line("started");
         let now = Instant::now();
         Ok(Self {
             cache,
@@ -1107,7 +1107,7 @@ impl Recorder {
             donor.pump(now, now_ms, &mut replies);
             if let Some(took) = donor.init_took().filter(|_| !was_ready) {
                 line(&format!(
-                    "donor {} core={} ready after {} ms",
+                    "donor {} {} ready after {} ms",
                     donor.exchange,
                     crate::feed::core_label(core),
                     took.as_millis()
@@ -1120,6 +1120,7 @@ impl Recorder {
         }
     }
 
+    /// Apply a donor reply only while the same core still owns this pair.
     fn on_reply(&mut self, core: CoreId, reply: Reply, now_ms: i64) {
         let Some(donor) = self.donors.get_mut(&core) else {
             return;
@@ -1164,7 +1165,7 @@ impl Recorder {
                 let count = ticks.len();
                 let plan::Seeded { lost, regained } = task.seeded(ticks, asked_ms, epoch);
                 line(&format!(
-                    "archive {} {} core={}: ring {count} prints {oldest}..{newest} ({} s deep), lost {lost}, regained {regained}",
+                    "archive {} {} {}: ring {count} prints {oldest}..{newest} ({} s deep), lost {lost}, regained {regained}",
                     key.0,
                     key.1,
                     crate::feed::core_label(donor.core),
@@ -1281,7 +1282,7 @@ impl Recorder {
                 self.stats.breaks += 1;
                 task.stop();
                 line(&format!(
-                    "stream broke {} {} core={}, seeding again",
+                    "stream broke {} {} {}, seeding again",
                     key.0,
                     key.1,
                     crate::feed::core_label(donor.core)
@@ -1345,7 +1346,7 @@ impl Recorder {
             }
             if let Err(e) = donor.select(&markets, now) {
                 line(&format!(
-                    "select {} core={} ({} pairs): {e}",
+                    "select {} {} ({} pairs): {e}",
                     donor.exchange,
                     crate::feed::core_label(core),
                     markets.len()
@@ -1365,7 +1366,7 @@ impl Recorder {
                 .collect();
             if let Err(e) = donor.watch_books(&books) {
                 line(&format!(
-                    "order books {} core={} ({} wanted): {e}",
+                    "order books {} {} ({} wanted): {e}",
                     donor.exchange,
                     crate::feed::core_label(core),
                     books.len()
@@ -1386,7 +1387,7 @@ impl Recorder {
                     Ok(()) => {
                         in_flight += 1;
                         line(&format!(
-                            "asked {} {} core={}{}",
+                            "asked {} {} {}{}",
                             key.0,
                             key.1,
                             crate::feed::core_label(core),
@@ -1504,10 +1505,10 @@ impl Recorder {
         }
         let to = to.map_or_else(
             || "none (no eligible core loads it)".to_string(),
-            |core| format!("core={}", crate::feed::core_label(core)),
+            |core| crate::feed::core_label(core).to_string(),
         );
         line(&format!(
-            "moved {} {}: core={} -> {to}",
+            "moved {} {}: {} -> {to}",
             key.0,
             key.1,
             crate::feed::core_label(from)
@@ -1527,7 +1528,7 @@ impl Recorder {
         match Donor::connect(&server, endpoint, exchange.clone(), now) {
             Ok(donor) => {
                 line(&format!(
-                    "donor {exchange} core={}: connecting",
+                    "donor {exchange} {}: connecting",
                     crate::feed::core_label(core)
                 ));
                 self.donors.insert(core, donor);
@@ -1544,7 +1545,7 @@ impl Recorder {
             Err(e) => {
                 self.shunned.insert(core, now);
                 line(&format!(
-                    "donor {exchange} core={}: connect failed: {e:#}",
+                    "donor {exchange} {}: connect failed: {e:#}",
                     crate::feed::core_label(core)
                 ));
                 false
@@ -1578,7 +1579,7 @@ impl Recorder {
             task.stop();
         }
         line(&format!(
-            "donor {} core={}: dropped ({why})",
+            "donor {} {}: dropped ({why})",
             donor.exchange,
             crate::feed::core_label(core)
         ));

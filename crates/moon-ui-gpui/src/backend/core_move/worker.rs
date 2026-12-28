@@ -120,6 +120,7 @@ pub(super) fn probe(target: Target, tx: &mpsc::Sender<Event>) {
     let event = match setup::probe_host_key(target) {
         Ok(key) => Event::Probed(key),
         Err(e) => Event::Failed {
+            kind: super::super::core_new::failure_kind(&e),
             reason: format!("{e:#}"),
             outcome: FailOutcome::Probe,
             step: None,
@@ -223,6 +224,7 @@ pub(super) fn run(
             address: destination,
         },
         Err(e) if !cancelled => Event::Failed {
+            kind: super::super::core_new::failure_kind(&e),
             reason: login_failure_text(&e, &form.first),
             step: Some(progress.current.get()),
             // After shutdown, failures stay in the retry loop. Saving the
@@ -574,6 +576,7 @@ fn run_move(
             anyhow::ensure!(!cancelled(), "move cancelled");
             if let Err(error) = core_move::finish(&conn, &privilege, &dir, say) {
                 send(Event::CleanupWarning(
+                    super::super::core_new::failure_kind(&error),
                     t!(
                         "core_move.cleanup",
                         dir = &dir,

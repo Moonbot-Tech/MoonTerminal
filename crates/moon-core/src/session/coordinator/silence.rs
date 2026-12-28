@@ -78,7 +78,7 @@ impl SilentProviders {
             watch.since = now;
             if self.silent.remove(&core) {
                 log::info!(
-                    "market provider core {} delivers trades again",
+                    "market provider {} delivers trades again",
                     crate::feed::core_label(core)
                 );
             }
@@ -86,7 +86,7 @@ impl SilentProviders {
         }
         if now.saturating_duration_since(watch.since) >= SILENCE_LIMIT && self.silent.insert(core) {
             log::warn!(
-                "market provider core {} delivered no trade for {} s while Ready; its group \
+                "market provider {} delivered no trade for {} s while Ready; its group \
                  prefers another Ready core of its kind",
                 crate::feed::core_label(core),
                 SILENCE_LIMIT.as_secs()

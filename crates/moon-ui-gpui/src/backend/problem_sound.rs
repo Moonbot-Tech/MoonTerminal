@@ -215,12 +215,12 @@ impl Backend {
                 self.problem_sound
                     .admit(core, now_ms, throttled, self.quiet_sleeping, played);
             moon_core::detect_diag::line(&format!(
-                "[problem-sound] core={} sound={} ({}){}",
+                "[problem-sound] {} sound={}{}",
                 moon_core::feed::core_label(core),
-                signal_sound,
                 crate::media::sound::mb_sound_name(signal_sound)
                     .as_deref()
-                    .unwrap_or("NO SUCH SOUND, default plays"),
+                    .map(crate::media::sound::detect_source)
+                    .unwrap_or("no such sound"),
                 admitted.err().map_or("", Silenced::diag)
             ));
             if admitted.is_ok() {

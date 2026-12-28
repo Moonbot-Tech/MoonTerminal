@@ -1,5 +1,18 @@
 use super::*;
 
+/// Both order styles feed the failure directly to the logger.
+#[test]
+fn order_errors_hide_the_bad_value() {
+    for text in [
+        "active_alpha = 'PRIVATE'",
+        "[dark]\nactive_alpha = 'PRIVATE'",
+    ] {
+        let error = OrdersStyleSet::resolve(text).expect_err("bad alpha");
+        assert!(error.to_string().contains("invalid type"));
+        assert!(!format!("{error:#}").contains("PRIVATE"));
+    }
+}
+
 /// `orders.rs:PathStyle` gained `use_line_color` after users had already saved `orders.toml`
 /// files without it. Such a file must still load, keep every path field it does carry, and take
 /// the shipped default for the new one — a `[dark.path]` table written before #508 is exactly what

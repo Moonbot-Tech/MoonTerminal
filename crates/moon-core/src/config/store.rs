@@ -13,6 +13,11 @@ use super::paths;
 use super::schema::{ServersFile, SettingsFile};
 use super::toml_io::ConfigLoad;
 
+/// Both unlock and station export must discard the parser's copy of decrypted credentials.
+fn parse_servers(plain: &[u8]) -> anyhow::Result<ServersFile> {
+    super::parse_toml(std::str::from_utf8(plain)?)
+}
+
 /// Decrypts and parses servers.enc. Read/decryption failures are fatal because these are
 /// user secrets and must not be discarded silently.
 ///
@@ -22,8 +27,7 @@ use super::toml_io::ConfigLoad;
 pub fn read_servers() -> anyhow::Result<ServersFile> {
     let bytes = std::fs::read(paths::servers_path()).context("чтение servers.enc")?;
     let plain = crypto::decrypt_config(&bytes)?;
-    let sf = toml::from_str(std::str::from_utf8(&plain)?).context("разбор servers.enc")?;
-    Ok(sf)
+    parse_servers(&plain).context("разбор servers.enc")
 }
 
 /// One core's credential and endpoint override as stored, for handing both to the station.
@@ -48,14 +52,13 @@ pub struct CoreKeyEntry {
 pub fn read_core_keys() -> anyhow::Result<Vec<CoreKeyEntry>> {
     let bytes = std::fs::read(paths::servers_path()).context("read servers.enc")?;
     let plain = zeroize::Zeroizing::new(crypto::decrypt_standalone(&bytes)?);
-    let sf: ServersFile =
-        toml::from_str(std::str::from_utf8(&plain)?).context("parse servers.enc")?;
+    let sf = parse_servers(&plain).context("parse servers.enc")?;
     // No file is a terminal that never saved one: every core on, as there. A file that cannot be
     // read or parsed — the terminal may be writing it this instant — is an error, not "all on":
     // guessing would ship a core the user switched off.
     let meta: std::collections::HashMap<u64, (bool, Option<super::TransportVersion>)> =
         match std::fs::read_to_string(paths::settings_path()) {
-            Ok(text) => toml::from_str::<SettingsFile>(&text)
+            Ok(text) => super::parse_toml::<SettingsFile>(&text)
                 .context("parse settings.toml")?
                 .servers
                 .into_iter()

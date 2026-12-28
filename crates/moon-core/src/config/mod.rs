@@ -71,8 +71,8 @@ mod store;
 mod tolerant;
 pub(crate) mod toml_io;
 pub use toml_io::{
-    ConfigProblems, SettingsReset, config_problems, is_sealed, load_json,
-    preserve_unreadable_config, read_config_text,
+    ConfigProblems, SettingsReset, config_problems, is_sealed, load_json, parse_diagnostic,
+    parse_toml, preserve_unreadable_config, read_config_text,
 };
 mod uid_counter;
 mod wire_id;
@@ -398,6 +398,43 @@ pub struct AppConfig {
     pub telegram: TelegramConfig,
 }
 
+/// The editor needs the original spelling, while logs require a removable snapshot label.
+#[derive(Debug)]
+struct DuplicateServer {
+    id: u64,
+    name: String,
+    duplicate_key: bool,
+}
+
+impl std::fmt::Display for DuplicateServer {
+    /// Keep the existing editor wording for both validation failures.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.duplicate_key {
+            write!(f, "duplicate API key (server: {})", self.name)
+        } else {
+            write!(f, "duplicate server name: {}", self.name)
+        }
+    }
+}
+
+impl std::error::Error for DuplicateServer {}
+
+/// Log a validation failure with its own snapshot or preserve the full save error chain.
+pub fn save_error_for_log(error: &anyhow::Error) -> impl std::fmt::Display + '_ {
+    std::fmt::from_fn(move |f| {
+        if let Some(duplicate) = error.downcast_ref::<DuplicateServer>() {
+            let label = crate::feed::core_snapshot_label(duplicate.id, &duplicate.name);
+            if duplicate.duplicate_key {
+                write!(f, "duplicate API key ({label})")
+            } else {
+                write!(f, "duplicate server name: {label}")
+            }
+        } else {
+            write!(f, "{error:#}")
+        }
+    })
+}
+
 impl AppConfig {
     /// Build a default-valued config whose uid counter incorporates `uid_floor`.
     ///
@@ -457,6 +494,7 @@ impl AppConfig {
             })
             .collect();
         ensure_server_group_configs(&cfg.servers, &mut cfg.groups);
+        cfg.remember_hosts();
         cfg
     }
 
@@ -475,6 +513,20 @@ impl AppConfig {
     /// stores were absent, empty, or unreadable.
     /// `backups_allowed` is false for FireTest, whose run must not create durable backups.
     pub fn load(uid_floor: Option<u64>, backups_allowed: bool) -> anyhow::Result<Self> {
+        let cfg = Self::load_files(uid_floor, backups_allowed)?;
+        cfg.remember_hosts();
+        Ok(cfg)
+    }
+
+    /// Register the endpoints before any connection can report its own resolve error.
+    fn remember_hosts(&self) {
+        crate::applog::redact::remember_endpoints(
+            self.servers.iter().map(|s| s.endpoint_override.as_str()),
+        );
+    }
+
+    /// Load the active storage format and run its migrations.
+    fn load_files(uid_floor: Option<u64>, backups_allowed: bool) -> anyhow::Result<Self> {
         // On macOS/Linux, the first launch after the storage move migrates configs from the
         // bundle beside the executable to the user-data directory. On Windows this is a no-op
         // because data_dir == exe_dir.
@@ -579,7 +631,10 @@ impl AppConfig {
                     || crypto::access_state().needs_rewrite)
             {
                 if let Err(e) = cfg.save() {
-                    log::warn!("не удалось дослоить конфиг на диск: {e}");
+                    log::warn!(
+                        "не удалось дослоить конфиг на диск: {}",
+                        save_error_for_log(&e)
+                    );
                 }
             }
             return Ok(cfg);
@@ -704,7 +759,7 @@ impl AppConfig {
                     )
                 })?;
                 std::fs::read_to_string(&path).map_err(|e| {
-                    anyhow::anyhow!("не прочитал MOON_CONFIG_PLAINTEXT_KEY_FILE {path}: {e}")
+                    anyhow::anyhow!("не прочитал MOON_CONFIG_PLAINTEXT_KEY_FILE: {e}")
                 })?
             }
         };
@@ -894,6 +949,7 @@ impl AppConfig {
     /// multi-file save. Refuse unreadable, interrupted, or unassigned config; the sole commit
     /// point here is the atomic encrypted replacement, with no fallible operation after it.
     pub fn save_telegram(&self) -> anyhow::Result<()> {
+        self.remember_hosts();
         store::ensure_settings_writable()?;
         self.validate()?;
         backup::with_config_pair(|| {
@@ -930,6 +986,7 @@ impl AppConfig {
 
     /// Apply all in-memory save normalization before a snapshot leaves its owner; performs no I/O.
     fn prepare_save(&mut self) -> anyhow::Result<()> {
+        self.remember_hosts();
         store::ensure_settings_writable()?;
         reconcile::ensure_uids(&mut self.servers, &mut self.next_uid);
         ensure_server_group_configs(&self.servers, &mut self.groups);
@@ -1047,11 +1104,14 @@ impl AppConfig {
         let mut keys = HashSet::new();
         for s in &self.servers {
             // The core is i18n-agnostic, so validation uses plain text.
-            if !names.insert(s.name.to_lowercase()) {
-                anyhow::bail!("duplicate server name: {}", s.name);
-            }
-            if !s.key.is_empty() && !keys.insert(s.key.expose().to_owned()) {
-                anyhow::bail!("duplicate API key (server: {})", s.name);
+            let duplicate_name = !names.insert(s.name.to_lowercase());
+            if duplicate_name || !s.key.is_empty() && !keys.insert(s.key.expose().to_owned()) {
+                let duplicate = DuplicateServer {
+                    id: s.id,
+                    name: s.name.clone(),
+                    duplicate_key: !duplicate_name,
+                };
+                return Err(duplicate.into());
             }
         }
         Ok(())

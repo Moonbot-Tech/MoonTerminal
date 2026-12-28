@@ -2,6 +2,46 @@
 
 use super::{AppConfig, BadgesConfig, ChartThemeSet, OrdersStyleSet, UiThemeMode};
 
+/// A validation failure must not copy an unsanitized editor name into a save diagnostic.
+#[test]
+fn save_error_uses_the_duplicate_rows_own_label() {
+    let mut cfg = one_core_in_the_default_group();
+    let mut row = cfg.servers[0].clone();
+    row.id = 42;
+    row.name = "FIRST".into();
+    cfg.servers.push(row);
+    let error = cfg.validate().expect_err("duplicate name");
+    assert_eq!(error.to_string(), "duplicate server name: FIRST");
+    assert_eq!(
+        super::save_error_for_log(&error).to_string(),
+        "duplicate server name: core 42 «FIRST»"
+    );
+    cfg.servers[1].name = "UNIT»\nB".into();
+    let error = cfg.validate().expect_err("duplicate key");
+    assert_eq!(error.to_string(), "duplicate API key (server: UNIT»\nB)");
+    assert_eq!(
+        super::save_error_for_log(&error).to_string(),
+        "duplicate API key (core 42 «UNIT> B»)"
+    );
+}
+
+/// Hiding the entire error instead of just private fields loses the OS cause of a refused save.
+#[test]
+fn save_error_keeps_io_context_and_reason() {
+    let dir = tempfile::tempdir().expect("private config directory");
+    let file = dir.path().join("blocked");
+    std::fs::write(&file, b"occupied").expect("block parent");
+    let error =
+        super::toml_io::write_atomic(&file.join("settings.toml"), b"enabled = true", "settings")
+            .expect_err("a file cannot contain a directory");
+    let cause = error.downcast_ref::<std::io::Error>().expect("OS cause");
+    let line = super::save_error_for_log(&error).to_string();
+    assert!(
+        line.contains("settings") && line.contains(&cause.to_string()),
+        "{line}"
+    );
+}
+
 /// A failed startup read must not let a later save overwrite the document with fallback values.
 #[test]
 fn failed_config_load_preserves_the_original_on_save() {

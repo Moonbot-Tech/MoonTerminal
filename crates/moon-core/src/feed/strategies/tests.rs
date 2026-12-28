@@ -422,7 +422,7 @@ fn an_empty_adjustment_log_is_blank() {
 #[test]
 fn an_adjustment_log_under_the_preview_cap_has_no_remainder() {
     let changes = [log_change("a", "1", "2"), log_change("b", "3", "4")];
-    assert_eq!(format_adjustment_log(&changes), " a: 1 -> 2, b: 3 -> 4");
+    assert_eq!(format_adjustment_log(&changes), " a, b");
 }
 
 /// Past the cap the log keeps the first three differences and replaces the rest with a count.
@@ -436,10 +436,7 @@ fn an_adjustment_log_past_the_preview_cap_names_the_remainder() {
         log_change("c", "5", "6"),
         log_change("hidden", "7", "8"),
     ];
-    assert_eq!(
-        format_adjustment_log(&changes),
-        " a: 1 -> 2, b: 3 -> 4, c: 5 -> 6 +1"
-    );
+    assert_eq!(format_adjustment_log(&changes), " a, b, c +1");
 }
 
 /// A dump the database stores is the kind's schema defaults with the snapshot's explicit fields

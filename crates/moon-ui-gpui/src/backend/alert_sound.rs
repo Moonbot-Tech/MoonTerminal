@@ -184,11 +184,15 @@ impl Backend {
             // from outside. The line names which one it was. An ordinal past the terminal's sound
             // table is NOT one of them any more: it plays the default and raises a toast (see
             // `media::sound::play_ordinal`); the line still says the table had no name for it.
-            let name = crate::media::sound::mb_sound_name(ordinal);
+            let configured = crate::media::sound::mb_sound_name(ordinal).is_some();
             moon_core::detect_diag::line(&format!(
-                "[price-alert] core={} leg={leg:?} sound={ordinal} ({}){}",
+                "[price-alert] {} leg={leg:?} sound={ordinal} ({}){}",
                 moon_core::feed::core_label(core),
-                name.as_deref().unwrap_or("NO SUCH SOUND, default plays"),
+                if configured {
+                    "configured"
+                } else {
+                    "NO SUCH SOUND, default plays"
+                },
                 match (self.quiet_sleeping, played) {
                     (true, _) => ", silent: quiet mode",
                     (_, true) => ", silent: another core's price alert took this drain's beep",

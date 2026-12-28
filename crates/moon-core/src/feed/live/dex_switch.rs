@@ -69,9 +69,12 @@ impl DeployerPublisher {
 /// Args:
 ///     msg: One raw `ServerLogEvent.msg` line.
 ///     tx: The feed's sender.
-pub(super) fn forward_rejection(msg: &str, tx: &FeedTx) {
+pub(super) fn forward_rejection(core: crate::session::CoreId, msg: &str, tx: &FeedTx) {
     if let Some(reason) = rejection_reason(msg) {
-        log::warn!("core refused a deployer switch: {reason}");
+        log::warn!(
+            "{} refused a deployer switch: {reason}",
+            crate::feed::core_label(core)
+        );
         let _ = tx.send(FeedMsg::DexSwitchRejected(reason));
     }
 }
@@ -115,7 +118,7 @@ fn rejection_reason(msg: &str) -> Option<String> {
         } else {
             rest
         };
-        return Some(crate::applog::redact::addresses(reason).into_owned());
+        return Some(crate::applog::redact::literal_addresses(reason).into_owned());
     }
     None
 }

@@ -1208,7 +1208,10 @@ pub fn detach_button(
             ) {
                 Ok(detached_window) => detached_window,
                 Err(err) => {
-                    log::warn!("detach panel failed group={} panel={name}: {err:#}", group);
+                    log::warn!(
+                        "detach panel failed {} panel={name}: {err:#}",
+                        moon_core::feed::group_label(&group)
+                    );
                     return;
                 }
             };

@@ -321,8 +321,7 @@ fn yes_no(value: bool) -> &'static str {
     if value { "Yes" } else { "No" }
 }
 
-/// The `name: sent -> saved` list appended to the Adjusted log line, bounded the same way the
-/// banner is.
+/// Only field names go to the log. The banner retains both values in the original changes.
 ///
 /// Args:
 ///     changes: Differences from [`strategy_field_changes`], in report order.
@@ -338,7 +337,7 @@ pub(super) fn format_adjustment_log(changes: &[StrategyFieldChange]) -> String {
     let mut text = changes
         .iter()
         .take(shown)
-        .map(|change| format!("{}: {} -> {}", change.name, change.sent, change.saved))
+        .map(|change| change.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
     let rest = changes.len() - shown;
@@ -561,7 +560,7 @@ pub(super) fn tg_detect(
         market: d.market_name.clone(),
         // The same redaction and bound as the detects feed's own copy: the line can name the
         // machine the core runs on.
-        msg: crate::applog::redact::addresses(&d.msg)
+        msg: crate::applog::redact::literal_addresses(&d.msg)
             .chars()
             .take(crate::feed::DETECT_MSG_KEEP)
             .collect(),

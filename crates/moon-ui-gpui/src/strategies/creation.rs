@@ -66,10 +66,14 @@ impl PendingCreate {
     fn issue(&self, names: &[String], size_unit: bool) -> TreeNote {
         let core = moon_core::feed::core_label(self.dst);
         log::warn!(
-            "core {core}: incomplete or unconfirmed strategies: {}",
-            names.join(", ")
+            "{core}: {} incomplete or unconfirmed strategies",
+            names.len()
         );
-        let mut rows = format!("{core} — {}", names[..names.len().min(3)].join(", "));
+        let mut rows = format!(
+            "{} — {}",
+            core.identity(),
+            names[..names.len().min(3)].join(", ")
+        );
         if names.len() > 3 {
             rows.push_str(&format!(" +{}", names.len() - 3));
         }

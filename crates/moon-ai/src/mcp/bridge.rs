@@ -1900,7 +1900,7 @@ fn problems(
 /// problem about an exchange key is exactly where those words appear, and blanking it would lose
 /// the core's diagnosis where it matters most.
 fn scrub(text: &str, cfg: &AppConfig) -> String {
-    let mut out = moon_core::applog::redact::addresses(text).into_owned();
+    let mut out = moon_core::applog::redact::literal_addresses(text).into_owned();
     for server in &cfg.servers {
         let key = server.key.expose();
         if key.len() >= 8 && out.contains(key) {

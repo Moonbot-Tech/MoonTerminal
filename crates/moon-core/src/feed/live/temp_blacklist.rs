@@ -127,7 +127,7 @@ impl TempBlacklistPublisher {
             );
             if global_changed || rows_changed {
                 crate::settings_diag::line(&format!(
-                    "core={} {}",
+                    "{} {}",
                     crate::feed::core_label(server_id),
                     shot.describe()
                 ));

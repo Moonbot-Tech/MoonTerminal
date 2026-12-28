@@ -1,5 +1,37 @@
 use super::*;
 
+/// A failed reload must report its cause without printing the configured filename.
+#[test]
+fn config_read_category_omits_the_selected_path() {
+    let error = anyhow::Error::new(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "PRIVATE",
+    ))
+    .context("read PRIVATE");
+    assert_eq!(load_failure(&error), "PermissionDenied");
+}
+
+/// Nested failures from station.toml must omit the input even outside the reload log.
+#[test]
+fn station_parse_errors_hide_private_lines_and_keys() {
+    for text in [
+        "name = 'PRIVATE' key = 'PRIVATE_KEY'",
+        "[PRIVATE]\n[PRIVATE]",
+        "[[core]]\nuid = 'PRIVATE'\nname = 'PRIVATE'",
+        "[[core]]\nuid = 3\nname = 'A'\nPRIVATE_FIELD = 'PRIVATE_KEY'",
+    ] {
+        let error = from_station_file(text, None)
+            .err()
+            .expect("invalid station");
+        let chain = format!("{:#}", error.context("reload"));
+        assert!(
+            chain.contains("line ") && chain.contains("column "),
+            "{chain}"
+        );
+        assert!(!chain.contains("PRIVATE"), "{chain}");
+    }
+}
+
 /// A dropped stored override would make the feed and listing disagree with the terminal after reload.
 #[test]
 fn stored_core_override_reaches_the_feed_and_listing_without_dns() {
@@ -206,7 +238,7 @@ fn an_active_core_without_its_credential_is_skipped() {
         assert!(station.config.servers.is_empty());
         assert_eq!(
             station.skipped_cores,
-            ["core 3 (\"A\"): credential unavailable, skipped"]
+            ["core 3 «A»: credential unavailable, skipped"]
         );
     }
 }
@@ -256,9 +288,9 @@ fn unavailable_credentials_do_not_hide_healthy_or_inactive_cores() {
     assert_eq!(
         station.skipped_cores,
         [
-            "core 4 (\"Missing\"): credential unavailable, skipped",
-            "core 5 (\"Empty\"): credential unavailable, skipped",
-            "core 6 (\"Unreadable\"): credential unavailable, skipped",
+            "core 4 «Missing»: credential unavailable, skipped",
+            "core 5 «Empty»: credential unavailable, skipped",
+            "core 6 «Unreadable»: credential unavailable, skipped",
         ]
     );
 }

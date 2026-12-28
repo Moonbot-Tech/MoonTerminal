@@ -29,6 +29,7 @@ impl CoreStore {
     pub fn ensure(&mut self, id: CoreId) {
         self.cores.entry(id).or_insert_with(|| {
             let mut core = CoreData::new();
+            core.id = Some(id);
             core.time_offset_epoch = self.time_offset_epoch.clone();
             core.detect_seq = self.detect_seqs.entry(id).or_default().clone();
             core

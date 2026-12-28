@@ -86,7 +86,7 @@ fn target_group(
             return Some((true, false, cs_default.abs(), 0.0));
         }
         log::warn!(
-            "core {} order form {uid} {kind:?}: возврат к глобальному без уровня стратегии/дефолта — оставляем fixed",
+            "{} order form {uid} {kind:?}: возврат к глобальному без уровня стратегии/дефолта — оставляем fixed",
             crate::feed::core_label(server_id)
         );
         return resolve(Some(true));
@@ -107,20 +107,20 @@ pub(super) fn update_order_stops_form(
     }
     let Some(snap) = client.snapshot() else {
         log::warn!(
-            "core {} order form {uid}: no snapshot yet",
+            "{} order form {uid}: no snapshot yet",
             crate::feed::core_label(server_id)
         );
         return;
     };
     let Some(o) = snap.orders().iter().find(|o| o.uid == uid) else {
         log::warn!(
-            "core {} order form {uid}: order not tracked",
+            "{} order form {uid}: order not tracked",
             crate::feed::core_label(server_id)
         );
         return;
     };
     log::info!(
-        "core {} order form {uid}: {form:?}",
+        "{} order form {uid}: {form:?}",
         crate::feed::core_label(server_id)
     );
 
@@ -264,7 +264,7 @@ pub(super) fn update_order_stops_form(
                 );
             } else {
                 log::warn!(
-                    "core {} order form {uid} {kind:?}->off: праймер без уровня — первый OFF может заглушиться send-if-changed",
+                    "{} order form {uid} {kind:?}->off: праймер без уровня — первый OFF может заглушиться send-if-changed",
                     crate::feed::core_label(server_id)
                 );
             }

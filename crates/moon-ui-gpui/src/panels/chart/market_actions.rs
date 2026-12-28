@@ -429,7 +429,7 @@ fn dispatch_market_action(
             ChartAction::TempBan => {
                 if let Err(error) = b.session.set_temp_ban(core, market.clone(), None) {
                     log::warn!(
-                        "chart: temp blacklist {market} on core {} failed: {error:#}",
+                        "chart: temp blacklist {market} on {} failed: {error:#}",
                         moon_core::feed::core_label(core)
                     );
                 }

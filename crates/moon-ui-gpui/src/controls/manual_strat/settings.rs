@@ -356,8 +356,11 @@ pub(super) fn slot_settings_content(
                                 let pulled = b.pull_strat_slots_from_core(core);
                                 if pulled {
                                     b.finish_pending_persistence();
-                                    if let Err(error) = b.config.save() {
-                                        log::warn!("save pulled strategy slots failed: {error}");
+                                    if let Err(e) = b.config.save() {
+                                        log::warn!(
+                                            "save pulled strategy slots failed: {}",
+                                            moon_core::config::save_error_for_log(&e)
+                                        );
                                     } else {
                                         b.config_dirty = false;
                                     }

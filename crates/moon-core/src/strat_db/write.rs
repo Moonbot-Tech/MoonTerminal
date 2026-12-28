@@ -291,8 +291,9 @@ pub(super) fn apply_full_set(
                 write_head(&mut st.heads)?;
                 writes += 1;
                 log::info!(
-                    "стратегии(db): {core_name} «{}» восстановлена без изменений — версия переоткрыта",
-                    d.name
+                    "стратегии(db): {} {} восстановлена без изменений — версия переоткрыта",
+                    crate::feed::core_label(core_uid),
+                    crate::feed::strat_label(Some(d.strategy_id as u64), &d.name)
                 );
                 continue;
             }
@@ -391,8 +392,9 @@ pub(super) fn apply_full_set(
                 rusqlite::params![uid, d.strategy_id, super::MAX_VERSIONS_PER_STRATEGY],
             )?;
             log::info!(
-                "стратегии(db): {core_name} «{}» → версия ({kind}, изменено {n_changed})",
-                d.name
+                "стратегии(db): {} {} → версия ({kind}, изменено {n_changed})",
+                crate::feed::core_label(core_uid),
+                crate::feed::strat_label(Some(d.strategy_id as u64), &d.name)
             );
         }
 
@@ -425,7 +427,9 @@ pub(super) fn apply_full_set(
             }
             writes += 1;
             log::info!(
-                "стратегии(db): {core_name} id={sid} удалена на сервере (история сохранена)"
+                "стратегии(db): {} {} удалена на сервере (история сохранена)",
+                crate::feed::core_label(core_uid),
+                crate::feed::strat_label(Some(sid as u64), "")
             );
         }
     }

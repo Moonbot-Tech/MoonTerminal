@@ -46,7 +46,7 @@ fn settings(launch: &mut Launch) -> Result<AppConfig> {
         !target.localhost_fallback && matches!(target.host, CoreHost::Ip(ip) if ip.is_loopback()),
         "Classic must be local"
     );
-    let mut server: ServerConfig = toml::from_str("id = 0")?;
+    let mut server: ServerConfig = moon_core::config::parse_toml("id = 0")?;
     server.uid = 1;
     server.name = "Moonbot Classic".into();
     server.key = Secret::new(std::mem::take(&mut launch.key));

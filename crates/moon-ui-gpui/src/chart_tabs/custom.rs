@@ -110,7 +110,7 @@ impl ChartTabs {
             // stand open while an Auto workspace moves the core out of this group's scope.
             if !b.workspace_action_allows_core(Some(&group), core) {
                 log::warn!(
-                    "chart tabs: unmarking {coin} at core {} refused, the workspace no longer exposes it",
+                    "chart tabs: unmarking {coin} at {} refused, the workspace no longer exposes it",
                     moon_core::feed::core_label(core)
                 );
                 return;
@@ -144,14 +144,14 @@ impl ChartTabs {
             // because a press that answers nothing leaves the reader with nowhere to look.
             if !b.workspace_action_allows_core(Some(&group), core) {
                 log::warn!(
-                    "chart tabs: lifting the temp ban on {market} at core {} refused, the workspace no longer exposes it",
+                    "chart tabs: lifting the temp ban on {market} at {} refused, the workspace no longer exposes it",
                     moon_core::feed::core_label(core)
                 );
                 return;
             }
             if let Err(err) = b.session.set_temp_ban(core, market.clone(), None) {
                 log::warn!(
-                    "chart tabs: lifting the temp ban on {market} at core {} failed: {err:#}",
+                    "chart tabs: lifting the temp ban on {market} at {} failed: {err:#}",
                     moon_core::feed::core_label(core)
                 );
             }

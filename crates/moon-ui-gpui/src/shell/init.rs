@@ -89,7 +89,10 @@ impl Shell {
             backend.update(cx, |b, _| b.manual_fits.insert(group.clone(), fit));
             dock.update(cx, |area, cx| {
                 if let Err(e) = area.load(state, window, cx) {
-                    log::warn!("failed to restore dock layout for group {group}: {e}");
+                    log::warn!(
+                        "failed to restore dock layout for {}: {e}",
+                        moon_core::feed::group_label(&group)
+                    );
                 }
             });
         } else {

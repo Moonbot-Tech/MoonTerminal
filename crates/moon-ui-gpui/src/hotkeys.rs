@@ -399,7 +399,7 @@ pub fn release_field_focus(field: &Entity<MoonInputState>, window: &mut Window, 
 pub fn trace_key_intercepted(ev: &KeystrokeEvent, window: &Window, cx: &App) {
     log::debug!(
         target: HOTKEYS_TRACE,
-        "key {} intercepted: window focus={}, dispatch depth={}",
+        "input-trace: key {} intercepted: window focus={}, dispatch depth={}",
         ev.keystroke,
         if window.focused(cx).is_some() {
             "set"
@@ -419,7 +419,7 @@ pub fn trace_key_intercepted(ev: &KeystrokeEvent, window: &Window, cx: &App) {
 /// the `log.hotkeys` switch exists.
 pub fn trace_key_arrived(ev: &KeyDownEvent) {
     log::debug!(
-        "key {} reached the window root{}",
+        "input-trace: key {} reached the window root{}",
         ev.keystroke,
         if ev.is_held { " (auto-repeat)" } else { "" }
     );
@@ -517,16 +517,19 @@ pub fn resolve(ev: &KeyDownEvent, hk: &HotkeysConfig, typing: bool) -> Option<Ho
         // already separates a key that reached the root from one that matched no binding, and a
         // suppressed press otherwise looks exactly like an unbound one. The report that comes back
         // is "my hotkey stopped working", with nothing to tell the two apart.
-        log::debug!("key {} belongs to the focused text field", ev.keystroke);
+        log::debug!(
+            "input-trace: key {} belongs to the focused text field",
+            ev.keystroke
+        );
         return None;
     }
     let action = resolve_binding(&ev.keystroke, hk);
     match &action {
-        Some(action) => log::debug!("key {} resolved to {action:?}", ev.keystroke),
+        Some(action) => log::debug!("input-trace: key {} resolved to {action:?}", ev.keystroke),
         // Reaching here means the key was NOT eaten upstream — it simply matches no binding. Worth
         // a line of its own: it is the difference between "fix your shortcut" and "something else
         // owns this key", and the two have nothing in common but the symptom.
-        None => log::debug!("key {} matches no binding", ev.keystroke),
+        None => log::debug!("input-trace: key {} matches no binding", ev.keystroke),
     }
     action
 }
@@ -1661,7 +1664,7 @@ pub(crate) fn market_entry(
     };
     if !b.workspace_action_allows_core(workspace_group, core) {
         log::warn!(
-            "market entry {side}: core={} market={market} is outside this window's workspace, \
+            "market entry {side}: {} market={market} is outside this window's workspace, \
              nothing sent",
             moon_core::feed::core_label(core)
         );
@@ -1686,7 +1689,7 @@ pub(crate) fn market_entry(
         // spot margin on a futures market crosses 2% deep, a futures one on spot may not fill.
         None => {
             log::warn!(
-                "market entry {side}: core={} market={market} has no known market type yet, \
+                "market entry {side}: {} market={market} has no known market type yet, \
                  nothing sent",
                 moon_core::feed::core_label(core)
             );
@@ -1706,7 +1709,7 @@ pub(crate) fn market_entry(
         })
     else {
         log::warn!(
-            "market entry {side}: core={} market={market} has no {} in the core's quote, \
+            "market entry {side}: {} market={market} has no {} in the core's quote, \
              nothing sent",
             moon_core::feed::core_label(core),
             if short { "bid" } else { "ask" }
@@ -1720,8 +1723,11 @@ pub(crate) fn market_entry(
     let terms = match terms {
         Ok(terms) => terms,
         // Already in the trader's words: the same refusal a chart click shows.
-        Err(reason) => {
-            log::warn!("market entry {side} refused: {reason}");
+        Err((kind, reason)) => {
+            log::warn!(
+                "market entry {side} refused: {} market={market} reason={kind}",
+                moon_core::feed::core_label(core)
+            );
             warn_in_active_window(cx, reason);
             return None;
         }
@@ -1729,7 +1735,7 @@ pub(crate) fn market_entry(
     match send_manual_limit(b, core, &market, price, short, &terms) {
         Ok(()) => {
             log::info!(
-                "market entry: core={} market={market} side={side} price={price:.8} touch={touch:?} \
+                "market entry: {} market={market} side={side} price={price:.8} touch={touch:?} \
                  last={last:?} futures={futures} size={} usd={:?}",
                 moon_core::feed::core_label(core),
                 terms.size_base,
@@ -1739,7 +1745,7 @@ pub(crate) fn market_entry(
         }
         Err(error) => {
             log::warn!(
-                "market entry failed: core={} market={market} price={price:.8}: {error:#}",
+                "market entry failed: {} market={market} price={price:.8}: {error:#}",
                 moon_core::feed::core_label(core)
             );
             warn_in_active_window(
@@ -1803,7 +1809,7 @@ pub(crate) fn sells_to_zone(b: &mut Backend, core: CoreId, market: &str, a: f64,
     };
     if thin || !(a.is_finite() && z.is_finite()) || a <= 0.0 || z <= 0.0 {
         log::warn!(
-            "sells to zone: core={} market={market} zone {a:.8}..{z:.8} is thinner than one price step or out of range, nothing sent",
+            "sells to zone: {} market={market} zone {a:.8}..{z:.8} is thinner than one price step or out of range, nothing sent",
             moon_core::feed::core_label(core)
         );
         return;
@@ -1812,7 +1818,7 @@ pub(crate) fn sells_to_zone(b: &mut Backend, core: CoreId, market: &str, a: f64,
     // to": in a mode that draws band after band, an overstating log is the only record anyone has.
     match b.session.sells_to_zone(core, market.to_string(), a, z) {
         Ok(()) => log::info!(
-            "sells to zone: core={} market={market} zone={:.8}..{:.8}",
+            "sells to zone: {} market={market} zone={:.8}..{:.8}",
             moon_core::feed::core_label(core),
             a.min(z),
             a.max(z),
@@ -1848,14 +1854,14 @@ fn shift_orders(b: &mut Backend, core: CoreId, market: &str, sell: bool, up: boo
     });
     if !has_phase {
         log::warn!(
-            "hotkey shift orders: core={} market={market} has no order in {phase}, nothing sent",
+            "hotkey shift orders: {} market={market} has no order in {phase}, nothing sent",
             moon_core::feed::core_label(core),
         );
         return false;
     }
     let percent = if up { SHIFT_PERCENT } else { -SHIFT_PERCENT };
     log::info!(
-        "hotkey shift orders: core={} market={market} side={} percent={percent:+}",
+        "hotkey shift orders: {} market={market} side={} percent={percent:+}",
         moon_core::feed::core_label(core),
         if sell { "sell" } else { "buy" },
     );

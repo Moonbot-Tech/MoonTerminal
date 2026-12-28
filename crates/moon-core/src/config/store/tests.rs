@@ -3,6 +3,26 @@
 use super::{may_skip_servers_write, refuse_blind_overwrite};
 use crate::config::crypto::AccessState;
 
+/// Both unlock and export can print the entire chain after decrypting a malformed file.
+#[test]
+fn decrypted_server_errors_never_quote_credentials() {
+    for text in [
+        "name = 'PRIVATE' key = 'PRIVATE_KEY'",
+        "[PRIVATE]\n[PRIVATE]",
+        "[[servers]]\nuid = 'PRIVATE_KEY'\nname = 'PRIVATE'",
+    ] {
+        let error = super::parse_servers(text.as_bytes())
+            .err()
+            .expect("bad servers");
+        let chain = format!("{:#}", error.context("servers.enc"));
+        assert!(
+            chain.contains("line ") && chain.contains("column "),
+            "{chain}"
+        );
+        assert!(!chain.contains("PRIVATE"), "{chain}");
+    }
+}
+
 /// The four states of "may this save replace servers.enc", stated as a table so a future edit to
 /// the condition has to disagree with the table rather than with a sentence.
 ///

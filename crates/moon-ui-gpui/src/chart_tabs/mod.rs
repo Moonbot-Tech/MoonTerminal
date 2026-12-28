@@ -942,6 +942,7 @@ impl ChartTabs {
         }
     }
 
+    /// Consume the debug history request only in the group that issued it.
     #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
     fn drain_debug_fill_main_chart(&mut self, cx: &mut Context<Self>) {
         let requested = self.backend.update(cx, |b, _| {
@@ -959,14 +960,14 @@ impl ChartTabs {
                 .update(cx, |panel, pcx| panel.debug_fill_history_to_capacity(pcx));
             if filled {
                 log::info!(
-                    "debug fill main chart: delivered group={} rev={} result=ok",
-                    self.group,
+                    "debug fill main chart: delivered {} rev={} result=ok",
+                    moon_core::feed::group_label(&self.group),
                     rev
                 );
             } else {
                 log::warn!(
-                    "debug fill main chart: delivered group={} rev={} result=failed",
-                    self.group,
+                    "debug fill main chart: delivered {} rev={} result=failed",
+                    moon_core::feed::group_label(&self.group),
                     rev
                 );
             }
@@ -1186,8 +1187,8 @@ impl ChartTabs {
         self.last_market_switch_seq = seq;
         for core in cores {
             log::info!(
-                "group {}: closing the charts of core {core} after its market changed",
-                self.group
+                "{}: closing the charts of core {core} after its market changed",
+                moon_core::feed::group_label(&self.group)
             );
             self.main.update(cx, |s, scx| {
                 s.close_core(core, scx);

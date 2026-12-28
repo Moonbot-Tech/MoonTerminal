@@ -617,10 +617,10 @@ fn take_bot_off(target: &Target, config_before: &str, start_attempted: bool) -> 
         Ok(())
     };
     let restore = || -> anyhow::Result<()> {
-        let before: toml::Table = toml::from_str(config_before)?;
+        let before: toml::Table = super::station_table(config_before)?;
         edit_config(&conn, true, |now| {
             let now = now.ok_or_else(|| anyhow::anyhow!("the station has no station.toml"))?;
-            let mut file: toml::Table = toml::from_str(now)?;
+            let mut file: toml::Table = super::station_table(now)?;
             match before.get("telegram") {
                 Some(telegram) => file.insert("telegram".to_owned(), telegram.clone()),
                 None => file.remove("telegram"),

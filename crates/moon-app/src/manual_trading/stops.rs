@@ -133,7 +133,7 @@ impl ManualEdit<'_> {
             (stop_on, stop_pct) = edit.stop(strat_on, strat_pct);
             if stop_write_is_redundant((strat_on, strat_pct), (stop_on, stop_pct)) {
                 log::debug!(
-                    "core {} market {market}: the visible stop equals the strategy's, no per-order \
+                    "{} market {market}: the visible stop equals the strategy's, no per-order \
                      write",
                     moon_core::feed::core_label(core)
                 );
@@ -153,7 +153,7 @@ impl ManualEdit<'_> {
         // send a form that means something else.
         if stop_on && level.is_none() {
             log::warn!(
-                "core {} market {market}: visible stop {stop_pct}% yields no price at {entry}, no \
+                "{} market {market}: visible stop {stop_pct}% yields no price at {entry}, no \
                  per-order write",
                 moon_core::feed::core_label(core)
             );
@@ -202,15 +202,18 @@ impl ManualEdit<'_> {
             .core(core)
             .map(|data| super::selectors::position_stops_to_carry(&data.orders, market))
             .unwrap_or_default();
-        stops.into_iter().map(|(short, price)| {
-            log::info!(
-                "core {} market {market}: carrying the position's stop {price} (short={short}) onto \
+        stops
+            .into_iter()
+            .map(|(short, price)| {
+                log::info!(
+                    "{} market {market}: carrying the position's stop {price} (short={short}) onto \
                  its limit close",
-                moon_core::feed::core_label(core)
-            );
-            self.desk()
-                .queue_stop_intent(core, market, short, None, StopIntent::Carry(price))
-        }).collect()
+                    moon_core::feed::core_label(core)
+                );
+                self.desk()
+                    .queue_stop_intent(core, market, short, None, StopIntent::Carry(price))
+            })
+            .collect()
     }
 
     /// Apply each queued stop to the manual order it belongs to; see [`StopDesk::tick`].

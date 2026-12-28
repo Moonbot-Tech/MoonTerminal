@@ -300,7 +300,7 @@ impl AssetsView {
                     self.wallet_requests.insert(id, connection);
                 }
                 Err(error) => log::warn!(
-                    "assets initial refresh failed for core {}: {error}",
+                    "assets initial refresh failed for {}: {error}",
                     moon_core::feed::core_label(id)
                 ),
             }

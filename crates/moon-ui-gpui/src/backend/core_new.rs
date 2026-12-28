@@ -101,6 +101,25 @@ pub(crate) enum NewPhase {
 }
 
 impl NewPhase {
+    /// Name the step without formatting its host, fingerprint or server reply.
+    fn step(&self) -> &'static str {
+        match self {
+            Self::Probing => "probe",
+            Self::Review { .. } => "review",
+            Self::Checking | Self::Checked { .. } => "check",
+            #[cfg(windows)]
+            Self::CheckingLocal | Self::ExistingLocal { .. } => "check",
+            Self::Installing => "install",
+            Self::Starting => "start",
+            Self::Keys => "keys",
+            Self::LoggingIn => "login",
+            Self::Stuck { .. } => "retry",
+            Self::Connecting { .. } | Self::Unreachable => "connect",
+            Self::Removing | Self::Removed => "remove",
+            Self::Done | Self::Failed { .. } => "finish",
+        }
+    }
+
     /// Whether the worker is busy with a step: no other command is offered meanwhile.
     pub(crate) fn busy(&self) -> bool {
         #[cfg(windows)]
@@ -255,6 +274,53 @@ impl NewJob {
     }
 }
 
+/// Choose a payload-free category before rendering any worker reply for the window.
+pub(super) fn failure_kind(error: &anyhow::Error) -> &'static str {
+    if error.is::<super::station::job::CoresChanged>() {
+        return "core list changed";
+    }
+    if error.is::<moon_remote::station::bot::StationMayStillPoll>() {
+        return "station may still poll";
+    }
+    if error.is::<moon_remote::station::bot::BotReturnError>() {
+        return "bot return failed";
+    }
+    if error.is::<moon_remote::hosts::HostEditError>() {
+        return "host record rejected";
+    }
+    if error.is::<moon_remote::station::access::RemovalError>() {
+        return "station removal failed";
+    }
+    if let Some(local) = error.downcast_ref::<moon_core::local_core::Error>() {
+        return local_failure(local);
+    }
+    moon_remote::setup::failure_kind(error)
+}
+
+/// A local installer error can contain an entire file path in its detail.
+pub(super) fn local_failure(error: &moon_core::local_core::Error) -> &'static str {
+    use moon_core::local_core::Error;
+    match error {
+        Error::Unsupported | Error::Unfit(_) => "unsupported system",
+        Error::Declined | Error::NoAdminPrompt | Error::OutOfReach => {
+            "administrator access unavailable"
+        }
+        Error::Download(_) => "download failed",
+        Error::BadPackage(_) => "invalid package",
+        Error::Unsigned => "signature rejected",
+        Error::Setup(_) => "installer failed",
+        Error::DiskFull => "no space left",
+        Error::Blocked(_) => "blocked by system",
+        Error::NoFreePort | Error::PortTaken(_) => "port unavailable",
+        Error::ConfigRefused => "configuration refused",
+        Error::Exited(_) => "core exited",
+        Error::NotListening => "core not listening",
+        Error::StillRunning => "core still running",
+        Error::BadKey => "invalid core key",
+        Error::Local(_) => "local operation failed",
+    }
+}
+
 /// What the install's threads report.
 pub(super) enum Event {
     Probed(moon_remote::setup::HostKey),
@@ -280,10 +346,10 @@ pub(super) enum Event {
     /// The core settled (or the wait ran out) with this status.
     Settled(CoreStatus),
     /// A step failed while the core is on the server; the worker waits for the next command.
-    StepFailed(String),
+    StepFailed(&'static str, String),
     Removed,
     /// The install ended before anything was left on the server.
-    Failed(String),
+    Failed(&'static str, String),
     /// The core installed or explicitly resumed on this computer. The backend knows
     /// it from now on, by its folder and port.
     #[cfg_attr(
@@ -493,39 +559,43 @@ impl Backend {
 
     /// Apply one event of the install.
     fn core_new_event(&mut self, event: Event, cx: &mut Context<Self>) {
-        if matches!(&event, Event::Installed { .. } | Event::Failed(_)) {
+        if matches!(&event, Event::Installed { .. } | Event::Failed(..)) {
             self.core_cmds.refresh_hosts();
         }
         let Some(job) = self.core_new.as_mut() else {
             return;
         };
-        // The app log keeps the install too; none of these lines carries a secret.
+        // Keep installation progress without copying host identities or directories.
         match &event {
-            Event::Probed(key) => {
-                let fingerprint = &key.fingerprint;
-                log::info!(target: CORE_MOVE_TARGET, "core install: {} presents {fingerprint}", key.target.addr())
+            Event::Probed(_) => {
+                log::info!(target: CORE_MOVE_TARGET, "core install: host key received")
             }
-            Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core install: {line}"),
+            // Localized progress can include the login and installation directory.
+            Event::Line(_) => {}
             Event::Checked(check, running) => {
-                let dirs: Vec<_> = running.iter().map(|core| &core.dir).collect();
-                log::info!(target: CORE_MOVE_TARGET, "core install: server checked: {check:?}, cores running there: {dirs:?}")
+                log::info!(target: CORE_MOVE_TARGET, "core install: server checked, running cores={} available_mb={} total_mb={} ufw={}", running.len(), check.mem_available_mb, check.mem_total_mb, check.ufw_active)
             }
-            Event::Installed { dir, .. } => {
-                log::info!(target: CORE_MOVE_TARGET, "core install: installed in {dir}")
+            Event::Installed { .. } => {
+                log::info!(target: CORE_MOVE_TARGET, "core install: installed")
             }
             Event::Key(_) => {
                 log::info!(target: CORE_MOVE_TARGET, "core install: the exchange's connection key arrived")
             }
             Event::Busy(_) | Event::Status(_) | Event::Exchanges(_) | Event::OwnKeys => {}
-            Event::Settled(status) => log::info!(
-                target: CORE_MOVE_TARGET,
-                "core install: settled {:?} listening={} {}",
-                status.state,
-                status.moonproto_listening,
-                status.login_error
-            ),
-            Event::StepFailed(e) => {
-                log::warn!(target: CORE_MOVE_TARGET, "core install: step failed: {e}")
+            Event::Settled(status) => {
+                let state = match &status.state {
+                    CoreState::Other(_) => "unknown".to_owned(),
+                    CoreState::LoginError => "LoginError".into(),
+                    CoreState::Ready => "Ready".into(),
+                    CoreState::Initializing => "Initializing".into(),
+                    CoreState::NeedsKeys => "NeedsKeys".into(),
+                    CoreState::RegistrationError => "RegistrationError".into(),
+                    CoreState::ActionRequired => "ActionRequired".into(),
+                };
+                log::info!(target: CORE_MOVE_TARGET, "core install: settled {state} listening={}", status.moonproto_listening);
+            }
+            Event::StepFailed(kind, _) | Event::Failed(kind, _) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core install: step={} failed: {}", job.phase.step(), kind)
             }
             Event::Removed => log::info!(target: CORE_MOVE_TARGET, "core install: removed"),
             Event::Local(core) => log::info!(
@@ -533,7 +603,6 @@ impl Backend {
                 "core install: the core on this computer is at port {}",
                 core.port()
             ),
-            Event::Failed(e) => log::warn!(target: CORE_MOVE_TARGET, "core install: failed: {e}"),
         }
         match event {
             Event::Probed(key) => job.phase = NewPhase::Review(key),
@@ -612,7 +681,7 @@ impl Backend {
                         }
                     }
                     Err(e) => {
-                        log::warn!(target: CORE_MOVE_TARGET, "core install: the row was not saved: {e:#}");
+                        log::warn!(target: CORE_MOVE_TARGET, "core install: the row was not saved: {}", moon_core::config::save_error_for_log(&e));
                         job.row_error = Some(
                             t!("connect_wizard.row_failed", reason = format!("{e:#}")).to_string(),
                         );
@@ -638,7 +707,7 @@ impl Backend {
                     self.reconnect_request.push(uid);
                 }
             }
-            Event::StepFailed(error) => {
+            Event::StepFailed(_, error) => {
                 job.phase = NewPhase::Stuck {
                     status: job.status.clone(),
                     error: Some(error),
@@ -659,10 +728,10 @@ impl Backend {
                     && !std::mem::take(&mut job.row_kept)
                     && let Err(e) = self.wizard_drop_row(uid, cx)
                 {
-                    log::warn!(target: CORE_MOVE_TARGET, "core install: the row {uid} was not removed: {e:#}");
+                    log::warn!(target: CORE_MOVE_TARGET, "core install: the row {uid} was not removed: {}", moon_core::config::save_error_for_log(&e));
                 }
             }
-            Event::Failed(reason) => {
+            Event::Failed(_, reason) => {
                 job.commands = None;
                 job.phase = NewPhase::Failed { reason };
             }
@@ -949,6 +1018,7 @@ pub(crate) fn login_failure_text(
         Some(moon_remote::ssh::OpenError::Refused { .. })
     ) && let moon_remote::setup::FirstAccess::Password { user, .. } = first
     {
+        log::warn!(target: CORE_MOVE_TARGET, "core server: password login refused");
         t!("connect_wizard.server.login_refused", user = user).to_string()
     } else {
         format!("{error:#}")

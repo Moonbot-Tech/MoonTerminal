@@ -213,7 +213,7 @@ pub(super) fn open_spot_order(
         );
         let title = format!(
             "{} · {}",
-            moon_core::feed::core_label(draft.core),
+            moon_core::feed::core_label(draft.core).identity(),
             t!("assets.order_dialog.title", coin = draft.coin.as_str())
         );
         crate::panels::order_dialog_chrome(dialog, 380.0, title, cx)

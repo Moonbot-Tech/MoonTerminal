@@ -318,7 +318,8 @@ impl AssetsView {
             // hidden by filtering from one absent at the source.
             if moon_core::diagnostics::assets() {
                 log::error!(
-                    "[assets_diag] core={name} futures_acc={} rows={}",
+                    "[assets_diag] {} futures_acc={} rows={}",
+                    moon_core::feed::core_label(id),
                     cd.assets.futures_account,
                     cd.assets.rows.len()
                 );

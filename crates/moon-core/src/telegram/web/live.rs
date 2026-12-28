@@ -35,10 +35,11 @@
 //! refused, `4404` a core or market it may not read, `1013` the host busy, the socket cap reached
 //! or a viewer past the viewers' share, `1001` the listener stopping.
 
+use crate::problem_report::runs::catch_unwind;
 use std::io;
 use std::net::Shutdown;
 use std::net::TcpStream;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};

@@ -76,7 +76,10 @@ pub(crate) fn tick(backend: &mut Backend, cx: &mut Context<Backend>) {
                 .spawn(move || {
                     let (filed, outcome) = pull(&target, &here, listing);
                     if let Err(e) = &outcome {
-                        log::warn!("station: order traces pull, attempt {n} of {ATTEMPTS}: {e:#}");
+                        log::warn!(
+                            "station: order traces pull, attempt {n} of {ATTEMPTS}: {}",
+                            super::super::core_new::failure_kind(e)
+                        );
                     }
                     lock().result = Some((filed, outcome.is_ok()));
                 });

@@ -159,7 +159,7 @@ impl MarketRoleState {
                 Ok(()) => {
                     if diag_on {
                         log::info!(
-                            "[market_diag] core {} subscribe_orderbook({market})",
+                            "[market_diag] {} subscribe_orderbook({market})",
                             crate::feed::core_label(server_id)
                         );
                     }
@@ -167,7 +167,7 @@ impl MarketRoleState {
                 }
                 Err(error) => {
                     log::warn!(
-                        "core {} subscribe_orderbook({market}) failed: {error}",
+                        "{} subscribe_orderbook({market}) failed: {error}",
                         crate::feed::core_label(server_id)
                     );
                     false
@@ -177,7 +177,7 @@ impl MarketRoleState {
                 Ok(()) => {
                     if diag_on {
                         log::info!(
-                            "[market_diag] core {} unsubscribe_orderbook({market})",
+                            "[market_diag] {} unsubscribe_orderbook({market})",
                             crate::feed::core_label(server_id)
                         );
                     }
@@ -185,7 +185,7 @@ impl MarketRoleState {
                 }
                 Err(error) => {
                     log::warn!(
-                        "core {} unsubscribe_orderbook({market}) failed: {error}",
+                        "{} unsubscribe_orderbook({market}) failed: {error}",
                         crate::feed::core_label(server_id)
                     );
                     false
@@ -279,7 +279,7 @@ fn apply_market_role(
             .streams()
             .subscribe_trades_for(TradesStreamMode::TradesOnly, markets.iter().cloned());
         log::info!(
-            "core {} -> market provider ({} owned markets)",
+            "{} -> market provider ({} owned markets)",
             crate::feed::core_label(server_id),
             markets.len()
         );
@@ -288,15 +288,12 @@ fn apply_market_role(
             .streams()
             .subscribe_all_trades(TradesStreamMode::TradesOnly);
         log::info!(
-            "core {} -> market provider (all-trades)",
+            "{} -> market provider (all-trades)",
             crate::feed::core_label(server_id)
         );
     } else {
         let _ = client.streams().unsubscribe_all_trades();
-        log::info!(
-            "core {} -> account-only",
-            crate::feed::core_label(server_id)
-        );
+        log::info!("{} -> account-only", crate::feed::core_label(server_id));
     }
 }
 

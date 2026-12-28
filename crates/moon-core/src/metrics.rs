@@ -39,6 +39,14 @@ const MEM_WINDOW: Duration = Duration::from_secs(5);
 /// read, and when no sampler runs.
 static RSS_MB: AtomicU32 = AtomicU32::new(0);
 
+/// The latest poll, including a missing process. RSS_MB alone retains older successful reads.
+static LAST_SAMPLE: AtomicU32 = AtomicU32::new(0);
+
+/// A zero resident set is distinct from an absent poll.
+pub fn last_rss_mb() -> Option<u32> {
+    LAST_SAMPLE.load(Ordering::Relaxed).checked_sub(1)
+}
+
 /// This process's memory for a log line that names what it was doing: resident memory as the
 /// sampler last read it (up to a second old) and what SQLite holds on the heap right now.
 ///
@@ -193,6 +201,10 @@ impl Metrics {
             )
         });
         let (cpu_process, mem_mb) = seen.unwrap_or((0.0, 0.0));
+        LAST_SAMPLE.store(
+            seen.map_or(0, |(_, mb)| (mb.round() as u32).saturating_add(1)),
+            Ordering::Relaxed,
+        );
         if seen.is_some() {
             RSS_MB.store(mem_mb.round() as u32, Ordering::Relaxed);
         }

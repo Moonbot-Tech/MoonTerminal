@@ -289,7 +289,7 @@ pub(crate) fn write_core_blacklist(
         let action = if lift { "lift" } else { "add" };
         let prep = if lift { "from" } else { "to" };
         log::warn!(
-            "coin_menu: {action} {coin} {prep} core {} blacklist failed: {err:#}",
+            "coin_menu: {action} {coin} {prep} {} blacklist failed: {err:#}",
             moon_core::feed::core_label(core)
         );
     }

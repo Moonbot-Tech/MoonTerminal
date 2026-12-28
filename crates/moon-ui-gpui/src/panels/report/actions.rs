@@ -1388,7 +1388,6 @@ impl ReportPanel {
                         &filter.axis,
                         &zone,
                     )
-                    .map(|n| (n, path))
                 })
                 .await
             } else {
@@ -1397,8 +1396,8 @@ impl ReportPanel {
                 ))
             };
             let note = match result {
-                Ok((n, path)) => {
-                    log::info!("report exported {n} rows -> {}", path.display());
+                Ok(n) => {
+                    log::info!("report exported {n} rows");
                     MoonNotification::success(t!("report.export.ok", n = n).to_string())
                 }
                 Err(e) => {

@@ -1096,6 +1096,7 @@ impl Backend {
                 // A job thread gone without its end still ends the job here: nothing else would.
                 if gone && !events.iter().any(|e| matches!(e, job::Event::Done(_))) {
                     events.push(job::Event::Done(job::Done::Failed {
+                        kind: "worker disconnected",
                         reason: t!("telegram.server.job_lost").to_string(),
                         station_may_poll: hand_over,
                     }));
@@ -1128,10 +1129,18 @@ impl Backend {
     pub(crate) fn station_follow_core(&mut self, uid: u64, cx: &mut Context<Self>) {
         let Some(target) = self.station.known.clone() else {
             if self.station.hosts_unreadable {
-                self.core_move_note(uid, t!("telegram.server.records_unreadable").to_string());
+                self.core_move_note(
+                    uid,
+                    "records unreadable",
+                    t!("telegram.server.records_unreadable").to_string(),
+                );
                 self.key_change_station_failed(uid);
             } else {
-                self.core_move_note(uid, t!("core_move.station.none").to_string());
+                self.core_move_note(
+                    uid,
+                    "not configured",
+                    t!("core_move.station.none").to_string(),
+                );
             }
             return;
         };
@@ -1253,7 +1262,7 @@ impl Backend {
             job::Event::Line(line) => {
                 match self.station.core_move_running {
                     Some(uid) if self.station.kind == Kind::CoreMove => {
-                        self.core_move_note(uid, line)
+                        self.core_move_note(uid, "progress", line)
                     }
                     _ => self.station.push_line(line),
                 }
@@ -1297,6 +1306,11 @@ impl Backend {
         }
         if kind == Kind::CoreMove {
             // The job's own lines say what it did; only a failure needs one more.
+            let outcome = match &done {
+                job::Done::Failed { kind, .. } => *kind,
+                job::Done::NeedsAdminPassword => "administrator password required",
+                _ => "updated",
+            };
             let failed = match done {
                 job::Done::Failed { reason, .. } => {
                     Some(t!("core_move.station.failed", reason = reason))
@@ -1304,11 +1318,13 @@ impl Backend {
                 job::Done::NeedsAdminPassword => Some(t!("telegram.server.needs_old_admin")),
                 _ => None,
             };
-            if let Some(uid) = self.station.core_move_running.take()
-                && let Some(failed) = failed
-            {
-                self.core_move_note(uid, failed.to_string());
-                self.key_change_station_failed(uid);
+            if let Some(uid) = self.station.core_move_running.take() {
+                if let Some(failed) = failed {
+                    self.core_move_note(uid, outcome, failed.to_string());
+                    self.key_change_station_failed(uid);
+                } else {
+                    log::info!(target: moon_core::diagnostics::CORE_MOVE_TARGET,"core move {uid}: station {outcome}");
+                }
             }
             return true;
         }
@@ -1353,6 +1369,11 @@ impl Backend {
         let mut transferred = false;
         let mut station_polls = false;
         let mut said_bot = false;
+        let failure = match &done {
+            job::Done::Failed { kind, .. } => *kind,
+            job::Done::NeedsAdminPassword => "administrator password required",
+            _ => "local apply failed",
+        };
         let completion = match &done {
             job::Done::Installed {
                 configured,
@@ -1419,6 +1440,7 @@ impl Backend {
             job::Done::Failed {
                 reason,
                 station_may_poll,
+                ..
             } => {
                 station_polls = station_may_poll;
                 self.station.outcome = Some(Err(if self.station.returned.is_some() {
@@ -1431,7 +1453,9 @@ impl Backend {
         // An "Apply on the server" keeps its own end beside its buttons, and in the log.
         if std::mem::take(&mut self.station.applying) {
             match &self.station.outcome {
-                Some(Err(reason)) => log::warn!("station: apply on the server failed: {reason}"),
+                Some(Err(_)) => {
+                    log::warn!("station: apply on the server failed: {failure}");
+                }
                 _ => log::info!("station: applied on the server"),
             }
             self.station.applied = self.station.outcome.clone();

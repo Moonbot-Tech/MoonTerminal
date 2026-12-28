@@ -116,7 +116,7 @@ fn written_kinds(path: &Path) -> Option<Vec<SchemaKind>> {
     let written = match read {
         Ok(written) => written,
         Err(error) => {
-            log::warn!("synthetic feed: {} not read: {error}", path.display());
+            log::warn!("synthetic feed: strategy schema not read: {error}");
             return None;
         }
     };

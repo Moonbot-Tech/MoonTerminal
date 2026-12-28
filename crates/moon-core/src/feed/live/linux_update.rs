@@ -37,14 +37,14 @@ pub(super) fn handle(
     let sent = match client.settings().linux_update(wire, revision) {
         Ok(request_id) => {
             log::info!(
-                "core {} linux update {action:?} at revision {revision} sent as request {request_id}",
+                "{} linux update {action:?} at revision {revision} sent as request {request_id}",
                 crate::feed::core_label(core)
             );
             Ok(request_id)
         }
         Err(error) => {
             log::warn!(
-                "core {} linux update {action:?} failed: {error}",
+                "{} linux update {action:?} failed: {error}",
                 crate::feed::core_label(core)
             );
             Err(error.to_string())

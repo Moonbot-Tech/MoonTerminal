@@ -1,5 +1,130 @@
 use super::*;
 
+/// A UNC marker is two separators, even though a Debug escape is also two backslashes.
+#[test]
+fn share_and_drive_roots_match_their_verbatim_and_debug_forms() {
+    let share = r"\\nas\share\MT";
+    let extended = r"\\?\UNC\nas\share\MT";
+    for (root, spelling) in [
+        (share, share),
+        (share, "//NAS/Share/mt"),
+        (share, extended),
+        (share, "//?/unc/NAS/share/MT"),
+        (extended, share),
+        (r"C:\Data", r"\\?\C:\Data"),
+        (r"\\?\C:\Data", "c:/data"),
+    ] {
+        let line = format!(r"{spelling}\x");
+        assert_eq!(root_len(&line, root, true), Some(spelling.len()), "{line}");
+        let debug = format!("{line:?}");
+        let quoted = debug.strip_prefix('"').unwrap();
+        let len = root_len(quoted, root, true).expect("escaped path");
+        assert_eq!(&quoted[len..], "\\\\x\"");
+        assert_eq!(root_len(&format!("{spelling}X"), root, true), None);
+    }
+    assert_eq!(root_len(r"\nas\share\MT\x", share, true), None);
+}
+
+/// Windows reports no parent for a share root even though it identifies a private server.
+#[cfg(windows)]
+#[test]
+fn share_roots_are_not_discarded_as_drive_letters() {
+    let mut known = Known::default();
+    known.add_root(Path::new(r"\\?\UNC\nas\share\"), "<data>");
+    assert_eq!(mask_line(r"\\NAS\share\x", &known), r"<data>\x");
+}
+
+/// An unresolved directory must still be private and the two macOS home spellings equivalent.
+#[test]
+fn unresolved_roots_and_volume_aliases_remain_private() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("not-created");
+    let mut known = Known::default();
+    known.add_paths(&missing, "<data>");
+    assert_eq!(mask_line(&missing.display().to_string(), &known), "<data>");
+    let home = "/Users/Fixture";
+    let volume = "/System/Volumes/Data/Users/Fixture";
+    assert_eq!(mac_home_alias(home), volume);
+    assert_eq!(mac_home_alias(volume), home);
+}
+
+/// Registering only the link leaks the target in library errors that resolve it first.
+#[cfg(any(unix, windows))]
+#[test]
+fn linked_directory_and_resolved_target_are_both_masked() {
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("actual");
+    let link = temp.path().join("alias");
+    std::fs::create_dir(&real).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_dir(&real, &link) {
+        if error.raw_os_error() == Some(1314) {
+            return; // Windows requires the symlink privilege or Developer Mode.
+        }
+        panic!("create symlink: {error}");
+    }
+    let mut known = Known::default();
+    known.add_paths(&link, "<data>");
+    for path in [link, real.canonicalize().unwrap()] {
+        assert_eq!(mask_line(&format!("{path:?}"), &known), "\"<data>\"");
+    }
+}
+
+/// Even the root cause may carry a file name; neither it nor its context belongs in the log.
+#[test]
+fn file_failure_keeps_the_step_and_io_kind_only() {
+    let io = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "PRIVATE");
+    let error = anyhow::Error::new(io).context("start PRIVATE");
+    assert_eq!(file_failure(&error, "start"), "start: PermissionDenied");
+    let error = anyhow::Error::new(std::io::Error::from_raw_os_error(5)).context("write PRIVATE");
+    assert!(file_failure(&error, "write").ends_with("(os error 5)"));
+    assert_eq!(
+        file_failure(&anyhow::anyhow!("PRIVATE"), "dialog"),
+        "dialog"
+    );
+}
+
+/// A username prefix must not consume another user's folder or leave a nested data root visible.
+#[test]
+fn private_paths_match_whole_components() {
+    let home = r"C:\Users\NAME";
+    assert_eq!(root_len("c:/USERS/name/db", home, true), Some(home.len()));
+    assert_eq!(root_len(r"C:\Users\NAMEX", home, true), None);
+    assert_eq!(root_len(r"C:\Users\NAME.txt", home, true), None);
+    assert_eq!(root_len(r"C:\Users\Имя\x", r"c:/users/имя", true), Some(15));
+    let mut known = Known::default();
+    let home = if cfg!(windows) { home } else { "/users/NAME" };
+    let data = Path::new(home).join("nested data");
+    known.add_root(Path::new(home), "<home>");
+    known.add_root(&data, "<data>");
+    known.add_root(
+        Path::new(if cfg!(windows) { "D:\\" } else { "/" }),
+        "<data>",
+    );
+    let line = format!("'{}' \"{home}\" {home}X D:/file", data.display());
+    assert_eq!(
+        mask_line(&line, &known),
+        format!("'<data>' \"<home>\" {home}X D:/file")
+    );
+}
+
+/// Avoid masking public names that merely contain a configured host.
+#[test]
+fn hosts_match_only_complete_names() {
+    let known = Known {
+        hosts: vec!["node.example".into()],
+        ..Known::default()
+    };
+    assert_eq!(
+        mask_line("NODE.example:1234 node.example.", &known),
+        "<addr> <addr>."
+    );
+    let line = "xnode.example node.examplex x-node.example node.example.org node.example-x";
+    assert!(matches!(mask_line(line, &known), Cow::Borrowed(_)));
+}
+
 /// The line the terminal itself used to emit, and the moonproto error that still does: an address
 /// with a port must leave nothing but the mask, while the core name around it survives.
 #[test]
@@ -158,5 +283,29 @@ fn redaction_survives_non_ascii_neighbours() {
     assert_eq!(
         addresses("ядро «БиБи1» → 172.16.0.9:3000 — соединение потеряно"),
         "ядро «БиБи1» → <addr> — соединение потеряно"
+    );
+}
+
+/// Station detects preserve configured names, while a copy sent to the log hides endpoints.
+#[test]
+fn detect_addresses_do_not_depend_on_the_log_registry() {
+    remember_endpoints(["detect.example:3210", "desk-node:3210"]);
+    let text = "detect.example desk-node desk-node:3210";
+    let event = moonproto::events::DetectEvent {
+        market_name: "XALPHA".into(),
+        strategy_id: 1,
+        kind_bits: 0,
+        msg: text.into(),
+        is_short: false,
+        watcher_row: None,
+        alert_obj_uid: None,
+    };
+    let (_, msg) = crate::feed::NativeDetect::from_sdk(&event, Some("private-key"));
+    assert_eq!(msg.as_bytes(), text.as_bytes());
+    assert_eq!(literal_addresses(text), text);
+    assert_eq!(addresses(text), "<addr> desk-node <addr>");
+    assert_eq!(
+        core_diagnostic("detect.example 192.0.2.1:3210 private-key", "private-key"),
+        "detect.example <addr> [core key]"
     );
 }

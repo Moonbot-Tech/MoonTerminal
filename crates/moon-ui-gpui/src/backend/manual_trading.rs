@@ -58,10 +58,15 @@ impl Backend {
         price: f64,
         short: bool,
         size_base_override: Option<f64>,
-    ) -> Result<ManualOrderTerms, String> {
+    ) -> Result<ManualOrderTerms, (&'static str, String)> {
         self.manual()
             .manual_order_terms(core, market, price, short, size_base_override)
-            .map_err(|refusal| manual_order_refusal_text(&refusal, market))
+            .map_err(|refusal| {
+                (
+                    refusal_kind(&refusal),
+                    manual_order_refusal_text(&refusal, market),
+                )
+            })
     }
 
     /// See [`ManualEdit::set_order_size_value`]; the write goes to the group's active trading
@@ -353,7 +358,7 @@ fn manual_order_refusal_text(refusal: &ManualOrderRefusal, market: &str) -> Stri
         }
         ManualOrderRefusal::CompactMissing { core, market } => rust_i18n::t!(
             "errors.manual_order_compact_missing",
-            core = moon_core::feed::core_label(*core),
+            core = moon_core::feed::core_label(*core).identity(),
             market = market
         )
         .to_string(),
@@ -364,11 +369,25 @@ fn manual_order_refusal_text(refusal: &ManualOrderRefusal, market: &str) -> Stri
             quote,
         } => rust_i18n::t!(
             "errors.manual_order_quote",
-            core = moon_core::feed::core_label(*core),
+            core = moon_core::feed::core_label(*core).identity(),
             account = account,
             market = market,
             quote = quote
         )
         .to_string(),
+    }
+}
+
+/// Keep payloads such as strategy and account names out of the refusal line.
+fn refusal_kind(refusal: &ManualOrderRefusal) -> &'static str {
+    match refusal {
+        ManualOrderRefusal::MissingCore => "MissingCore",
+        ManualOrderRefusal::MissingSize => "MissingSize",
+        ManualOrderRefusal::MarketUnknown => "MarketUnknown",
+        ManualOrderRefusal::NoRate => "NoRate",
+        ManualOrderRefusal::BelowMinimum { .. } => "BelowMinimum",
+        ManualOrderRefusal::MissingStrategy(_) => "MissingStrategy",
+        ManualOrderRefusal::CompactMissing { .. } => "CompactMissing",
+        ManualOrderRefusal::QuoteMismatch { .. } => "QuoteMismatch",
     }
 }

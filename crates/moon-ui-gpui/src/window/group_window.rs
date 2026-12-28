@@ -228,7 +228,10 @@ pub(crate) fn spawn_group_window(
             crate::window::detached::respawn_all(backend, cx);
         }
         Err(error) => {
-            log::warn!("group window {group} could not be opened: {error:#}");
+            log::warn!(
+                "{} window could not be opened: {error:#}",
+                moon_core::feed::group_label(&group)
+            );
             backend.update(cx, |bk, _| {
                 bk.opening_group_windows.remove(&group);
             });

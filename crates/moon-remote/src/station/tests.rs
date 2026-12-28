@@ -1,5 +1,31 @@
 use super::*;
 
+/// Every station edit must reject broken server data without forwarding its key names.
+#[test]
+fn cores_and_station_edits_keep_parse_errors_private() {
+    let text = "[PRIVATE]\n[PRIVATE]";
+    let tape = TapeWindow {
+        margin_s: 180,
+        long_position_min: 10,
+    };
+    let version = moon_core::update::ReleaseVersion::parse("v0.69.2").unwrap();
+    for error in [
+        merge_cores(Some(text), &[], None).unwrap_err(),
+        merge_cores_with_add_flags(Some(text), &[], &[], None, None).unwrap_err(),
+        without_cores(text, &[]).unwrap_err(),
+        with_telegram(text, &BotChange::default(), false).unwrap_err(),
+        with_tape(text, tape, None, None).unwrap_err(),
+        with_auto_update(text, true).unwrap_err(),
+        with_terminal_version(text, version).unwrap_err(),
+    ] {
+        let chain = format!("{error:#}");
+        assert!(
+            chain.contains("line 2, column ") && !chain.contains("PRIVATE"),
+            "{chain}"
+        );
+    }
+}
+
 /// Dropping an override during a uid-preserving upsert would keep the station dialing the old key.
 #[test]
 fn core_override_push_round_trips_updates_and_explicit_clear() {

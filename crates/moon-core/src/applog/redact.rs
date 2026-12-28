@@ -1,13 +1,12 @@
-//! Network-address redaction for everything that reaches a log.
+//! Address and local directory redaction for everything that reaches a log.
 //!
 //! Cores are identified by NAME in the log; their address is not. Our own log calls simply do not
 //! format one, but two sources we do not own still carry addresses into the same output: moonproto
 //! (`server address resolve failed for <host>:<port>`, NTP and socket lines) and the MoonBot core's
 //! own `ServerLog` text. [`super`] describes which sink calls this and why.
 //!
-//! Only literal addresses are covered. A DNS name (`core-01.internal.lan:3000`) still reads through:
-//! masking every dotted word would swallow exchange endpoints, file names and symbols, and our own
-//! endpoint is always an `IpAddr`.
+//! Only configured DNS names are private. Masking every dotted word would swallow exchange
+//! endpoints, file names and symbols.
 //!
 //! The scan is hand-rolled rather than a regex — `regex` is already in the tree, so this is not
 //! about dependencies: the accept rules need lookbehind (an address may not start mid-token) and
@@ -16,6 +15,208 @@
 //! allocates nothing.
 
 use std::borrow::Cow;
+use std::path::Path;
+use std::sync::RwLock;
+
+/// Keep old hosts masked while a replaced connection can still emit diagnostics.
+static KNOWN: RwLock<Known> = RwLock::new(Known {
+    roots: Vec::new(),
+    hosts: Vec::new(),
+});
+
+/// Roots precede hosts so a dotted component cannot split a private directory.
+#[derive(Default)]
+struct Known {
+    roots: Vec<(String, &'static str)>,
+    hosts: Vec<String>,
+}
+
+/// Resolve aliases before taking the logger lock, since a root may be on a network drive.
+pub(super) fn init_paths() {
+    let mut paths = Known::default();
+    paths.add_paths(&std::env::temp_dir(), "<temp>");
+    paths.add_paths(&crate::config::paths::data_dir_raw(), "<data>");
+    if let Some(home) = dirs::home_dir() {
+        paths.add_paths(&home, "<home>");
+    }
+    KNOWN
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .roots = paths.roots;
+}
+
+/// Remember configured DNS endpoints only. Literal addresses already have their own scanner.
+pub fn remember_endpoints<'a>(endpoints: impl IntoIterator<Item = &'a str>) {
+    use crate::config::{CoreHost, parse_endpoint_override};
+
+    let names = endpoints.into_iter().filter_map(|text| {
+        let CoreHost::Name(host) = parse_endpoint_override(text).ok()??.host? else {
+            return None;
+        };
+        Some(host)
+    });
+    for host in names {
+        let mut known = KNOWN
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !known.hosts.contains(&host) {
+            known.hosts.push(host);
+        }
+    }
+}
+
+impl Known {
+    /// Keep the launch spelling even when the directory does not exist yet.
+    fn add_paths(&mut self, path: &Path, mask: &'static str) {
+        self.add_root(path, mask);
+        if let Ok(resolved) = path.canonicalize() {
+            self.add_root(&resolved, mask);
+        }
+    }
+
+    /// A drive or filesystem root alone would match unrelated paths.
+    fn add_root(&mut self, path: &Path, mask: &'static str) {
+        if !path.is_absolute() {
+            return;
+        }
+        let text = path.to_string_lossy();
+        // A share itself can be the resolved target of a mapped drive.
+        if path.parent().is_none() && !(cfg!(windows) && windows_path(&text).0) {
+            return;
+        }
+        let root = text.trim_end_matches(std::path::is_separator);
+        if !root.is_empty() && !self.roots.iter().any(|(known, _)| known == root) {
+            self.roots.push((root.to_owned(), mask));
+            if cfg!(target_os = "macos") && mask == "<home>" {
+                self.roots.push((mac_home_alias(root), mask));
+            }
+            // A verbatim prefix on a shorter home must not give it priority over nested data.
+            self.roots.sort_by_key(|(root, _)| {
+                let path = if cfg!(windows) {
+                    windows_path(root).1
+                } else {
+                    root
+                };
+                std::cmp::Reverse(path.len())
+            });
+        }
+    }
+
+    /// Only match complete host names and complete path components at a token boundary.
+    fn at(&self, msg: &str, i: usize) -> Option<(usize, &'static str)> {
+        let bytes = msg.as_bytes();
+        if !self.roots.is_empty()
+            && (bytes[i] == b'/'
+                || bytes[i] == b'\\'
+                || cfg!(windows) && bytes.get(i + 1) == Some(&b':'))
+        {
+            let tail = msg.get(i..)?;
+            for (root, mask) in &self.roots {
+                if let Some(len) = root_len(tail, root, cfg!(windows)) {
+                    return Some((i + len, mask));
+                }
+            }
+        }
+        if !self.hosts.is_empty()
+            && bytes[i].is_ascii_alphanumeric()
+            && !msg
+                .get(..i)?
+                .ends_with(|c: char| c == '-' || c.is_alphanumeric())
+        {
+            for host in &self.hosts {
+                let end = i + host.len();
+                if bytes
+                    .get(i..end)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(host.as_bytes()))
+                {
+                    let rest = msg.get(end..)?;
+                    if !rest
+                        .strip_prefix('.')
+                        .unwrap_or(rest)
+                        .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_'))
+                    {
+                        let after_port = port_suffix(bytes, end);
+                        if host.contains('.') || after_port > end {
+                            return Some((after_port, MASK));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// A home on the writable volume can also appear under the unified macOS filesystem.
+fn mac_home_alias(home: &str) -> String {
+    const DATA: &str = "/System/Volumes/Data";
+    match home.strip_prefix(DATA).filter(|path| path.starts_with('/')) {
+        Some(path) => path.to_owned(),
+        None => format!("{DATA}{home}"),
+    }
+}
+
+/// Separate the UNC marker from the path so two leading slashes cannot become one Debug escape.
+/// Canonicalization may add a verbatim prefix to either a drive or a share.
+fn windows_path(text: &str) -> (bool, &str) {
+    let Some(rest) = text
+        .strip_prefix(r"\\\\")
+        .or_else(|| text.strip_prefix(r"\\"))
+        .or_else(|| text.strip_prefix("//"))
+    else {
+        return (false, text);
+    };
+    let Some(path) = rest.strip_prefix('?').and_then(strip_separator) else {
+        return (true, rest);
+    };
+    if let Some(share) = path
+        .get(..3)
+        .filter(|s| s.eq_ignore_ascii_case("UNC"))
+        .and_then(|_| path.get(3..))
+        .and_then(strip_separator)
+    {
+        return (true, share);
+    }
+    (false, path)
+}
+
+/// Debug output doubles a backslash but leaves a forward slash alone.
+fn strip_separator(text: &str) -> Option<&str> {
+    text.strip_prefix(r"\\")
+        .or_else(|| text.strip_prefix(['/', '\\']))
+}
+
+/// Windows path comparisons ignore separator direction and case, including non-ASCII home names.
+fn root_len(text: &str, root: &str, windows: bool) -> Option<usize> {
+    let rest = if windows {
+        let (unc, path) = windows_path(text);
+        let (root_unc, root) = windows_path(root);
+        if unc != root_unc {
+            return None;
+        }
+        let mut chars = path.chars();
+        for expected in root.chars() {
+            if matches!(expected, '/' | '\\') {
+                chars = strip_separator(chars.as_str())?.chars();
+                continue;
+            }
+            let actual = chars.next()?;
+            if !actual.eq_ignore_ascii_case(&expected)
+                && !actual.to_lowercase().eq(expected.to_lowercase())
+            {
+                return None;
+            }
+        }
+        chars.as_str()
+    } else {
+        text.strip_prefix(root)?
+    };
+    (rest.is_empty()
+        || rest.starts_with(|c: char| {
+            c.is_whitespace() || "/\"':,;)]}>".contains(c) || windows && c == '\\'
+        }))
+    .then_some(text.len() - rest.len())
+}
 
 /// Placeholder written in place of an address (and its port, when one follows).
 const MASK: &str = "<addr>";
@@ -24,16 +225,41 @@ const MASK: &str = "<addr>";
 /// and the extra room lets a trailing `:port` or a malformed tail be seen and rejected as a whole.
 const MAX_IPV6: usize = 64;
 
-/// Remove addresses and the current connection's configured key before text is bounded.
-pub(crate) fn core_diagnostic(text: &str, key: &str) -> String {
-    if key.len() >= 8 && text.contains(key) {
-        addresses(&text.replace(key, "[core key]")).into_owned()
-    } else {
-        addresses(text).into_owned()
+/// A file dialog or writer can embed a private path even in the innermost error.
+/// Keep the OS cause when available and use the caller's fixed category otherwise.
+pub fn file_failure(error: &anyhow::Error, category: &'static str) -> String {
+    let Some(io) = error.downcast_ref::<std::io::Error>() else {
+        return category.to_owned();
+    };
+    match io.raw_os_error() {
+        Some(code) => format!("{category}: {:?} (os error {code})", io.kind()),
+        None => format!("{category}: {:?}", io.kind()),
     }
 }
 
-/// Replaces every IPv4/IPv6 literal — with its `:port` suffix, when present — by [`MASK`].
+/// Remove addresses and the current connection's configured key before text is bounded.
+pub(crate) fn core_diagnostic(text: &str, key: &str) -> String {
+    if key.len() >= 8 && text.contains(key) {
+        literal_addresses(&text.replace(key, "[core key]")).into_owned()
+    } else {
+        literal_addresses(text).into_owned()
+    }
+}
+
+/// Station messages preserve configured names and folders while masking literal addresses.
+pub fn literal_addresses(msg: &str) -> Cow<'_, str> {
+    mask_line(msg, &Known::default())
+}
+
+/// A fault may interrupt the thread updating the redaction registry.
+pub(super) fn crash_text(msg: &str) -> Cow<'_, str> {
+    match KNOWN.try_read() {
+        Ok(known) => mask_line(msg, &known),
+        Err(_) => Cow::Owned("[redaction unavailable]".into()),
+    }
+}
+
+/// Mask configured roots and DNS names alongside literal addresses and their ports.
 ///
 /// A colon run counts as IPv6 only in the shapes [`is_ipv6_text`] admits, so clocks, durations and
 /// colon-separated ids survive. A dotted quad counts as IPv4 on a token boundary with every octet
@@ -47,6 +273,17 @@ pub(crate) fn core_diagnostic(text: &str, key: &str) -> String {
 /// Returns:
 ///     The input borrowed unchanged when it holds no address, or an owned redacted copy.
 pub fn addresses(msg: &str) -> Cow<'_, str> {
+    if std::thread::panicking() {
+        return crash_text(msg);
+    }
+    let known = KNOWN
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    mask_line(msg, &known)
+}
+
+/// Scan once and allocate only after the first match.
+fn mask_line<'a>(msg: &'a str, known: &Known) -> Cow<'a, str> {
     let bytes = msg.as_bytes();
     let mut out: Option<String> = None;
     // Start of the tail not yet copied into `out`; everything before it is already emitted.
@@ -57,14 +294,16 @@ pub fn addresses(msg: &str) -> Cow<'_, str> {
             i += 1;
             continue;
         }
-        let Some(end) = match_address(bytes, i) else {
+        let Some((end, mask)) = known
+            .at(msg, i)
+            .or_else(|| match_address(bytes, i).map(|end| (port_suffix(bytes, end), MASK)))
+        else {
             i += 1;
             continue;
         };
-        let end = port_suffix(bytes, end);
         let buf = out.get_or_insert_with(|| String::with_capacity(msg.len()));
         buf.push_str(&msg[copied..i]);
-        buf.push_str(MASK);
+        buf.push_str(mask);
         copied = end;
         i = end;
     }

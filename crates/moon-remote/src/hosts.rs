@@ -83,9 +83,15 @@ impl Hosts {
         moon_core::config::paths::remote_dir().join("hosts.toml")
     }
 
+    /// Register known hosts before the station or an installer can log a connection failure.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).with_context(|| format!("parse {}", path.display())),
+            Ok(text) => {
+                let hosts: Self = moon_core::config::parse_toml(&text)
+                    .with_context(|| format!("parse {}", path.display()))?;
+                hosts.remember_hosts();
+                Ok(hosts)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
         }
@@ -93,6 +99,7 @@ impl Hosts {
 
     /// Written whole, through a temporary file, so a crash never leaves half a pin behind.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        self.remember_hosts();
         moon_core::config::write_file_atomic(
             path,
             toml::to_string_pretty(self)?.as_bytes(),
@@ -113,6 +120,11 @@ impl Hosts {
         let mut hosts = Self::load(path)?;
         change(&mut hosts)?;
         hosts.save(path)
+    }
+
+    /// Include newly pinned servers as well as the station administrator's server.
+    fn remember_hosts(&self) {
+        moon_core::applog::redact::remember_endpoints(self.hosts.iter().map(|h| h.addr.as_str()));
     }
 
     pub fn get(&self, addr: &str) -> Option<&Host> {

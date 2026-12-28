@@ -361,7 +361,7 @@ fn main() -> anyhow::Result<()> {
                     cfg = reloaded;
                 }
                 // The running set stays as it was: a half-written file must not drop every core.
-                Err(e) => log::error!("reload of {} failed: {e:#}", config_path.display()),
+                Err(e) => log::error!("config not read: {}", cores::load_failure(&e)),
             }
         }
         let pass_started = Instant::now();
@@ -525,9 +525,12 @@ fn cores_summary(
     for summary in groups.iter().map(|g| session.conn_summary_group(g)) {
         ready += summary.ready;
         total += summary.total;
-        down.extend(summary.down.into_iter().map(|d| match d.fault {
-            Some(fault) => format!("{} {:?} ({fault:?})", d.name, d.status),
-            None => format!("{} {:?}", d.name, d.status),
+        down.extend(summary.down.into_iter().map(|d| {
+            let label = moon_core::feed::core_snapshot_label(d.id, &d.name);
+            match d.fault {
+                Some(fault) => format!("{label} {:?} ({fault:?})", d.status),
+                None => format!("{label} {:?}", d.status),
+            }
         }));
     }
     (ready, total, down)
@@ -632,7 +635,7 @@ fn answer(
 /// Re-read the configured cores. The main loop refreshes uid history before answering status.
 fn reload(path: &Path) -> anyhow::Result<cores::Station> {
     let station = cores::load(path)?;
-    log::info!("reloaded {}", path.display());
+    log::info!("config reloaded");
     apply_tape(&station.tape);
     log_cores(&station.config);
     Ok(station)

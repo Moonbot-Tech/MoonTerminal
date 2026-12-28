@@ -9,6 +9,7 @@ pub mod core_order_lines;
 mod exit_fills;
 pub mod fault_keys;
 pub mod live;
+mod log_label;
 mod mode_advice;
 pub mod news;
 pub mod news_marks;
@@ -27,9 +28,10 @@ pub mod trigger_keys;
 pub mod types;
 
 pub use conn_verdict::{Diagnosis, FailureClass, diagnose};
-pub use core_label::{clear_core_name, core_label, set_core_name};
+pub use core_label::{clear_core_name, core_label, core_snapshot_label, set_core_name};
 pub use core_order_lines::{CoreLineFigure, CoreLineSegment, CoreOrderLines};
 pub use live::{percentage_stop_price, percentage_take_price};
+pub use log_label::{group_label, preset_label, strat_label};
 pub use mode_advice::{SiblingOutcome, suggest_alternate_mode};
 pub use moon_core_settings::FieldMask;
 pub(crate) use moon_strategy_ops::fields::strat_display_name;
@@ -54,6 +56,7 @@ use moonproto::MoonClient;
 use crate::config::ServerConfig;
 use crate::db::ReportTx;
 use crate::market::SharedMarketStore;
+use crate::problem_report::feed_record;
 
 /// Feed messages sent and not yet drained, across every core.
 ///
@@ -248,9 +251,11 @@ impl MoonClientSlot {
     }
 }
 
+/// The live client slot and optional terminal recorder shared by a feed and its session.
 #[derive(Clone, Default)]
 pub struct SharedMoonClient {
     inner: Arc<RwLock<MoonClientSlot>>,
+    history: Option<Arc<feed_record::HistoryHandle>>,
 }
 
 impl SharedMoonClient {
@@ -1354,6 +1359,9 @@ impl Drop for FeedBacklog {
 impl Drop for FeedHandle {
     /// Hand the old core's FIFO to a named background thread instead of draining it on the caller.
     fn drop(&mut self) {
+        if let Some(history) = &self.client.history {
+            history.retire();
+        }
         let backlog = FeedBacklog {
             rx: std::mem::replace(&mut self.rx, FeedRx::closed()),
         };
@@ -1365,7 +1373,7 @@ impl Drop for FeedHandle {
     }
 }
 
-/// Clear order-local manual state when session management removes a core, not on reconnect.
+/// Clear manual state when session management stops a core.
 pub(crate) fn forget_stop_core(server_id: u64) {
     trade::forget_stop_core(server_id);
 }
@@ -1416,6 +1424,18 @@ pub(crate) fn arm_startup_delay(index: usize, total: usize) {
     NEXT_STARTUP_DELAY.with(|delay| delay.set(retry::startup_delay(index, total)));
 }
 
+/// A panic leaves the handle alive until the session notices the dead feed.
+pub(crate) struct FeedObservation<'a>(pub(crate) Option<&'a feed_record::HistoryHandle>);
+
+impl Drop for FeedObservation<'_> {
+    /// A normal respawn transfers the live epoch through the handle instead.
+    fn drop(&mut self) {
+        if let Some(history) = self.0.filter(|_| std::thread::panicking()) {
+            history.retire();
+        }
+    }
+}
+
 /// Start the live backend for one core, keeping a connection at all times and subscribing on
 /// command. `reports` is the channel to the SQLite writer; `None` means the database is unavailable
 /// and reports are not written.
@@ -1435,12 +1455,16 @@ pub fn spawn(
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let latest_market_role = LatestMarketRole::default();
     let cmd_tx = CoreCmdTx::new(cmd_data_tx, run_wake_tx.clone(), latest_market_role.clone());
-    let client = SharedMoonClient::default();
+    let client = SharedMoonClient {
+        history: feed_record::attach(server.id, (&server.endpoint_override, server.key.expose())),
+        ..SharedMoonClient::default()
+    };
     let thread_client = client.clone();
     let log_kept = server.feed.log_delivery && server.feed.log;
     let join = std::thread::Builder::new()
         .name(format!("feed-{}", server.id))
         .spawn(move || {
+            let _observation = FeedObservation(thread_client.history.as_deref());
             // Reconnect at the application layer when `live::run` fails, including an initial
             // connection failure. Moonproto can reconnect only after a successful connection.
             // Retry with exponential backoff and jitter; exit normally when `Ok` reports that the
@@ -1459,7 +1483,7 @@ pub fn spawn(
                 // also clears the sequence the moment an established connection stops being ready.
                 client_settings_sequence.drop_lost_connection(server.id, &tx);
                 shared_config_sequence.prepare_reconnect();
-                live::run(
+                let result = live::run(
                     &server,
                     chart_memory_percent,
                     &tx,
@@ -1473,7 +1497,15 @@ pub fn spawn(
                     &mut market_role,
                     &latest_market_role,
                     &mut chart_text,
-                )
+                );
+                if let (Err(error), Some(history)) = (&result, &thread_client.history) {
+                    if error.downcast_ref::<live::RequalifyStrategies>().is_some() {
+                        history.rebuilding();
+                    } else if retry_can_help(error) {
+                        history.failed(unix_ms_now());
+                    }
+                }
+                result
             });
         })
         .expect("spawn feed thread");

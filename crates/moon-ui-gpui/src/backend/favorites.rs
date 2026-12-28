@@ -90,7 +90,7 @@ impl Backend {
     pub(crate) fn toggle_fav_market(&mut self, core: CoreId, coin: &str) {
         let Some(shown) = self.fav_market(core, coin) else {
             log::warn!(
-                "favorite {coin}: core {} has not reported its configuration",
+                "favorite {coin}: {} has not reported its configuration",
                 moon_core::feed::core_label(core)
             );
             return;
@@ -117,7 +117,7 @@ impl Backend {
         }
         if let Err(error) = self.session.set_fav_market(core, coin.to_string(), on) {
             log::warn!(
-                "favorite {coin} on core {} failed: {error:#}",
+                "favorite {coin} on {} failed: {error:#}",
                 moon_core::feed::core_label(core)
             );
             return;

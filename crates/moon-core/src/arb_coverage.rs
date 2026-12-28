@@ -400,7 +400,10 @@ pub fn record(core: u64, core_name: &str, venue: &str, coverage: &CoreCoverage, 
         }
         (now_ms.saturating_sub(entry.first_ms).max(0) / 1000, changed)
     };
-    let caption = format!("core={core} ({core_name} · {venue})");
+    let caption = format!(
+        "{} ({venue})",
+        crate::feed::core_snapshot_label(core, core_name)
+    );
     crate::diagnostics::stamped_line(
         "arb_coverage.log",
         &format!("{caption} seen_s={seen_s} {}", coverage.summary()),

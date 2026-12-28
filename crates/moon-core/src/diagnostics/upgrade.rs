@@ -62,7 +62,7 @@ pub(super) fn merge_missing(text: &str) -> Option<(String, Vec<String>)> {
             // condition is also covered statically by `config::tests`, making this the backstop.
             let Ok(value) = key.default.parse::<Value>() else {
                 log::warn!(
-                    "diagnostics: значение по умолчанию «{}» для {}.{} не разбирается как TOML",
+                    "diagnostics: значение по умолчанию {} для {}.{} не разбирается как TOML",
                     key.default,
                     key.section,
                     key.key

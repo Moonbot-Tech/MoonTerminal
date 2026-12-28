@@ -1,0 +1,278 @@
+moon-ai/src/mcp/backtest/plan.rs | !names.contains(&variant.name),"two variants are called \"{}\"",variant.name | Backtest validation returned to the MCP caller.
+moon-ai/src/mcp/backtest/plan.rs | "strategy \"{}\" is of kind {}, which acts on what no tape holds",head.name,head.kind | Backtest strategy validation returned to the MCP caller.
+moon-ai/src/mcp/backtest/plan.rs | asked.contains(&id),"variant \"{}\" changes strategy {id}, which is not in the run",variant.name | Backtest variant validation returned to the MCP caller.
+moon-ai/src/mcp/backtest/plan.rs | out.insert(id,fields).is_none(),"variant \"{}\" names strategy {id} twice",variant.name | Backtest variant validation returned to the MCP caller.
+moon-ai/src/mcp/http.rs | "missing {name}" | Required HTTP parameter key.
+moon-ai/src/mcp/knowledge.rs | i>=group_fields||item["available"]==true,"MoonDoc tab contains an unavailable or ambiguous para | MoonDoc field identifier.
+moon-ai/src/mcp/local/stdio.rs | "usage: {} mcp-stdio [--socket PATH]",program.name | Standalone CLI program name.
+moon-ai/src/mcp/recorded_archive.rs | self.view!=WindowView::Spans||(self.offset==0&&self.limit.is_none()),"offset and limit select d | Archive view keyword.
+moon-ai/src/mcp/recorded_archive.rs | self.view==WindowView::Spans||self.view==detail,"allowed views for this source: spans, {name}" | Archive view keyword.
+moon-ai/src/mcp/tools.rs | tool_available(&name,can_act(&access)),auth::Denied("action requires a scope absent from this a | Tool identifier tested for authorization, absent from the message.
+moon-ai/src/mcp/tunnel.rs | "mcp tunnel: command headers {:?}, subject={}",headers.keys().collect::<Vec<_>>(),subject.is_some() | Reports subject presence as a boolean.
+moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::MissingStrategy(name.to_string()) | Typed refusal shown to the trader.
+moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::QuoteMismatch{core,account:account.unwrap_or_default().trim().to_string(),m | Market quote currency in a typed order refusal.
+moon-backtest/src/library.rs | InstallError::Damaged(path) | Backtest library under the masked application data root.
+moon-backtest/src/library.rs | disk(&dir) | Backtest library under the masked application data root.
+moon-backtest/src/library.rs | disk(&path) | Backtest library under the masked application data root.
+moon-backtest/src/library.rs | disk(path) | Backtest library under the masked application data root.
+moon-core/src/ai_clients.rs | "{} is removed in the settings of {}",server.name,self.app.name() | AI client setup response.
+moon-core/src/ai_clients/apps.rs | "the server was added, but {} then held: {other:?}",self.file.path.display() | Desktop integration failure for the settings window under the home or data root.
+moon-core/src/ai_clients/config_file.rs | "write {}: {e}",path.display() | Desktop integration failure for the settings window under the home or data root.
+moon-core/src/ai_clients/desktop.rs | "write {}: {e:#}",path.display() | Desktop integration failure for the settings window under the home or data root.
+moon-core/src/automation/reports/aggregate.rs | "unknown time zone {name}" | IANA time zone.
+moon-core/src/automation/reports/rows.rs | "unknown field {field}; known: {}, {}, or a tuner entry field",DEFAULT_FIELDS.join(", "),OPTIONAL_FIELDS.iter().cop | Report schema and metric names.
+moon-core/src/automation/reports/stats.rs | "unknown metric {name}; known: {}, native_profit, native_totals",known.join(", ") | Report schema and metric names.
+moon-core/src/automation/reports/stats.rs | "{name} is per currency and cannot be compared; use profit_usdt_sum" | Report schema and metric names.
+moon-core/src/automation/settings.rs | "unknown SDK setting path {path:?}. Read settings_read with compact=true and no field to discover exac | SDK configuration field returned to the caller, not a filesystem path.
+moon-core/src/automation/settings.rs | "unknown setting: {path}" | SDK configuration field returned to the caller, not a filesystem path.
+moon-core/src/automation/strategies.rs | "unknown field {name}" | SDK setting and strategy field keys.
+moon-core/src/automation/strategies/schema_view.rs | field.static_picklist.iter().any(|choice|choice==requested),"{} requires an exact live choice: | SDK field key in choice validation.
+moon-core/src/automation/strategies/schema_view.rs | status!="unavailable","strategy kind {name} is unavailable on this core (live SignalType pickli | SDK strategy kind in availability checks.
+moon-core/src/automation/strategies/schema_view.rs | status=="offered","availability of strategy kind {name} is unknown; read strategy_schema with v | SDK strategy kind in availability checks.
+moon-core/src/backup_store.rs | "backup path is a symlink: {}",path.display() | Backup under the masked application data root.
+moon-core/src/backup_store.rs | "backup path is not a directory: {}",path.display() | Backup under the masked application data root.
+moon-core/src/backup_store.rs | "failed to publish exact backup {name}" | Internal backup store entry under the application data root.
+moon-core/src/backups.rs | "{domain} done: {}",path.display() | Backup under the masked application data root.
+moon-core/src/config/backup.rs | "settings backup created before schema migration: {}",path.display() | Backup under the masked application data root.
+moon-core/src/config/crypto/launch.rs | "unknown cost parameter '{name}'" | Cost parameter key.
+moon-core/src/config/hotkeys/persist.rs | "hotkeys.toml: {label} now places a real pending order; its gesture | Fixed hotkey action descriptions.
+moon-core/src/config/hotkeys/persist.rs | "hotkeys.toml: {} is already taken, {} was left without a key",field,label | Fixed hotkey action descriptions.
+moon-core/src/config/moonbot_import/reader.rs | "{what}: [{name}] {entry_count} записей (лимит {MAX_INI_ENTRIES})" | Import preview error for an INI section.
+moon-core/src/config/moonbot_import/reader.rs | "{what}: [{name}] заявлено {entry_count} записей, данных не хватает" | Import preview error for an INI section.
+moon-core/src/config/moonbot_import/reader.rs | "{what}: [{name}] отрицательное число записей {entry_count}" | Import preview error for an INI section.
+moon-core/src/config/moonbot_import/transport.rs | "не hex-цифра «{c}» в заголовке" | Import parser error about byte length or a header character.
+moon-core/src/config/moonbot_import/transport.rs | "сжатые данные {size} байт (лимит {MAX_COMPRESSED})" | Import parser error about byte length or a header character.
+moon-core/src/config/paths.rs | "could not create the remote directory {}: {e}",dir.display() | Application directory or theme under the registered data root.
+moon-core/src/config/paths.rs | "миграция {name} из бандла не удалась: {e}" | Bundled configuration filename.
+moon-core/src/config/paths.rs | "не удалось создать директорию cfg {}: {e}",dir.display() | Application directory or theme under the registered data root.
+moon-core/src/config/paths.rs | "не удалось создать директорию БД {}: {e}",dir.display() | Application directory or theme under the registered data root.
+moon-core/src/config/paths.rs | "не удалось создать директорию данных {}: {e}",dir.display() | Application directory or theme under the registered data root.
+moon-core/src/config/paths.rs | "перенос {name} в cfg/ не удался: {e}" | Bundled configuration filename.
+moon-core/src/config/paths.rs | r"\\.\pipe\MoonBotClassic-{folder}-{user}" | Windows named pipe endpoint built from an instance token.
+moon-core/src/config/paths.rs | r"\\.\pipe\MoonTerminal-ai-{folder}-{user}" | Windows named pipe endpoint built from an instance token.
+moon-core/src/config/tab_badges.rs | "{panel}/{group}" | Badge persistence key.
+moon-core/src/config/tab_badges.rs | "{panel}/{group}/{core}" | Badge persistence key.
+moon-core/src/config/theme_legacy.rs | "{} не прочитан: {e}",path.display() | Application directory or theme under the registered data root.
+moon-core/src/config/theme_legacy.rs | "{} не разобран",path.display() | Application directory or theme under the registered data root.
+moon-core/src/config/toml_io.rs | !is_sealed(path),"{label}: preserving a config that could not be loaded; repair it and restart before saving" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "flush временного {label}" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "{label} is empty" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "{label} parse failed ({:?} at line {}, column {}), preserving the original",error.classify(),error.line(),error.column() | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "{label}: could not quarantine, preserving the original" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "{label}: read failed ({error}); preserving the original until restart" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "{label}: {}",parse_diagnostic(&error,&text) | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "{label}: пустой документ не разбирается ({e}); беру Default" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "замена {label}" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "запись временного {label}" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "создание временного {label}" | Logical TOML document identifier.
+moon-core/src/config/toml_io.rs | "создание папки для {label}" | Logical TOML document identifier.
+moon-core/src/core_move/archive.rs | entry.size()<=MAX_ENTRY,"{name} is too large" | Archive member size validation.
+moon-core/src/core_move/snapshot.rs | "the snapshot file holds {} bytes, the core sent {size}",bytes.len() | Snapshot byte count.
+moon-core/src/db/analytics/query/mod.rs | "({alias}.core_uid IN ({list}) AND {})",window(group.offset_secs,group.local_from,group.local_to) | SQL fragments for a query.
+moon-core/src/db/coin_lists/mod.rs | |e|crate::db::read_fail::read_fail_at(CTX,&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/db/exit_fills.rs | "[x] exit fills: cannot start writer for {}: {error}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/exit_fills.rs | |error|read_fail::read_fail_at(CTX,path,error) | Application database or recovery file under the masked data root.
+moon-core/src/db/exit_fills.rs | |e|read_fail::io_fail(CTX,path,&e) | Application database or recovery file under the masked data root.
+moon-core/src/db/maint.rs | "daily compaction skipped for insufficient disk room: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/mod.rs | |e|read_fail::read_fail_at("отчёты(ro)",&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/db/order_traces.rs | "order traces: cannot open {}: {e}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/order_traces.rs | "order traces: writer started ({})",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/order_traces.rs | |e|read_fail_at(CTX,path,e) | Application database or recovery file under the masked data root.
+moon-core/src/db/order_traces/pull.rs | |e|read_fail_at(CTX,&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/db/reader_open.rs | read_fail::io_fail(ctx,path,&e) | Application database or recovery file under the masked data root.
+moon-core/src/db/reader_open.rs | |error|{ReadFail::failed(FailKind::ReplicaAccessDenied,error.to_string(),&path,"reports: access after reade | Application database or recovery file under the masked data root.
+moon-core/src/db/reader_open.rs | |error|{ReadFail::failed(FailKind::ReplicaAccessDenied,error.to_string(),&path,"reports: access",FailCode::None,)} | Application database or recovery file under the masked data root.
+moon-core/src/db/reader_open.rs | |e|read_fail::read_fail_at("отчёты(reader)",&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/db/rep.rs | "reports(rep): added column '{name}' {sql_spec} for core schema {core_uid}" | Database column name from schema.
+moon-core/src/db/rep.rs | "reports(rep): replica index {} built in {index_took:?} (one-off)",index.name | Replica schema index name.
+moon-core/src/db/rep.rs | rusqlite::Error::InvalidParameterName(name) | SQLite schema identifier.
+moon-core/src/db/report_recovery.rs | "create recovery metadata {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "inspect WAL anchor path {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "open read-only WAL anchor {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "open reports lease {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "open {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "parse recovery finalization marker {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "parse recovery metadata {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "publish recovery finalization marker {} to {}",staging.display(),path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "read recovery finalization marker {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "read recovery metadata {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "recovery finalization marker is not a file: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "recovery finalization marker is not a regular file: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "recovery path is not a regular file: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | "unsupported recovery metadata schema {} in {}",metadata.schema_version,path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | regular_file_state(&path)?,"missing recovery metadata: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_recovery.rs | size==expected.size_bytes&&hash==expected.sha256,"report file no longer matches the published copy: {}" | Application database or recovery file under the masked data root.
+moon-core/src/db/report_writer.rs | "reports: cannot open {}: {error}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/report_writer.rs | "отчёты: writer запущен ({})",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/valuation/attach.rs | read_fail::io_fail("valuation: database metadata",path,&error,) | Application database or recovery file under the masked data root.
+moon-core/src/db/valuation/attach.rs | read_fail::read_fail_at("valuation: attach",path,error) | Application database or recovery file under the masked data root.
+moon-core/src/db/valuation/attach.rs | read_fail::read_fail_at("valuation: validate attachment",path,error,) | Application database or recovery file under the masked data root.
+moon-core/src/db/valuation/store.rs | "inspect {} failed: {error}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/valuation/store.rs | "remove {} failed: {error}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/db/valuation/store.rs | "unexpected cache path: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/diagnostics/mod.rs | "{}: {note}",path.display() | Diagnostics configuration under the masked data root.
+moon-core/src/diagnostics/mod.rs | "диагностика включена: {list} (см. {})",path.display() | Diagnostics configuration under the masked data root.
+moon-core/src/diagnostics/mod.rs | "не удалось записать {}: {e:#}",path.display() | Diagnostics configuration under the masked data root.
+moon-core/src/feed/live/commands.rs | "the core does not offer {name}" | Quote currency code.
+moon-core/src/feed/live/commands.rs | "{label} create strategy: not sent, folder path is {} bytes (maximum 255)",spec.folder_path.len() | Only the byte count is printed.
+moon-core/src/feed/live/commands.rs | "{label} edit strategy {id}: field {name} kept: invalid value for its type" | Strategy schema field key.
+moon-core/src/feed/live/commands.rs | "{label} {operation} strategy {id}: field {name} omitted: invalid value for its type" | Strategy schema field key.
+moon-core/src/feed/live/commands.rs | "{} set quote currency -> {name} failed: {error}",crate::feed::core_label(server.id) | Quote currency code.
+moon-core/src/feed/live/commands.rs | "{} set quote currency -> {name}",crate::feed::core_label(server.id) | Quote currency code.
+moon-core/src/feed/synth/strategy_core.rs | "synthetic core: {name} is not a {}",field.ty.name() | Synthetic strategy schema key.
+moon-core/src/feed/synth/strategy_core.rs | "synthetic core: {} does not show {name}, value kept out",kind.name | Synthetic strategy schema key.
+moon-core/src/fixture/mod.rs | "недопустимое имя фикстуры {name:?}: только буквы, цифры, -, _ и ." | Fixture runner input and validation.
+moon-core/src/fixture/mod.rs | "фикстура {name:?} не найдена: положите её в {FIXTURES_DIR}/{source_name} рядом с exe, | Fixture runner input and validation.
+moon-core/src/fixture/mod.rs | "фикстура {name:?} неполна: нет {}",from.display() | Fixture runner input and validation.
+moon-core/src/local_core/sys.rs | "the folder {} was not deleted",core.dir.display() | Installer window error. The log receives a fixed failure category.
+moon-core/src/local_core/sys.rs | "{size} bytes" | File byte count.
+moon-core/src/local_core/sys.rs | |e|{letshown=path.display();log::warn!("local core install: {what}: {:?}",e.kind());matchError::from(e){Err | Installer window error. The log receives a fixed failure category.
+moon-core/src/local_core/sys_linux.rs | "{} is not a Unicode path",dir.display() | Installer window error. The log receives a fixed failure category.
+moon-core/src/market/trade_replay/trade_cache.rs | "trade cache startup failed {}: {error}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/metrics/resource_watch.rs | "resources: {} at {value} of the {GUI_LIMIT} per-process limit — at the limit \ | OS resource counter enum.
+moon-core/src/moonbot_windows.rs | "create {}",dir.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
+moon-core/src/moonbot_windows.rs | "read {}",dir.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
+moon-core/src/moonbot_windows.rs | "the archive entry {name:?} points outside its folder" | Installer archive entry or extraction error for the setup dialog.
+moon-core/src/moonbot_windows.rs | "write {}",path.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
+moon-core/src/session/commands.rs | "the core already trades on deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.
+moon-core/src/session/commands.rs | "the core does not list deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.
+moon-core/src/strat_db/backup.rs | "strategy database source is not a file: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/strat_db/mod.rs | "стратегии(db): writer запущен ({})",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/strat_db/mod.rs | "стратегии(db): не удалось открыть {}: {e}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/strat_db/mod.rs | |e|crate::db::read_fail::read_fail_at(CTX,&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/strat_db/sync.rs | "strategies(db): saved before the first merge from the station: {}",path.display() | Application database or recovery file under the masked data root.
+moon-core/src/telegram/cloudflared.rs | CloudflaredUnavailable::ChecksumMismatch{asset:name} | Public release artifact.
+moon-core/src/telegram/cloudflared.rs | CloudflaredUnavailable::ChecksumMissing{asset:name} | Public release artifact.
+moon-core/src/telegram/notify.rs | "parse {}",path.display() | Bot state file under the registered data root.
+moon-core/src/telegram/notify.rs | "read {}",path.display() | Bot state file under the registered data root.
+moon-core/src/telegram/runtime/notify/photo.rs | "telegram chart {name} not deleted: {error}" | Generated chart spool filename.
+moon-core/src/telegram/runtime/notify/photo.rs | "telegram chart {name} unreadable, its caption goes alone: {error}" | Generated chart spool filename.
+moon-core/src/update/download.rs | "create update transaction {}",path.display() | Update staging directory under the application root.
+moon-market-record/src/fetch/bulk/index.rs | "{BUCKET_LIST}{folder}&marker={marker}" | Public market archive URL.
+moon-market-record/src/kline/cache.rs | target:LOG_TARGET,"kline cache lease failed {}: {error}",path.display() | Market store under the registered data root.
+moon-market-record/src/kline/cache.rs | target:LOG_TARGET,"kline cache open failed {}: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/kline/cache.rs | target:LOG_TARGET,"kline cache schema failed {}: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/kline/cache.rs | target:LOG_TARGET,"kline cache открыт: {}",path.display() | Market store under the registered data root.
+moon-market-record/src/price/mod.rs | target:LOG_TARGET,"could not acquire price store lease ({}): {error}; price recording is off for this s | Market store under the registered data root.
+moon-market-record/src/price/mod.rs | target:LOG_TARGET,"price recorder: cannot open {}: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/price/mod.rs | target:LOG_TARGET,"price recorder: opened {} on retry",path.display() | Market store under the registered data root.
+moon-market-record/src/price/mod.rs | target:LOG_TARGET,"price recorder: started ({})",path.display() | Market store under the registered data root.
+moon-market-record/src/price/remote.rs | target:legacy_log_target!("remote"),"price pull: the segment {} {} at {seg_from} ({size} bytes) does not fit one an | Response byte count.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache ceiling pass failed {}: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache disk count failed {}: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache open failed {}: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache schema failed {}: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache {} cannot shrink: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache {} may not shrink: {e}",path.display() | Market store under the registered data root.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache открыт: {}",path.display() | Market store under the registered data root.
+moon-market-record/src/store/trade/mod.rs | target:LOG_TARGET,"trade cache: a {} span of {exchange}/{market} does not decode ({e}); dropped | Storage table enum.
+moon-market-record/src/store/trade/remote.rs | target:legacy_log_target!("remote"),"trade cache: a {} span of {exchange}/{market} does not dec | Storage table enum.
+moon-market-record/src/store/trade/trim.rs | target:legacy_log_target!("trim"),"trade cache cleanup: a {} span of {}/{} does not decode ({e} | Storage table enum.
+moon-remote/src/app_key.rs | "open {}",path.display() | Remote configuration under the masked application data root.
+moon-remote/src/app_key.rs | "read {}",path.display() | Remote configuration under the masked application data root.
+moon-remote/src/app_key.rs | "save {}",path.display() | Remote configuration under the masked application data root.
+moon-remote/src/core_move.rs | "upload {name}" | Remote upload command and generated archive name.
+moon-remote/src/core_move/plan.rs | "core {:?}: its key is not a Moonbot core packet",entry.name | Connection packet selection error returned to the move caller.
+moon-remote/src/core_move/plan.rs | "read {}",path.display() | Command window or CLI error. The terminal log receives only the typed category.
+moon-remote/src/core_move/plan.rs | "{} is not a Moonbot core connection packet",path.display() | Command window or CLI error. The terminal log receives only the typed category.
+moon-remote/src/core_move/plan.rs | entry.uid!=0,"core {:?} has no uid yet: start the terminal once",entry.name | Connection packet selection error returned to the move caller.
+moon-remote/src/hosts.rs | "parse {}",path.display() | Remote configuration under the masked application data root.
+moon-remote/src/hosts.rs | "read {}",path.display() | Remote configuration under the masked application data root.
+moon-remote/src/hosts.rs | "save {}",path.display() | Remote configuration under the masked application data root.
+moon-remote/src/main.rs | "password of {login}: " | Standalone CLI prompt, output or argument validation.
+moon-remote/src/main.rs | "read {path}" | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/main.rs | "sudo password of {login}: " | Standalone CLI prompt, output or argument validation.
+moon-remote/src/main.rs | at+1<self.0.len(),"{name} needs a value" | Standalone CLI validation.
+moon-remote/src/move_cli.rs | "no shutdown request reached the source. Check the source service and its auto-start before continuing. The new | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/move_cli.rs | "report not transferred. The installation is kept in {dir}. Check the old database before starting" | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/move_cli.rs | "start not confirmed for {dir}. {status}. Keep both copies. Check both services, strategies and auto-start befo | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/move_cli.rs | "the new core started at {dir}. Keep both copies. Check the strategies before switching terminals" | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/move_cli.rs | "write {path}" | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/move_cli.rs | "{name} is required" | Standalone CLI prompt, output or argument validation.
+moon-remote/src/move_cli.rs | report.is_some_and(|db|db.open_rows==0&&db.epoch.is_some()&&!plan.report_conflicts(&db)),"incomplete local repo | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/new_cli.rs | "write {path}" | Command-line recovery instructions, not a terminal log message.
+moon-remote/src/setup.rs | "read {}",path.display() | Command window or CLI error. The terminal log receives only the typed category.
+moon-remote/src/station.rs | !core.key.is_empty(),StationError::CoreWithoutKey(core.name.clone()) | Station setup validation for the wizard and CLI. Only the failure class is logged.
+moon-remote/src/station.rs | "credential of {}",core.name | Remote setup detail for CLI and wizard. Terminal logs the step only.
+moon-remote/src/station.rs | core.uid!=0,"core {:?} has no uid",core.name | Station setup validation for the wizard and CLI. Only the failure class is logged.
+moon-station/src/cores.rs | !value.is_empty(),"credential {name} is empty" | Station credential file identifier.
+moon-station/src/cores.rs | "no $CREDENTIALS_DIRECTORY: run under systemd with LoadCredentialEncrypted={name}:…" | Systemd credential identifier.
+moon-station/src/cores.rs | "read credential {name}" | Systemd credential identifier.
+moon-station/src/cores.rs | "zone {name:?} is not an IANA time zone" | IANA time zone.
+moon-station/src/linux.rs | "{}: {e}",path.display() | Linux helper request file under the masked data root.
+moon-station/src/linux.rs | waiting_request_refusal(&path) | An argument to the refusal classifier, not an interpolated path.
+moon-station/src/pull.rs | "api: the traces of trade {report_uid} ({size} bytes) do not fit one answer; left out" | Trace response byte count.
+moon-station/src/tg.rs | "parse {}",path.display() | Bot state file under the registered data root.
+moon-station/src/tg.rs | "read {}",path.display() | Bot state file under the registered data root.
+moon-station/src/tg.rs | "save {}",path.display() | Bot state file under the registered data root.
+moon-station/src/tg.rs | "telegram: report zone now {name}" | IANA time zone.
+moon-station/src/tg.rs | "telegram: zone {name:?} in {PAIRING_FILE} is not an IANA time zone" | IANA time zone.
+moon-station/src/tg.rs | "zone {name:?} is not an IANA time zone" | IANA time zone.
+moon-strategy-ops/src/ops/delete.rs | DeleteRefused{name,stop_first:false,error:"the strategy changed before deletion".into(),} | Typed refusal; its Display omits the name.
+moon-strategy-ops/src/ops/delete.rs | DeleteRefused{name,stop_first:true,error:error.to_string(),} | DeleteRefused keeps the name for the toast. Display emits only the error.
+moon-strategy-ops/src/ops/delete.rs | DeleteRefused{name:self.name.clone(),stop_first:false,error:"a newer strategy edit is queued".into(),} | Typed refusal; its Display omits the name.
+moon-strategy-ops/src/ops/delete.rs | |error|DeleteRefused{name,stop_first:false,error:error.to_string(),} | DeleteRefused keeps the name for the toast. Display emits only the error.
+moon-tg/src/menu/control.rs | "{} {core_name}",state_marks(&state) | Telegram message or keyboard content.
+moon-tg/src/notify/events.rs | "<i>{}</i>",cut(strat_name,NAME_CHARS) | Telegram message or keyboard content.
+moon-tg/src/notify/render.rs | "\u{1f534} {} \u{2014} {} {}",name_tag(core_name,TAG_NAME_CHARS,false),escape(&t!("telegram.notify_down")),local_hh | Telegram message or keyboard content.
+moon-tg/src/notify/render.rs | "\u{1f7e2} {} \u{2014} {}",name_tag(core_name,TAG_NAME_CHARS,false),escape(&t!("telegram.notify_back")), | Telegram message or keyboard content.
+moon-ui-gpui/src/analytics/purge.rs | "{} — {}",op.name,op.core_name | Purge dialog caption.
+moon-ui-gpui/src/analytics/tuner/columns.rs | "an-strategy-metric-{}-{}",group.key,col.key | Tuner display text, translations and control ids.
+moon-ui-gpui/src/analytics/tuner/columns.rs | "{} {}",quote_amount(group.avg_order,currency),currency.ticker() | Tuner display text, translations and control ids.
+moon-ui-gpui/src/analytics/tuner/columns.rs | "{} {}",signed_quote_amount(group.profit,currency),currency.ticker() | Tuner display text, translations and control ids.
+moon-ui-gpui/src/analytics/tuner/save.rs | "{label}: {key} = {value} — {}",t!("analytics.write_invalid") | Window text of a save result.
+moon-ui-gpui/src/analytics/tuner/save.rs | "{label}: {key} — {}",t!("analytics.write_field_missing") | Window text of a save result.
+moon-ui-gpui/src/analytics/tuner/save.rs | "{label}: {}",t!("analytics.coins.save_moved") | Window text of a save result.
+moon-ui-gpui/src/analytics/tuner/save.rs | "{label}: {}",t!("analytics.write_failed_formula_stale") | Window text of a save result.
+moon-ui-gpui/src/analytics/tuner/save.rs | "{label}: {}",t!(key) | Window text of a save result.
+moon-ui-gpui/src/analytics/tuner/ticks/tapes/files/insert.rs | ||self.name.clone() | A missing destination passes the set name to the importer.
+moon-ui-gpui/src/analytics/tuner/ticks/variants/probe.rs | target:moon_core::diagnostics::TICKS_AXIS_TARGET,"[x] ticks schema: {} ({}) / {}: {}",kind.name | SDK schema kind and section identifiers.
+moon-ui-gpui/src/backend/ai_apps.rs | "AI application {}: not read: {reason}",app.name() | Built-in AI client type.
+moon-ui-gpui/src/backend/ai_apps.rs | "AI application {}: {act:?} failed: {reason}",app.name() | Built-in AI client type.
+moon-ui-gpui/src/analytics/summary/mod.rs | Note::Failed{kind,path,operation,code,..} | Destructuring a read error in a view match arm does not format the path.
+moon-ui-gpui/src/backend/core_move/worker.rs | "{}",t!("local_core.left.autostart",folder=local.dir().display(),reason=error) | Window text; the log takes only its category.
+moon-ui-gpui/src/backend/core_new/worker.rs | "read {}",path.display() | Window text. Only the failure category reaches the log.
+moon-ui-gpui/src/backend/core_new/worker.rs | Installing::Left(dir,e) | Window text. Only the failure category reaches the log.
+moon-ui-gpui/src/backend/station/job.rs | !entry.key.is_empty(),StationError::CoreWithoutKey(entry.name.clone()) | Typed station setup error for the wizard. Only the failure class is logged.
+moon-ui-gpui/src/backend/station/job.rs | "read {path}" | Window text. Only the failure category reaches the log.
+moon-ui-gpui/src/backend/station/job.rs | matchselected.skipped.first(){Some(name)=>StationError::CoreWithoutKey(name.clone()),None=>Stat | Typed station setup error for the wizard. Only the failure class is logged.
+moon-ui-gpui/src/chart_tabs/main_stack/empty.rs | "main-empty-frame-{}",stack.group | Chart element id.
+moon-ui-gpui/src/chart_tabs/main_stack/empty.rs | "main-empty-{group}-{part}" | Chart element id.
+moon-ui-gpui/src/chart_tabs/main_stack/render.rs | "main-chart-stack-{}",self.group | Chart element id.
+moon-ui-gpui/src/chart_tabs/mod.rs | "{n}-{group}" | Chart element id.
+moon-ui-gpui/src/chart_tabs/windows.rs | "MoonTerminal — {}",chart_pane_label(&backend,&group,n,&bucket,cx) | Chart window title.
+moon-ui-gpui/src/chartdx/text/labels/arb.rs | " \u{b7} {core_name}" | Rendered chart text.
+moon-ui-gpui/src/chrome/market_badge.rs | "header-market-dex-{}",deployer.name | Market picker item and control id.
+moon-ui-gpui/src/chrome/market_badge.rs | "{} {}\n\n{}",t!("header.market.dex_switch_question",core=request.core_na | Confirmation dialog body.
+moon-ui-gpui/src/chrome/market_badge.rs | "{} · {}",book_label(&CoreMarket::Deployer(deployer.name.clone())),deployer.token | Market picker item and control id.
+moon-ui-gpui/src/diagnostics/crash/minidump.rs | "{}: {e}",path.display() | Minidump under the masked data root.
+moon-ui-gpui/src/gpu_cli.rs | "{name} is given more than once" | CLI option key.
+moon-ui-gpui/src/gpu_cli.rs | "{name} needs a value" | CLI option key.
+moon-ui-gpui/src/panels/chart/arb_open.rs | "{name} · {}",target.group | Rendered panel or screenshot caption.
+moon-ui-gpui/src/panels/common.rs | "detach panel failed {} panel={name}: {err:#}",moon_core::feed::group_label(&group) | Built-in panel type identifier.
+moon-ui-gpui/src/panels/core_status/servers_view.rs | "cs-cores-{}",group.key.tree_id() | Core tree element id.
+moon-ui-gpui/src/panels/report/trade_log/view.rs | "{} — {} · {} · #{}",t!("report.trade_log.title"),this.request.core_name,this.request.coin,this.request.task_id | Report table, tooltip and window text.
+moon-ui-gpui/src/persistence/table_persist.rs | "report-table-v2:{group}:dock" | Table persistence key.
+moon-ui-gpui/src/presets/builtin.rs | "invalid built-in preset {:?}",file.path() | Bundled preset asset name.
+moon-ui-gpui/src/settings/import_preview/wording.rs | "{group}: {tp}" | Import preview text.
+moon-ui-gpui/src/settings/nav.rs | "{} · {}",item.group.title(),item.title | Settings captions, journal and selectors.
+moon-ui-gpui/src/settings/station_mcp/journal.rs | "{action} «{subject}»" | Settings captions, journal and selectors.
+moon-ui-gpui/src/shell/core_settings_popup.rs | "{} · {}",group_core_name(b,group,core),t!("core_settings.title") | Window title.
+moon-ui-gpui/src/shell/docks.rs | "classic dock reset: {name} missing from dock, rebuilding" | Built-in panel type identifier.
+moon-ui-gpui/src/shell/docks.rs | "{group}:{panel_name}" | Dock placement key. Diagnostics format the group separately.
+moon-ui-gpui/src/shell/docks.rs | "{}:{panel_name}",this.group | Dock placement key. Diagnostics format the group separately.
+moon-ui-gpui/src/shell/presets/slots.rs | "{group}:{name}" | Preset slot key.
+moon-ui-gpui/src/shell/workspace.rs | "workspace-rail-{}",self.group | Workspace element id.
+moon-ui-gpui/src/shell/workspace.rs | "workspace-resizable-{}",self.group | Workspace element id.
+moon-ui-gpui/src/shell/workspace.rs | "workspace-summary-{}",self.group | Workspace element id.
+moon-ui-gpui/src/startup.rs | "uid floor: {label} не прочитаны ({e}) — счётчик uid не поднят по ним" | Logical storage component name.
+moon-ui-gpui/src/startup/instance.rs | "instance identity {} ({token})",dir.display() | Canonical data root registered with the sink.
+moon-ui-gpui/src/strategies/distribution/edit_view.rs | "distribution: {name} of {} on {} would be {} bytes, over the | Strategy list field key. Strategy and core use labels.
+moon-ui-gpui/src/strategies/tree/dialogs.rs | t!("strat.rename_taken",name=name).to_string() | Localized strategy rename refusal for the dialog.
+moon-ui-gpui/src/strategies/triggers/matrix.rs | "{core_name}: {error}" | Strategy editor controls and notifications.
+moon-ui-gpui/src/update.rs | "missing update {label} argument" | Updater process or option identifier.
+moon-ui-gpui/src/update.rs | "timed out waiting for {label}" | Updater process or option identifier.
+moon-ui-gpui/src/update.rs | "{label} process exited with {status}" | Updater process or option identifier.
+moon-ui-gpui/src/window/detached.rs | "panel:{group}/{panel}" | Detached window key and title.
+moon-ui-gpui/src/window/detached.rs | "{} · {}",crate::persistence::panel_meta::panel_title(&self.panel),self.group | Detached window key and title.
+moon-ui-gpui/src/window/windowing.rs | "{APP_ID}.{group}" | Platform window id.

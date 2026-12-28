@@ -223,7 +223,7 @@ impl ClientSettingsSequence {
         for op in self.queue.drain(..) {
             if let SequenceOp::Order(order) = op {
                 log::warn!(
-                    "core {} lost connection before placing {}",
+                    "{} lost connection before placing {}",
                     crate::feed::core_label(server_id),
                     order.market
                 );
@@ -361,13 +361,13 @@ impl ClientSettingsSequence {
                         Ok(()) => {
                             self.observe_send_success(&next, mutation_count, temp_expectation);
                             log::info!(
-                                "core {} serialized client settings sent",
+                                "{} serialized client settings sent",
                                 crate::feed::core_label(server_id)
                             );
                         }
                         Err(error) => {
                             log::warn!(
-                                "core {} serialized client settings failed: {error}",
+                                "{} serialized client settings failed: {error}",
                                 crate::feed::core_label(server_id)
                             );
                         }
@@ -517,7 +517,7 @@ impl ClientSettingsSequence {
                         ),
                     };
                     log::warn!(
-                        "core {} did not accept a settings mutation after {MAX_EXIT_ATTEMPTS} attempts, dropping it: wanted {wanted}, core holds {holds}",
+                        "{} did not accept a settings mutation after {MAX_EXIT_ATTEMPTS} attempts, dropping it: wanted {wanted}, core holds {holds}",
                         crate::feed::core_label(server_id),
                     );
                     // This core will not hold the generation we asked for — it rewrites the field

@@ -1,5 +1,16 @@
 use super::follows_setting;
 
+/// Including the log prefix in the selector would make CORE/BTC follow every BTC market.
+#[test]
+fn log_prefix_does_not_match_an_unrelated_core() {
+    let id = 9014;
+    crate::feed::set_core_name(id, "XALPHA");
+    let core = crate::feed::core_label(id).identity().to_string();
+    crate::feed::clear_core_name(id);
+    assert!(!follows_setting("CORE/BTC", &core, "BTC_USDT"));
+    assert!(follows_setting("XALPHA/BTC", &core, "BTC_USDT"));
+}
+
 /// The selector's whole point is narrowing to ONE order on ONE core: the run that found this bug had
 /// 22 cores and a hundred churning orders each, and a market-only filter buried the one being
 /// watched. Dropping the `/` split would silently widen it back to every core.

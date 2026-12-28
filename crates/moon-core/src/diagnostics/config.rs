@@ -161,24 +161,17 @@ impl DiagCfg {
         flag("channels.arb_coverage", self.channels.arb_coverage);
         flag("channels.candles_5m", self.channels.candles_5m);
         flag("channels.tape_recorder", self.channels.tape_recorder);
-        // The string-valued switches carry their value: "orders" alone would not say which
-        // market is being followed, and that is the whole content of the setting.
-        let coin_naming = self.channels.coin_naming.trim();
-        if !coin_naming.is_empty() {
-            on.push(format!("channels.coin_naming={coin_naming}"));
-        }
-        let orders = self.channels.orders.trim();
-        if !orders.is_empty() {
-            on.push(format!("channels.orders={orders}"));
-        }
-        let auto_figures = self.channels.auto_figures.trim();
-        if !auto_figures.is_empty() {
-            on.push(format!("channels.auto_figures={auto_figures}"));
-        }
-        let filter = self.log.filter.trim();
-        if !filter.is_empty() {
-            on.push(format!("log.filter={filter}"));
-        }
+        // Selectors may contain private core names, markets and filter expressions.
+        flag(
+            "channels.coin_naming",
+            !self.channels.coin_naming.trim().is_empty(),
+        );
+        flag("channels.orders", !self.channels.orders.trim().is_empty());
+        flag(
+            "channels.auto_figures",
+            !self.channels.auto_figures.trim().is_empty(),
+        );
+        flag("log.filter", !self.log.filter.trim().is_empty());
         (!on.is_empty()).then(|| on.join(", "))
     }
 

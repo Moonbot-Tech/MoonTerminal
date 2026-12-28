@@ -84,7 +84,7 @@ pub(super) fn parse(data: &[u8]) -> anyhow::Result<Parsed<'_>> {
         .split_at_checked(NONCE_LEN)
         .ok_or_else(|| anyhow!("config file ends inside its nonce"))?;
 
-    let header: Header = toml::from_str(
+    let header: Header = crate::config::parse_toml(
         std::str::from_utf8(header_bytes).context("config header is not valid UTF-8")?,
     )
     .context("config header is not valid TOML")?;

@@ -24,6 +24,24 @@ fn file(format: Format, text: &str) -> (tempfile::TempDir, ConfigFile) {
     (dir, ConfigFile { path, format })
 }
 
+/// Both the reader and the comment-preserving editor can echo a duplicate server name.
+#[test]
+fn private_toml_keys_stay_out_of_client_errors() {
+    let (_dir, file) = file(Format::Toml, "[PRIVATE]\n[PRIVATE]");
+    for refusal in [
+        file.registration(&server("here")).map(drop),
+        file.remove(SERVER_NAME),
+    ] {
+        let Err(Error::Local(why)) = refusal else {
+            panic!("expected duplicate table");
+        };
+        assert!(
+            why.contains("line 2, column ") && !why.contains("PRIVATE"),
+            "{why}"
+        );
+    }
+}
+
 /// What `file` holds now.
 fn text(file: &ConfigFile) -> String {
     std::fs::read_to_string(&file.path).unwrap()

@@ -121,8 +121,9 @@ impl Backend {
                     }
                 });
             if let Some((name, is_alert)) = sound {
+                let source = crate::media::sound::detect_source(&name);
                 moon_core::detect_diag::line(&format!(
-                    "[sound] core={} play={name}",
+                    "[sound] {} play source={source}",
                     moon_core::feed::core_label(core)
                 ));
                 // One event of `plays` copies: a newer detect, from this core's next drain or
@@ -138,7 +139,7 @@ impl Backend {
                     "no sound selected by is_alert/SoundAlert"
                 };
                 moon_core::detect_diag::line(&format!(
-                    "[sound] core={} silent: {} new detects, {reason}",
+                    "[sound] {} silent: {} new detects, {reason}",
                     moon_core::feed::core_label(core),
                     cur_max.saturating_sub(last)
                 ));

@@ -8,6 +8,27 @@ use tower::ServiceExt;
 #[path = "../../../tests/support/strategy_preview.rs"]
 mod strategy_preview;
 
+/// A client failure must identify the exact protocol step without echoing arbitrary URI data.
+#[test]
+fn log_route_names_cover_discovery_and_consent_without_private_paths() {
+    for (path, label) in [
+        ("/.well-known/oauth-protected-resource/mcp", "mcp_resource"),
+        ("/.well-known/oauth-protected-resource", "resource"),
+        (
+            "/.well-known/oauth-authorization-server",
+            "authorization_server",
+        ),
+        ("/oauth/register", "register"),
+        ("/oauth/authorize", "authorize"),
+        ("/oauth/continue", "continue"),
+        ("/oauth/token", "token"),
+        ("/mcp", "mcp"),
+        ("/oauth/token/secret-1234abcd", "other"),
+    ] {
+        assert_eq!(route_label(path), label);
+    }
+}
+
 /// Isolated application state with no core connections and no external knowledge downloads.
 struct Fixture {
     shared: Arc<Shared>,

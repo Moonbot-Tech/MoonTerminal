@@ -82,9 +82,8 @@ impl SettingsDiagLatch {
             ("visual.ai_card_prompt", &cfg.visual.ai_card_prompt),
             ("ui.strat_editor_chapters", &cfg.ui.strat_editor_chapters),
         ];
-        // The LENGTH beside the text, and the text cut: one of these fields is an AI prompt that
-        // would flood the file, while what is being looked for is a short list — and a length that
-        // grew between two lines names the field even when its value was cut.
+        // Keep the original change detection, including equal-length edits. Only field keys and
+        // lengths go to the sink. Text can include private strategy names and prompt contents.
         let shot: Vec<String> = fields
             .iter()
             .filter(|(_, value)| !value.trim().is_empty())
@@ -101,11 +100,16 @@ impl SettingsDiagLatch {
             return;
         }
         crate::settings_diag::line(&format!(
-            "core={} settings text: {}",
+            "{} settings text: {}",
             core_label(server_id),
             match shot.is_empty() {
                 true => "(every text field is empty)".to_string(),
-                false => shot.join(" | "),
+                false => fields
+                    .iter()
+                    .filter(|(_, value)| !value.trim().is_empty())
+                    .map(|(field, value)| format!("{field} len={}", value.len()))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
             }
         ));
         self.text_logged = Some(shot);
@@ -137,7 +141,7 @@ impl SettingsDiagLatch {
         }
         let markets = fav_markets_list(&config.fav_markets);
         crate::settings_diag::line(&format!(
-            "core={} fav_markets len={} count={} raw=\"{}\"",
+            "{} fav_markets len={} count={} raw=\"{}\"",
             core_label(server_id),
             config.fav_markets.len(),
             markets.len(),

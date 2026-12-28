@@ -544,12 +544,12 @@ fn build_order_row(
     // allocate it for every order only to answer false.
     if crate::order_diag::enabled()
         && crate::order_diag::follows(
-            &crate::feed::core_label(server_id).to_string(),
+            &crate::feed::core_label(server_id).identity().to_string(),
             &o.market_name,
         )
     {
         crate::order_diag::line(&format!(
-            "core {} uid={} market={} size {raw_size} -> {size} (quote_is_empty={quote_is_empty}, \
+            "{} uid={} market={} size={raw_size} -> size={size} (quote_is_empty={quote_is_empty}, \
              contract_size={contract_size}, entry={entry}, valid_entry={valid_entry})",
             crate::feed::core_label(server_id),
             o.uid,
@@ -841,7 +841,7 @@ fn diag_order_batch(server_id: u64, snap: &moonproto::MoonStateSnapshot, rows: &
     if !crate::order_diag::enabled() {
         return;
     }
-    let core = crate::feed::core_label(server_id).to_string();
+    let core = crate::feed::core_label(server_id).identity().to_string();
     let markets: Vec<String> = snap
         .markets()
         .iter()
@@ -882,7 +882,7 @@ fn diag_order_batch(server_id: u64, snap: &moonproto::MoonStateSnapshot, rows: &
     }
     drop(last);
     crate::order_diag::line(&format!(
-        "core {} orders={} followed_markets={:?} matched_orders={}",
+        "{} orders={} followed_markets={:?} matched_orders={}",
         crate::feed::core_label(server_id),
         rows.len(),
         markets,
@@ -893,7 +893,7 @@ fn diag_order_batch(server_id: u64, snap: &moonproto::MoonStateSnapshot, rows: &
         // reason an exit or a stop would date itself to the terminal's launch instead of to the
         // trade, so print them beside the state that produced them.
         crate::order_diag::line(&format!(
-            "core {} uid={} market={} status={} pending={} cond={:?} buy={} filled={} short={} \
+            "{} uid={} market={} status={} pending={} cond={:?} buy={} filled={} short={} \
              size={} remaining={} t_create={} t_sell_create={} t_entry_fill={}",
             crate::feed::core_label(server_id),
             r.uid,
@@ -951,7 +951,7 @@ fn diag_order_prices(server_id: u64, snap: &moonproto::MoonStateSnapshot, row: &
     let leg = &o.buy_order;
     let pct = |level: Option<f64>, base: f64| stop_distance_pct(level, base, row.is_short);
     crate::order_diag::line(&format!(
-        "core {} uid={} strat={} wire_sl: on={} fixed={} level={} | prices pos={pos_price} buy={} \
+        "{} uid={} strat={} wire_sl: on={} fixed={} level={} | prices pos={pos_price} buy={} \
          actual={} mean={} sell_mean={} fill={}% stop={:?} tp={:?} | stop%: pos={:?} buy={:?} \
          actual={:?} mean={:?}",
         crate::feed::core_label(server_id),

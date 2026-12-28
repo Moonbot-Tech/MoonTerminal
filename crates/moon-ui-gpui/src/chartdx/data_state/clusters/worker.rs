@@ -90,9 +90,9 @@ impl Pending {
             .as_ref()
             .map_err(Clone::clone)?
             .send(Box::new(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    prepare(request, source)
-                }))
+                let result = moon_core::problem_report::runs::catch_unwind(
+                    std::panic::AssertUnwindSafe(|| prepare(request, source)),
+                )
                 .map_err(|_| "bubble preparation panicked".to_owned());
                 let _ = sender.send(result);
                 done.store(true, Ordering::Release);

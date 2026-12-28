@@ -252,7 +252,7 @@ impl SharedConfigSequence {
         }
         self.gated_logged = true;
         log::warn!(target: LOG_TARGET,
-            "core {} has {} shared-config edit(s) waiting: the compact settings channel is not idle",
+            "{} has {} shared-config edit(s) waiting: the compact settings channel is not idle",
             label,
             self.queue.len()
         );
@@ -332,7 +332,7 @@ impl SharedConfigSequence {
                 return;
             }
             log::warn!(target: LOG_TARGET,
-                "core {} shared config echo timed out after {ECHO_TIMEOUT:?}; retrying",
+                "{} shared config echo timed out after {ECHO_TIMEOUT:?}; retrying",
                 label
             );
             self.observe_echo_timeout();
@@ -349,7 +349,7 @@ impl SharedConfigSequence {
                 if !self.missing_snapshot_logged {
                     self.missing_snapshot_logged = true;
                     log::warn!(target: LOG_TARGET,
-                        "core {} holds {} queued shared config edit(s) with no base to write onto: \
+                        "{} holds {} queued shared config edit(s) with no base to write onto: \
                          {error}",
                         label,
                         self.queue.len()
@@ -376,7 +376,7 @@ impl SharedConfigSequence {
                             },
                         )));
                         log::info!(target: LOG_TARGET,
-                            "core {} shared config sent ({edit_count} edits, {touched:?})",
+                            "{} shared config sent ({edit_count} edits, {touched:?})",
                             label
                         );
                     }
@@ -386,7 +386,7 @@ impl SharedConfigSequence {
                         // whole configuration forever.
                         self.charge_attempts(edit_count);
                         log::warn!(target: LOG_TARGET,
-                            "core {} shared config send failed: {error}",
+                            "{} shared config send failed: {error}",
                             label
                         );
                     }
@@ -461,7 +461,7 @@ impl SharedConfigSequence {
                     // lifts the barrier on ANY `SharedConfigUpdated`, so a first mismatch can be a
                     // pre-write snapshot. The give-up line is where a refusal becomes a verdict.
                     log::warn!(target: LOG_TARGET,
-                        "core {} shared config echo did not carry the requested value (retrying): \
+                        "{} shared config echo did not carry the requested value (retrying): \
                          {rejection:?}",
                         label
                     );
@@ -483,7 +483,7 @@ impl SharedConfigSequence {
                 // The quietest of the three ways an edit leaves the queue: no send line precedes
                 // it, so "the core already holds this" and "it was never sent" read alike.
                 log::info!(target: LOG_TARGET,
-                    "core {} shared config edit satisfied by the core's own snapshot ({})",
+                    "{} shared config edit satisfied by the core's own snapshot ({})",
                     label,
                     head.op.describe()
                 );
@@ -522,7 +522,7 @@ impl SharedConfigSequence {
                 // which of ~530 fields the core still disagreed on. Now the mask names exactly
                 // what THIS edit touched, so the log names that instead.
                 log::error!(target: LOG_TARGET,
-                    "core {} shared config write gave up after {MAX_ATTEMPTS} sends: the core's \
+                    "{} shared config write gave up after {MAX_ATTEMPTS} sends: the core's \
                      configuration still differs on {}, so it is NOT applied",
                     label,
                     head.op.describe()

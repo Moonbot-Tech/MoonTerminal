@@ -156,7 +156,7 @@ fn all_switches_off_is_reported_as_nothing_active() {
 }
 
 /// The auto-figure selector reads the environment as the order selector does: an empty value
-/// follows every market, a value narrows, and either one shows in the warning with its value.
+/// follows every market, a value narrows, and the warning only names the enabled channel.
 ///
 /// Breakage: an empty `MOON_AUTO_FIGURES_DIAG` read as "off", or the channel missing from the
 /// active summary (a forgotten switch filling the disk silently).
@@ -173,19 +173,19 @@ fn the_auto_figure_selector_reads_the_environment_and_shows_in_the_summary() {
     });
     assert!(cfg.any_active());
     let summary = cfg.active_summary().expect("active");
-    assert!(summary.contains("channels.auto_figures=AKE"), "{summary}");
+    assert_eq!(summary, "channels.auto_figures");
 }
 
+/// The summary must identify active channels without disclosing selectors or filters.
 #[test]
-fn a_string_switch_counts_as_active_and_carries_its_value() {
+fn a_string_switch_counts_as_active_without_its_value() {
     let mut cfg = DiagCfg::default();
-    cfg.channels.orders = "GateF/BTC".to_string();
+    cfg.channels.orders = "CORE_A/XALPHA".to_string();
+    cfg.channels.coin_naming = "UNIT_01".to_string();
+    cfg.log.filter = "private=trace".to_string();
     assert!(cfg.any_active());
     let summary = cfg.active_summary().expect("active");
-    assert!(
-        summary.contains("channels.orders=GateF/BTC"),
-        "the warning has to say WHICH market is followed; {summary}"
-    );
+    assert_eq!(summary, "channels.coin_naming, channels.orders, log.filter");
 }
 
 #[test]

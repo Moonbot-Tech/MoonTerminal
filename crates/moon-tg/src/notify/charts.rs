@@ -116,16 +116,17 @@ pub(crate) fn run(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_ut
     let job: Job = Box::new(move || {
         // A picture that panics costs this job's pictures, never the busy flag: the finish
         // always comes back.
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            draw_all(due, &source, &zone, names, &spool, &layout)
-        }))
-        .unwrap_or_else(|_| {
-            log::error!("telegram charts: drawing panicked, this job's pictures are lost");
-            Outcome {
-                drawn: Vec::new(),
-                waiting: Vec::new(),
-            }
-        });
+        let outcome =
+            moon_core::problem_report::runs::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                draw_all(due, &source, &zone, names, &spool, &layout)
+            }))
+            .unwrap_or_else(|_| {
+                log::error!("telegram charts: drawing panicked, this job's pictures are lost");
+                Outcome {
+                    drawn: Vec::new(),
+                    waiting: Vec::new(),
+                }
+            });
         let finish: Finish = Box::new(move |host| finish(host, &store, outcome, now_utc));
         finish
     });

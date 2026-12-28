@@ -80,7 +80,9 @@ impl Runtime {
             .core(core)
             .map(|data| data.operation_incarnation());
         firetest_info(&format!(
-            "[firetest] open chart: core={core} group={group} name={name} market={market}"
+            "[firetest] open chart: {} {} market={market}",
+            moon_core::feed::core_snapshot_label(core, &name),
+            moon_core::feed::group_label(&group)
         ));
         cx.notify();
         true

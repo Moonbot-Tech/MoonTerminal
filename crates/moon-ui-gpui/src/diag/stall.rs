@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -91,6 +92,8 @@ struct Capture {
 }
 
 thread_local! {
+    static UI: Cell<bool> = const { Cell::new(false) };
+    static CURRENT: Cell<Option<Operation>> = const { Cell::new(None) };
     static DEPTH: Cell<usize> = const { Cell::new(0) };
     static CAPTURE: RefCell<Capture> = const { RefCell::new(Capture {
         output: Drained { records: VecDeque::new(), dropped: 0 },
@@ -114,8 +117,55 @@ pub fn enabled() -> bool {
     moon_core::diagnostics::ui_stall()
 }
 
+/// Only this thread can publish a span. Other threads may use the timing channel independently.
+pub(crate) fn watch_ui() {
+    UI.set(true);
+}
+
+/// The UI stores static references locally to restore the previous span on drop.
+type Operation = (&'static str, &'static str);
+static VERSION: AtomicUsize = AtomicUsize::new(0);
+static OPERATION: [AtomicU8; 128] = [const { AtomicU8::new(0) }; 128];
+
+/// Publish without blocking the UI. Odd versions mean the two strings may be from different spans.
+fn publish(operation: Option<Operation>) {
+    let version = VERSION.load(Ordering::Relaxed);
+    VERSION.store(version.wrapping_add(1), Ordering::Relaxed);
+    std::sync::atomic::fence(Ordering::Release);
+    let mut bytes = OPERATION.iter();
+    if let Some((kind, name)) = operation {
+        for byte in kind.bytes().chain(*b" ").chain(name.bytes()) {
+            let Some(slot) = bytes.next() else { break };
+            slot.store(byte, Ordering::Relaxed);
+        }
+    }
+    if let Some(end) = bytes.next() {
+        end.store(0, Ordering::Relaxed);
+    }
+    VERSION.store(version.wrapping_add(2), Ordering::Release);
+}
+
+/// Never spin if the UI stopped in the publication itself.
+pub(crate) fn operation() -> Option<String> {
+    let version = VERSION.load(Ordering::Acquire);
+    if version & 1 != 0 {
+        return None;
+    }
+    let bytes: Vec<_> = OPERATION
+        .iter()
+        .map(|b| b.load(Ordering::Relaxed))
+        .take_while(|b| *b != 0)
+        .collect();
+    std::sync::atomic::fence(Ordering::Acquire);
+    if bytes.is_empty() || version != VERSION.load(Ordering::Relaxed) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// A timed UI-thread scope. Nesting belongs to the creating thread.
 pub struct StallSpan {
+    parent: Option<Operation>,
     active: Option<ActiveSpan>,
     thread_bound: PhantomData<Rc<()>>,
 }
@@ -129,7 +179,7 @@ struct ActiveSpan {
     window_id: Option<u64>,
 }
 
-/// Start timing a UI-thread operation when the channel is active.
+/// Publish every UI operation and time it only while timing capture is enabled.
 #[inline]
 pub fn span(kind: StallKind, name: &'static str) -> StallSpan {
     start_span(kind, name, enabled(), Instant::now)
@@ -145,7 +195,7 @@ impl StallSpan {
     }
 }
 
-/// Keep the clock and thread locals entirely behind the channel gate.
+/// Keep clock reads behind the channel gate, independent of watchdog attribution.
 #[inline]
 fn start_span(
     kind: StallKind,
@@ -160,7 +210,15 @@ fn start_span(
         depth: DEPTH.with(|depth| depth.replace(depth.get() + 1)),
         window_id: None,
     });
+    let parent = if UI.get() {
+        let operation = Some((kind.as_str(), name));
+        publish(operation);
+        CURRENT.replace(operation)
+    } else {
+        None
+    };
     StallSpan {
+        parent,
         active,
         thread_bound: PhantomData,
     }
@@ -200,6 +258,10 @@ impl ActiveSpan {
 impl Drop for StallSpan {
     /// Close the active scope without touching the clock when capture was disabled.
     fn drop(&mut self) {
+        if UI.get() {
+            CURRENT.set(self.parent);
+            publish(self.parent);
+        }
         if let Some(active) = self.active.take() {
             active.finish(Instant::now(), moon_core::diagnostics::ui_stall_threshold());
         }

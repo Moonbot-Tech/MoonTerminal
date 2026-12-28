@@ -643,7 +643,7 @@ impl ArchiveGate {
                 },
             );
         log::info!(
-            "chart server archive {market}: manual load asked through core {} (ticket {})",
+            "chart server archive {market}: manual load asked through {} (ticket {})",
             crate::feed::core_label(provider),
             ticket.id()
         );
@@ -678,7 +678,7 @@ impl ArchiveGate {
             let mut state = self.state.lock().expect("archive gate poisoned");
             if let Some(ask) = state.manual.remove(&(provider, ticket)) {
                 log::info!(
-                    "chart server archive {} (manual, core {}): {answer:?}",
+                    "chart server archive {} (manual, {}): {answer:?}",
                     ask.market,
                     crate::feed::core_label(provider)
                 );
@@ -708,13 +708,13 @@ impl ArchiveGate {
                         Server::Answered
                     };
                     log::info!(
-                        "chart server archive {market} core {}: {answer:?}",
+                        "chart server archive {market} {}: {answer:?}",
                         crate::feed::core_label(provider)
                     );
                     if refuses_core_wide {
                         state.server_off.insert(provider, epoch);
                         log::info!(
-                            "core {} refuses ChartServer downloads for this connection",
+                            "{} refuses ChartServer downloads for this connection",
                             crate::feed::core_label(provider)
                         );
                     }

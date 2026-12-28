@@ -1,5 +1,62 @@
 use super::*;
 
+/// Debug output would disclose the deployer, planned sell and the exit settings.
+#[test]
+fn drop_details_exclude_private_payloads() {
+    assert_eq!(
+        command_detail(&CoreCmd::SwitchDex("PRIVATE".into())),
+        "SwitchDex"
+    );
+    let order = CoreCmd::PlaceOrder {
+        arm: None,
+        market: "UNIT".into(),
+        short: false,
+        price: 37.0,
+        size: 2.5,
+        strategy_id: Some(19),
+        exit: Default::default(),
+        planned_sell: 76.0,
+        sync_exit: true,
+    };
+    assert_eq!(
+        command_detail(&order),
+        "PlaceOrder market=UNIT side=long price=37 size=2.5 strat 19"
+    );
+    let pending = CoreCmd::PlacePendingOrder {
+        market: "UNIT".into(),
+        short: true,
+        trigger_price: 42.0,
+        size: 2.5,
+        strategy_id: None,
+        exit: Default::default(),
+        sync_exit: true,
+    };
+    assert_eq!(
+        command_detail(&pending),
+        "PlacePendingOrder market=UNIT side=short trigger=42 size=2.5 strat=none"
+    );
+    for (start, expected) in [
+        (true, "StrategiesAction Start"),
+        (false, "StrategiesAction Stop"),
+    ] {
+        assert_eq!(
+            command_detail(&CoreCmd::StrategiesAction {
+                checks: vec![],
+                start_stop: Some(start)
+            }),
+            expected
+        );
+    }
+    assert_eq!(
+        crate::feed::trade::order_strategy(None).to_string(),
+        "strat=none"
+    );
+    assert_eq!(
+        crate::feed::trade::order_strategy(Some(0)).to_string(),
+        "strat ?"
+    );
+}
+
 /// A live action queued while the connection is down is not delivered.
 ///
 /// Mutation: deliver when `ready_since` is `None`. A Stop pressed during an outage then waits in

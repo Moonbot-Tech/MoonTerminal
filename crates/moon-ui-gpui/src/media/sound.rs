@@ -25,7 +25,6 @@ mod missing;
 mod sources;
 mod volume;
 
-#[cfg(test)]
 use catalog::Source;
 pub(crate) use catalog::{Catalog, Entry, RejectReason, ScanStats};
 pub use embedded::DEFAULT_SOUND;
@@ -64,17 +63,23 @@ pub(crate) fn rescan(cx: &mut App, done: impl FnOnce(&mut App) + 'static) {
 fn install(catalog: Catalog) {
     let stats = catalog.stats();
     log::info!(
-        "sounds: {} in the catalog, {} from {}, {} rejected{}",
+        "sounds: {} in the catalog, {} from the folder, {} rejected",
         catalog.entries().len(),
         stats.folder_files,
-        stats.dir.display(),
-        stats.rejected.len(),
-        stats
-            .rejected
-            .iter()
-            .map(|r| format!(" [{}: {:?}]", r.name, r.reason))
-            .collect::<String>()
+        stats.rejected.len()
     );
+    for rejected in &stats.rejected {
+        let reason = match &rejected.reason {
+            RejectReason::NotPcmWav => "not PCM WAV",
+            RejectReason::TooLarge(_) => "file too large",
+            RejectReason::OverTotal(_) => "total size limit",
+            RejectReason::Io(_) => "read error",
+            RejectReason::NumberReserved => "reserved number",
+            RejectReason::NumberTaken(_) => "duplicate number",
+            RejectReason::NameTaken => "duplicate name",
+        };
+        log::warn!("sounds: folder file rejected: {reason}");
+    }
     CATALOG.with(|slot| *slot.borrow_mut() = catalog);
     missing::reset_seen();
     missing::settle_pending(|m| {
@@ -83,6 +88,24 @@ fn install(catalog: Catalog) {
             MissingSound::Ordinal(n) => c.by_ordinal(*n).is_none(),
         })
     });
+}
+
+/// Describe the selected clip, including a fallback, without naming any user's file.
+pub(crate) fn detect_source(name: &str) -> &'static str {
+    if name.trim().is_empty() {
+        return "silent";
+    }
+    with_catalog(|catalog| {
+        match catalog
+            .find(name)
+            .or_else(|| catalog.default_entry())
+            .map(|e| e.source)
+        {
+            Some(Source::Embedded) => "built-in",
+            Some(Source::Folder) => "folder",
+            None => "unavailable",
+        }
+    })
 }
 
 /// Stems in catalog order — Moonbot's table, then the user's extras — for the sound pickers.
@@ -215,7 +238,7 @@ pub(crate) fn play_detect(name: &str, copies: u32) {
             // "It did not beep" is diagnosed from this log; a detect that was queued but replaced
             // before its turn has to say so, or it reads as played.
             moon_core::detect_diag::line(&format!(
-                "[sound] {name} replaced a waiting detect sound ({left} play(s) left)"
+                "[sound] replaced a waiting detect sound ({left} play(s) left)"
             ));
         }
     }

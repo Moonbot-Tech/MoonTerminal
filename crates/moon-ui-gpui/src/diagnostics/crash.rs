@@ -18,12 +18,125 @@
 //! the last [`super::msg_ring::REPORT_LINES`] window messages plus the older notable ones the ring
 //! still holds, and the dump.
 
+use moon_core::problem_report::runs::{CrashLog, crash_log};
+
 #[cfg(windows)]
 mod context;
 #[cfg(windows)]
 pub(crate) mod minidump;
 #[cfg(unix)]
 mod posix;
+
+/// Publish the cheap facts first. A fault during symbol lookup must not erase the panic.
+pub(crate) fn record_panic(
+    location: &str,
+    payload: &str,
+) -> Option<(&'static CrashLog, u64, bool)> {
+    let log = crash_log()?;
+    let at = moon_core::util::now_unix_ms_i64();
+    let thread = std::thread::current();
+    let guarded = moon_core::problem_report::runs::catching();
+    if !guarded {
+        super::watchdog::panic_started();
+    }
+    let count = log
+        .panic(
+            at,
+            &format!("{:?} {}", thread.id(), thread.name().unwrap_or_default()),
+            &source_location(location),
+            payload,
+        )
+        .unwrap_or_default();
+    if count == 0 && !guarded {
+        super::watchdog::panicked(0);
+    }
+    (count != 0).then_some((log, count, guarded))
+}
+
+/// Keep the crate-relative source and coordinates, never a build host's directories.
+fn source_location(location: &str) -> String {
+    let path = location.replace('\\', "/");
+    let file = path.rsplit('/').next().unwrap_or("?");
+    let Some((parent, source)) = path.rsplit_once("/src/") else {
+        return file.to_owned();
+    };
+    let name = parent.rsplit('/').next().unwrap_or_default();
+    let crate_path = parent.starts_with("crates/")
+        || parent.contains("/crates/")
+        || parent.contains("/registry/src/")
+        || !parent.contains('/');
+    if !crate_path
+        || name.is_empty()
+        || name.contains(':')
+        || matches!(name, "." | "..")
+        || source.split('/').any(|p| matches!(p, "." | ".."))
+    {
+        return file.to_owned();
+    }
+    format!("{name}/src/{source}")
+}
+
+/// A stripped build still has module offsets. Ignore source lines and bare addresses.
+fn frames(backtrace: &str, stack: &str) -> Vec<String> {
+    let mut offsets = stack.lines().filter_map(|line| {
+        let (_, frame) = line.trim().split_once(": ")?;
+        let frame = frame.rsplit(['/', '\\']).next()?;
+        let (module, offset) = frame.rsplit_once("+0x")?;
+        usize::from_str_radix(offset, 16).ok()?;
+        (!module.is_empty()).then_some(frame)
+    });
+    let mut frames = Vec::new();
+    for line in backtrace.lines() {
+        let Some((index, symbol)) = line.trim().split_once(": ") else {
+            continue;
+        };
+        if index.parse::<usize>().is_err() {
+            continue;
+        }
+        let fallback = offsets.next();
+        let symbol = symbol.split_once(" - ").map_or(symbol, |(_, name)| name);
+        if let Some((module, _)) = symbol.split_once("::")
+            && !module.is_empty()
+            && !symbol.contains(['/', '\\'])
+        {
+            frames.push(format!("{module} {symbol}"));
+        } else if let Some(frame) = fallback {
+            frames.push(frame.to_owned());
+        }
+        if frames.len() == 40 {
+            return frames;
+        }
+    }
+    frames.extend(offsets.take(40 - frames.len()).map(str::to_owned));
+    frames
+}
+
+/// Complete the reserved sample without affecting a concurrent hook's newer record.
+pub(crate) fn panic_details(log: &CrashLog, count: u64, bt: &std::backtrace::Backtrace) {
+    #[cfg(windows)]
+    let process = Some(context::process_state());
+    #[cfg(not(windows))]
+    let process = moon_core::metrics::last_rss_mb().map(|rss| format!("rss_mb={rss}"));
+    #[cfg(windows)]
+    let stack = context::stack();
+    #[cfg(not(windows))]
+    let stack = "";
+    log.panic_details(count, process.as_deref(), &frames(&bt.to_string(), &stack));
+}
+
+/// Signal-safe decimal conversion, with room for all twenty digits of a u64.
+#[cfg(any(unix, test))]
+fn decimal(mut value: u64, buf: &mut [u8; 20]) -> &[u8] {
+    let mut start = buf.len();
+    loop {
+        start -= 1;
+        buf[start] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            return &buf[start..];
+        }
+    }
+}
 
 /// The `build: … · uptime … · thread=…` line both platforms' reports carry, written without
 /// allocating — a signal handler writes it too. `thread` is the platform's own id.
@@ -185,6 +298,19 @@ unsafe extern "system" fn native_exception_filter(
     // Read once so a bad pointer costs nothing below this line.
     let info_ref = unsafe { info.as_ref() };
     let record = info_ref.and_then(|i| unsafe { i.ExceptionRecord.as_ref() });
+    static RECORDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let log = crash_log();
+    if let Some(log) = log
+        && !RECORDED.load(std::sync::atomic::Ordering::Acquire)
+        && log.native(
+            moon_core::util::now_unix_ms_i64(),
+            this_thread,
+            record.map(|r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize)),
+        )
+    {
+        RECORDED.store(true, std::sync::atomic::Ordering::Release);
+    }
+    let log = log.filter(|_| entry == 0);
     let ctx = info_ref.and_then(|i| unsafe { i.ContextRecord.as_ref() });
 
     let mut body = String::new();
@@ -240,16 +366,37 @@ unsafe extern "system" fn native_exception_filter(
     // cheapest and most telling first.
     panic_log(&format!("  {}", context::header()));
     if let Some(rip) = rip {
-        panic_log(&format!("  {}", context::location(rip)));
+        let location = context::location(rip);
+        if let Some(log) = log
+            && let Some((offset, _)) = location
+                .strip_prefix("at ")
+                .and_then(|s| s.rsplit_once(" (base "))
+        {
+            log.native_field(
+                "location",
+                offset.rsplit(['/', '\\']).next().unwrap_or(offset),
+            );
+        }
+        panic_log(&format!("  {location}"));
     }
     if let Some(ctx) = ctx {
         panic_log(&format!("  {}", context::registers(ctx)));
     }
-    panic_log(&format!("  {}", context::process_state()));
+    let process = context::process_state();
+    if let Some(log) = log {
+        log.native_field("process", &process);
+    }
+    panic_log(&format!("  {process}"));
     panic_log(&format!("  {}", context::foreign_modules()));
+    let stack = context::stack();
+    if let Some(log) = log {
+        for frame in frames("", &stack) {
+            log.native_field("frame", &frame);
+        }
+    }
     panic_log(&format!(
         "--- stack (module+rva, handler frames first) ---\n{}--- end ---",
-        context::stack()
+        stack
     ));
     panic_log(&format!(
         "--- last window messages (newest first) ---\n{}--- end ---",
@@ -261,10 +408,19 @@ unsafe extern "system" fn native_exception_filter(
     // the captured frames symbolize the same way as the panic hook's, in release they print as
     // `<unknown>`.
     let bt = std::backtrace::Backtrace::force_capture();
+    if let Some(log) = log {
+        for frame in frames(&bt.to_string(), "") {
+            log.native_field("frame", &frame);
+        }
+    }
     panic_log(&format!("--- backtrace ---\n{bt}\n--- end ---"));
 
     // Last: the one step that writes a second file and goes through `dbghelp` for real.
-    match minidump::write(info) {
+    let dump = minidump::write(info);
+    if let Some(log) = log {
+        log.native_field("dump", if dump.is_ok() { "written" } else { "failed" });
+    }
+    match dump {
         Ok((path, kib)) => panic_log(&format!("minidump: {} ({kib} KiB)", path.display())),
         Err(e) => panic_log(&format!("minidump: not written — {e}")),
     }
@@ -272,3 +428,6 @@ unsafe extern "system" fn native_exception_filter(
     FIRST_DONE.store(true, std::sync::atomic::Ordering::SeqCst);
     EXCEPTION_CONTINUE_SEARCH
 }
+
+#[cfg(test)]
+mod tests;
