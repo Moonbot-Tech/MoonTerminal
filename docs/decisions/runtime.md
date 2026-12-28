@@ -80,7 +80,7 @@ On desktop the feed scans order events for trade sounds before batching rows. A 
 
 A market print can advance the price while none of this happens. Conversely, a fill can sound with the chart hidden. A [phone opening notice](channels.md#which-event-starts-the-clock) starts from a report update and needs its own strategy flag and time window.
 
-**An unchanged order moves to the top.** In Orders, take the first row in base order for each open (core, market) pair for highlighting. With two orders on A and one on B sharing a ticker, open only A. Lifting highlighted rows moves one. AllTicker can lift all three. A user-selected header sort wins over both. Changing only a core label, correcting a price without changing order or restoring a different sort each needs the right visible rows on the next frame.
+**An unchanged order moves to the top.** Orders highlights the first row in base order for each (core, market) pair on [Main's open list](workspace.md#how-many-main-charts-can-take-a-command). With two orders on A and one on B sharing a ticker, open only A. Lifting highlighted rows moves one. AllTicker can lift all three. A user-selected header sort wins over both. Changing only a core label, correcting a price without changing order or restoring a different sort each needs the right visible rows on the next frame.
 
 ### Which changes deserve a frame?
 
