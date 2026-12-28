@@ -56,7 +56,13 @@ pub fn load_json<T: Default + DeserializeOwned>(path: &Path, label: &str) -> T {
     match read_config_text(path, label) {
         Ok(Some(text)) => serde_json::from_str(&text).unwrap_or_else(|error| {
             preserve_unreadable_config(path);
-            log::warn!("{label} parse failed ({error}), preserving the original");
+            // The error's own text can quote a value of the file.
+            log::warn!(
+                "{label} parse failed ({:?} at line {}, column {}), preserving the original",
+                error.classify(),
+                error.line(),
+                error.column()
+            );
             T::default()
         }),
         Ok(None) | Err(_) => T::default(),
@@ -99,6 +105,23 @@ pub enum ConfigLoad {
     Unreadable,
 }
 
+/// TOML's Display includes the original line, which can contain names and credentials.
+pub(super) fn parse_diagnostic(error: &toml::de::Error, text: &str) -> String {
+    let message = error.message();
+    let Some(prefix) = error.span().and_then(|span| text.get(..span.start)) else {
+        return message.to_owned();
+    };
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let column = prefix
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    format!("line {line}, column {column}: {message}")
+}
+
 /// Read TOML into `T` and report HOW it was read.
 ///
 /// A missing file yields defaults for first launch. A corrupt file is logged, passed to
@@ -134,7 +157,7 @@ pub(super) fn load_checked<T: Default + DeserializeOwned>(
     match toml::from_str(&text) {
         Ok(value) if valid(&text) => return (value, ConfigLoad::Present),
         Ok(_) => log::warn!("{label} is empty"),
-        Err(error) => log::warn!("{label}: {error}"),
+        Err(error) => log::warn!("{label}: {}", parse_diagnostic(&error, &text)),
     }
     // Failed quarantine leaves the user's file in place.
     let status = if on_corrupt(path) {

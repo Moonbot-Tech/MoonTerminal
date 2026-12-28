@@ -412,7 +412,7 @@ fn answer_line(
     answer: &SavedChartAnswer,
 ) -> String {
     let head = format!(
-        "report-chart core={} uid={report_uid} sections={}",
+        "report-chart {} uid={report_uid} sections={}",
         crate::feed::core_label(core),
         sections_label(with_prices)
     );
@@ -521,7 +521,7 @@ fn admit(pending: &mut Vec<Pending>, job: Job) {
         return;
     }
     log::info!(
-        "report-chart core={} uid={} sections={} market={} -> asked",
+        "report-chart {} uid={} sections={} market={} -> asked",
         crate::feed::core_label(request.core),
         request.report_uid,
         sections_label(request.with_prices),
@@ -541,7 +541,7 @@ fn admit(pending: &mut Vec<Pending>, job: Job) {
         }),
         Err(error) => {
             log::warn!(
-                "report-chart core={} uid={}: request not sent: {error}",
+                "report-chart {} uid={}: request not sent: {error}",
                 crate::feed::core_label(request.core),
                 request.report_uid
             );
@@ -621,7 +621,7 @@ impl SessionManager {
                 };
                 log::log!(
                     level,
-                    "report-chart core={} uid={report_uid}: not asked ({})",
+                    "report-chart {} uid={report_uid}: not asked ({})",
                     crate::feed::core_label(core),
                     skip.as_str()
                 );

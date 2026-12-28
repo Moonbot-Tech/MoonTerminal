@@ -338,8 +338,10 @@ impl StrategiesView {
         // Both fields or neither: an edit landing on one list only is worse than no edit.
         if let Some((name, value, _)) = staged.iter().find(|(_, v, _)| v.len() > MAX_FIELD_BYTES) {
             log::warn!(
-                "distribution: {name} of strategy {id} on core {core} would be {} bytes, over the \
+                "distribution: {name} of {} on {} would be {} bytes, over the \
                  wire's {MAX_FIELD_BYTES}; the edit is not staged",
+                moon_core::feed::strat_label(Some(id), ""),
+                moon_core::feed::core_label(core),
                 value.len()
             );
             return;

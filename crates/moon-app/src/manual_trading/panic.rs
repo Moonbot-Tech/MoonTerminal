@@ -201,14 +201,14 @@ impl ManualView<'_> {
         match self.session.cancel_market_buys(core, market.to_string()) {
             Ok(()) => {
                 log::info!(
-                    "cancel buy: requested market buys for core={} market={market}",
+                    "cancel buy: requested market buys for {} market={market}",
                     moon_core::feed::core_label(core)
                 );
                 1
             }
             Err(err) => {
                 log::warn!(
-                    "cancel buy failed: core={} market={market}: {err:#}",
+                    "cancel buy failed: {} market={market}: {err:#}",
                     moon_core::feed::core_label(core)
                 );
                 0

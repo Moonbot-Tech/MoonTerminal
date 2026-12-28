@@ -750,7 +750,7 @@ pub(crate) fn chart_order(
     );
     sent.map_err(|_| TradeError::Command(Refusal::Unavailable))?;
     log::info!(
-        "mini app chart order: core={} market={market} side={} price={} size={size} usd={usd} \
+        "mini app chart order: {} market={market} side={} price={} size={size} usd={usd} \
          sell={planned_sell:?} stop_on={} stop={}",
         moon_core::feed::core_label(core),
         if order.short { "short" } else { "long" },
@@ -906,7 +906,7 @@ pub(crate) fn chart_move(
     };
     sent.map_err(|_| Refusal::Unavailable)?;
     log::info!(
-        "mini app chart move: core={} uid={uid} line={line:?} price={price}",
+        "mini app chart move: {} uid={uid} line={line:?} price={price}",
         moon_core::feed::core_label(core)
     );
     Ok(())
@@ -1024,7 +1024,7 @@ pub(crate) fn chart_leverage(
         .set_leverage(core, market.to_string(), leverage as i32)
         .map_err(|_| Refusal::Unavailable)?;
     log::info!(
-        "mini app chart leverage: core={} market={market} -> {leverage}",
+        "mini app chart leverage: {} market={market} -> {leverage}",
         moon_core::feed::core_label(core)
     );
     Ok(())

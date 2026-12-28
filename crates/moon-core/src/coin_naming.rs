@@ -184,9 +184,10 @@ pub fn record_core(
         .filter(|row| follows_setting(&selector, &row.spellings()))
         .map(|row| {
             format!(
-                "{stamp} core={core} ({core_name} · {venue}) key={key} name={name} \
+                "{stamp} {} ({venue}) key={key} name={name} \
                  classic={classic} currency={currency} canonic={canonic} long={long} \
                  base={base} leading1000='{leading}' k1000={k1000}",
+                crate::feed::core_snapshot_label(core, core_name),
                 key = row.key,
                 name = row.name,
                 classic = row.classic,

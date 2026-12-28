@@ -411,11 +411,11 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
     // cores' histories, and 0 means "unassigned" everywhere in the terminal.
     let mut seen = std::collections::HashSet::new();
     for entry in &file.cores {
-        anyhow::ensure!(entry.uid != 0, "core {:?}: uid 0 is not a uid", entry.name);
+        let label = moon_core::feed::core_snapshot_label(entry.uid, &entry.name);
+        anyhow::ensure!(entry.uid != 0, "{label}: uid 0 is not a uid");
         anyhow::ensure!(
             seen.insert(entry.uid),
-            "core {:?}: uid {} is used twice",
-            entry.name,
+            "{label}: uid {} is used twice",
             entry.uid
         );
     }
@@ -458,8 +458,8 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
                 Ok(key) => server.key = key,
                 Err(e) => {
                     let skipped = format!(
-                        "core {} ({:?}): credential unavailable, skipped",
-                        entry.uid, entry.name
+                        "{}: credential unavailable, skipped",
+                        moon_core::feed::core_snapshot_label(entry.uid, &entry.name)
                     );
                     log::warn!("{skipped}: {e:#}");
                     skipped_cores.push(skipped);

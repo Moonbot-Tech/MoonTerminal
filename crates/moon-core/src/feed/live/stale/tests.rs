@@ -1,5 +1,37 @@
 use super::*;
 
+/// Debug output would disclose the deployer, planned sell and the exit settings.
+#[test]
+fn drop_details_exclude_private_payloads() {
+    assert_eq!(
+        command_detail(&CoreCmd::SwitchDex("PRIVATE".into())),
+        "SwitchDex"
+    );
+    let order = CoreCmd::PlaceOrder {
+        arm: None,
+        market: "UNIT".into(),
+        short: false,
+        price: 37.0,
+        size: 2.5,
+        strategy_id: Some(19),
+        exit: Default::default(),
+        planned_sell: 76.0,
+        sync_exit: true,
+    };
+    assert_eq!(
+        command_detail(&order),
+        "PlaceOrder market=UNIT size=2.5 strat 19"
+    );
+    assert_eq!(
+        crate::feed::trade::order_strategy(None).to_string(),
+        "strat=none"
+    );
+    assert_eq!(
+        crate::feed::trade::order_strategy(Some(0)).to_string(),
+        "strat ?"
+    );
+}
+
 /// A live action queued while the connection is down is not delivered.
 ///
 /// Mutation: deliver when `ready_since` is `None`. A Stop pressed during an outage then waits in

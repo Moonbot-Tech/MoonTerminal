@@ -105,7 +105,7 @@ fn probe_candle_5m_phase(
         previous = Some(at);
     }
     log::info!(
-        "core {core_label} 5m phase {market}: {} rows, {} exactly on the 5m grid, \
+        "{core_label} 5m phase {market}: {} rows, {} exactly on the 5m grid, \
          phase min {} ms / mean {} ms / max {} ms, {} of {} gaps exactly one period",
         rows.len(),
         on_grid,
@@ -143,7 +143,7 @@ pub(super) fn probe(client: &MoonClient, market: &str, core_label: impl std::fmt
     }
     if trades.is_empty() || minis.is_empty() {
         log::info!(
-            "core {core_label} archive probe {market}: trades {} minis {} — nothing to compare",
+            "{core_label} archive probe {market}: trades {} minis {} — nothing to compare",
             trades.len(),
             minis.len()
         );
@@ -224,7 +224,7 @@ pub(super) fn probe(client: &MoonClient, market: &str, core_label: impl std::fmt
     // overlapping, which is what makes them a single continuous history.
     let seam_s = (trade_reach.first_ms - mini_reach.last_ms) as f64 / 1000.0;
     log::info!(
-        "core {core_label} archive probe {market}: \
+        "{core_label} archive probe {market}: \
          minis {} rows / {:.2}h then trades {} rows / {:.2}h = {:.2}h total, seam {:+.1}s, \
          mini step ~{:.1}s; avg trade size {:.6} (price {:.6}); mini size if base {:.6} \
          (x{:.3}), if quote {:.6} (x{:.3}), mini price {:.6} -> units {units}",

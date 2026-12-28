@@ -235,9 +235,10 @@ impl ManualView<'_> {
         // its OWN manual strategy to. Refusing is the only reading that cannot lose money quietly.
         if let Some(name) = self.manual_strat_unresolved(core) {
             log::warn!(
-                "manual order refused: core={} selects the Manual strategy {name:?}, which is not \
+                "manual order refused: {} selects the Manual strategy {}, which is not \
                  in its retained snapshot; nothing sent",
-                moon_core::feed::core_label(core)
+                moon_core::feed::core_label(core),
+                moon_core::feed::strat_label(None, name)
             );
             return Err(ManualOrderRefusal::MissingStrategy(name.to_string()));
         }
@@ -309,7 +310,7 @@ impl ManualView<'_> {
         // Which of the conditions decided it: the trader reads a take profit that is not exactly
         // where they set it, and this is the line that says whether the core priced it or why not.
         log::info!(
-            "core {} manual order sell priced by the {}: mode={:?} stale={stale} \
+            "{} manual order sell priced by the {}: mode={:?} stale={stale} \
              (use_lev_for_take, random_price)={rules:?}",
             moon_core::feed::core_label(core),
             if visible { "core" } else { "terminal" },
@@ -445,8 +446,8 @@ impl ManualTrading {
         // Rounding up to a known floor would spend more than requested, so refuse instead.
         if let Some(floor) = rules.min_order_usd.filter(|floor| usd < *floor) {
             log::warn!(
-                "manual order refused: core={core} market={market} ${usd:.2} is below this \
-             market's minimum order value ${floor:.2} ({:?}, wire size {size:.8})",
+                "manual order refused: core={core} market={market} usd={usd:.2} is below this \
+             market's minimum order value ${floor:.2} ({:?}, wire size={size:.8})",
                 rules.unit
             );
             return Err(ManualOrderRefusal::BelowMinimum {

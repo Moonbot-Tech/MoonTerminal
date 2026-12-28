@@ -230,7 +230,7 @@ pub(super) fn install(
         // or remove it. Taken away again, behind one more prompt.
         let dir = path_text(&core.dir)?;
         if let Err(e) = admin(&["uninstall", dir], &[]) {
-            log::warn!("local core in {dir}: not removed after a failed install: {e}");
+            log::warn!("local core not removed after a failed install: {e}");
         }
     }
     finished.map(|key| (core, Some(key)))
@@ -305,7 +305,7 @@ fn start_unit(core: &LocalCore) -> io::Result<()> {
     match systemctl(&["start", "--no-ask-password", "--", &unit(&core.dir)?]) {
         Ok(_) => Ok(()),
         Err(e) if status(core).is_ok_and(|status| status.failed.is_some()) => {
-            log::info!("local core in {}: {e}", core.dir.display());
+            log::info!("local core start failed: {e}");
             Ok(())
         }
         Err(e) => Err(e),

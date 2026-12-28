@@ -525,9 +525,12 @@ fn cores_summary(
     for summary in groups.iter().map(|g| session.conn_summary_group(g)) {
         ready += summary.ready;
         total += summary.total;
-        down.extend(summary.down.into_iter().map(|d| match d.fault {
-            Some(fault) => format!("{} {:?} ({fault:?})", d.name, d.status),
-            None => format!("{} {:?}", d.name, d.status),
+        down.extend(summary.down.into_iter().map(|d| {
+            let label = moon_core::feed::core_snapshot_label(d.id, &d.name);
+            match d.fault {
+                Some(fault) => format!("{label} {:?} ({fault:?})", d.status),
+                None => format!("{label} {:?}", d.status),
+            }
         }));
     }
     (ready, total, down)

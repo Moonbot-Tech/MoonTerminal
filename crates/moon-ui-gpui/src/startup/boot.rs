@@ -88,7 +88,11 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     moon_core::session::order_lines::apply_orders_config(&cfg.orders);
     moon_core::applog::purge_old();
     let group_list = crate::window::group_window::groups(&cfg);
-    log::info!("groups: {group_list:?} (servers: {})", cfg.servers.len());
+    log::info!(
+        "groups: {} (servers: {})",
+        group_list.len(),
+        cfg.servers.len()
+    );
 
     install_moon_theme_for_config(&cfg, cx);
     let persistence = Rc::new(RefCell::new(PersistenceCoordinator::start()));
@@ -843,7 +847,10 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
             if b.config_dirty || b.persistence.borrow().has_pending_config() {
                 match b.config.persistence_snapshot() {
                     Ok(config) => snapshot = snapshot.with_config(config),
-                    Err(error) => log::warn!("config snapshot (quit) failed: {error}"),
+                    Err(e) => log::warn!(
+                        "config snapshot (quit) failed: {}",
+                        moon_core::config::save_error_for_log(&e)
+                    ),
                 }
             }
             snapshot.with_quit_auto(
@@ -1091,7 +1098,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     for (core, market) in check_stops {
                         crate::hotkeys::warn_in_active_window(
                             cx,
-                            rust_i18n::t!("errors.check_stops", market = market, core = moon_core::feed::core_label(core)).to_string(),
+                            rust_i18n::t!("errors.check_stops", market = market, core = moon_core::feed::core_label(core).identity()).to_string(),
                         );
                     }
                     // Adopting a core's own manual-strategy mode the first time it reports one, so
@@ -1418,7 +1425,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     if !stale.is_empty() {
         for (group, panel) in &stale {
             log::warn!(
-                "drop detached record: панель уже в доке (протухшая запись) group={group} panel={panel}"
+                "drop detached record: панель уже в доке (протухшая запись) {} panel={panel}",
+                moon_core::feed::group_label(group)
             );
         }
         backend.update(cx, |b, _| {

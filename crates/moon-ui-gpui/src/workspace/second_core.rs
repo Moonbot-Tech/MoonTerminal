@@ -154,7 +154,10 @@ fn ask_in_group_window(backend: Entity<Backend>, group: String, app: &mut App) {
         return;
     }
     let Some(window) = b.group_windows.get(&group).copied() else {
-        log::info!("second core in group {group:?}: no window to ask in");
+        log::info!(
+            "second core in {}: no window to ask in",
+            moon_core::feed::group_label(&group)
+        );
         return;
     };
     // Through the untyped handle: `WindowHandle<Root>::update` leases the Root view, and the

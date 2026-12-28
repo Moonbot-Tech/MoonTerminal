@@ -77,14 +77,12 @@ fn declare(client: &MoonClient, sink: &ReportTx, server: &ServerConfig) -> bool 
     };
     match started {
         Ok(how) => log::info!(
-            "отчёты: core={} «{}» sync запрошен: {how}",
-            server.uid,
-            server.name
+            "отчёты: {} sync запрошен: {how}",
+            crate::feed::core_label(server.id)
         ),
         Err(e) => log::warn!(
-            "отчёты: core={} «{}» sync не запустился: {e:?}",
-            server.uid,
-            server.name
+            "отчёты: {} sync не запустился: {e:?}",
+            crate::feed::core_label(server.id)
         ),
     }
     // Open rows may have closed or been deleted offline BELOW the catch-up start. The writer

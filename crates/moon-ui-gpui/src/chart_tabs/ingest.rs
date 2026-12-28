@@ -150,8 +150,8 @@ impl ChartTabs {
         }
         if !main_fresh.is_empty() {
             moon_core::detect_diag::line(&format!(
-                "[ingest] group={} main_fresh={}",
-                self.group,
+                "[ingest] {} main_fresh={}",
+                moon_core::feed::group_label(&self.group),
                 main_fresh.len()
             ));
             self.main.update(cx, |main, mcx| {
@@ -167,8 +167,8 @@ impl ChartTabs {
         // new AddToChart events processed in this pass. `channels.detect` enables this and is off
         // by default.
         moon_core::detect_diag::line(&format!(
-            "[ingest] group={} split={split} fresh={} existing_tabs={}",
-            self.group,
+            "[ingest] {} split={split} fresh={} existing_tabs={}",
+            moon_core::feed::group_label(&self.group),
             fresh.len(),
             self.add.len()
         ));

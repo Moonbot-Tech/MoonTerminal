@@ -475,7 +475,7 @@ pub fn scan_file(filename: &str, needle: &str, max: usize) -> ScanResult {
             // says nothing. Anything else — a permission or sharing error — is a fact about this
             // machine that the empty result cannot express, so it goes to the log.
             if e.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("лог: не удалось открыть {}: {e}", path.display());
+                log::warn!("лог: не удалось открыть: {e}");
             }
             return ScanResult {
                 lines: Vec::new(),
@@ -617,7 +617,7 @@ fn build_filter(spec: &str) -> (env_filter::Filter, Option<String>) {
                 .parse(crate::diagnostics::DEFAULT_BASE_FILTER)
                 .build(),
             Some(format!(
-                "фильтр логов «{spec}» не разобран ({e}); беру базовый \
+                "фильтр логов не разобран ({e}); беру базовый \
                  (см. log.filter в cfg/diagnostics.toml)"
             )),
         ),
@@ -634,6 +634,7 @@ fn build_filter(spec: &str) -> (env_filter::Filter, Option<String>) {
 /// per process, so leaving the gate there would make the log level unchangeable for the life of the
 /// run — which is precisely what stopped the diagnostics areas from being switchable at all.
 pub fn install(spec: &str) -> Result<(), log::SetLoggerError> {
+    redact::init_paths();
     // The logger goes in FIRST so a failed install cannot leave another logger's filter and
     // `max_level` reconfigured behind it. Nothing is lost in between: `log::max_level` is `Off`
     // until `set_filter` raises it, so no record can slip past unjudged.

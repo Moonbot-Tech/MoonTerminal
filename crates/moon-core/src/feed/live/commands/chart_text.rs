@@ -92,7 +92,7 @@ impl ChartTextWanted {
     pub(in crate::feed::live) fn send(&mut self, client: &MoonClient, server_id: u64) {
         if let Err(error) = self.apply_intent(client, Instant::now()) {
             log::debug!(
-                "core {} set chart text market={} filters={} failed: {error}",
+                "{} set chart text market={} filters={} failed: {error}",
                 crate::feed::core_label(server_id),
                 self.market,
                 self.need_filters

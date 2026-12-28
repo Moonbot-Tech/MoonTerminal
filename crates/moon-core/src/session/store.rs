@@ -1100,7 +1100,7 @@ impl CoreData {
             let to = wait.to.clone();
             self.dex_switch = None;
             log::warn!(
-                "deployer switch to {to:?} neither refused nor followed by a session reset within {} s",
+                "deployer switch neither refused nor followed by a session reset within {} s",
                 dex_switch::DEX_SWITCH_WAIT_MS / 1000
             );
             // "timed out" is what the toast drain reads as no answer rather than a refusal.

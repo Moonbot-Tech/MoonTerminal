@@ -369,15 +369,15 @@ fn every_balance_trace_site_goes_through_the_level_constant() {
     const EMITS: [(&str, &str); 3] = [
         (
             "feed/live/mod.rs",
-            "core {} balance repair requested (account order change)",
+            "{} balance repair requested (account order change)",
         ),
         (
             "feed/live/mod.rs",
-            "core {} balance event after refresh: {bev:?}",
+            "{} balance event after refresh: {bev:?}",
         ),
         (
             "feed/live/commands.rs",
-            "core {} balance refresh requested (assets refresh)",
+            "{} balance refresh requested (assets refresh)",
         ),
     ];
     let sources = [

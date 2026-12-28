@@ -273,8 +273,8 @@ pub(super) fn run(
     // Name the core, never its address: the endpoint still reaches the UI through `FeedMsg::
     // Endpoint` for Core Status, but a log file is shared far more casually than a screen is.
     log::info!(
-        "live connect core={} market={} transport={transport:?}",
-        server.name,
+        "live connect {} market={} transport={transport:?}",
+        crate::feed::core_label(server.id),
         server.market
     );
 
@@ -660,7 +660,7 @@ pub(super) fn run(
                 continue;
             };
             log::warn!(
-                "core {} request_traces({report_uid}) failed: {error}",
+                "{} request_traces({report_uid}) failed: {error}",
                 crate::feed::core_label(server.id)
             );
             trace_asks.answered(
@@ -719,7 +719,7 @@ pub(super) fn run(
         // its build and its domain; only a fresh client recovers that, so ask for one.
         if restart_identity.take_overdue(Instant::now()) {
             log::warn!(
-                "core {} identity not confirmed {}s after a restart, respawn requested",
+                "{} identity not confirmed {}s after a restart, respawn requested",
                 crate::feed::core_label(server.id),
                 publish_gate::RESTART_CONFIRM_BOUND.as_secs()
             );
@@ -767,7 +767,7 @@ pub(super) fn run(
                     let dex = info.dex_name.as_deref().unwrap_or("");
                     let id = ExchangeId::with_dex(code.stable_id(), dex);
                     log::info!(
-                        "core {} identity: exchange_code={} dex_name={:?} -> {:?}",
+                        "{} identity: exchange_code={} dex_name={:?} -> {:?}",
                         crate::feed::core_label(server.id),
                         code.stable_id(),
                         dex,
@@ -859,14 +859,11 @@ pub(super) fn run(
             // core's exchange API key; its own arm below logs the venue fields instead.
             if matches!(ev, LifecycleEvent::MarketChanged { .. }) {
                 log::info!(
-                    "core {} lifecycle: MarketChanged",
+                    "{} lifecycle: MarketChanged",
                     crate::feed::core_label(server.id)
                 );
             } else {
-                log::info!(
-                    "core {} lifecycle: {ev:?}",
-                    crate::feed::core_label(server.id)
-                );
+                log::info!("{} lifecycle: {ev:?}", crate::feed::core_label(server.id));
             }
             let reinitialize =
                 !requalifying && strategy_reconnect.reinitialize(init_completed, &ev);
@@ -1069,7 +1066,7 @@ pub(super) fn run(
                     // the core stopped its strategies on the switch, and a queued manual order
                     // was priced off a chart of the market that is gone.
                     log::info!(
-                        "core {} market changed: {:?}/{:?} -> {:?}/{:?}",
+                        "{} market changed: {:?}/{:?} -> {:?}/{:?}",
                         crate::feed::core_label(server.id),
                         previous.exchange_code,
                         previous.base_currency_code,
@@ -1172,7 +1169,7 @@ pub(super) fn run(
                     let _ = tx.send(FeedMsg::TelegramStale);
                     if let Err(error) = client.telegram().refresh() {
                         log::warn!(
-                            "core {} telegram refresh failed: {error}",
+                            "{} telegram refresh failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                     }
@@ -1183,7 +1180,7 @@ pub(super) fn run(
                     if watchdog_seen {
                         if let Err(error) = client.watchdogs().refresh() {
                             log::warn!(
-                                "core {} watchdog refresh failed: {error}",
+                                "{} watchdog refresh failed: {error}",
                                 crate::feed::core_label(server.id)
                             );
                         }
@@ -1212,7 +1209,7 @@ pub(super) fn run(
             if request_license_state && account {
                 if let Err(error) = client.settings().request_kernel_license_state() {
                     log::warn!(
-                        "core {} request kernel license state failed: {error}",
+                        "{} request kernel license state failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1266,14 +1263,14 @@ pub(super) fn run(
                 // nothing, and only a fresh snapshot clears `CoreData::client_settings_stale`.
                 if let Err(error) = client.settings().refresh() {
                     log::warn!(
-                        "core {} request client settings failed: {error}",
+                        "{} request client settings failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
                 // Account hedge mode for the toolbar toggle.
                 if let Err(error) = client.account().refresh_hedge_mode() {
                     log::warn!(
-                        "core {} request hedge mode failed: {error}",
+                        "{} request hedge mode failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1290,7 +1287,7 @@ pub(super) fn run(
                 // freshness needs a connection generation or balance revision on the payload.
                 if let Err(error) = client.balances().refresh() {
                     log::warn!(
-                        "core {} post-connect balance refresh failed: {error}",
+                        "{} post-connect balance refresh failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1310,7 +1307,7 @@ pub(super) fn run(
             alerts_after_ping = false;
             if let Err(error) = client.chart_alerts().request_snapshot() {
                 log::warn!(
-                    "core {} request chart alerts snapshot failed: {error}",
+                    "{} request chart alerts snapshot failed: {error}",
                     crate::feed::core_label(server.id)
                 );
             }
@@ -1492,7 +1489,7 @@ pub(super) fn run(
                             Ok(ticket) => Some(ticket),
                             Err(error) => {
                                 log::warn!(
-                                    "core {} request saved strategy snapshot failed: {error}",
+                                    "{} request saved strategy snapshot failed: {error}",
                                     crate::feed::core_label(server.id)
                                 );
                                 None
@@ -1625,13 +1622,13 @@ pub(super) fn run(
                     balance_refresh_log_until = Some(Instant::now() + balance_refresh_log_window());
                     log::log!(
                         BALANCE_TRACE_LEVEL,
-                        "core {} balance repair requested (account order change)",
+                        "{} balance repair requested (account order change)",
                         crate::feed::core_label(server.id)
                     );
                 }
                 Err(error) => {
                     log::warn!(
-                        "core {} balance refresh request failed: {error}",
+                        "{} balance refresh request failed: {error}",
                         crate::feed::core_label(server.id)
                     )
                 }
@@ -1649,7 +1646,7 @@ pub(super) fn run(
                 .refresh_transfer_assets_kind(moonproto::ExchangeKind::Spot)
             {
                 log::warn!(
-                    "core {} spot wallet refresh request failed: {error}",
+                    "{} spot wallet refresh request failed: {error}",
                     crate::feed::core_label(server.id)
                 );
             }
@@ -1721,7 +1718,7 @@ pub(super) fn run(
             } else if is_ready {
                 if let Err(error) = client.account().refresh_api_expiration_time() {
                     log::debug!(
-                        "core {} api expiration poll not sent: {error}",
+                        "{} api expiration poll not sent: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1754,7 +1751,7 @@ pub(super) fn run(
                 // hint only — the order itself arrives through the order updates as usual.
                 Event::EntryPriceCorrection(notice) => {
                     log::info!(
-                        "core {} entry price corrected: {} requested {} allowed {}..{}",
+                        "{} entry price corrected: {} requested {} allowed {}..{}",
                         crate::feed::core_label(server.id),
                         notice.market_name,
                         notice.requested_price,
@@ -1774,7 +1771,7 @@ pub(super) fn run(
                     match ev {
                         moonproto::ChartAlertEvent::Upserted(obj) => {
                             log::info!(
-                                "core {} chart alert upserted: {} uid={} blob[{}]={}",
+                                "{} chart alert upserted: {} uid={} blob[{}]={}",
                                 crate::feed::core_label(server.id),
                                 obj.market_name,
                                 obj.obj_uid,
@@ -1800,7 +1797,7 @@ pub(super) fn run(
                             obj_uid,
                         } => {
                             log::info!(
-                                "core {} chart alert deleted: {} uid={}",
+                                "{} chart alert deleted: {} uid={}",
                                 crate::feed::core_label(server.id),
                                 market_name,
                                 obj_uid
@@ -1821,7 +1818,7 @@ pub(super) fn run(
                 Event::EngineAction(e) => {
                     if !e.success {
                         log::warn!(
-                            "core {} engine action failed: {:?} code={} msg={}",
+                            "{} engine action failed: {:?} code={} msg={}",
                             crate::feed::core_label(server.id),
                             e.kind,
                             e.error_code,
@@ -1840,7 +1837,7 @@ pub(super) fn run(
                     {
                         if let Err(error) = client.account().refresh_hedge_mode() {
                             log::warn!(
-                                "core {} re-read hedge mode after switch failed: {error}",
+                                "{} re-read hedge mode after switch failed: {error}",
                                 crate::feed::core_label(server.id)
                             );
                         }
@@ -1856,7 +1853,7 @@ pub(super) fn run(
                         engine_actions.push(result);
                     } else {
                         log::info!(
-                            "core {} compact market expansion added no markets",
+                            "{} compact market expansion added no markets",
                             crate::feed::core_label(server.id)
                         );
                     }
@@ -1866,7 +1863,7 @@ pub(super) fn run(
                     ..
                 }) => {
                     log::debug!(
-                        "core {} candles snapshot ready: markets {}/{} candles {}/{}",
+                        "{} candles snapshot ready: markets {}/{} candles {}/{}",
                         crate::feed::core_label(server.id),
                         summary.retained_markets,
                         summary.received_markets,
@@ -1879,7 +1876,7 @@ pub(super) fn run(
                     ..
                 }) => {
                     log::warn!(
-                        "core {} candles snapshot failed: {error}",
+                        "{} candles snapshot failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1894,7 +1891,7 @@ pub(super) fn run(
                     summary,
                 }) => {
                     log::info!(
-                        "core {} chart archive {} merged: sent trades {} minis {} prices {} liq {}; \
+                        "{} chart archive {} merged: sent trades {} minis {} prices {} liq {}; \
                          rings now hold {} / {} / {} / {}",
                         crate::feed::core_label(server.id),
                         ticket.market,
@@ -1931,7 +1928,7 @@ pub(super) fn run(
                     error,
                 }) => {
                     log::warn!(
-                        "core {} chart archive {} failed: {error}",
+                        "{} chart archive {} failed: {error}",
                         crate::feed::core_label(server.id),
                         ticket.market
                     );
@@ -1953,7 +1950,7 @@ pub(super) fn run(
                     ..
                 }) => {
                     log::warn!(
-                        "core {} coin-card {market} {kind:?} failed: {error}",
+                        "{} coin-card {market} {kind:?} failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1966,7 +1963,7 @@ pub(super) fn run(
                     if balance_refresh_log_until.is_some_and(|t| Instant::now() < t) {
                         log::log!(
                             BALANCE_TRACE_LEVEL,
-                            "core {} balance event after refresh: {bev:?}",
+                            "{} balance event after refresh: {bev:?}",
                             crate::feed::core_label(server.id)
                         );
                     }
@@ -2584,7 +2581,7 @@ pub(super) fn run(
                         None => "none".to_string(),
                     };
                     crate::hl_diag::line(&format!(
-                        "core={} exchange={exchange} requests_left={value} on_command={}",
+                        "{} exchange={exchange} requests_left={value} on_command={}",
                         crate::feed::core_label(server.id),
                         api_quota.is_some()
                     ));
@@ -2669,7 +2666,7 @@ pub(super) fn run(
                         exchange,
                     ) else {
                         log::warn!(
-                            "core {} ignored implausible API key expiry",
+                            "{} ignored implausible API key expiry",
                             crate::feed::core_label(server.id)
                         );
                         continue;
@@ -2681,7 +2678,7 @@ pub(super) fn run(
                     // visible instead of vanishing into the display: a legacy answer's `-1000`,
                     // which the sanity range drops, and the round `+1000` current cores send.
                     log::info!(
-                        "core {} api key: known={} days_left={:?} reported={:?}",
+                        "{} api key: known={} days_left={:?} reported={:?}",
                         crate::feed::core_label(server.id),
                         expiry.known,
                         expiry.days_left,
@@ -2695,13 +2692,13 @@ pub(super) fn run(
                     account_reconciliation.retry_api_expiry(Instant::now());
                     if api_expiry_failed_before {
                         log::debug!(
-                            "core {} api expiration check failed again: {error}",
+                            "{} api expiration check failed again: {error}",
                             crate::feed::core_label(server.id)
                         );
                     } else {
                         api_expiry_failed_before = true;
                         log::warn!(
-                            "core {} api expiration check failed: {error}",
+                            "{} api expiration check failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                     }
@@ -2755,14 +2752,14 @@ pub(super) fn run(
                     log_delivery_ignored = true;
                     log::info!(
                         "[{}] the core keeps sending its log after it was asked to stop",
-                        server.name
+                        crate::feed::core_label(server.id)
                     );
                     let _ = tx.send(FeedMsg::LogDeliveryIgnored(true));
                 }
                 if let Some(refusal) = crate::feed::core_update_refusal(&l.msg) {
                     log::warn!(
                         "[{}] core update refused: {}",
-                        server.name,
+                        crate::feed::core_label(server.id),
                         crate::applog::redact::addresses(&l.msg)
                     );
                     let _ = tx.send(FeedMsg::CoreUpdateRejected(refusal));
@@ -2823,12 +2820,11 @@ pub(super) fn run(
                         };
                         if crate::detect_diag::enabled() {
                             crate::detect_diag::line(&format!(
-                                "[feed] detect market={} strat_id={} strat_found={} strat_name={strat_name:?} sound_alert={} sound={:?} is_alert={}",
+                                "[feed] detect market={} {} strat_found={} sound_alert={} is_alert={}",
                                 d.market_name,
-                                d.strategy_id,
+                                crate::feed::strat_label(Some(d.strategy_id), &strat_name),
                                 strat.is_some(),
                                 params.sound_alert,
-                                params.sound_name,
                                 d.is_alert_fire(),
                             ));
                         }
@@ -2868,7 +2864,7 @@ pub(super) fn run(
                     // still be asked about a trade the terminal read from an older replica.
                     Event::Report(ReportEvent::TraceReady { ticket, traces }) => {
                         log::debug!(
-                            "core {} report traces uid={}: {} archived line(s)",
+                            "{} report traces uid={}: {} archived line(s)",
                             crate::feed::core_label(server.id),
                             ticket.report_uid,
                             traces.len()
@@ -2908,7 +2904,7 @@ pub(super) fn run(
                             // The size of one market's answer, which is what decides whether
                             // asking per chart opening stays cheap.
                             log::info!(
-                                "core {} order lines {market}: {} segment(s), {} figure(s), {} point(s)",
+                                "{} order lines {market}: {} segment(s), {} figure(s), {} point(s)",
                                 crate::feed::core_label(server.id),
                                 snapshot.segments.len(),
                                 snapshot.figures.len(),
@@ -2919,14 +2915,14 @@ pub(super) fn run(
                     }
                     Event::OrderLines(moonproto::OrderLinesEvent::Failed { ticket, error }) => {
                         log::warn!(
-                            "core {} order lines {:?} failed: {error}",
+                            "{} order lines {:?} failed: {error}",
                             crate::feed::core_label(server.id),
                             ticket.market
                         );
                     }
                     Event::Report(ReportEvent::TraceFailed { ticket, error }) => {
                         log::warn!(
-                            "core {} report traces for uid={} failed: {error}",
+                            "{} report traces for uid={} failed: {error}",
                             crate::feed::core_label(server.id),
                             ticket.report_uid
                         );
@@ -2948,7 +2944,7 @@ pub(super) fn run(
                             let _ = tx.send(message);
                         }
                         log::warn!(
-                            "core {} отклонило скрытие/восстановление сделок uid={request_uid}: \
+                            "{} отклонило скрытие/восстановление сделок uid={request_uid}: \
                              база отчёта сменилась или не проверена (epoch={current_epoch:?})",
                             crate::feed::core_label(server.id)
                         );
@@ -3100,9 +3096,8 @@ pub(super) fn run(
                                     change: change.clone(),
                                 }),
                                 ReportEvent::SyncStarted { request, .. } => log::info!(
-                                    "отчёты: core={} «{}» sync начат (from_rec_id={})",
-                                    server.uid,
-                                    server.name,
+                                    "отчёты: {} sync начат (from_rec_id={})",
+                                    crate::feed::core_label(server.id),
                                     request.from_rec_id,
                                 ),
                                 // Catch-up page: the writer applies it in a transaction and
@@ -3135,10 +3130,9 @@ pub(super) fn run(
                                         Err(e) => {
                                             pending_alive = None;
                                             log::warn!(
-                                                "отчёты: core={} «{}» запрос карты живых строк не \
+                                                "отчёты: {} запрос карты живых строк не \
                                                  ушёл: {e:?}",
-                                                server.uid,
-                                                server.name,
+                                                crate::feed::core_label(server.id),
                                             );
                                         }
                                     }
@@ -3146,18 +3140,16 @@ pub(super) fn run(
                                 ReportEvent::OpenRowsCheckStarted { rec_ids } => {
                                     open_rows_check_started = true;
                                     log::info!(
-                                        "отчёты: core={} «{}» проверка открытых строк начата                                          ({} шт)",
-                                        server.uid,
-                                        server.name,
+                                        "отчёты: {} проверка открытых строк начата ({} шт)",
+                                        crate::feed::core_label(server.id),
                                         rec_ids.len(),
                                     );
                                 }
                                 ReportEvent::OpenRowsCheckComplete { rec_ids } => {
                                     log::info!(
-                                        "отчёты: core={} «{}» проверка открытых строк завершена \
+                                        "отчёты: {} проверка открытых строк завершена \
                                          ({} шт)",
-                                        server.uid,
-                                        server.name,
+                                        crate::feed::core_label(server.id),
                                         rec_ids.len(),
                                     );
                                     // A full page may have more open rows below it. Each step
@@ -3202,10 +3194,9 @@ pub(super) fn run(
                                             });
                                         }
                                         AliveAction::Ignore(why) => log::warn!(
-                                            "отчёты: core={} «{}» карта живых строк отклонена \
+                                            "отчёты: {} карта живых строк отклонена \
                                              ({why}): epoch={}, covered_up_to={}, outcome={:?}",
-                                            server.uid,
-                                            server.name,
+                                            crate::feed::core_label(server.id),
                                             map.epoch,
                                             map.covered_up_to,
                                             map.outcome,
@@ -3213,9 +3204,8 @@ pub(super) fn run(
                                     }
                                 }
                                 ReportEvent::SchemaRejected { reason } => log::error!(
-                                    "отчёты: core={} «{}» схема отвергнута: {reason}",
-                                    server.uid,
-                                    server.name,
+                                    "отчёты: {} схема отвергнута: {reason}",
+                                    crate::feed::core_label(server.id),
                                 ),
                                 // Matched by the arms above this one, before the replica gate.
                                 ReportEvent::TraceReady { .. }
@@ -3246,9 +3236,8 @@ pub(super) fn run(
                             );
                         }
                         log::warn!(
-                            "отчёты(diag): core={} «{}» пакет отвергнут: cmd={cmd:?} len={len}{extra}",
-                            server.uid,
-                            server.name,
+                            "отчёты(diag): {} пакет отвергнут: cmd={cmd:?} len={len}{extra}",
+                            crate::feed::core_label(server.id),
                         );
                     }
                     _ => {}
@@ -3348,7 +3337,7 @@ pub(super) fn run(
                         if !snapshotless_orders {
                             snapshotless_orders = true;
                             log::warn!(
-                                "core {} has no state snapshot while orders are due; the table \
+                                "{} has no state snapshot while orders are due; the table \
                                  waits for one",
                                 crate::feed::core_label(server.id)
                             );
@@ -3457,7 +3446,7 @@ pub(super) fn run(
                     );
                     if !change.unloaded.is_empty() {
                         log::info!(
-                            "core {} whitelists dropped {} coin(s) the Compact core keeps until a restart: {}",
+                            "{} whitelists dropped {} coin(s) the Compact core keeps until a restart: {}",
                             crate::feed::core_label(server.id),
                             change.unloaded.len(),
                             change.unloaded.join(",")
@@ -3467,13 +3456,13 @@ pub(super) fn run(
                     if change.expand {
                         match client.markets().expand_compact() {
                             Ok(_) => log::info!(
-                                "core {} whitelist gained a coin; compact market expansion requested",
+                                "{} whitelist gained a coin; compact market expansion requested",
                                 crate::feed::core_label(server.id)
                             ),
                             Err(error) => {
                                 whitelist_watch.settled(false);
                                 log::warn!(
-                                    "core {} compact market expansion request failed: {error}",
+                                    "{} compact market expansion request failed: {error}",
                                     crate::feed::core_label(server.id)
                                 );
                             }

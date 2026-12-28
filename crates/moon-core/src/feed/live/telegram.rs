@@ -81,18 +81,15 @@ pub(super) fn handle(client: &MoonClient, core: CoreId, cmd: TelegramCmd) -> Opt
     };
     match result {
         Err(error) => log::warn!(
-            "core {} telegram {what} failed: {error}",
+            "{} telegram {what} failed: {error}",
             crate::feed::core_label(core)
         ),
         Ok(()) if is_logout => log::warn!(
-            "core {} telegram logout sent — resets the shared Telegram account for every Moonbot \
+            "{} telegram logout sent — resets the shared Telegram account for every Moonbot \
              process on that machine",
             crate::feed::core_label(core)
         ),
-        Ok(()) => log::info!(
-            "core {} telegram {what} sent",
-            crate::feed::core_label(core)
-        ),
+        Ok(()) => log::info!("{} telegram {what} sent", crate::feed::core_label(core)),
     }
     None
 }
@@ -116,14 +113,14 @@ fn tracked(
     let sent = match result {
         Ok(request_id) => {
             log::info!(
-                "core {} telegram {what} sent as request {request_id}",
+                "{} telegram {what} sent as request {request_id}",
                 crate::feed::core_label(core)
             );
             Ok(request_id)
         }
         Err(error) => {
             log::warn!(
-                "core {} telegram {what} failed: {error}",
+                "{} telegram {what} failed: {error}",
                 crate::feed::core_label(core)
             );
             Err(error.to_string())

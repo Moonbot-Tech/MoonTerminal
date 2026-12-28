@@ -449,12 +449,19 @@ fn flag_toggle_cell(
         .text_color(rgb(tone.color(p)))
         .font_weight(FontWeight::MEDIUM)
         .child(label)
-        .when_some(e.row.ts_fixed_pct.filter(|_| on && kind == OrderStopKind::Trailing), |cell, pct| {
-            cell.tooltip(crate::panels::common::text_tooltip_value(format!("TS {pct}%")))
-        })
+        .when_some(
+            e.row
+                .ts_fixed_pct
+                .filter(|_| on && kind == OrderStopKind::Trailing),
+            |cell, pct| {
+                cell.tooltip(crate::panels::common::text_tooltip_value(format!(
+                    "TS {pct}%"
+                )))
+            },
+        )
         .on_click(move |_, _window, app| {
             log::info!(
-                "orders UI click toggle stop core={} uid={uid} kind={kind:?} on={on} -> {}",
+                "orders UI click toggle stop {} uid={uid} kind={kind:?} on={on} -> {}",
                 moon_core::feed::core_label(core),
                 !on
             );
@@ -468,7 +475,7 @@ fn flag_toggle_cell(
                         Ok(()) => true,
                         Err(err) => {
                             log::warn!(
-                                "orders toggle stop failed core={} uid={uid} kind={kind:?}: {err:#}",
+                                "orders toggle stop failed {} uid={uid} kind={kind:?}: {err:#}",
                                 moon_core::feed::core_label(core)
                             );
                             false

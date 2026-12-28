@@ -142,10 +142,7 @@ pub(super) fn install(
     let (bytes, installer) = match package {
         Package::WindowsRelease(name) => download_release(name)?,
         Package::File(path) => {
-            log::info!(
-                "local core install: the package is the file {}",
-                path.display()
-            );
+            log::info!("local core install: reading the package file");
             let what = "read the package file";
             let size = step(what, path, std::fs::metadata(path))?.len();
             if size > moonbot_windows::MAX_BYTES {

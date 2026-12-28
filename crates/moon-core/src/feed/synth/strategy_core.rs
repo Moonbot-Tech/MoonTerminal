@@ -323,10 +323,7 @@ fn store(kind: &CoreKind, fields: &mut StrategyFields, name: &str, text: &str) -
         return false;
     };
     let Some(value) = fv_from_str(None, Some(field.ty), text) else {
-        log::warn!(
-            "synthetic core: {name} = {text:?} is not a {}",
-            field.ty.name()
-        );
+        log::warn!("synthetic core: {name} is not a {}", field.ty.name());
         return false;
     };
     if field.absent_value().as_ref() != Some(&value) {

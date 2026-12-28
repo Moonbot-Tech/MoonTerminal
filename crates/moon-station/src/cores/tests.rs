@@ -206,7 +206,7 @@ fn an_active_core_without_its_credential_is_skipped() {
         assert!(station.config.servers.is_empty());
         assert_eq!(
             station.skipped_cores,
-            ["core 3 (\"A\"): credential unavailable, skipped"]
+            ["core 3 «A»: credential unavailable, skipped"]
         );
     }
 }
@@ -256,9 +256,9 @@ fn unavailable_credentials_do_not_hide_healthy_or_inactive_cores() {
     assert_eq!(
         station.skipped_cores,
         [
-            "core 4 (\"Missing\"): credential unavailable, skipped",
-            "core 5 (\"Empty\"): credential unavailable, skipped",
-            "core 6 (\"Unreadable\"): credential unavailable, skipped",
+            "core 4 «Missing»: credential unavailable, skipped",
+            "core 5 «Empty»: credential unavailable, skipped",
+            "core 6 «Unreadable»: credential unavailable, skipped",
         ]
     );
 }

@@ -101,6 +101,23 @@ pub(crate) enum NewPhase {
 }
 
 impl NewPhase {
+    /// Name the step without formatting its host, fingerprint or server reply.
+    fn step(&self) -> &'static str {
+        match self {
+            Self::Probing => "probe",
+            Self::Review { .. } => "review",
+            Self::Checking | Self::Checked { .. } => "check",
+            Self::Installing => "install",
+            Self::Starting => "start",
+            Self::Keys => "keys",
+            Self::LoggingIn => "login",
+            Self::Stuck { .. } => "retry",
+            Self::Connecting { .. } | Self::Unreachable => "connect",
+            Self::Removing | Self::Removed => "remove",
+            Self::Done | Self::Failed { .. } => "finish",
+        }
+    }
+
     /// Whether the worker is busy with a step: no other command is offered meanwhile.
     pub(crate) fn busy(&self) -> bool {
         #[cfg(windows)]
@@ -253,6 +270,35 @@ impl NewJob {
     pub(crate) fn takes_commands(&self) -> bool {
         self.commands.is_some() && !self.phase.busy()
     }
+}
+
+/// Worker replies are already rendered for the window. Only emit fixed categories or OS codes.
+pub(super) fn failure_kind(reason: &str) -> String {
+    if let Some((_, tail)) = reason.rsplit_once("(os error ")
+        && let Some((number, _)) = tail.split_once(')')
+        && let Ok(code) = number.parse::<i32>()
+    {
+        return format!("os error {code}");
+    }
+    let text = reason.to_ascii_lowercase();
+    for kind in [
+        "permission denied",
+        "connection refused",
+        "timed out",
+        "timeout",
+        "host key changed",
+        "refused the login",
+        "authentication failed",
+        "no space left",
+        "connection reset",
+        "not found",
+        "disconnected",
+    ] {
+        if text.contains(kind) {
+            return kind.to_owned();
+        }
+    }
+    "unclassified error".to_owned()
 }
 
 /// What the install's threads report.
@@ -499,33 +545,39 @@ impl Backend {
         let Some(job) = self.core_new.as_mut() else {
             return;
         };
-        // The app log keeps the install too; none of these lines carries a secret.
+        // Keep installation progress without copying host identities or directories.
         match &event {
-            Event::Probed(key) => {
-                let fingerprint = &key.fingerprint;
-                log::info!(target: CORE_MOVE_TARGET, "core install: {} presents {fingerprint}", key.target.addr())
+            Event::Probed(_) => {
+                log::info!(target: CORE_MOVE_TARGET, "core install: host key received")
             }
-            Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core install: {line}"),
+            // Localized progress can include the login and installation directory.
+            Event::Line(_) => {}
             Event::Checked(check, running) => {
-                let dirs: Vec<_> = running.iter().map(|core| &core.dir).collect();
-                log::info!(target: CORE_MOVE_TARGET, "core install: server checked: {check:?}, cores running there: {dirs:?}")
+                log::info!(target: CORE_MOVE_TARGET, "core install: server checked, running cores={} available_mb={} total_mb={} ufw={}", running.len(), check.mem_available_mb, check.mem_total_mb, check.ufw_active)
             }
-            Event::Installed { dir, .. } => {
-                log::info!(target: CORE_MOVE_TARGET, "core install: installed in {dir}")
+            Event::Installed { .. } => {
+                log::info!(target: CORE_MOVE_TARGET, "core install: installed")
             }
             Event::Key(_) => {
                 log::info!(target: CORE_MOVE_TARGET, "core install: the exchange's connection key arrived")
             }
             Event::Busy(_) | Event::Status(_) | Event::Exchanges(_) | Event::OwnKeys => {}
-            Event::Settled(status) => log::info!(
-                target: CORE_MOVE_TARGET,
-                "core install: settled {:?} listening={} {}",
-                status.state,
-                status.moonproto_listening,
-                status.login_error
-            ),
-            Event::StepFailed(e) => {
-                log::warn!(target: CORE_MOVE_TARGET, "core install: step failed: {e}")
+            Event::Settled(status) => {
+                let state = match &status.state {
+                    CoreState::Other(_) => "unknown".to_owned(),
+                    CoreState::LoginError => {
+                        format!("LoginError ({})", failure_kind(&status.login_error))
+                    }
+                    CoreState::Ready => "Ready".into(),
+                    CoreState::Initializing => "Initializing".into(),
+                    CoreState::NeedsKeys => "NeedsKeys".into(),
+                    CoreState::RegistrationError => "RegistrationError".into(),
+                    CoreState::ActionRequired => "ActionRequired".into(),
+                };
+                log::info!(target: CORE_MOVE_TARGET, "core install: settled {state} listening={}", status.moonproto_listening);
+            }
+            Event::StepFailed(reason) | Event::Failed(reason) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core install: step={} failed: {}", job.phase.step(), failure_kind(reason))
             }
             Event::Removed => log::info!(target: CORE_MOVE_TARGET, "core install: removed"),
             Event::Local(core) => log::info!(
@@ -533,7 +585,6 @@ impl Backend {
                 "core install: the core on this computer is at port {}",
                 core.port()
             ),
-            Event::Failed(e) => log::warn!(target: CORE_MOVE_TARGET, "core install: failed: {e}"),
         }
         match event {
             Event::Probed(key) => job.phase = NewPhase::Review(key),
@@ -612,7 +663,7 @@ impl Backend {
                         }
                     }
                     Err(e) => {
-                        log::warn!(target: CORE_MOVE_TARGET, "core install: the row was not saved: {e:#}");
+                        log::warn!(target: CORE_MOVE_TARGET, "core install: the row was not saved: {}", moon_core::config::save_error_for_log(&e));
                         job.row_error = Some(
                             t!("connect_wizard.row_failed", reason = format!("{e:#}")).to_string(),
                         );
@@ -659,7 +710,7 @@ impl Backend {
                     && !std::mem::take(&mut job.row_kept)
                     && let Err(e) = self.wizard_drop_row(uid, cx)
                 {
-                    log::warn!(target: CORE_MOVE_TARGET, "core install: the row {uid} was not removed: {e:#}");
+                    log::warn!(target: CORE_MOVE_TARGET, "core install: the row {uid} was not removed: {}", moon_core::config::save_error_for_log(&e));
                 }
             }
             Event::Failed(reason) => {
@@ -949,6 +1000,7 @@ pub(crate) fn login_failure_text(
         Some(moon_remote::ssh::OpenError::Refused { .. })
     ) && let moon_remote::setup::FirstAccess::Password { user, .. } = first
     {
+        log::warn!(target: CORE_MOVE_TARGET, "core server: password login refused");
         t!("connect_wizard.server.login_refused", user = user).to_string()
     } else {
         format!("{error:#}")

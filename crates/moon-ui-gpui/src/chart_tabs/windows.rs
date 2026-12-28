@@ -296,8 +296,8 @@ impl ChartTabs {
             }
             Err(error) => {
                 log::warn!(
-                    "failed to open detached chart window for group={} n={} bucket={:?}: {error:#}",
-                    self.group,
+                    "failed to open detached chart window for {} n={} bucket={:?}: {error:#}",
+                    moon_core::feed::group_label(&self.group),
                     n,
                     bucket
                 );

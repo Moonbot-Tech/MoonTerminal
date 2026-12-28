@@ -584,7 +584,7 @@ impl SessionManager {
             conn_sig: sig,
             handle,
         });
-        log::info!("session up: core={}", crate::feed::core_label(id));
+        log::info!("session up: {}", crate::feed::core_label(id));
     }
 
     /// Replace a core feed or insert the missing session, then reset provider coordination.
@@ -634,7 +634,7 @@ impl SessionManager {
             core.begin_connection_attempt();
         }
         self.clear_core_coordination(id);
-        log::info!("{why}: core={}", crate::feed::core_label(id));
+        log::info!("{why}: {}", crate::feed::core_label(id));
     }
 
     /// Stop a removed or deactivated core and clear its account data, market client, and
@@ -652,7 +652,7 @@ impl SessionManager {
         self.identity_respawns.forget(id);
         crate::market::tape_recorder::core_down(id);
         crate::market::price_recorder::core_down(id);
-        log::info!("session down: core={}", crate::feed::core_label(id));
+        log::info!("session down: {}", crate::feed::core_label(id));
         // Release the name AFTER the line above, so the last line still names the core; a later id
         // reuse must not inherit it.
         crate::feed::clear_core_name(id);
@@ -754,7 +754,7 @@ impl SessionManager {
                         // strip the core's provider role for the whole debounce window, while the
                         // fresh client replaces it within one connect.
                         log::info!(
-                            "core {} identity stale ({cause:?}), respawn requested",
+                            "{} identity stale ({cause:?}), respawn requested",
                             crate::feed::core_label(sess.id)
                         );
                         self.identity_respawns.request(sess.id);
@@ -1372,14 +1372,14 @@ impl SessionManager {
             .unwrap_or(core);
         let Some(sess) = self.sessions.iter().find(|s| s.id == provider) else {
             log::warn!(
-                "diag history fill skipped: provider core={} not found",
+                "diag history fill skipped: provider {} not found",
                 crate::feed::core_label(provider)
             );
             return false;
         };
         let Some(client) = sess.handle.client.get() else {
             log::warn!(
-                "diag history fill skipped: provider core={} has no MoonProto client",
+                "diag history fill skipped: provider {} has no MoonProto client",
                 crate::feed::core_label(provider)
             );
             return false;
@@ -1388,7 +1388,7 @@ impl SessionManager {
         match client.diag_fill_market_history_to_capacity(market, now_ms, span_ms) {
             Ok(filled) => {
                 log::info!(
-                    "diag history fill: core={} provider={} market={market} \
+                    "diag history fill: {} provider={} market={market} \
                      span_ms={span_ms} filled={filled}",
                     crate::feed::core_label(core),
                     crate::feed::core_label(provider),
@@ -1397,7 +1397,7 @@ impl SessionManager {
             }
             Err(err) => {
                 log::warn!(
-                    "diag history fill failed: core={} provider={} \
+                    "diag history fill failed: {} provider={} \
                      market={market} span_ms={span_ms}: {err:#}",
                     crate::feed::core_label(core),
                     crate::feed::core_label(provider)
@@ -1423,7 +1423,7 @@ impl SessionManager {
             .unwrap_or(core);
         log::warn!(
             "diag history fill disabled: MoonProto diagnostics feature is forbidden in terminal \
-             core={} provider={} market={market} now_ms={now_ms} span_ms={span_ms}",
+             {} provider={} market={market} now_ms={now_ms} span_ms={span_ms}",
             crate::feed::core_label(core),
             crate::feed::core_label(provider)
         );

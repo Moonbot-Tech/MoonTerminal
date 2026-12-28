@@ -557,11 +557,14 @@ fn recorded_app_login(target: &Target, user: &str, pin: &str) -> Option<Conn> {
     let app = app_key::load_or_create().ok()?;
     match Conn::open(target, &Auth::Key { user, key: &app }, pin) {
         Ok(conn) => Some(conn),
-        Err(e) => {
-            log::info!(
-                "{}: the recorded app key login of {user} failed, trying the password: {e:#}",
-                target.addr()
-            );
+        Err(error) => {
+            let kind = match error {
+                OpenError::Refused { .. } => "refused",
+                OpenError::HostKeyChanged { .. } => "host key changed",
+                OpenError::Unreachable(_) => "unreachable",
+                OpenError::Other(_) => "SSH error",
+            };
+            log::info!("the recorded app key login failed ({kind}), trying the password");
             None
         }
     }

@@ -353,7 +353,7 @@ fn manual_order_refusal_text(refusal: &ManualOrderRefusal, market: &str) -> Stri
         }
         ManualOrderRefusal::CompactMissing { core, market } => rust_i18n::t!(
             "errors.manual_order_compact_missing",
-            core = moon_core::feed::core_label(*core),
+            core = moon_core::feed::core_label(*core).identity(),
             market = market
         )
         .to_string(),
@@ -364,7 +364,7 @@ fn manual_order_refusal_text(refusal: &ManualOrderRefusal, market: &str) -> Stri
             quote,
         } => rust_i18n::t!(
             "errors.manual_order_quote",
-            core = moon_core::feed::core_label(*core),
+            core = moon_core::feed::core_label(*core).identity(),
             account = account,
             market = market,
             quote = quote

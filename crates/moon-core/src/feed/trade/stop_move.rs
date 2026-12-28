@@ -161,7 +161,7 @@ impl StopMoves {
         match client.orders().set_stop_loss(uid, price) {
             Ok(ticket) => {
                 log::info!(
-                    "core {} stop-loss move {uid} {market} -> {price}: sent, awaiting the core",
+                    "{} stop-loss move {uid} {market} -> {price}: sent, awaiting the core",
                     core_label(server_id)
                 );
                 self.forget(uid);
@@ -174,7 +174,7 @@ impl StopMoves {
             }
             Err(error) => {
                 log::warn!(
-                    "core {} stop-loss move {uid} {market} -> {price} not sent: {error}",
+                    "{} stop-loss move {uid} {market} -> {price} not sent: {error}",
                     core_label(server_id)
                 );
                 self.unsent
@@ -216,7 +216,7 @@ impl StopMoves {
                 return true;
             };
             log::info!(
-                "core {} stop-loss move {uid} {} -> {}: {outcome:?}",
+                "{} stop-loss move {uid} {} -> {}: {outcome:?}",
                 core_label(server_id),
                 open.market,
                 open.price

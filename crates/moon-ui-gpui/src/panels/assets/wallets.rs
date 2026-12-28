@@ -364,7 +364,9 @@ impl AssetsView {
         let default_qty = transfer_amount(drag.free);
         let input = cx.new(|cx| MoonInputState::new(window, cx).default_value(&default_qty));
         let pending = drag.clone();
-        let name = moon_core::feed::core_label(pending.core).to_string();
+        let name = moon_core::feed::core_label(pending.core)
+            .identity()
+            .to_string();
         let view = cx.entity();
         window.open_unique_moon_dialog("assets-transfer-dialog", cx, move |dialog, _window, cx| {
             let p = MoonPalette::active(cx);
@@ -495,7 +497,7 @@ impl AssetsView {
             .transfer_asset(pt.core, pt.asset.clone(), qty, pt.from, to)
             .map_err(|error| {
                 log::warn!(
-                    "wallet transfer to core {} failed: {error:#}",
+                    "wallet transfer to {} failed: {error:#}",
                     moon_core::feed::core_label(pt.core)
                 );
                 anyhow::anyhow!(t!("core_expert.svc_not_sent").to_string())

@@ -7,7 +7,7 @@
 //!
 //! The registry is written when a session starts or its configuration is replaced, and read from
 //! every feed thread while formatting, so it is a plain `RwLock` map: writes are rare, reads are on
-//! the log path only.
+//! the log path and a few identity displays.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -38,8 +38,7 @@ pub fn clear_core_name(id: CoreId) {
 
 /// Formats `id` together with the core's current name, for use in a log message.
 ///
-/// Renders as `19 «BB1»`, or as the bare id when no name is registered — during early startup, or
-/// after the session stopped.
+/// The prefix identifies the whole label to log readers even when the name is unavailable.
 pub fn core_label(id: CoreId) -> CoreLabel {
     CoreLabel { id }
 }
@@ -50,19 +49,42 @@ pub struct CoreLabel {
     id: CoreId,
 }
 
+impl CoreLabel {
+    /// Keep the original text for localized messages and diagnostic selectors outside logs.
+    pub fn identity(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(|f| {
+            write!(f, "{}", self.id)?;
+            if let Ok(map) = names().read() {
+                if let Some(name) = map.get(&self.id) {
+                    write!(f, " «{name}»")?;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Diagnostics holding a snapshot must use the name from that same snapshot.
+pub fn core_snapshot_label(id: CoreId, name: &str) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| {
+        write!(f, "core {id}")?;
+        super::log_label::write_quoted(f, name)
+    })
+}
+
 impl fmt::Display for CoreLabel {
+    /// Resolve the name at the time the line is written.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Formatted UNDER the read guard rather than through a cloned name: this runs on the
         // connection-churn path — once per lifecycle event, per core — and a whole config of cores
         // flapping at once would otherwise be one heap allocation each. Nothing reachable from a
         // `Formatter` reads this map again, so holding it here cannot re-enter.
-        let Ok(map) = names().read() else {
-            return write!(f, "{}", self.id);
-        };
-        match map.get(&self.id) {
-            Some(name) => write!(f, "{} «{name}»", self.id),
-            None => write!(f, "{}", self.id),
+        if let Ok(map) = names().read() {
+            if let Some(name) = map.get(&self.id) {
+                return fmt::Display::fmt(&core_snapshot_label(self.id, name), f);
+            }
         }
+        write!(f, "core {}", self.id)
     }
 }
 

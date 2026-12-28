@@ -97,7 +97,7 @@ pub(super) fn item(ctx: &CoinMenuCtx, backend: &Entity<Backend>, b: &Backend) ->
             ),
             Some(Err(err)) => {
                 log::warn!(
-                    "coin_menu: reset session {market} on core {} failed: {err:#}",
+                    "coin_menu: reset session {market} on {} failed: {err:#}",
                     moon_core::feed::core_label(core)
                 );
                 notify(

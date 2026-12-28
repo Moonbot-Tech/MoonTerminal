@@ -65,14 +65,11 @@ pub(super) fn send(
             // A refresh runs every few seconds while a view is open; logging each would flood
             // the app log with a line nobody reads.
             if cmd != MoonStreamerCmd::Refresh {
-                log::info!("core {core} moon streamer {}", describe(cmd));
+                log::info!("{core} moon streamer {}", describe(cmd));
             }
         }
         Err(error) => {
-            log::warn!(
-                "core {core} moon streamer {} failed: {error}",
-                describe(cmd)
-            );
+            log::warn!("{core} moon streamer {} failed: {error}", describe(cmd));
             let action = cmd.action();
             if !action.is_silent() {
                 let _ = tx.send(FeedMsg::EngineActions(vec![EngineActionResult::not_sent(

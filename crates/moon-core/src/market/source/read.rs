@@ -1347,7 +1347,7 @@ impl MarketDataSource {
         // quote this core cannot price (a lot value with no floor beside it). Called once per
         // order, never per frame.
         log::info!(
-            "core {} market {market} order size rules: {unit:?} min_qty={min_qty} min_order={min_order_usd:?} (quote={quote:?}, contract_size={contract_size}, min_lot={min_lot_value}, futures_type={settlement})",
+            "{} market {market} order size rules: {unit:?} min_qty={min_qty} min_order={min_order_usd:?} (quote={quote:?}, contract_size={contract_size}, min_lot={min_lot_value}, futures_type={settlement})",
             crate::feed::core_label(core)
         );
         Some(OrderSizeRules {

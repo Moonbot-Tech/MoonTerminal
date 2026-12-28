@@ -180,7 +180,7 @@ impl SettingsView {
             let p = b.preview.as_mut()?;
             let out = moonbot_import::apply_local(p, &state.plan, &state.selected, &core_ids);
             for id in &out.unknown_ids {
-                log::warn!("moonbot import: неизвестный id пункта «{id}» — пропущен");
+                log::warn!("moonbot import: неизвестный id пункта {id} — пропущен");
             }
             // Install a selected UI-theme change immediately, matching the General tab's theme
             // selector, so the palette changes before Save. Chart colors need no special call

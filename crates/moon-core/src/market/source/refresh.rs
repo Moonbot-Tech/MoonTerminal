@@ -753,7 +753,7 @@ impl MarketDataSource {
                     && market_diag_due(format!("no-provider:{core}:{market}"), market_diag_floor())
                 {
                     market_diag(format!(
-                        "refresh core={} market={market}: no provider",
+                        "refresh {} market={market}: no provider",
                         crate::feed::core_label(core)
                     ));
                 }
@@ -767,7 +767,7 @@ impl MarketDataSource {
                     )
                 {
                     market_diag(format!(
-                        "refresh core={} provider={} market={market}: no client",
+                        "refresh {} provider={} market={market}: no client",
                         crate::feed::core_label(core),
                         crate::feed::core_label(provider)
                     ));
@@ -790,7 +790,7 @@ impl MarketDataSource {
                 )
             {
                 market_diag(format!(
-                    "refresh core={} provider={} market={market}: no snapshot",
+                    "refresh {} provider={} market={market}: no snapshot",
                     crate::feed::core_label(core),
                     crate::feed::core_label(provider)
                 ));
@@ -809,7 +809,7 @@ impl MarketDataSource {
             {
                 let price_known = snapshot.markets().price(market).is_some();
                 market_diag(format!(
-                    "refresh core={} provider={} market={market}: no store view \
+                    "refresh {} provider={} market={market}: no store view \
                      price_known={price_known} (cursor not advanced)",
                     crate::feed::core_label(core),
                     crate::feed::core_label(provider),
@@ -884,7 +884,7 @@ impl MarketDataSource {
             {
                 let price_known = snapshot.markets().price(market).is_some();
                 market_diag(format!(
-                    "refresh core={} provider={} market={market}: no store view \
+                    "refresh {} provider={} market={market}: no store view \
                      price_known={price_known} book_dirty_rev={book_dirty_revision} \
                      book_due={book_due} snapshot_book={has_book_snapshot} pulled_book={:?}",
                     crate::feed::core_label(core),
@@ -910,7 +910,7 @@ impl MarketDataSource {
                 .unwrap_or(0);
             let price_known = snapshot.markets().price(market).is_some();
             market_diag(format!(
-                "refresh core={} provider={} market={market}: changed={changed} \
+                "refresh {} provider={} market={market}: changed={changed} \
                  price_known={price_known} \
                  book_dirty_rev={book_dirty_revision} book_due={book_due} \
                  snapshot_book={has_book_snapshot} pulled_book={pulled_book_shape:?} \

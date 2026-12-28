@@ -63,7 +63,7 @@ pub(super) fn item(ctx: &CoinMenuCtx, backend: &Entity<Backend>, b: &Backend) ->
             ),
             Err(refusal) => {
                 log::warn!(
-                    "coin_menu: ChartServer load {market} on core {} not sent: {refusal:?}",
+                    "coin_menu: ChartServer load {market} on {} not sent: {refusal:?}",
                     moon_core::feed::core_label(core)
                 );
                 MoonNotification::warning(match refusal {

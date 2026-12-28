@@ -290,7 +290,7 @@ pub fn running_cores(conn: &Conn, privilege: &Privilege) -> anyhow::Result<Vec<R
             crate::core_new::STATUS_TIMEOUT,
         );
         if let Err(e) = &status {
-            log::info!("the core in {dir} did not give its status: {e:#}");
+            log::info!("the core did not give its status: {e:#}");
         }
         RunningCore::from_status(dir, status.as_ref().ok())
     };

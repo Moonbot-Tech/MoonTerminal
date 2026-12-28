@@ -337,7 +337,10 @@ impl ConnectWizardView {
         {
             Ok(()) => self.error = None,
             Err(e) => {
-                log::warn!("connect wizard: language/theme not saved: {e:#}");
+                log::warn!(
+                    "connect wizard: language/theme not saved: {}",
+                    moon_core::config::save_error_for_log(&e)
+                );
                 self.error = Some(
                     t!(
                         "connect_wizard.start.look_failed",

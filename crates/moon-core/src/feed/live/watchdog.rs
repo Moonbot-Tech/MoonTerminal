@@ -41,14 +41,14 @@ pub(super) fn handle(client: &MoonClient, core: CoreId, cmd: WatchdogCmd) -> Opt
     let sent = match result {
         Ok(request_id) => {
             log::info!(
-                "core {} watchdog {what} sent as request {request_id}",
+                "{} watchdog {what} sent as request {request_id}",
                 crate::feed::core_label(core)
             );
             Ok(request_id)
         }
         Err(error) => {
             log::warn!(
-                "core {} watchdog {what} failed: {error}",
+                "{} watchdog {what} failed: {error}",
                 crate::feed::core_label(core)
             );
             Err(error.to_string())

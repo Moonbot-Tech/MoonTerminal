@@ -126,7 +126,13 @@ pub(crate) fn progress(event: Progress) -> Option<String> {
             None
         }
         Progress::Step { step, diagnostic } => {
-            log::info!("station: {diagnostic}");
+            // These diagnostics carry private CLI or dialog text. Only log the completed step.
+            match step {
+                Step::Login | Step::Admin | Step::CoreWritten | Step::EndpointNotSent => {
+                    log::info!("station: {step:?}")
+                }
+                _ => log::info!("station: {diagnostic}"),
+            }
             Some(
                 match step {
                     Step::AddressProbe => t!("station.progress.AddressProbe"),

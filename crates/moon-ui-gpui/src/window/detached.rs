@@ -232,7 +232,10 @@ pub(crate) fn raise_existing(
         // The spec says detached but no window answers to it — the gap a group-window rebuild opens
         // between taking the old windows down and `respawn_all` putting them back. The click cannot
         // be served, and silence here is what made the original defect so hard to report.
-        log::warn!("panel {group}/{panel} is detached but has no live window to raise");
+        log::warn!(
+            "panel {}/{panel} is detached but has no live window to raise",
+            moon_core::feed::group_label(group)
+        );
         return false;
     };
     // `update` doubles as the liveness probe every singleton open() uses: an `Err` is a window that
@@ -244,7 +247,10 @@ pub(crate) fn raise_existing(
         .update(app, |_, window, _| window.activate_window())
         .is_ok();
     if !raised {
-        log::warn!("panel {group}/{panel} names a window that no longer exists");
+        log::warn!(
+            "panel {}/{panel} names a window that no longer exists",
+            moon_core::feed::group_label(group)
+        );
     }
     raised
 }
@@ -912,8 +918,8 @@ pub(crate) fn respawn_all(backend: &Entity<Backend>, cx: &mut App) {
                 let mut spec = spec.clone();
                 if let Err(err) = spawn(app, &backend, &mut spec, None, None) {
                     log::warn!(
-                        "reopen detached panel failed group={} panel={}: {err:#}",
-                        spec.group,
+                        "reopen detached panel failed {} panel={}: {err:#}",
+                        moon_core::feed::group_label(&spec.group),
                         spec.panel
                     );
                     // Without a window the panel exists nowhere: its dock tab was removed when it

@@ -442,11 +442,7 @@ fn confirm_dex_switch(
                     .session
                     .switch_core_deployer(request.core, &request.to_name);
                 if let Err(error) = sent {
-                    log::warn!(
-                        "deployer switch of core {} to {:?} not sent: {error:#}",
-                        request.core,
-                        request.to_name
-                    );
+                    log::warn!("deployer switch of core {} not sent", request.core);
                     window.push_notification(
                         MoonNotification::warning(
                             t!(

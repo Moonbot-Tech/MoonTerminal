@@ -150,6 +150,7 @@ impl ChartPanel {
         market.unwrap_or_else(|| "Main".into())
     }
 
+    /// Fill the active market's history and request a reupload on success.
     #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
     pub fn debug_fill_history_to_capacity(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((core, market)) = self.chart.active_target() else {
@@ -158,7 +159,7 @@ impl ChartPanel {
         };
         let now_ms = now_unix_ms();
         log::info!(
-            "debug history fill: requesting core={} market={market} span_ms={DEBUG_HISTORY_FILL_SPAN_MS}",
+            "debug history fill: requesting {} market={market} span_ms={DEBUG_HISTORY_FILL_SPAN_MS}",
             moon_core::feed::core_label(core)
         );
         let filled = self
@@ -173,7 +174,7 @@ impl ChartPanel {
             );
         if !filled {
             log::warn!(
-                "debug history fill: failed core={} market={market}",
+                "debug history fill: failed {} market={market}",
                 moon_core::feed::core_label(core)
             );
             return false;
@@ -183,7 +184,7 @@ impl ChartPanel {
         crate::diag::bump(&crate::diag::CHART_INPUT_NOTIFY);
         cx.notify();
         log::info!(
-            "debug history fill: force reupload core={} market={market}",
+            "debug history fill: force reupload {} market={market}",
             moon_core::feed::core_label(core)
         );
         true

@@ -298,16 +298,10 @@ fn filesystem_failure_carries_path_and_os_code() {
     assert_eq!(failure.operation(), Some("reports(reader): file access"));
     assert_eq!(failure.path(), Some(path.to_string_lossy().as_ref()));
     assert_eq!(failure.code(), Some(FailCode::Os(5)));
-    let line = warn_line(
-        "reports(reader): file access",
-        &failure,
-        path.to_string_lossy().as_ref(),
-        FailCode::Os(5),
-        0,
-    );
+    let line = warn_line("reports(reader): file access", &failure, FailCode::Os(5), 0);
     assert!(
-        line.contains("path=") && line.contains("code=os 5"),
-        "log line must carry path and OS code, got {line}"
+        !line.contains("reports.sqlite") && !line.contains("path=") && line.contains("code=os 5"),
+        "log line must keep the OS code and omit the path, got {line}"
     );
     assert!(
         line.contains("reports(reader): file access"),

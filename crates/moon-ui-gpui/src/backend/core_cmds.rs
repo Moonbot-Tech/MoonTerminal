@@ -431,7 +431,8 @@ impl Backend {
             Ok(false) => {}
             Err(error) => {
                 log::warn!(
-                    "core-cmds {uid}: the exchange's connection key was not saved: {error:#}"
+                    "core-cmds {uid}: the exchange's connection key was not saved: {}",
+                    moon_core::config::save_error_for_log(&error)
                 );
                 if let Some(facts) = self.core_cmds.facts.get_mut(&uid) {
                     facts.phases.insert(

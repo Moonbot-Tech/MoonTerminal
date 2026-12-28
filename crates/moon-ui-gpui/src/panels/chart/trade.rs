@@ -373,7 +373,7 @@ impl ChartPanel {
         self.backend.update(cx, |b, cx| {
             if !b.workspace_action_allows_core(workspace_group.as_deref(), core) {
                 log::warn!(
-                    "move orders to price: core={} market={market} is outside this window's \
+                    "move orders to price: {} market={market} is outside this window's \
                      workspace, nothing sent",
                     moon_core::feed::core_label(core)
                 );
@@ -399,12 +399,12 @@ impl ChartPanel {
                 hedge_short,
             ) {
                 Ok(()) => log::info!(
-                    "move orders to price: core={} market={market} -> {price:.8} \
+                    "move orders to price: {} market={market} -> {price:.8} \
                      rows={claimed:?} hedge_short={hedge_short}",
                     moon_core::feed::core_label(core),
                 ),
                 Err(error) => log::warn!(
-                    "move orders to price failed: core={} market={market} {error}",
+                    "move orders to price failed: {} market={market} {error}",
                     moon_core::feed::core_label(core)
                 ),
             }
@@ -809,12 +809,12 @@ impl ChartPanel {
             }
             match b.session.cancel_order(core, order) {
                 Ok(()) => log::info!(
-                    "chart start-cross cancel: core={} uid={uid}",
+                    "chart start-cross cancel: {} uid={uid}",
                     moon_core::feed::core_label(core)
                 ),
                 Err(error) => {
                     log::warn!(
-                        "chart start-cross cancel failed: core={} uid={uid}: {error}",
+                        "chart start-cross cancel failed: {} uid={uid}: {error}",
                         moon_core::feed::core_label(core)
                     )
                 }
@@ -968,7 +968,7 @@ impl ChartPanel {
                 self.backend
                     .update(cx, |b, _| match b.session.cancel_order(core, order) {
                         Ok(()) => log::info!(
-                            "hotkey cancel entry order: core={} uid={uid}",
+                            "hotkey cancel entry order: {} uid={uid}",
                             moon_core::feed::core_label(core)
                         ),
                         Err(error) => log::warn!("hotkey cancel hovered order failed: {error}"),
@@ -997,19 +997,19 @@ impl ChartPanel {
                         }
                         CancelRefusal::CoreNotAllowed { core, uid } => {
                             log::warn!(
-                                "hotkey cancel refused: core={} uid={uid} is not authorized for this workspace group, nothing sent",
+                                "hotkey cancel refused: {} uid={uid} is not authorized for this workspace group, nothing sent",
                                 moon_core::feed::core_label(core)
                             );
                         }
                         CancelRefusal::NoOrderRow { core, uid } => {
                             log::warn!(
-                                "hotkey cancel refused: core={} uid={uid} has no order row in the store, nothing sent",
+                                "hotkey cancel refused: {} uid={uid} has no order row in the store, nothing sent",
                                 moon_core::feed::core_label(core)
                             );
                         }
                         CancelRefusal::NotCancellable { core, uid, status } => {
                             log::info!(
-                                "hotkey cancel refused: core={} uid={uid} status={status} is not cancellable, nothing sent",
+                                "hotkey cancel refused: {} uid={uid} status={status} is not cancellable, nothing sent",
                                 moon_core::feed::core_label(core)
                             );
                         }
@@ -1068,7 +1068,7 @@ impl ChartPanel {
         }
         if !self.workspace_action_allowed(self.backend.read(cx), core) {
             log::warn!(
-                "sells to zone: core={} market={market} is not authorized for this workspace group, nothing sent",
+                "sells to zone: {} market={market} is not authorized for this workspace group, nothing sent",
                 moon_core::feed::core_label(core)
             );
             return;
@@ -1548,7 +1548,7 @@ pub(crate) fn send_book_order(
     // missed. The other refusals here really are "you aimed wrong" and stay on the channel.
     if !b.workspace_action_allows_core(workspace_group, core) {
         log::warn!(
-            "manual order refused: core={} market={market} is outside this window's \
+            "manual order refused: {} market={market} is outside this window's \
              workspace, nothing sent",
             moon_core::feed::core_label(core)
         );
@@ -1560,7 +1560,7 @@ pub(crate) fn send_book_order(
         Ok(terms) => terms,
         Err(reason) => {
             log::warn!(
-                "manual chart order blocked: core={} market={market}: {reason}",
+                "manual chart order blocked: {} market={market} — see the refusal above",
                 moon_core::feed::core_label(core)
             );
             return BookOrderSent::refused(reason);
@@ -1611,7 +1611,7 @@ pub(crate) fn send_book_order(
             // outcomes shows where the accepting zone actually starts — a refusal alone
             // gives one side of the boundary and leaves the other to guesswork.
             log::info!(
-                "manual chart order: core={} market={market} side={} {}={price:.8} size={} usd={usd} at ({:.1}, {:.1})",
+                "manual chart order: {} market={market} side={} {}={price:.8} size={} usd={usd} at ({:.1}, {:.1})",
                 moon_core::feed::core_label(core),
                 if short { "short" } else { "long" },
                 if pending { "trigger" } else { "price" },
@@ -1623,7 +1623,7 @@ pub(crate) fn send_book_order(
         }
         Err(err) => {
             log::warn!(
-                "manual chart order failed: core={} market={market} price={price:.8}: {err:#}",
+                "manual chart order failed: {} market={market} price={price:.8}: {err:#}",
                 moon_core::feed::core_label(core)
             );
             return BookOrderSent::refused(rust_i18n::t!("core_expert.svc_not_sent").to_string());

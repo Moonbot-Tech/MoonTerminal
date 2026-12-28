@@ -346,7 +346,10 @@ impl Backend {
 
     /// Note that the outcome `key` could not be saved, to be tried again.
     fn key_change_unsaved(&mut self, uid: u64, key: Which, error: &anyhow::Error) {
-        log::warn!("key change {uid}: the outcome was not saved: {error:#}");
+        log::warn!(
+            "key change {uid}: the outcome was not saved: {}",
+            moon_core::config::save_error_for_log(error)
+        );
         self.key_changes.enter(
             uid,
             KeyPhase::Unsaved {

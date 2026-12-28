@@ -77,18 +77,18 @@ pub(super) fn run_with_delay(
         if requalifying {
             log::info!(
                 "live backend {}: {e}; reconnect delay {wait:?}",
-                server.name
+                crate::feed::core_label(server.id)
             );
         } else if can_retry {
             log::error!(
                 "live backend {} failed: {e:#}; planned reconnect delay {:?}",
-                server.name,
+                crate::feed::core_label(server.id),
                 wait
             );
         } else {
             log::error!(
                 "live backend {} failed: {e:#}; attempts stopped until settings are corrected",
-                server.name
+                crate::feed::core_label(server.id)
             );
         }
         // Preserve the whole error chain for the UI's typed-fault fallback, without a localized
@@ -108,7 +108,7 @@ pub(super) fn run_with_delay(
         let retry = matches!(stop.recv_timeout(wait), Err(RecvTimeoutError::Timeout));
         log::info!(
             "live backend {} reconnect wait ended after {:?}; retry={retry}",
-            server.name,
+            crate::feed::core_label(server.id),
             pause_started.elapsed()
         );
         if !retry {

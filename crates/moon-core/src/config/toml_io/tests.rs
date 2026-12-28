@@ -5,6 +5,21 @@ use super::{
 };
 use std::path::{Path, PathBuf};
 
+/// Formatting the parser error directly would reveal the private contents of a broken line.
+#[test]
+fn broken_line_is_not_quoted_in_the_log() {
+    let text = "enabled = true\nname = 'PRIVATE' !!!\n";
+    let error = toml::from_str::<toml::Table>(text).expect_err("trailing data");
+    assert!(error.to_string().contains("PRIVATE"));
+    let diagnostic = super::parse_diagnostic(&error, text);
+    assert!(
+        diagnostic.starts_with("line 2, column 18: "),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains(error.message()));
+    assert!(!diagnostic.contains("PRIVATE"));
+}
+
 /// Holding the process memo during a slow write must not stall an unrelated path's memo check.
 #[test]
 fn a_slow_writer_does_not_block_another_paths_memo_check() {

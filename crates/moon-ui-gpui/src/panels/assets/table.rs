@@ -516,7 +516,7 @@ impl AssetsView {
                                 this.backend.read(cx).session.refresh_transfer_assets(cid)
                             {
                                 log::warn!(
-                                    "assets refresh failed for core {}: {error}",
+                                    "assets refresh failed for {}: {error}",
                                     moon_core::feed::core_label(cid)
                                 );
                                 window.push_notification(
@@ -535,7 +535,7 @@ impl AssetsView {
                     this.selected_core = Some(cid);
                     if let Err(error) = this.backend.read(cx).session.refresh_transfer_assets(cid) {
                         log::warn!(
-                            "assets refresh failed for core {}: {error}",
+                            "assets refresh failed for {}: {error}",
                             moon_core::feed::core_label(cid)
                         );
                         window.push_notification(MoonNotification::error(error.to_string()), cx);
@@ -941,7 +941,7 @@ impl AssetsView {
                             this.backend.read(cx).session.refresh_transfer_assets(core)
                         {
                             log::warn!(
-                                "assets refresh failed for core {}: {error}",
+                                "assets refresh failed for {}: {error}",
                                 moon_core::feed::core_label(core)
                             );
                             window
@@ -1916,7 +1916,10 @@ fn open_market_sell_confirm(
                     .and_then(|data| data.assets.rows.iter().find(|row| row.market == market));
                 close_question(row, &coin, matches!(sale, Sale::LimitClose))
             };
-            let destination = format!("{} · {market}", moon_core::feed::core_label(core));
+            let destination = format!(
+                "{} · {market}",
+                moon_core::feed::core_label(core).identity()
+            );
             dialog
                 .w(px(320.0))
                 .close_button(true)

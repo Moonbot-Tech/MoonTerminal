@@ -123,7 +123,10 @@ pub(crate) fn dispatch_live_persistence(
                 {
                     backend.config_dirty = false;
                 }
-                log::warn!("config autosave snapshot failed: {error}");
+                log::warn!(
+                    "config autosave snapshot failed: {}",
+                    moon_core::config::save_error_for_log(&error)
+                );
                 None
             }
         }

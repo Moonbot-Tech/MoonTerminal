@@ -32,9 +32,9 @@ pub(super) fn report<T, E: std::fmt::Display>(
     r: Result<T, E>,
 ) {
     match r {
-        Ok(_) => log::info!("core {} {ctx}", crate::feed::core_label(server_id)),
+        Ok(_) => log::info!("{} {ctx}", crate::feed::core_label(server_id)),
         Err(error) => log::warn!(
-            "core {} {ctx} failed: {error}",
+            "{} {ctx} failed: {error}",
             crate::feed::core_label(server_id)
         ),
     }
@@ -84,6 +84,14 @@ fn order_side(short: bool) -> OrderSide {
     }
 }
 
+/// An absent manual strategy differs from an unresolved strategy id.
+pub(super) fn order_strategy(id: Option<u64>) -> impl std::fmt::Display {
+    std::fmt::from_fn(move |f| match id {
+        None => f.write_str("strat=none"),
+        Some(_) => write!(f, "{}", crate::feed::strat_label(id, "")),
+    })
+}
+
 /// Places a new order (TNewOrderCommand). `short` is the POSITION side
 /// (Long/Short, mirroring `is_short`); `strategy_id=None` sends `StratID=0`, marking a manual
 /// order that may still be governed by the core's configured manual strategy. `size` is expressed
@@ -101,7 +109,7 @@ pub(super) fn place_order(
 ) -> Result<(), String> {
     if let Some(why) = untradable_reason(client, market) {
         log::warn!(
-            "core {} place order {market} short={short} {price}/{size} not sent: {why}",
+            "{} place order {market} short={short} price={price} size={size} not sent: {why}",
             crate::feed::core_label(server_id)
         );
         return Err(why.into());
@@ -122,7 +130,8 @@ pub(super) fn place_order(
     report(
         server_id,
         format_args!(
-            "place order {market} short={short} {price}/{size} strat={strategy_id:?} sell={sent_sell}"
+            "place order {market} short={short} price={price} size={size} {} sell={sent_sell}",
+            order_strategy(strategy_id)
         ),
         result.as_ref(),
     );
@@ -172,7 +181,7 @@ pub(super) fn place_pending_order(
 ) -> Result<(), String> {
     if let Some(why) = untradable_reason(client, market) {
         log::warn!(
-            "core {} place pending order {market} short={short} trigger={trigger_price}/{size} \
+            "{} place pending order {market} short={short} trigger={trigger_price} size={size} \
              not sent: {why}",
             crate::feed::core_label(server_id)
         );
@@ -190,7 +199,8 @@ pub(super) fn place_pending_order(
     report(
         server_id,
         format_args!(
-            "place pending order {market} short={short} trigger={trigger_price}/{size} strat={strategy_id:?}"
+            "place pending order {market} short={short} trigger={trigger_price} size={size} {}",
+            order_strategy(strategy_id)
         ),
         result.as_ref(),
     );
@@ -388,7 +398,7 @@ pub(super) fn market_sell_token(
 ) -> Result<(), String> {
     let Some((limit, size)) = market_sell_terms(qty, price) else {
         log::warn!(
-            "core {} market sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
+            "{} market sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
             crate::feed::core_label(server_id)
         );
         return Err("invalid sell terms".to_string());
@@ -418,7 +428,7 @@ pub(super) fn limit_sell_token(
 ) -> Result<(), String> {
     if !qty.is_finite() || qty <= 0.0 || !price.is_finite() || price <= 0.0 {
         log::warn!(
-            "core {} limit sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
+            "{} limit sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
             crate::feed::core_label(server_id)
         );
         return Err("invalid sell terms".to_string());
@@ -442,7 +452,7 @@ pub(super) fn limit_sell_token(
 pub(super) fn cancel_market_buys(client: &MoonClient, server_id: u64, market: &str) {
     let Some(snap) = client.snapshot() else {
         log::warn!(
-            "core {} cancel market buys {market}: no snapshot yet",
+            "{} cancel market buys {market}: no snapshot yet",
             crate::feed::core_label(server_id)
         );
         return;
@@ -457,14 +467,14 @@ pub(super) fn cancel_market_buys(client: &MoonClient, server_id: u64, market: &s
         })
         .collect();
     log::info!(
-        "core {} cancel market buys {market}: {} pending",
+        "{} cancel market buys {market}: {} pending",
         crate::feed::core_label(server_id),
         buys.len()
     );
     for buy in buys {
         if let Err(error) = client.orders().cancel(buy) {
             log::warn!(
-                "core {} cancel market buys {market} uid {} failed: {error}",
+                "{} cancel market buys {market} uid {} failed: {error}",
                 crate::feed::core_label(server_id),
                 buy.uid
             );
@@ -633,7 +643,7 @@ pub(super) fn move_orders_to_price(
 ) {
     let Some(snap) = client.snapshot() else {
         log::warn!(
-            "core {} move orders {market}: no snapshot yet",
+            "{} move orders {market}: no snapshot yet",
             crate::feed::core_label(server_id)
         );
         return;
@@ -653,7 +663,7 @@ pub(super) fn move_orders_to_price(
         first_move_with_orders(moves, legs, hedge_short)
     else {
         log::info!(
-            "core {} move orders {market} to {price:.8}: no order to move for {moves:?} — sending nothing",
+            "{} move orders {market} to {price:.8}: no order to move for {moves:?} — sending nothing",
             crate::feed::core_label(server_id)
         );
         return;
@@ -782,7 +792,7 @@ pub(super) fn split_order_for_market(
 ) {
     let Some(snap) = client.snapshot() else {
         log::warn!(
-            "core {} split order {market}: no snapshot yet",
+            "{} split order {market}: no snapshot yet",
             crate::feed::core_label(server_id)
         );
         return;
@@ -806,7 +816,7 @@ pub(super) fn split_order_for_market(
                 .split_order(SplitOrderParams::new(uid, parts)),
         ),
         SplitTarget::Ambiguous => log::warn!(
-            "core {} split order {market}: not exactly one active sell order — sending nothing",
+            "{} split order {market}: not exactly one active sell order — sending nothing",
             crate::feed::core_label(server_id)
         ),
     }
@@ -840,14 +850,14 @@ pub(super) fn set_order_stop(
 ) {
     let Some(snap) = client.snapshot() else {
         log::warn!(
-            "core {} set order stop {uid} {kind:?}->{on}: no snapshot yet",
+            "{} set order stop {uid} {kind:?}->{on}: no snapshot yet",
             crate::feed::core_label(server_id)
         );
         return;
     };
     let Some(o) = snap.orders().iter().find(|o| o.uid == uid) else {
         log::warn!(
-            "core {} set order stop {uid} {kind:?}->{on}: order not tracked",
+            "{} set order stop {uid} {kind:?}->{on}: order not tracked",
             crate::feed::core_label(server_id)
         );
         return;
@@ -862,7 +872,7 @@ pub(super) fn set_order_stop(
         .map(|c| (f64::from(c.price_drop_level), f64::from(c.trailing_drop)))
         .unwrap_or((0.0, 0.0));
     log::info!(
-        "core {} set order stop {uid} {kind:?}->{on}: found order emulator={} sl={} ts={} vstop={} \
+        "{} set order stop {uid} {kind:?}->{on}: found order emulator={} sl={} ts={} vstop={} \
          strat_id={} eff_strat={} has_strat={} cs={} price_drop={cs_sl} trailing_drop={cs_ts}",
         crate::feed::core_label(server_id),
         o.emulator_mode,
@@ -941,14 +951,14 @@ pub(super) fn set_order_stop(
             };
             if on && target.is_none() {
                 log::warn!(
-                    "core {} set order stop {uid} {kind:?}->on: нет уровня (провод/память/стратегия/дефолт пусты), не шлём",
+                    "{} set order stop {uid} {kind:?}->on: нет уровня (провод/память/стратегия/дефолт пусты), не шлём",
                     crate::feed::core_label(server_id)
                 );
                 return;
             }
             if other.is_none() {
                 log::warn!(
-                    "core {} set order stop {uid} {kind:?}: у соседнего стопа нет уровня — его страта может погаснуть",
+                    "{} set order stop {uid} {kind:?}: у соседнего стопа нет уровня — его страта может погаснуть",
                     crate::feed::core_label(server_id)
                 );
             }
@@ -999,7 +1009,7 @@ pub(super) fn set_order_stop(
                     );
                 } else {
                     log::warn!(
-                        "core {} set order stop {uid} {kind:?}->off: праймер без уровня — первый OFF может заглушиться send-if-changed",
+                        "{} set order stop {uid} {kind:?}->off: праймер без уровня — первый OFF может заглушиться send-if-changed",
                         crate::feed::core_label(server_id)
                     );
                 }
@@ -1022,7 +1032,7 @@ pub(super) fn set_order_stop(
                     o.vstop_vol,
                 ) else {
                     log::warn!(
-                        "core {} set order stop {uid} {kind:?}->on: нет уровня (провод/память пусты), не шлём",
+                        "{} set order stop {uid} {kind:?}->on: нет уровня (провод/память пусты), не шлём",
                         crate::feed::core_label(server_id)
                     );
                     return;
@@ -1057,7 +1067,7 @@ pub(super) fn set_order_stop(
                         );
                     } else {
                         log::warn!(
-                            "core {} set order stop {uid} {kind:?}->off: праймер без уровня — первый OFF может заглушиться send-if-changed",
+                            "{} set order stop {uid} {kind:?}->off: праймер без уровня — первый OFF может заглушиться send-if-changed",
                             crate::feed::core_label(server_id)
                         );
                     }
@@ -1347,7 +1357,7 @@ pub(super) fn set_click_immunity(
         ImmunityTarget::Market(market) => {
             let Some(snap) = client.snapshot() else {
                 log::warn!(
-                    "core {} click immunity {market} -> {on}: no snapshot yet",
+                    "{} click immunity {market} -> {on}: no snapshot yet",
                     crate::feed::core_label(server_id)
                 );
                 return;
@@ -1416,14 +1426,14 @@ pub(super) fn move_order_stop_price(
     }
     let Some(snap) = client.snapshot() else {
         log::warn!(
-            "core {} move order stop price {uid} {kind:?}: no snapshot yet",
+            "{} move order stop price {uid} {kind:?}: no snapshot yet",
             crate::feed::core_label(server_id)
         );
         return;
     };
     let Some(o) = snap.orders().iter().find(|o| o.uid == uid) else {
         log::warn!(
-            "core {} move order stop price {uid} {kind:?}: order not tracked",
+            "{} move order stop price {uid} {kind:?}: order not tracked",
             crate::feed::core_label(server_id)
         );
         return;

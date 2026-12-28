@@ -245,7 +245,7 @@ impl ManualView<'_> {
             Ok(()) => true,
             Err(error) => {
                 log::warn!(
-                    "core {} strategy {strategy_id}: setting the hook failed: {error}",
+                    "{} strategy {strategy_id}: setting the hook failed: {error}",
                     moon_core::feed::core_label(core)
                 );
                 false

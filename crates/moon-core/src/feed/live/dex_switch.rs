@@ -71,7 +71,7 @@ impl DeployerPublisher {
 ///     tx: The feed's sender.
 pub(super) fn forward_rejection(msg: &str, tx: &FeedTx) {
     if let Some(reason) = rejection_reason(msg) {
-        log::warn!("core refused a deployer switch: {reason}");
+        log::warn!("core refused a deployer switch");
         let _ = tx.send(FeedMsg::DexSwitchRejected(reason));
     }
 }

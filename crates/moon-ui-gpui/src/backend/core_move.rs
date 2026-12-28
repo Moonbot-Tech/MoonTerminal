@@ -371,7 +371,7 @@ impl Backend {
     /// Add a line to core `uid`'s move log — the station's answer comes in this way, to a core whose
     /// key was replaced as well as to a moved one.
     pub(crate) fn core_move_note(&mut self, uid: u64, line: String) {
-        log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}");
+        log::info!(target: CORE_MOVE_TARGET, "core move {uid}: station response");
         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
             job.station = Some(line.clone());
             push_line(&mut job.lines, line.clone());
@@ -485,17 +485,15 @@ impl Backend {
         ) {
             job.answering = false;
         }
-        // The app log keeps the move too: a window closed, or the terminal quit, takes its own
-        // log with it. None of these lines carries a secret.
+        // Keep the outcome after the window closes. Only the wizard shows the endpoint,
+        // login, directories and detailed failure messages.
         match &event {
-            Event::Probed(key) => {
-                let fingerprint = &key.fingerprint;
-                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", key.target.addr())
+            Event::Probed(_) => {
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: host key received")
             }
-            Event::Line(line) | Event::AutoStart(line) => {
-                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}")
-            }
-            Event::Step(..)
+            Event::Line(_)
+            | Event::AutoStart(_)
+            | Event::Step(..)
             | Event::Check { .. }
             | Event::ReportStamp { .. }
             | Event::LoginUpdated => {}
@@ -506,17 +504,17 @@ impl Backend {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: waiting for the old core to stop")
             }
             Event::Resumed => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: going on"),
-            Event::Started { address, .. } => {
-                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: new core runs at {address}")
+            Event::Started { .. } => {
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: new core started")
             }
-            Event::Failed { reason, .. } => {
-                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: failed: {reason}")
+            Event::Failed { step, reason, .. } => {
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: step={step:?} failed: {}", super::core_new::failure_kind(reason))
             }
             Event::Cancelled(detail) => {
-                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled: {detail}")
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled: {}", super::core_new::failure_kind(detail))
             }
             Event::CleanupWarning(detail) => {
-                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: {detail}")
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: cleanup warning: {}", super::core_new::failure_kind(detail))
             }
         }
         match event {
@@ -608,7 +606,7 @@ impl Backend {
                 self.station_follow_core(uid, cx);
             }
             Err(e) => {
-                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: the row was not switched to {address}: {e:#}");
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: the row was not switched: {}", moon_core::config::save_error_for_log(&e));
                 if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
                     let reason = format!("{e:#}");
                     push_line(

@@ -1431,7 +1431,14 @@ impl Backend {
         // An "Apply on the server" keeps its own end beside its buttons, and in the log.
         if std::mem::take(&mut self.station.applying) {
             match &self.station.outcome {
-                Some(Err(reason)) => log::warn!("station: apply on the server failed: {reason}"),
+                Some(Err(reason)) => {
+                    let kind = if self.station.needs_old_admin {
+                        "administrator password required".to_owned()
+                    } else {
+                        super::core_new::failure_kind(reason)
+                    };
+                    log::warn!("station: apply on the server failed: {kind}");
+                }
                 _ => log::info!("station: applied on the server"),
             }
             self.station.applied = self.station.outcome.clone();

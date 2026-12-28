@@ -1,5 +1,44 @@
 use super::*;
 
+/// A username prefix must not consume another user's folder or leave a nested data root visible.
+#[test]
+fn private_paths_match_whole_components() {
+    let home = r"C:\Users\NAME";
+    assert_eq!(root_len("c:/USERS/name/db", home, true), Some(home.len()));
+    assert_eq!(root_len(r"C:\Users\NAMEX", home, true), None);
+    assert_eq!(root_len(r"C:\Users\NAME.txt", home, true), None);
+    assert_eq!(root_len(r"C:\Users\Имя\x", r"c:/users/имя", true), Some(15));
+    let mut known = Known::default();
+    let home = if cfg!(windows) { home } else { "/users/NAME" };
+    let data = Path::new(home).join("nested data");
+    known.add_root(Path::new(home), "<home>");
+    known.add_root(&data, "<data>");
+    known.add_root(
+        Path::new(if cfg!(windows) { "D:\\" } else { "/" }),
+        "<data>",
+    );
+    let line = format!("'{}' \"{home}\" {home}X D:/file", data.display());
+    assert_eq!(
+        mask_line(&line, &known),
+        format!("'<data>' \"<home>\" {home}X D:/file")
+    );
+}
+
+/// Avoid masking public names that merely contain a configured host.
+#[test]
+fn hosts_match_only_complete_names() {
+    let known = Known {
+        hosts: vec!["node.example".into()],
+        ..Known::default()
+    };
+    assert_eq!(
+        mask_line("NODE.example:1234 node.example.", &known),
+        "<addr> <addr>."
+    );
+    let line = "xnode.example node.examplex x-node.example node.example.org node.example-x";
+    assert!(matches!(mask_line(line, &known), Cow::Borrowed(_)));
+}
+
 /// The line the terminal itself used to emit, and the moonproto error that still does: an address
 /// with a port must leave nothing but the mask, while the core name around it survives.
 #[test]

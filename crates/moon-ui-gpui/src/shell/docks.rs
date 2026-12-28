@@ -408,9 +408,10 @@ impl Shell {
                 // A split leaf records a split slot; a tab records its index. These stores are
                 // mutually exclusive, so recording one clears the other; `None` changes neither.
                 let key = format!("{group}:{panel_name}");
+                let log_group = moon_core::feed::group_label(&group);
                 if crate::diag::is_enabled() {
                     let outline = dock.update(app, |area, cx| tree_outline(&area.dump(cx).center));
-                    dock_log(&format!("[dock] detach {key}: tree={outline}"));
+                    dock_log(&format!("[dock] detach {log_group} panel={panel_name}: tree={outline}"));
                 }
                 let state = dock.read(app).dump(app);
                 // The new window uses its own order. Keep only the dock's order for repinning.
@@ -427,7 +428,7 @@ impl Shell {
                 ) {
                     Some(DockSlot::Split(slot)) => {
                         dock_log(&format!(
-                            "[dock] detach {key}: split index={} placement={} siblings={:?} slot_panels={:?}",
+                            "[dock] detach {log_group} panel={panel_name}: split index={} placement={} siblings={:?} slot_panels={:?}",
                             slot.index, slot.placement, slot.siblings, slot.slot_panels
                         ));
                         backend.update(app, |b, _| {
@@ -438,7 +439,7 @@ impl Shell {
                     }
                     Some(DockSlot::Tab { ix, left }) => {
                         dock_log(&format!(
-                            "[dock] detach {key}: tab ix={ix} left={:?}",
+                            "[dock] detach {log_group} panel={panel_name}: tab ix={ix} left={:?}",
                             left.as_deref().unwrap_or("<leftmost>")
                         ));
                         backend.update(app, |b, _| {
@@ -453,7 +454,7 @@ impl Shell {
                     }
                     None => {
                         dock_log(&format!(
-                            "[dock] detach {key}: no slot captured (panel not found in dock)"
+                            "[dock] detach {log_group} panel={panel_name}: no slot captured (panel not found in dock)"
                         ));
                     }
                 }
@@ -469,8 +470,8 @@ impl Shell {
                         Ok(detached_window) => detached_window,
                         Err(err) => {
                             log::warn!(
-                                "detach panel failed group={} panel={}: {err:#}",
-                                group,
+                                "detach panel failed {} panel={}: {err:#}",
+                                moon_core::feed::group_label(&group),
                                 panel_name
                             );
                             return;
@@ -907,8 +908,9 @@ fn restore_panel_to_home_tabs(
     let name = panel.panel_name(app);
     let panel_name = name.as_ref();
     let key = format!("{group}:{panel_name}");
+    let log_group = moon_core::feed::group_label(group);
     dock_log(&format!(
-        "[dock] restore {key}: begin (prefer_split={prefer_split})"
+        "[dock] restore {log_group} panel={panel_name}: begin (prefer_split={prefer_split})"
     ));
     let split = prefer_split
         .then(|| backend.read(app).layout.dock_split_slot.get(&key).cloned())
@@ -960,7 +962,7 @@ fn restore_panel_to_home_tabs(
     if crate::diag::is_enabled() {
         let before = dock.update(app, |area, cx| tree_outline(&area.dump(cx).center));
         dock_log(&format!(
-            "[dock] restore {key}: strip={strip:?} tab_ix={tab_ix:?} left={:?} tree={before}",
+            "[dock] restore {log_group} panel={panel_name}: strip={strip:?} tab_ix={tab_ix:?} left={:?} tree={before}",
             tab_left.as_deref()
         ));
     }
@@ -970,7 +972,7 @@ fn restore_panel_to_home_tabs(
             && insert_in_slot(area, slot, panel.clone(), window, cx)
         {
             dock_log(&format!(
-                "[dock] restore {key}: placed beside sibling (split)"
+                "[dock] restore {log_group} panel={panel_name}: placed beside sibling (split)"
             ));
             return;
         }
@@ -987,18 +989,20 @@ fn restore_panel_to_home_tabs(
                 .unwrap_or_else(|| dock_home_priority(panel_name)),
             None => tab_ix.unwrap_or_else(|| dock_home_priority(panel_name)),
         };
-        dock_log(&format!("[dock] restore {key}: -> ix={ix}, inserting"));
+        dock_log(&format!("[dock] restore {log_group} panel={panel_name}: -> ix={ix}, inserting"));
         if !area.insert_panel_into_home_tabs(panel.clone(), ix, home_ordered_names(), window, cx) {
             dock_log(&format!(
-                "[dock] restore {key}: home-tab insert failed, add_panel(Bottom) fallback"
+                "[dock] restore {log_group} panel={panel_name}: home-tab insert failed, add_panel(Bottom) fallback"
             ));
             area.add_panel(panel, DockPlacement::Bottom, None, window, cx);
         }
-        dock_log(&format!("[dock] restore {key}: inserted"));
+        dock_log(&format!("[dock] restore {log_group} panel={panel_name}: inserted"));
     });
     if crate::diag::is_enabled() {
         let after = dock.update(app, |area, cx| tree_outline(&area.dump(cx).center));
-        dock_log(&format!("[dock] restore {key}: done tree={after}"));
+        dock_log(&format!(
+            "[dock] restore {log_group} panel={panel_name}: done tree={after}"
+        ));
     }
 }
 

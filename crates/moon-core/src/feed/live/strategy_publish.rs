@@ -77,7 +77,7 @@ pub(super) fn record_strategy_edit_resolution(
             Vec::new()
         };
         log::info!(
-            "core {} strategy {id} edit {result:?}: desired(ver,last_date)={sent_revision:?} echo(ver,last_date)={actual_revision:?}{}",
+            "{} strategy {id} edit {result:?}: desired(ver,last_date)={sent_revision:?} echo(ver,last_date)={actual_revision:?}{}",
             crate::feed::core_label(core_id),
             super::strategies::format_adjustment_log(&changes),
         );

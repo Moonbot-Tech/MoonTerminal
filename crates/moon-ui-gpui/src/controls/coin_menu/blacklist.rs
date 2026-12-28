@@ -351,7 +351,7 @@ fn add_step(b: &Backend, core: CoreId, strategy: Option<u64>, coin: &str) -> Opt
         Ok(revert) => UndoStep::inserted(core, coin, strategy, revert),
         Err(err) => {
             log::warn!(
-                "coin_menu: add {coin} to blacklist {strategy:?} on core {} failed: {err:#}",
+                "coin_menu: add {coin} to blacklist {strategy:?} on {} failed: {err:#}",
                 moon_core::feed::core_label(core)
             );
             None
@@ -375,7 +375,7 @@ pub(super) fn add_core_blacklist_batch(b: &Backend, targets: &[(CoreId, String)]
                 Ok(None) => None,
                 Err(err) => {
                     log::warn!(
-                        "coin_menu: bulk blacklist add on core {} failed: {err:#}",
+                        "coin_menu: bulk blacklist add on {} failed: {err:#}",
                         moon_core::feed::core_label(core)
                     );
                     None
@@ -499,7 +499,7 @@ fn send_temp_ban(b: &Backend, targets: &[TempTarget], ban: Option<Duration>) -> 
         match result {
             Ok(revert) => steps.extend(UndoStep::temp_sent(*core, ticker, revert)),
             Err(err) => log::warn!(
-                "coin_menu: temp blacklist {symbol} on core {} failed: {err:#}",
+                "coin_menu: temp blacklist {symbol} on {} failed: {err:#}",
                 moon_core::feed::core_label(*core)
             ),
         }
@@ -577,7 +577,7 @@ pub(super) fn temp_targets(names: &CoinNames, shown: &str, cores: &[CoreId]) -> 
         .filter_map(|&core| {
             let Some(symbol) = temp_ban_symbol(names, core) else {
                 log::warn!(
-                    "coin_menu: core {} has no market for {}, temp blacklist skipped",
+                    "coin_menu: {} has no market for {}, temp blacklist skipped",
                     moon_core::feed::core_label(core),
                     names.clicked()
                 );

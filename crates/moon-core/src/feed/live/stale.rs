@@ -23,8 +23,121 @@ mod tests;
 /// The longest a live action may wait in the queue and still be delivered.
 pub(super) const LIVE_TTL: Duration = Duration::from_secs(15);
 
-/// Longest command description a drop log line carries.
-const LOG_DETAIL_CHARS: usize = 160;
+/// A dropped command still needs an identity, but its payload can contain secrets or settings.
+fn command_detail(cmd: &CoreCmd) -> String {
+    match cmd {
+        CoreCmd::Automation(_) => "Automation".into(),
+        CoreCmd::MarketProbe(_) => "MarketProbe".into(),
+        CoreCmd::ObserveBook(_) => "ObserveBook".into(),
+        CoreCmd::SetMarket { .. } => "SetMarket".into(),
+        CoreCmd::StrategiesAction { .. } => "StrategiesAction".into(),
+        CoreCmd::DisableRunningStrategy { id, .. } => format!("DisableRunningStrategy id={id}"),
+        CoreCmd::EditStrategyFields { .. } => "EditStrategyFields".into(),
+        CoreCmd::DeleteStrategy { target, .. } => format!("DeleteStrategy id={}", target.id),
+        CoreCmd::DeleteFolder { .. } => "DeleteFolder".into(),
+        CoreCmd::CreateStrategies { .. } => "CreateStrategies".into(),
+        CoreCmd::RestoreStrategy { id, .. } => format!("RestoreStrategy id={id}"),
+        CoreCmd::MoveStrategies { .. } => "MoveStrategies".into(),
+        CoreCmd::AddFolder { .. } => "AddFolder".into(),
+        CoreCmd::ReorderStrategies { .. } => "ReorderStrategies".into(),
+        CoreCmd::TransferAsset { qty, .. } => format!("TransferAsset size={qty}"),
+        CoreCmd::RefreshTransferAssets => "RefreshTransferAssets".into(),
+        CoreCmd::ConvertDust => "ConvertDust".into(),
+        CoreCmd::PlaceOrder {
+            market,
+            size,
+            strategy_id,
+            ..
+        } => format!(
+            "PlaceOrder market={market} size={size} {}",
+            crate::feed::trade::order_strategy(*strategy_id)
+        ),
+        CoreCmd::PlacePendingOrder {
+            market,
+            size,
+            strategy_id,
+            ..
+        } => format!(
+            "PlacePendingOrder market={market} size={size} {}",
+            crate::feed::trade::order_strategy(*strategy_id)
+        ),
+        CoreCmd::MoveOrder { order, .. } => format!("MoveOrder uid={}", order.uid()),
+        CoreCmd::CancelOrder { order, .. } => format!("CancelOrder uid={}", order.uid()),
+        CoreCmd::ForceCancelOrder { order, .. } => format!("ForceCancelOrder uid={}", order.uid()),
+        CoreCmd::SetOrderStop { uid, .. } => format!("SetOrderStop uid={uid}"),
+        CoreCmd::MoveOrderStopPrice { uid, .. } => format!("MoveOrderStopPrice uid={uid}"),
+        CoreCmd::UpdateOrderStopsForm { uid, .. } => format!("UpdateOrderStopsForm uid={uid}"),
+        CoreCmd::SetReportRowsDeleted { .. } => "SetReportRowsDeleted".into(),
+        CoreCmd::RequestReportTraces { report_uid, .. } => {
+            format!("RequestReportTraces report_uid={report_uid}")
+        }
+        CoreCmd::RequestOrderLines { market, .. } => format!("RequestOrderLines market={market}"),
+        CoreCmd::EditClientSettings(_) => "EditClientSettings".into(),
+        CoreCmd::EditCoreConfig { .. } => "EditCoreConfig".into(),
+        CoreCmd::RefreshSharedConfig => "RefreshSharedConfig".into(),
+        CoreCmd::SetFavMarket { market, .. } => format!("SetFavMarket market={market}"),
+        CoreCmd::SyncGroupExit(_) => "SyncGroupExit".into(),
+        CoreCmd::SetHedgeMode(_) => "SetHedgeMode".into(),
+        CoreCmd::SetLeverage { market, .. } => format!("SetLeverage market={market}"),
+        CoreCmd::PanicSellMarket { market, .. } => format!("PanicSellMarket market={market}"),
+        CoreCmd::TurnOrderPanicSell { uid, .. } => format!("TurnOrderPanicSell uid={uid}"),
+        CoreCmd::SetClickImmunity { target, .. } => match target {
+            crate::feed::ImmunityTarget::Order(uid) => format!("SetClickImmunity uid={uid}"),
+            crate::feed::ImmunityTarget::Market(market) => {
+                format!("SetClickImmunity market={market}")
+            }
+        },
+        CoreCmd::MarketSellPosition { market, .. } => format!("MarketSellPosition market={market}"),
+        CoreCmd::LimitClosePosition { market, .. } => format!("LimitClosePosition market={market}"),
+        CoreCmd::MarketSellToken { market, qty, .. } => {
+            format!("MarketSellToken market={market} size={qty}")
+        }
+        CoreCmd::LimitSellToken { market, qty, .. } => {
+            format!("LimitSellToken market={market} size={qty}")
+        }
+        CoreCmd::CancelMarketBuys { market, .. } => format!("CancelMarketBuys market={market}"),
+        CoreCmd::JoinSells { market, .. } => format!("JoinSells market={market}"),
+        CoreCmd::SplitOrder { uid, .. } => format!("SplitOrder uid={uid}"),
+        CoreCmd::SplitOrderForMarket { market, .. } => {
+            format!("SplitOrderForMarket market={market}")
+        }
+        CoreCmd::ShiftOrdersPercent { market, .. } => format!("ShiftOrdersPercent market={market}"),
+        CoreCmd::MoveOrdersToPrice { market, .. } => format!("MoveOrdersToPrice market={market}"),
+        CoreCmd::SellsToZone { market, .. } => format!("SellsToZone market={market}"),
+        CoreCmd::RestartNow => "RestartNow".into(),
+        CoreCmd::UpdateVersion { .. } => "UpdateVersion".into(),
+        CoreCmd::CheckTestBuild => "CheckTestBuild".into(),
+        CoreCmd::RestartProcess => "RestartProcess".into(),
+        CoreCmd::SetExtremeMemoryMode(_) => "SetExtremeMemoryMode".into(),
+        CoreCmd::ChangeConnectionKey { .. } => "ChangeConnectionKey".into(),
+        CoreCmd::MoonStreamer(_) => "MoonStreamer".into(),
+        CoreCmd::SetSpotCurrency(_) => "SetSpotCurrency".into(),
+        CoreCmd::SwitchDex(_) => "SwitchDex".into(),
+        CoreCmd::SetAutoDetect(_) => "SetAutoDetect".into(),
+        CoreCmd::ResetProfit(_) => "ResetProfit".into(),
+        CoreCmd::ResetMarketSession { market, .. } => format!("ResetMarketSession market={market}"),
+        CoreCmd::ManageTriggers { .. } => "ManageTriggers".into(),
+        CoreCmd::CancelAllOrders => "CancelAllOrders".into(),
+        CoreCmd::CancelAllExchangeBuys => "CancelAllExchangeBuys".into(),
+        CoreCmd::SetBlacklist { .. } => "SetBlacklist".into(),
+        CoreCmd::SetTempBlacklist { .. } => "SetTempBlacklist".into(),
+        CoreCmd::SetExcludeBlacklistedDelta(_) => "SetExcludeBlacklistedDelta".into(),
+        CoreCmd::SetDeltasByTrades(_) => "SetDeltasByTrades".into(),
+        CoreCmd::ChartAlertUpsert {
+            market, obj_uid, ..
+        } => format!("ChartAlertUpsert market={market} obj_uid={obj_uid}"),
+        CoreCmd::ChartAlertDelete {
+            market, obj_uid, ..
+        } => format!("ChartAlertDelete market={market} obj_uid={obj_uid}"),
+        CoreCmd::SetChartText { market, .. } => format!("SetChartText market={market}"),
+        CoreCmd::TestProblem { .. } => "TestProblem".into(),
+        CoreCmd::ClearProblems => "ClearProblems".into(),
+        CoreCmd::RefreshProblems => "RefreshProblems".into(),
+        CoreCmd::Telegram(_) => "Telegram".into(),
+        CoreCmd::Watchdog(_) => "Watchdog".into(),
+        CoreCmd::LinuxUpdate { .. } => "LinuxUpdate".into(),
+    }
+}
 
 /// Why a live action is not delivered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,9 +315,9 @@ pub(super) fn recv_fresh(
         let Some(reason) = staleness(at, ready_since, Instant::now()) else {
             return Ok(cmd);
         };
-        let detail: String = format!("{cmd:?}").chars().take(LOG_DETAIL_CHARS).collect();
+        let detail = command_detail(&cmd);
         log::warn!(
-            "core {}: live command dropped, {}: {detail}",
+            "{}: live command dropped, {}: {detail}",
             crate::feed::core_label(server_id),
             reason.text()
         );

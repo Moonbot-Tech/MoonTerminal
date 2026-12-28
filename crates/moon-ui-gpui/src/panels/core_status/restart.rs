@@ -110,7 +110,7 @@ fn send_restarts(
             b.local_core_act(*core, LocalAct::Restart, asked_from, cx);
         }
     });
-    let failures: Vec<(String, String)> = {
+    let failures: Vec<_> = {
         let session = &backend.read(app).session;
         remote
             .into_iter()
@@ -118,14 +118,17 @@ fn send_restarts(
                 session
                     .restart_core_process(*core)
                     .err()
-                    .map(|error| (name.clone(), error.to_string()))
+                    .map(|error| (*core, name.clone(), error.to_string()))
             })
             .collect()
     };
-    for (name, error) in failures {
+    for (core, name, error) in failures {
         // The session's reason is a technical English token, so it goes to the log; the toast
         // names the core and the likely cause in the reader's language.
-        log::warn!("core restart not sent to {name}: {error}");
+        log::warn!(
+            "core restart not sent to {}: {error}",
+            moon_core::feed::core_label(core)
+        );
         window.push_notification(
             MoonNotification::error(t!("core_status.restart.send_failed", core = name).to_string())
                 .autohide(false),

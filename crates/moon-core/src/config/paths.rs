@@ -376,7 +376,7 @@ pub fn has_data_dir_override() -> bool {
 
 /// Data root before any directory is created: the override when one is installed, otherwise the
 /// platform location.
-fn data_dir_raw() -> PathBuf {
+pub(crate) fn data_dir_raw() -> PathBuf {
     if let Some(dir) = DATA_DIR_OVERRIDE.get() {
         return dir.clone();
     }

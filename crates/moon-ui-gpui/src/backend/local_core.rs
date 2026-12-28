@@ -606,7 +606,7 @@ impl Backend {
             let uid = match row {
                 Ok(Ok(uid)) => uid,
                 Ok(Err(e)) => {
-                    log::warn!(target: CORE_MOVE_TARGET, "local core: the row was not saved: {e:#}");
+                    log::warn!(target: CORE_MOVE_TARGET, "local core: the row was not saved: {}", moon_core::config::save_error_for_log(&e));
                     // Without its row nothing would ever connect to the core or remove it.
                     let left = cx.background_spawn(async move { core.remove() }).await;
                     if let Err(e) = left {

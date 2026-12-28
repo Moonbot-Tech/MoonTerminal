@@ -143,12 +143,12 @@ fn apply_latest_market_role(
 fn log_sync(server_id: u64, action: &str, outcome: &ops::SyncOutcome) {
     match &outcome.submission {
         Some(Ok(())) => log::info!(
-            "core {} {action} {} strategies",
+            "{} {action} {} strategies",
             crate::feed::core_label(server_id),
             outcome.changed
         ),
         Some(Err(error)) => log::warn!(
-            "core {} {action} strategies failed: {error}",
+            "{} {action} strategies failed: {error}",
             crate::feed::core_label(server_id)
         ),
         None => {}
@@ -380,16 +380,16 @@ fn handle_strategies_action(
         let label = crate::feed::core_label(server_id);
         match failure {
             CheckedFailure::Set { id, checked, error } => {
-                log::warn!("core {label} set strategy {id} checked={checked} failed: {error}")
+                log::warn!("{label} set strategy {id} checked={checked} failed: {error}")
             }
             CheckedFailure::Delta(error) => {
-                log::warn!("core {label} send checked delta failed: {error}")
+                log::warn!("{label} send checked delta failed: {error}")
             }
             CheckedFailure::Start(error) => {
-                log::warn!("core {label} start strategies failed: {error}")
+                log::warn!("{label} start strategies failed: {error}")
             }
             CheckedFailure::Stop(error) => {
-                log::warn!("core {label} stop strategies failed: {error}")
+                log::warn!("{label} stop strategies failed: {error}")
             }
         }
     }
@@ -469,16 +469,16 @@ fn handle_edit_fields(
         match refusal {
             EditRefusal::Missing { id } => {
                 log::warn!(
-                    "core {label} edit strategy {id}: not sent, the core no longer has this strategy"
+                    "{label} edit strategy {id}: not sent, the core no longer has this strategy"
                 );
                 missing += 1;
             }
             EditRefusal::AbsentFields { id, names } => log::warn!(
-                "core {label} edit strategy {id}: not sent, the core's schema has no such field for this kind: {}",
+                "{label} edit strategy {id}: not sent, the core's schema has no such field for this kind: {}",
                 names.join(", ")
             ),
-            EditRefusal::InvalidValue { id, name, value } => log::warn!(
-                "core {label} edit strategy {id}: field {name} kept, {value:?} is not a value of its type"
+            EditRefusal::InvalidValue { id, name, .. } => log::warn!(
+                "{label} edit strategy {id}: field {name} kept: invalid value for its type"
             ),
         }
     }
@@ -517,7 +517,7 @@ fn handle_create(
         } else if *item == ops::create::CreateItem::FolderPathTooLong {
             let label = crate::feed::core_label(server_id);
             log::warn!(
-                "core {label} create strategy: not sent, folder path is {} bytes (maximum 255)",
+                "{label} create strategy: not sent, folder path is {} bytes (maximum 255)",
                 spec.folder_path.len()
             );
         }
@@ -545,7 +545,7 @@ fn handle_restore(
     queued
 }
 
-/// Keep conversion diagnostics at the core boundary with the historical levels and wording.
+/// Keep conversion diagnostics at the core boundary without logging field values.
 fn log_omitted_fields(server_id: u64, operation: &str, id: u64, fields: &[OmittedField]) {
     if fields.is_empty() {
         return;
@@ -563,20 +563,20 @@ fn log_omitted_fields(server_id: u64, operation: &str, id: u64, fields: &[Omitte
             FieldOmission::Absent => dropped.push(name.as_str()),
             FieldOmission::Service => service.push(name.as_str()),
             FieldOmission::InvalidValue if !value.trim().is_empty() => log::warn!(
-                "core {label} {operation} strategy {id}: field {name} omitted, {value:?} is not a value of its type"
+                "{label} {operation} strategy {id}: field {name} omitted: invalid value for its type"
             ),
             FieldOmission::InvalidValue => {}
         }
     }
     if !dropped.is_empty() {
         log::info!(
-            "core {label} {operation} strategy {id}: dropped fields the schema does not show: {}",
+            "{label} {operation} strategy {id}: dropped fields the schema does not show: {}",
             dropped.join(", ")
         );
     }
     if !service.is_empty() {
         log::debug!(
-            "core {label} {operation} strategy {id}: dropped Moonbot service fields: {}",
+            "{label} {operation} strategy {id}: dropped Moonbot service fields: {}",
             service.join(", ")
         );
     }
@@ -592,33 +592,33 @@ fn handle_move(
     rebase: Option<(String, String)>,
 ) {
     let outcome = ops::folders::move_strategies(wire, strategy_placements, now, moves, rebase);
-    if let Some((old_key, new_key)) = outcome.omitted_rebase {
+    if outcome.omitted_rebase.is_some() {
         log::warn!(
-            "core {} move {old_key:?} -> {new_key:?}: folder tree left out, a                              path MoonProto refuses",
+            "{} move: folder tree left out, MoonProto refuses a path",
             crate::feed::core_label(server_id)
         );
     }
     log_sync(server_id, "move", &outcome.sync);
 }
 
-/// Report a standalone folder-tree operation using the terminal's action text.
-fn log_folder_edit(server_id: u64, action: &str, subject: &str, outcome: FolderOutcome) {
+/// Report a standalone folder-tree operation without disclosing its path.
+fn log_folder_edit(server_id: u64, action: &str, outcome: FolderOutcome) {
     let label = crate::feed::core_label(server_id);
     match outcome {
-        FolderOutcome::StateUnavailable => log::warn!(
-            "core {label} {action} folder {subject:?} skipped: strategy state is not ready"
-        ),
-        FolderOutcome::Unversioned => log::info!(
-            "core {label} {action} folder {subject:?} skipped: this core keeps no folder tree"
-        ),
+        FolderOutcome::StateUnavailable => {
+            log::warn!("{label} {action} folder skipped: strategy state is not ready")
+        }
+        FolderOutcome::Unversioned => {
+            log::info!("{label} {action} folder skipped: this core keeps no folder tree")
+        }
         FolderOutcome::InvalidPath => log::warn!(
-            "core {label} {action} folder {subject:?} skipped: this core's tree holds a path              MoonProto refuses"
+            "{label} {action} folder skipped: this core's tree holds a path MoonProto refuses"
         ),
         FolderOutcome::Submitted(count) => {
-            log::info!("core {label} {action} folder {subject:?}, {count} in the tree")
+            log::info!("{label} {action} folder, {count} in the tree")
         }
         FolderOutcome::Rejected(error) => {
-            log::warn!("core {label} {action} folder {subject:?} failed: {error}")
+            log::warn!("{label} {action} folder failed: {error}")
         }
     }
 }
@@ -722,7 +722,7 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::StrategiesAction { checks, start_stop }) => {
                 handle_strategies_action(client, selection_guard, server.id, &checks, start_stop);
                 log::info!(
-                    "core {} strategies action: checks={} start_stop={:?}",
+                    "{} strategies action: checks={} start_stop={:?}",
                     crate::feed::core_label(server.id),
                     checks.len(),
                     start_stop
@@ -737,7 +737,7 @@ pub(super) fn drain_commands(
                     let _ = reply.send(submitted);
                 }
                 Err(error) => log::warn!(
-                    "core {} disable strategy {id} failed: {error}",
+                    "{} disable strategy {id} failed: {error}",
                     crate::feed::core_label(server.id)
                 ),
             },
@@ -763,12 +763,12 @@ pub(super) fn drain_commands(
                 let id = target.id;
                 match handle_delete(client, &target, strategy_placements, &folder_path) {
                     Ok(()) => log::info!(
-                        "core {} delete strategy {id}",
+                        "{} delete strategy {id}",
                         crate::feed::core_label(server.id)
                     ),
                     Err(error) => {
                         log::warn!(
-                            "core {} delete strategy {id} failed: {error}",
+                            "{} delete strategy {id} failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                         if report_failure {
@@ -780,7 +780,7 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::DeleteFolder { path }) => {
                 trade::report(
                     server.id,
-                    format_args!("delete folder {path}"),
+                    format_args!("delete folder"),
                     handle_delete_folder(client, &path),
                 );
             }
@@ -830,7 +830,7 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::AddFolder { path }) => {
                 let outcome = ops::folders::add_folder(client, strategy_placements, &path);
-                log_folder_edit(server.id, "add", &path, outcome);
+                log_folder_edit(server.id, "add", outcome);
             }
             Ok(CoreCmd::ReorderStrategies { order }) => {
                 let outcome = ops::reorder::reorder(client, strategy_placements, &order);
@@ -855,21 +855,21 @@ pub(super) fn drain_commands(
                 if result.is_ok() {
                     if let Err(error) = client.balances().refresh_transfer_assets() {
                         log::warn!(
-                            "core {} refresh transfer assets failed: {error}",
+                            "{} refresh transfer assets failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                     }
                 }
                 trade::report(
                     server.id,
-                    format_args!("transfer {qty} {asset} {from:?}->{to:?}"),
+                    format_args!("transfer qty={qty} {asset} {from:?}->{to:?}"),
                     result,
                 );
             }
             Ok(CoreCmd::RefreshTransferAssets) => {
                 if let Err(error) = client.balances().refresh_transfer_assets() {
                     log::warn!(
-                        "core {} refresh transfer assets failed: {error}",
+                        "{} refresh transfer assets failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -879,7 +879,7 @@ pub(super) fn drain_commands(
                 // exchange.
                 if let Err(error) = client.balances().refresh() {
                     log::warn!(
-                        "core {} balance refresh request failed: {error}",
+                        "{} balance refresh request failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 } else {
@@ -892,7 +892,7 @@ pub(super) fn drain_commands(
                     // because a click is not what usually produces it.
                     log::log!(
                         BALANCE_TRACE_LEVEL,
-                        "core {} balance refresh requested (assets refresh)",
+                        "{} balance refresh requested (assets refresh)",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -904,7 +904,7 @@ pub(super) fn drain_commands(
                 if result.is_ok() {
                     if let Err(error) = client.balances().refresh_transfer_assets() {
                         log::warn!(
-                            "core {} refresh transfer assets failed: {error}",
+                            "{} refresh transfer assets failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                     }
@@ -918,7 +918,7 @@ pub(super) fn drain_commands(
             }) => {
                 if let Err(error) = client.chart_alerts().upsert(market.clone(), obj_uid, blob) {
                     log::warn!(
-                        "core {} chart alert upsert {market} uid={obj_uid} failed: {error}",
+                        "{} chart alert upsert {market} uid={obj_uid} failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                     super::service::command_failed(
@@ -929,7 +929,7 @@ pub(super) fn drain_commands(
                     );
                 } else {
                     log::info!(
-                        "core {} chart alert upsert {market} uid={obj_uid}",
+                        "{} chart alert upsert {market} uid={obj_uid}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -953,7 +953,7 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::ChartAlertDelete { market, obj_uid }) => {
                 if let Err(error) = client.chart_alerts().delete(market.clone(), obj_uid) {
                     log::warn!(
-                        "core {} chart alert delete {market} uid={obj_uid} failed: {error}",
+                        "{} chart alert delete {market} uid={obj_uid} failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                     super::service::command_failed(
@@ -964,7 +964,7 @@ pub(super) fn drain_commands(
                     );
                 } else {
                     log::info!(
-                        "core {} chart alert delete {market} uid={obj_uid}",
+                        "{} chart alert delete {market} uid={obj_uid}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1070,14 +1070,14 @@ pub(super) fn drain_commands(
                             batches.iter().map(|b| b.request_uid),
                         );
                         log::info!(
-                            "core {} set report rows deleted={deleted} epoch={epoch} -> {} батч(ей)",
+                            "{} set report rows deleted={deleted} epoch={epoch} -> {} батч(ей)",
                             crate::feed::core_label(server.id),
                             batches.len()
                         );
                     }
                     Err(error) => {
                         log::warn!(
-                            "core {} set_rows_deleted failed: {error}",
+                            "{} set_rows_deleted failed: {error}",
                             crate::feed::core_label(server.id)
                         )
                     }
@@ -1094,7 +1094,7 @@ pub(super) fn drain_commands(
                 // here waits for it.
                 if let Err(error) = client.orders().request_lines(Some(&market)) {
                     log::warn!(
-                        "core {} request_lines({market}) failed: {error}",
+                        "{} request_lines({market}) failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1203,7 +1203,7 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::RefreshSharedConfig) => {
                 if let Err(error) = client.settings().refresh_shared_config() {
                     log::warn!(
-                        "core {} refresh shared config failed: {error}",
+                        "{} refresh shared config failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1241,14 +1241,11 @@ pub(super) fn drain_commands(
                 // Start or restart the runtime; the result reaches the store via RuntimeStateUpdated.
                 if let Err(error) = client.settings().restart_now() {
                     log::warn!(
-                        "core {} restart_now failed: {error}",
+                        "{} restart_now failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 } else {
-                    log::info!(
-                        "core {} restart_now sent",
-                        crate::feed::core_label(server.id)
-                    );
+                    log::info!("{} restart_now sent", crate::feed::core_label(server.id));
                 }
             }
             Ok(CoreCmd::RestartProcess) => {
@@ -1260,11 +1257,11 @@ pub(super) fn drain_commands(
                     .map_err(|error| error.to_string());
                 match &sent {
                     Ok(uid) => log::info!(
-                        "core {} process restart sent, request {uid:016x}",
+                        "{} process restart sent, request {uid:016x}",
                         crate::feed::core_label(server.id)
                     ),
                     Err(error) => log::warn!(
-                        "core {} process restart failed: {error}",
+                        "{} process restart failed: {error}",
                         crate::feed::core_label(server.id)
                     ),
                 }
@@ -1277,7 +1274,7 @@ pub(super) fn drain_commands(
                 match client.settings().set_extreme_memory_mode(on) {
                     Ok(_ticket) => {
                         log::info!(
-                            "core {} set extreme memory mode -> {on}",
+                            "{} set extreme memory mode -> {on}",
                             crate::feed::core_label(server.id)
                         );
                         let _ = tx.send(FeedMsg::ReconnectExpected(
@@ -1286,7 +1283,7 @@ pub(super) fn drain_commands(
                     }
                     Err(error) => {
                         log::warn!(
-                            "core {} set extreme memory mode -> {on} failed: {error}",
+                            "{} set extreme memory mode -> {on} failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                         // The confirmation has closed already: without this the press would
@@ -1311,11 +1308,11 @@ pub(super) fn drain_commands(
                     .request_key_change(current.expose(), replacement.expose())
                 {
                     Ok(()) => log::info!(
-                        "core {} connection key change requested",
+                        "{} connection key change requested",
                         crate::feed::core_label(server.id)
                     ),
                     Err(error) => log::warn!(
-                        "core {} connection key change not sent: {error}",
+                        "{} connection key change not sent: {error}",
                         crate::feed::core_label(server.id)
                     ),
                 }
@@ -1340,7 +1337,7 @@ pub(super) fn drain_commands(
                 match sent {
                     Ok(()) => {
                         log::info!(
-                            "core {} set quote currency -> {name}",
+                            "{} set quote currency -> {name}",
                             crate::feed::core_label(server.id)
                         );
                         let _ = tx.send(FeedMsg::ReconnectExpected(
@@ -1349,7 +1346,7 @@ pub(super) fn drain_commands(
                     }
                     Err(error) => {
                         log::warn!(
-                            "core {} set quote currency -> {name} failed: {error}",
+                            "{} set quote currency -> {name} failed: {error}",
                             crate::feed::core_label(server.id)
                         );
                         // The confirmation has closed already: without this the pick would look
@@ -1383,23 +1380,24 @@ pub(super) fn drain_commands(
                         .switch_dex(name.clone())
                         .map_err(|error| error.to_string())
                 } else {
-                    Err(format!("the core does not list deployer {name:?}"))
+                    Err("the core does not list the requested deployer".to_string())
                 };
                 match sent {
                     Ok(()) => {
-                        log::info!(
-                            "core {} switch deployer -> {name:?}",
-                            crate::feed::core_label(server.id)
-                        );
+                        log::info!("{} switch deployer", crate::feed::core_label(server.id));
                         let _ = tx.send(FeedMsg::DexSwitchSent(name));
                     }
                     Err(error) => {
                         log::warn!(
-                            "core {} switch deployer -> {name:?} failed: {error}",
+                            "{} switch deployer failed: {error}",
                             crate::feed::core_label(server.id)
                         );
-                        // The confirmation has closed already: without this the pick would look
-                        // accepted while nothing left.
+                        // Only the toast needs the unlisted name. Keep it out of the logged error.
+                        let error = if listed {
+                            error
+                        } else {
+                            format!("the core does not list deployer {name:?}")
+                        };
                         let _ = tx.send(FeedMsg::EngineActions(vec![
                             crate::feed::EngineActionResult::not_sent(
                                 crate::feed::EngineActionKind::DexSwitch { deployer: name },
@@ -1427,11 +1425,11 @@ pub(super) fn drain_commands(
                     .map_err(|error| error.to_string());
                 match &sent {
                     Ok(uid) => log::info!(
-                        "core {} addressed update sent, request {uid:016x}",
+                        "{} addressed update sent, request {uid:016x}",
                         crate::feed::core_label(server.id)
                     ),
                     Err(error) => log::warn!(
-                        "core {} addressed update failed: {error}",
+                        "{} addressed update failed: {error}",
                         crate::feed::core_label(server.id)
                     ),
                 }
@@ -1451,14 +1449,11 @@ pub(super) fn drain_commands(
                 };
                 if let Err(error) = result {
                     log::warn!(
-                        "core {} update_version failed: {error}",
+                        "{} update_version failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 } else {
-                    log::info!(
-                        "core {} update_version sent",
-                        crate::feed::core_label(server.id)
-                    );
+                    log::info!("{} update_version sent", crate::feed::core_label(server.id));
                 }
             }
             Ok(CoreCmd::CheckTestBuild) => {
@@ -1478,11 +1473,11 @@ pub(super) fn drain_commands(
                 };
                 match sent {
                     Ok(()) => log::info!(
-                        "core {} test build check requested",
+                        "{} test build check requested",
                         crate::feed::core_label(server.id)
                     ),
                     Err(error) => log::warn!(
-                        "core {} test build check not sent: {error}",
+                        "{} test build check not sent: {error}",
                         crate::feed::core_label(server.id)
                     ),
                 }
@@ -1493,12 +1488,12 @@ pub(super) fn drain_commands(
                 // log names only that it was sent, and the panel is where success is read.
                 if let Err(error) = client.settings().test_problem(text.as_str()) {
                     log::warn!(
-                        "core {} test_problem failed: {error}",
+                        "{} test_problem failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 } else {
                     log::info!(
-                        "core {} test_problem sent: {text:?}",
+                        "{} test_problem sent: {text:?}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1509,11 +1504,11 @@ pub(super) fn drain_commands(
                 // log has to carry a trace of who asked for it.
                 match client.settings().clear_problems() {
                     Err(error) => log::warn!(
-                        "core {} clear_problems failed: {error}",
+                        "{} clear_problems failed: {error}",
                         crate::feed::core_label(server.id)
                     ),
                     Ok(()) => log::warn!(
-                        "core {} clear_problems sent — every confirmed diagnostic on this core is \
+                        "{} clear_problems sent — every confirmed diagnostic on this core is \
                          dropped for all terminals",
                         crate::feed::core_label(server.id)
                     ),
@@ -1525,7 +1520,7 @@ pub(super) fn drain_commands(
                 // this batch is drained.
                 *problems_relist = true;
                 log::debug!(
-                    "core {} problems re-read requested",
+                    "{} problems re-read requested",
                     crate::feed::core_label(server.id)
                 );
             }
@@ -1553,12 +1548,12 @@ pub(super) fn drain_commands(
                 // the same command that carries `is_started`.
                 if let Err(error) = client.settings().set_auto_detect_active(on) {
                     log::warn!(
-                        "core {} set_auto_detect_active({on}) failed: {error}",
+                        "{} set_auto_detect_active({on}) failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 } else {
                     log::info!(
-                        "core {} set_auto_detect_active({on}) sent",
+                        "{} set_auto_detect_active({on}) sent",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1572,12 +1567,12 @@ pub(super) fn drain_commands(
                 };
                 if let Err(error) = client.settings().reset_profit(proto_kind) {
                     log::warn!(
-                        "core {} reset_profit({kind:?}) failed: {error}",
+                        "{} reset_profit({kind:?}) failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 } else {
                     log::info!(
-                        "core {} reset_profit({kind:?}) sent",
+                        "{} reset_profit({kind:?}) sent",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1586,17 +1581,17 @@ pub(super) fn drain_commands(
                 // An empty name is "all markets" on the wire; one coin's reset must never widen.
                 if market.trim().is_empty() {
                     log::warn!(
-                        "core {} reset_sessions dropped: no market named",
+                        "{} reset_sessions dropped: no market named",
                         crate::feed::core_label(server.id)
                     );
                 } else if let Err(error) = client.settings().reset_sessions(Some(&market), false) {
                     log::warn!(
-                        "core {} reset_sessions({market}) failed: {error}",
+                        "{} reset_sessions({market}) failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 } else {
                     log::info!(
-                        "core {} reset_sessions({market}) sent",
+                        "{} reset_sessions({market}) sent",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1609,11 +1604,11 @@ pub(super) fn drain_commands(
                         .contains(k)
                 };
                 if keys.is_empty() || !keys.iter().all(in_range) {
-                    log::warn!("core {label} {what}_triggers dropped: keys {keys:?} invalid");
+                    log::warn!("{label} {what}_triggers dropped: keys {keys:?} invalid");
                 } else if matches!(&coins, crate::feed::TriggerCoins::Named(names) if names.is_empty())
                 {
                     // An empty list is never "every coin": that takes TriggerCoins::All.
-                    log::warn!("core {label} {what}_triggers dropped: no coin named");
+                    log::warn!("{label} {what}_triggers dropped: no coin named");
                 } else {
                     let settings = client.settings();
                     let result = match (&coins, arm) {
@@ -1633,11 +1628,11 @@ pub(super) fn drain_commands(
                     match result {
                         // Queued to the client's runtime; the core sends no answer either way.
                         Ok(()) => {
-                            log::info!("core {label} {what}_triggers({keys:?}, {coins:?}) queued")
+                            log::info!("{label} {what}_triggers({keys:?}, {coins:?}) queued")
                         }
                         Err(error) => {
                             log::warn!(
-                                "core {label} {what}_triggers({keys:?}, {coins:?}) failed: {error}"
+                                "{label} {what}_triggers({keys:?}, {coins:?}) failed: {error}"
                             );
                             // The popup has closed on "sent" already: without this a coin the
                             // core does not list, or a catalog not yet synchronized, would look
@@ -1671,7 +1666,7 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::SetDeltasByTrades(on)) => {
                 if let Err(error) = client.streams().set_deltas_by_trades(on) {
                     log::warn!(
-                        "core {} set deltas by trades failed: {error}",
+                        "{} set deltas by trades failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
@@ -1682,7 +1677,7 @@ pub(super) fn drain_commands(
                     .set_exclude_blacklisted_markets_from_exchange_delta(on)
                 {
                     log::warn!(
-                        "core {} set exclude blacklisted delta failed: {error}",
+                        "{} set exclude blacklisted delta failed: {error}",
                         crate::feed::core_label(server.id)
                     );
                 }
