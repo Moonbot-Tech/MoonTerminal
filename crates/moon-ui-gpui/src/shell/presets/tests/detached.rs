@@ -3,14 +3,15 @@
 //! Every test drives a real group window over the application state, in a data directory of its own:
 //! the detach and the close go through the native windows, and a restart reads the saved files.
 
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowHandle, px, size};
+use gpui::VisualTestContext;
 use moon_core::config::presets::{
     MINE_MANUAL, PresetId, PresetMode, PresetNode, PresetTopology, codec, user,
 };
-use moon_core::config::{ChartTheme, DetectViewFile, WindowLayout, WorkspaceMode, paths};
-use moon_ui::{DockTopologyByName, DockTopologyNode, PanelInfo, PanelState, Root};
+use moon_core::config::{DetectViewFile, WindowLayout, WorkspaceMode, paths};
+use moon_ui::{DockTopologyByName, DockTopologyNode, PanelInfo, PanelState};
 use serde_json::json;
 
+use super::terminal::Terminal;
 use crate::Backend;
 use crate::persistence::dock_persist::{self, DOCK_VERSION};
 use crate::persistence::{auto_dock_persist, chart_persist, window_state_persist};
@@ -26,29 +27,10 @@ const CLASSIC: &str = "style_moonbot";
 /// Wide enough for every fixed column at its own size.
 const WINDOW: [f32; 2] = [1900., 1000.];
 
-/// One running terminal with one group window.
-struct Terminal {
-    backend: Entity<Backend>,
-    shell: Entity<Shell>,
-    window: WindowHandle<Root>,
-    /// Dropped last: it checks that no entity outlives it.
-    cx: TestAppContext,
-}
-
 impl Terminal {
     /// Start on whatever the data directory holds, in the order startup reads it.
     fn start() -> Self {
-        let mut cx = TestAppContext::single();
-        cx.update(moon_ui::init);
-        cx.update(|app| {
-            moon_ui::MoonTheme::install_config(
-                crate::startup::moon_theme_config_for_presentation(
-                    moon_core::config::UiThemeMode::Light,
-                    1.0,
-                ),
-                app,
-            );
-        });
+        let mut cx = Self::app();
         let mut layout = WindowLayout::load(moon_core::config::profile_age());
         layout
             .workspace_mode_by_group
@@ -76,42 +58,7 @@ impl Terminal {
             b.presets_writable = true;
             b.auto_dock_automatic_persistence_allowed = true;
         });
-        cx.update(|app| dock_persist::register_panels(app, backend.clone(), 0.));
-        let mut shell = None;
-        let window = cx.open_window(size(px(WINDOW[0]), px(WINDOW[1])), |window, cx| {
-            let (state, theme) = (backend.clone(), ChartTheme::default());
-            let view = cx.new(|cx| Shell::new(state, GROUP.into(), None, 0., theme, window, cx));
-            shell = Some(view.clone());
-            Root::new(view, window, cx)
-        });
-        backend.update(&mut cx, |b, cx| {
-            b.group_windows.insert(GROUP.into(), window);
-            cx.notify();
-        });
-        cx.update(|app| detached::respawn_all(&backend, app));
-        let mut terminal = Self {
-            cx,
-            backend,
-            shell: shell.expect("shell"),
-            window,
-        };
-        terminal.settle();
-        terminal
-    }
-
-    /// Deliver every deferred step and the frame that measures the dock.
-    fn settle(&mut self) {
-        for _ in 0..3 {
-            // Restored panel windows open one per timer step.
-            self.cx
-                .executor()
-                .advance_clock(std::time::Duration::from_millis(5));
-            self.cx.run_until_parked();
-            let mut visual = VisualTestContext::from_window(self.window.into(), &self.cx);
-            visual.update(|window, _| window.refresh());
-            visual.simulate_frame();
-        }
-        self.cx.run_until_parked();
+        Self::open(cx, backend, GROUP, WINDOW, None)
     }
 
     /// Save the files a normal exit leaves behind and start again from them.
@@ -129,30 +76,6 @@ impl Terminal {
         });
         drop(self);
         Self::start()
-    }
-
-    /// Act on the Shell inside its window.
-    fn act<R>(
-        &mut self,
-        act: impl FnOnce(&mut Shell, &mut gpui::Window, &mut gpui::Context<Shell>) -> R,
-    ) -> R {
-        let shell = self.shell.clone();
-        let result = self
-            .window
-            .update(&mut self.cx, |_, window, app| {
-                shell.update(app, |shell, cx| act(shell, window, cx))
-            })
-            .expect("group window");
-        self.settle();
-        result
-    }
-
-    /// Choose a ready preset in the picker.
-    fn choose(&mut self, id: &PresetId) {
-        assert!(self.act(|shell, window, cx| {
-            let mode = shell.applied_workspace_mode.into();
-            shell.switch_preset(mode, id, window, cx)
-        }));
     }
 
     /// Press "Reset panel layout" in Settings.

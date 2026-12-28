@@ -26,6 +26,8 @@ mod keep_choice;
 mod profile_golden;
 mod restart;
 mod strip;
+mod switch_golden;
+mod terminal;
 mod upgrade;
 
 /// A retired built-in cannot leave the picker without an active row after restart.

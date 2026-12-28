@@ -64,12 +64,14 @@ fn resolved(state: &PresetState) -> Value {
     Value::Object(groups)
 }
 
-const USERS: [&str; 5] = [
+const USERS: [&str; 7] = [
     include_str!("../fixtures/v1/user_tabs.json"),
     include_str!("../fixtures/v1/user_controls.json"),
     include_str!("../fixtures/v1/user_sides.json"),
     include_str!("../fixtures/v1/user_columns.json"),
     include_str!("../fixtures/v1/user_auto.json"),
+    include_str!("../fixtures/v1/user_full.json"),
+    include_str!("../fixtures/v1/user_full_auto.json"),
 ];
 
 /// Parse frozen JSON separately so an ignored field cannot disappear on both sides.

@@ -16,39 +16,19 @@ const GROUP: &str = "UNIT_01";
 const MARKET: &str = "XALPHAUSDT";
 const FRAMES: u32 = 300;
 
-/// The standard fixture launcher drops ignored tests and captures stdout. Forward the two
-/// timing rows from an isolated child so the data root never leaks into another test.
+/// Time forced frames separately from the redraws caused by price notifications.
 #[test]
-#[ignore = "draws 300 frames twice on a synthetic backend"]
+#[ignore = "draws three series of 300 frames on a synthetic backend"]
 fn bench_unedited_window() {
-    const TEST: &str = concat!(module_path!(), "::bench_unedited_window");
-    const ROOT: &str = "MOON_TEST_DATA_ROOT";
-    if std::env::var_os(ROOT).is_some() {
-        fixtures::in_own_data_dir(TEST, || fixtures::on_visual_stack(draw_window));
-        return;
-    }
-    let test = TEST.split_once("::").expect("test name").1;
-    let root = std::env::temp_dir().join(format!("moon-preset-bench-{}", std::process::id()));
-    std::fs::create_dir(&root).expect("private profile");
-    let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args([test, "--exact", "--ignored", "--nocapture"])
-        .env(ROOT, &root)
-        .output();
-    std::fs::remove_dir_all(&root).expect("remove private profile");
-    let output = result.expect("benchmark child");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
+    super::terminal::ignored(
+        concat!(module_path!(), "::bench_unedited_window"),
+        draw_window,
     );
-    for line in stdout.lines().filter(|line| line.starts_with("BENCH")) {
-        println!("{line}");
-    }
 }
 
 /// Draw the real header, trading row, chart, books and Orders without a feed or a GPU.
 fn draw_window() {
+    // Hold the locale steady for every frame.
     let _locale = crate::test_locale::force("en");
     let mut app = fixtures::visual_app();
     app.update(moon_ui::init);
@@ -133,28 +113,19 @@ fn draw_window() {
         data.reset(1, MARKET);
         data.apply_book(1, MARKET, &book);
     }
-    let mut draw = || {
+    let mut draw = |refresh: bool| {
         visual.update(|window, cx| {
-            window.refresh();
+            if refresh {
+                window.refresh();
+            }
             window.draw(cx).clear();
         });
     };
     diag::force_enable();
-    measure("preset_unedited_window", FRAMES, &mut draw);
+    measure("preset_unedited_window", FRAMES, || draw(true));
 
     let mut changes = 0;
-    let mut before = (0, 0);
-    let renders = || {
-        (
-            diag::SHELL_RENDER.load(Ordering::Relaxed),
-            diag::CHART_TABS_RENDER.load(Ordering::Relaxed),
-        )
-    };
-    measure("preset_unedited_bid_change", FRAMES, || {
-        if changes == 2 {
-            // The first two calls are measure's untimed warm-ups.
-            before = renders();
-        }
+    let mut tick = |refresh| {
         changes += 1;
         book.bids[0].price = 99. + (changes % 2) as f32 * 0.5;
         store
@@ -162,12 +133,24 @@ fn draw_window() {
             .expect("market store")
             .apply_book(1, MARKET, &book);
         revision.update(&mut app, |_, cx| cx.notify());
-        draw();
-    });
+        draw(refresh);
+    };
+    measure("preset_unedited_bid_change", FRAMES, || tick(true));
+
+    let renders = || {
+        (
+            diag::SHELL_RENDER.load(Ordering::Relaxed),
+            diag::CHART_TABS_RENDER.load(Ordering::Relaxed),
+        )
+    };
+    let before = renders();
+    for _ in 0..FRAMES {
+        tick(false);
+    }
+    let after = renders();
     let (routed, _) = source.orderbook_top(1, MARKET, 1).expect("routed book");
     assert_eq!(routed.bids[0].price, book.bids[0].price);
-    assert_eq!(changes, FRAMES + 2, "unexpected warm-up count");
-    let after = renders();
+    assert_eq!(changes, 2 * FRAMES + 2, "unexpected warm-up count");
     println!(
         "BENCH_RENDERS per_bid_change shell={} chart_tabs={}",
         (after.0 - before.0) as f64 / f64::from(FRAMES),
