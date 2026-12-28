@@ -58,6 +58,10 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     moon_core::market::trade_replay::archive::set_disk_guard(
         moon_core::market::trade_replay::archive::data_disk_budget,
     );
+    moon_core::market::trade_replay::worker::set_chart_station(
+        crate::backend::station::known_cached,
+        crate::trade_window::station_tape,
+    );
     let BootInput {
         mut layout,
         chart_specs: saved_chart_specs,
@@ -800,7 +804,9 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     // draining so later window-close events cannot replace it with an attached chart state.
     let app_quit_backend = backend.clone();
     let app_quit_persistence = persistence.clone();
+    let mut chart_files = moon_core::market::trade_replay::archive::open_chart_files();
     cx.on_app_quit(move |cx| {
+        drop(chart_files.take());
         moon_core::detect_diag::line("[quit] on_app_quit → сохраняю charts.json");
         let final_persistence = app_quit_backend.update(cx, |b, _| {
             b.quitting = true;

@@ -80,6 +80,8 @@ trade_window.source.candles_ticks_pending: "%{min} 分钟 K线，逐笔数据仍
 
 trade_window.source.candles_no_route: "%{min} 分钟 K线——%{brand} 没有公开的逐笔数据"
 
+trade_window.source.no_public_lead: "%{brand} 没有可用的更早逐笔成交公开数据源"
+
 trade_window.source.candles_retention: "%{min} 分钟 K线——交易所仅保留 %{hours} 小时的逐笔数据"
 
 trade_window.source.candles_no_trades: "%{min} 分钟 K线——该时段内交易所没有成交"

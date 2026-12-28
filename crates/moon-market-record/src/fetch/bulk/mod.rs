@@ -61,7 +61,7 @@ use moon_tape_model::tape::Tick;
 use super::venue_caps::TradeRoute;
 use crate::venue::Venue;
 
-pub use plan::{NoReach, Reach, reach};
+pub use plan::{NoReach, Reach, SETTLE_MS, reach};
 pub use web::Trouble;
 
 /// Markets worth reading at once from one archive host. Sixteen coins for November 2026 from
@@ -327,7 +327,32 @@ impl Bulk {
         stop: &AtomicBool,
         sink: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
     ) -> Result<(), BulkError> {
-        read::read(&self.line, plan, temp, received, stop, sink)
+        read::read(&self.line, plan, temp, received, stop, sink, None)
+    }
+    /// Keep a validated prefix on interruption. Only a chart stages compressed bodies
+    /// for short-term reuse, with a single disk allowance for the entire plan.
+    pub fn read_chart(
+        &self,
+        plan: &Plan,
+        temp: &Path,
+        available: u64,
+        stop: &AtomicBool,
+        sink: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+    ) -> Result<(), (BulkError, Option<i64>)> {
+        let mut chart = read::Chart {
+            available,
+            validated: None,
+        };
+        read::read(
+            &self.line,
+            plan,
+            temp,
+            &Default::default(),
+            stop,
+            sink,
+            Some(&mut chart),
+        )
+        .map_err(|error| (error, chart.validated))
     }
 }
 

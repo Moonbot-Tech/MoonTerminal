@@ -136,10 +136,11 @@ fn worker() -> &'static Worker {
     WORKER.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Inbound>();
         let shared = Arc::new(Shared {
+            io: ReplayIo::default(),
             agent: rest::agent(),
             gate: gate::shared(),
             cache: Mutex::new(VecDeque::new()),
-            tiles: Mutex::new(TickTileStore::default()),
+            tiles: Arc::default(),
             back: tx.clone(),
         });
         let readers = shared.clone();
@@ -220,7 +221,7 @@ pub(super) fn enqueue(
             // surfaces it.
             let sent = lanes
                 .get(&key)
-                .is_some_and(|lane| lane.tx.send(LaneJob::Candles(request)).is_ok());
+                .is_some_and(|lane| lane.tx.send(request).is_ok());
             if !sent {
                 log::warn!("[x] trade-replay request dropped: lane {key:?} is not running");
                 lanes.remove(&key);
@@ -336,7 +337,7 @@ pub(super) fn run(rx: &Receiver<Inbound>, shared: Arc<Shared>) {
                 if request.cancel.load(Ordering::Relaxed) {
                     continue;
                 }
-                let (series, settled) = probe_core(&request);
+                let (series, settled) = probe_core(&request, None);
                 let outcome = wait.advance(series, settled, Instant::now());
                 if request.cancel.load(Ordering::Relaxed) {
                     continue;
@@ -352,175 +353,234 @@ pub(super) fn run(rx: &Receiver<Inbound>, shared: Arc<Shared>) {
     }
 }
 
-/// Start the lane of one host and intent, or say why it could not.
+/// Keep candle delivery independent of downloads, with both threads using the same gate.
 pub(super) fn spawn_lane(key: LaneKey, shared: Arc<Shared>) -> Option<Lane> {
-    let (tx, rx) = mpsc::channel::<LaneJob>();
-    let (host, intent) = key;
-    let spawned = std::thread::Builder::new()
-        .name(format!(
-            "trade-replay:{}:{}",
-            if host.is_empty() { "-" } else { host },
-            match intent {
-                ReplayIntent::Chart => "chart",
-                ReplayIntent::Model => "model",
-            }
-        ))
-        .spawn(move || run_lane(&rx, &shared));
-    match spawned {
-        Ok(_) => Some(Lane { tx }),
-        Err(error) => {
-            log::warn!("[x] trade-replay lane {key:?} did not start: {error}");
-            None
-        }
-    }
+    let ticks = shared.clone();
+    start_lanes(
+        key,
+        move |rx, tx| run_lane(rx, &shared, tx),
+        move |rx| run_ticks(rx, &ticks),
+    )
+    .inspect_err(|error| log::warn!("[x] trade-replay lane {key:?} did not start: {error}"))
+    .ok()
 }
 
-/// One host's lane: the venue calls of every request routed to it, one at a time, candles
-/// before tick stages ([`next_lane_job`]). A tick stage is a separate job rather than an inline
-/// continuation of its candle job so the first outcome reaches its window before any paging
-/// starts, and so a second window's bars go ahead of the first window's pages. Every
-/// already-queued job is drained non-blockingly before the pick, so a burst of report-row
-/// clicks is batched before priority is applied rather than served one at a time.
-///
-/// Args:
-///     rx: The lane's queue.
-///     shared: The gate, the stores and the way back to the coordinator.
-pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
+/// Start the consumer first. If the producer fails to start the channel closes immediately.
+pub(super) fn start_lanes(
+    key: LaneKey,
+    candles: impl FnOnce(Receiver<TradeReplayRequest>, Sender<TickJob>) + Send + 'static,
+    ticks: impl FnOnce(Receiver<TickJob>) + Send + 'static,
+) -> std::io::Result<Lane> {
+    let (tx, rx) = mpsc::channel();
+    let (send, receive) = mpsc::channel();
+    let name = format!("trade-replay:{}:{:?}", key.0, key.1);
+    std::thread::Builder::new()
+        .name(format!("{name}:ticks"))
+        .spawn(move || ticks(receive))?;
+    std::thread::Builder::new()
+        .name(name)
+        .spawn(move || candles(rx, send))?;
+    Ok(Lane { tx })
+}
+
+/// Publish a first frame before the tick lane starts any public history request.
+fn run_lane(rx: Receiver<TradeReplayRequest>, shared: &Shared, resume: Sender<TickJob>) {
     let Shared {
+        io,
         agent,
         gate,
         cache,
         tiles,
         back,
     } = shared;
-    let mut queue: VecDeque<LaneJob> = VecDeque::new();
-    loop {
-        if queue.is_empty() {
-            match rx.recv() {
-                Ok(job) => queue.push_back(job),
-                // The coordinator holds the sender for as long as it lives, and it never exits.
-                Err(_) => return,
+    for request in rx {
+        // A window that closed while its request sat in the queue costs nothing at all:
+        // this is the cheapest of the three cancellation guards and the only one that
+        // prevents the work.
+        if request.cancel.load(Ordering::Relaxed) {
+            continue;
+        }
+        let mut served = serve_with_core(agent, gate, cache, tiles, &request);
+        // No native wait either with the stage off: the wait is the core-archive half
+        // of the same stage, and it would poll the archive for a window that asked for
+        // the bars alone.
+        let native_wait = match request.ticks {
+            true => arm_native_wait(&request, &mut served, Instant::now()),
+            false => None,
+        };
+        // The receiver is gone whenever the window closed mid-fetch. Normal, not an
+        // error — and exactly the signal that a queued tick stage would now answer no
+        // one, so it is never queued on a failed send.
+        let sent = request.reply.send(served.outcome).is_ok();
+        if sent {
+            if let Some(mut stage) = served.tick_stage {
+                let station = CHART_STATION
+                    .get()
+                    .filter(|_| request.intent == ReplayIntent::Chart);
+                stage.desktop = station.is_some();
+                let job = (request, stage);
+                let ready = match station {
+                    Some(station) if (station.enabled)() => station_prefill(
+                        station,
+                        job,
+                        &resume,
+                        tiles.clone(),
+                        (io.cache)(),
+                        Duration::from_secs(5),
+                    ),
+                    _ => Some(job),
+                };
+                if let Some(job) = ready {
+                    queue_ticks(&resume, job);
+                }
+            } else if let Some(wait) = native_wait {
+                let _ = back.send(Inbound::NativeWait(Box::new((request, wait))));
             }
         }
-        while let Ok(job) = rx.try_recv() {
-            queue.push_back(job);
+    }
+}
+
+/// Both the candle lane and the station waiter owe a final answer if the consumer is gone.
+pub(super) fn queue_ticks(resume: &Sender<TickJob>, job: TickJob) {
+    if let Err(error) = resume.send(job) {
+        fail_ticks(error.0);
+    }
+}
+
+/// End a failed job without starting another wait or losing the first frame.
+pub(super) fn fail_ticks((request, stage): TickJob) {
+    if request.cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    log::warn!("[x] trade-replay tick lane failed for {}", request.market);
+    let mut series = match stage.progress.into_inner() {
+        Some(mut frame) => {
+            frame.candles = stage.candles;
+            *frame
         }
-        let Some(job) = next_lane_job(&mut queue) else {
+        None => stage
+            .baseline
+            .unwrap_or_else(|| compose(&request, request.address.venue, stage.candles)),
+    };
+    series.tick_status = TickStatus::Failed;
+    let outcome = if series.is_empty() {
+        TradeReplayOutcome::Failed(TradeReplayFailure::Transient {
+            diagnostic: "tick lane failed".into(),
+        })
+    } else {
+        TradeReplayOutcome::Ready(series)
+    };
+    let _ = request.reply.send(outcome);
+}
+
+/// Isolate each window so a panic never strands the next job for this host.
+fn run_ticks(rx: Receiver<TickJob>, shared: &Shared) {
+    let Shared {
+        io,
+        agent,
+        gate,
+        cache,
+        tiles,
+        back,
+    } = shared;
+    let hand_back = |request: TradeReplayRequest, wait: NativeWait| {
+        let _ = back.send(Inbound::NativeWait(Box::new((request, wait))));
+    };
+    for (request, stage) in rx {
+        if request.cancel.load(Ordering::Relaxed) {
+            continue;
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            serve_ticks(agent, gate, &request, &stage, tiles, io)
+        }));
+        let Ok(result) = result else {
+            fail_ticks((request, stage));
             continue;
         };
-        // A native follow-up armed here is the coordinator's to poll: the lane must be free
-        // for the next call, and the core's archive is read off no venue.
-        let hand_back = |request: TradeReplayRequest, wait: NativeWait| {
-            let _ = back.send(Inbound::NativeWait(Box::new((request, wait))));
-        };
-        match job {
-            LaneJob::Candles(request) => {
-                // A window that closed while its request sat in the queue costs nothing at all:
-                // this is the cheapest of the three cancellation guards and the only one that
-                // prevents the work.
-                if request.cancel.load(Ordering::Relaxed) {
-                    continue;
+        match result {
+            Ok(series) => {
+                let mut series = retain_baseline(series, stage.baseline.as_ref());
+                if stage.fallback.is_some()
+                    && series.source.is_ticks()
+                    && series.tick_status == TickStatus::Served
+                {
+                    series.tick_status = TickStatus::ContextUnavailable;
                 }
-                let mut served = serve_with_core(agent, gate, cache, &request);
-                // No native wait either with the stage off: the wait is the core-archive half
-                // of the same stage, and it would poll the archive for a window that asked for
-                // the bars alone.
-                let native_wait = match request.ticks {
-                    true => arm_native_wait(&request, &mut served, Instant::now()),
-                    false => None,
+                // Reuse answered stretches on reopen. A short lead always rechecks
+                // the gaps, even if a clean page-budget stop settled the rest.
+                // A held-tape stage leaves the remembered bar-less answer in place: a
+                // reopen queues the same stage, which reuses the filed tape.
+                if stage.fallback.is_none() {
+                    remember_store(
+                        cache,
+                        request.intent,
+                        stage.key,
+                        Remembered::Ready(series.clone()),
+                    );
+                }
+                // Normal, not an error, for the same reason as the candle send above.
+                let outcome = if series.is_empty()
+                    && (matches!(stage.fallback, Some(TradeReplayOutcome::Failed(_)))
+                        || !matches!(series.tick_status, TickStatus::ArchivePending { .. }))
+                {
+                    stage.fallback.unwrap_or(TradeReplayOutcome::Ready(series))
+                } else {
+                    TradeReplayOutcome::Ready(series)
                 };
-                // The receiver is gone whenever the window closed mid-fetch. Normal, not an
-                // error — and exactly the signal that a queued tick stage would now answer no
-                // one, so it is never queued on a failed send.
-                let sent = request.reply.send(served.outcome).is_ok();
-                if sent {
-                    if let Some(stage) = served.tick_stage {
-                        queue.push_back(LaneJob::Ticks(request, Box::new(stage)));
-                    } else if let Some(wait) = native_wait {
+                let mut served = Served {
+                    outcome,
+                    tick_stage: None,
+                };
+                let wait = arm_native_wait(&request, &mut served, Instant::now());
+                if request.reply.send(served.outcome).is_ok() {
+                    if let Some(wait) = wait {
                         hand_back(request, wait);
                     }
                 }
             }
-            LaneJob::Ticks(request, stage) => {
-                if request.cancel.load(Ordering::Relaxed) {
-                    continue;
-                }
-                let stage = *stage;
-                match serve_ticks(agent, gate, &request, &stage, tiles) {
-                    Ok(series) => {
-                        let series = retain_baseline(series, stage.baseline.as_ref());
-                        // A held-tape stage leaves the remembered bar-less answer in place: a
-                        // reopen queues the same stage, which reuses the filed tape.
-                        if stage.fallback.is_none() {
-                            remember_store(
-                                cache,
-                                request.intent,
-                                stage.key,
-                                Remembered::Ready(series.clone()),
-                            );
-                        }
-                        // Normal, not an error, for the same reason as the candle send above.
-                        let outcome = if series.is_empty()
-                            && !matches!(series.tick_status, TickStatus::ArchivePending { .. })
-                        {
-                            stage.fallback.unwrap_or(TradeReplayOutcome::Ready(series))
-                        } else {
-                            TradeReplayOutcome::Ready(series)
-                        };
-                        let mut served = Served {
-                            outcome,
-                            tick_stage: None,
-                        };
-                        let wait = arm_native_wait(&request, &mut served, Instant::now());
-                        if request.reply.send(served.outcome).is_ok() {
-                            if let Some(wait) = wait {
-                                hand_back(request, wait);
-                            }
-                        }
+            // Nothing held behind a bar-less answer: send that answer again, so the
+            // requester keeps it rather than an empty chart.
+            Err(Some(status))
+                if stage.fallback.is_some()
+                    && stage.baseline.is_none()
+                    && (matches!(stage.fallback, Some(TradeReplayOutcome::Failed(_)))
+                        || !matches!(status, TickStatus::ArchivePending { .. })) =>
+            {
+                let mut served = Served {
+                    outcome: stage.fallback.expect("checked by the guard"),
+                    tick_stage: None,
+                };
+                let wait = arm_native_wait(&request, &mut served, Instant::now());
+                if request.reply.send(served.outcome).is_ok() {
+                    if let Some(wait) = wait {
+                        hand_back(request, wait);
                     }
-                    // Nothing held behind a bar-less answer: send that answer again, so the
-                    // requester keeps it rather than an empty chart.
-                    Err(Some(status))
-                        if stage.fallback.is_some()
-                            && !matches!(status, TickStatus::ArchivePending { .. }) =>
-                    {
-                        let mut served = Served {
-                            outcome: stage.fallback.expect("checked by the guard"),
-                            tick_stage: None,
-                        };
-                        let wait = arm_native_wait(&request, &mut served, Instant::now());
-                        if request.reply.send(served.outcome).is_ok() {
-                            if let Some(wait) = wait {
-                                hand_back(request, wait);
-                            }
-                        }
-                    }
-                    Err(Some(status)) => {
-                        let mut series = stage.baseline.clone().unwrap_or_else(|| {
-                            compose(&request, request.address.venue, stage.candles)
-                        });
-                        series.tick_status = if series.source.is_ticks()
-                            && !matches!(status, TickStatus::ArchivePending { .. })
-                        {
-                            TickStatus::Served
-                        } else {
-                            status
-                        };
-                        let mut served = Served {
-                            outcome: TradeReplayOutcome::Ready(series),
-                            tick_stage: None,
-                        };
-                        let wait = arm_native_wait(&request, &mut served, Instant::now());
-                        if request.reply.send(served.outcome).is_ok() {
-                            if let Some(wait) = wait {
-                                hand_back(request, wait);
-                            }
-                        }
-                    }
-                    // The window closed; there is no one left to send a second outcome to.
-                    Err(None) => {}
                 }
             }
+            Err(Some(status)) => {
+                let mut series = stage
+                    .baseline
+                    .clone()
+                    .unwrap_or_else(|| compose(&request, request.address.venue, stage.candles));
+                series.tick_status = if series.source.is_ticks() && !lead_status(status) {
+                    TickStatus::Served
+                } else {
+                    status
+                };
+                let mut served = Served {
+                    outcome: TradeReplayOutcome::Ready(series),
+                    tick_stage: None,
+                };
+                let wait = arm_native_wait(&request, &mut served, Instant::now());
+                if request.reply.send(served.outcome).is_ok() {
+                    if let Some(wait) = wait {
+                        hand_back(request, wait);
+                    }
+                }
+            }
+            // The window closed; there is no one left to send a second outcome to.
+            Err(None) => {}
         }
     }
 }

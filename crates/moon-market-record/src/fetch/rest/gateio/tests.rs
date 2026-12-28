@@ -448,14 +448,8 @@ fn gate_futures_full_page_pages_back_by_time_and_drops_the_rows_already_taken() 
     assert_eq!(boundary_ms, 1_789_726_950_929, "the oldest row's stamp");
     assert_eq!(below_id, 29202, "the oldest row's id");
     let second = boundary_ms.div_euclid(MS_PER_S) * MS_PER_S;
-    let walked = |cursor, end| {
-        crate::fetch::paging::walked_part(
-            &moon_tape_model::coverage::Coverage::none(),
-            (second, end),
-            &page.ticks,
-            cursor,
-        )
-    };
+    let walked =
+        |cursor, end| crate::fetch::paging::walked_part((second, end), &page.ticks, cursor);
     let end = second + 5_000;
     assert_eq!(walked(page.next, end), Some((boundary_ms + 1, end)));
     assert_eq!(walked(page.next, boundary_ms), None);

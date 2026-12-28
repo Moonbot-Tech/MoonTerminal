@@ -366,14 +366,10 @@ impl ReportAxis {
 
     /// Lift one trade's two ends onto true-UTC milliseconds together.
     ///
-    /// The two columns resolve INDEPENDENTLY, so a real row may carry an ms entry and a
-    /// seconds-only exit inside the SAME second — `(x.500, x.000)`. Read literally the exit
-    /// precedes the entry and every downstream guard refuses the trade. It is TRUNCATION, not an
-    /// inversion: a seconds-sourced end is only known to within its own second, so when the two
-    /// ends share a second and at least one came from the seconds column, the seconds-sourced end
-    /// is raised to meet the other. Two MILLISECOND ends that genuinely invert, and any pair more
-    /// than a second apart, are left alone — those are real bad data and the existing guards must
-    /// still see them.
+    /// The core can stamp an instant trade's fills in either order. An exact exit less than
+    /// one second early belongs at entry, even across a second boundary. A seconds-only exit
+    /// may instead have lost its fraction, so reconcile it only within the entry's second.
+    /// Leave larger inversions visible to the replay guards.
     ///
     /// Args:
     ///     buy: The entry stamp, already resolved per column.
@@ -381,8 +377,7 @@ impl ReportAxis {
     ///     core_uid: Stable uid of the core that produced the row.
     ///
     /// Returns:
-    ///     `(buy_utc_ms, close_utc_ms)`, with a same-second mixed-precision inversion collapsed
-    ///     as described above.
+    ///     `(buy_utc_ms, close_utc_ms)`, with an instant trade collapsed at its entry.
     pub fn stamp_pair_to_utc_ms(
         &self,
         buy: ReportStamp,
@@ -391,10 +386,11 @@ impl ReportAxis {
     ) -> (i64, i64) {
         let buy_ms = self.stamp_to_utc_ms(buy, core_uid);
         let close_ms = self.stamp_to_utc_ms(close, core_uid);
-        let same_second = buy_ms.div_euclid(1_000) == close_ms.div_euclid(1_000);
-        let both_exact =
-            matches!(buy, ReportStamp::Millis(_)) && matches!(close, ReportStamp::Millis(_));
-        if close_ms < buy_ms && same_second && !both_exact {
+        let instant = match (buy, close) {
+            (ReportStamp::Millis(_), ReportStamp::Millis(_)) => buy_ms.abs_diff(close_ms) < 1_000,
+            _ => buy_ms.div_euclid(1_000) == close_ms.div_euclid(1_000),
+        };
+        if close_ms < buy_ms && instant {
             return (buy_ms, buy_ms);
         }
         (buy_ms, close_ms)

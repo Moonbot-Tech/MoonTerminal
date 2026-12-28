@@ -100,7 +100,11 @@ fn delayed_native_archive_upgrades_no_route_and_retention_answers() {
                 .is_none()
         );
         let TradeReplayOutcome::Ready(series) = wait
-            .advance(Some(core_series(true)), false, now + Duration::from_secs(3))
+            .advance(
+                Some(core_series(false)),
+                false,
+                now + Duration::from_secs(3),
+            )
             .expect("late archive")
         else {
             panic!("native data lost")
@@ -125,6 +129,107 @@ fn delayed_native_archive_upgrades_no_route_and_retention_answers() {
             expired.tick_status, status,
             "timeout must restore the terminal reason, not leave a pending caption"
         );
+    }
+}
+
+/// A real bar outside the trade keeps the chart context visible through tick upgrades.
+fn context_bar() -> ChartCandle {
+    ChartCandle {
+        t_open_ms: 1_200_000.0,
+        open: 10.0,
+        high: 12.0,
+        low: 9.0,
+        close: 11.0,
+        volume: 5.0,
+        quote_volume: 55.0,
+    }
+}
+
+/// Requiring the full ten minutes at settlement would hide three available minutes and the trade.
+#[test]
+fn short_native_lead_improves_bars_and_core_ticks_only_when_wait_ends() {
+    let mut request = tile_request(mpsc::channel().0);
+    request.window.margin_ms = 600_000;
+    let native = |start| {
+        freeze_core(
+            &request,
+            None,
+            CoreReplayTicks {
+                covered: (start, 1_860_000),
+                ticks: vec![tick(start, 9.0), tick(1_810_000, 10.0)],
+                archive_answered: true,
+            },
+        )
+        .unwrap()
+    };
+    let bars = compose(&request, request.address.venue, vec![context_bar()]);
+    let mut baseline = native(1_800_000);
+    baseline.candles = bars.candles.clone();
+    let now = Instant::now();
+    for fallback in [bars, baseline] {
+        for settled in [true, false] {
+            let mut wait = NativeWait::new(TradeReplayOutcome::Ready(fallback.clone()), now);
+            assert!(wait.advance(Some(native(1_620_000)), false, now).is_none());
+            let end = if settled { now } else { wait.expires };
+            let Some(TradeReplayOutcome::Ready(series)) =
+                wait.advance(Some(native(1_620_000)), settled, end)
+            else {
+                panic!("missing final answer")
+            };
+            assert_eq!(series.source, TradeReplaySource::CoreTicks);
+            assert_eq!(series.covered.spans(), &[(1_620_000, 1_860_000)]);
+            assert_eq!(series.candles.len(), 1);
+            assert_eq!(series.tick_status, TickStatus::Served);
+            let mut out = crate::market::ChartHistoryBuffers::default();
+            series.read_into(0.0, 1_200_000.0, 1_860_000.0, None, &mut out);
+            assert_eq!(out.ticks.len(), 2);
+            assert_eq!(out.ticks[0].time_ms, 1_620_000.0);
+        }
+    }
+}
+
+/// A partial upgrade must keep the venue's reason until the full lead becomes available.
+#[test]
+fn short_native_upgrade_keeps_the_reason_for_the_missing_lead() {
+    let now = Instant::now();
+    for status in [
+        TickStatus::ArchivePending { retry_at_ms: 123 },
+        TickStatus::RateLimited { retry_in_s: 7 },
+        TickStatus::Failed,
+        TickStatus::NoRoute,
+    ] {
+        let mut baseline = core_series(true);
+        baseline.tick_status = status;
+        let mut wait = NativeWait::new(TradeReplayOutcome::Ready(baseline), now);
+        let mut partial = core_series(true);
+        partial.covered.add((30_000, 59_999));
+        partial.ticks.insert(0, tick(30_000, 9.0));
+        assert!(matches!(
+            wait.advance(Some(partial), true, now),
+            Some(TradeReplayOutcome::Ready(s)) if s.tick_status == status && s.ticks.len() == 3
+        ));
+        assert!(matches!(
+            wait.advance(Some(core_series(false)), true, now),
+            Some(TradeReplayOutcome::Ready(s)) if s.tick_status == TickStatus::ContextUnavailable
+        ));
+    }
+}
+
+/// A shorter or equal partial archive must not replace the exchange prints already drawn.
+#[test]
+fn settled_native_wait_keeps_a_baseline_without_a_coverage_gain() {
+    let now = Instant::now();
+    let mut shown = core_series(true);
+    shown.source = TradeReplaySource::Ticks;
+    for start in [60_000, 90_000] {
+        let mut candidate = core_series(true);
+        candidate.covered = Coverage::one((start, 120_000));
+        candidate.ticks[0] = tick(start, 12.0);
+        let mut wait = NativeWait::new(TradeReplayOutcome::Ready(shown.clone()), now);
+        assert!(matches!(
+            wait.advance(Some(candidate), true, now),
+            Some(TradeReplayOutcome::Ready(series)) if series.source == TradeReplaySource::Ticks
+        ));
     }
 }
 
@@ -283,7 +388,7 @@ fn core_replay_preserves_wide_candle_stage() {
     assert!(series.partial);
 }
 
-/// A newly arrived core archive upgrades candles and cancels their pending exchange tick stage.
+/// A newly arrived core archive with the whole lead cancels the pending exchange tick stage.
 #[test]
 fn core_replay_rechecks_after_candles_and_keeps_context() {
     let reads = Cell::new(0);
@@ -303,7 +408,9 @@ fn core_replay_rechecks_after_candles_and_keeps_context() {
     });
     let route = trade_route(bars.venue.expect("known venue")).expect("spot trade route");
     let stage = TickStage {
+        desktop: true,
         baseline: None,
+        progress: RefCell::default(),
         route: Some(route),
         archive: None,
         key: OutcomeKey {
@@ -322,7 +429,7 @@ fn core_replay_rechecks_after_candles_and_keeps_context() {
     let served = core_first(
         || {
             reads.set(reads.get() + 1);
-            (reads.get() == 2).then(|| core_series(true))
+            (reads.get() == 2).then(|| core_series(false))
         },
         || Served {
             outcome: TradeReplayOutcome::Ready(bars),
@@ -333,7 +440,7 @@ fn core_replay_rechecks_after_candles_and_keeps_context() {
         panic!("core upgrade lost")
     };
     assert_eq!(series.source, TradeReplaySource::CoreTicks);
-    assert_eq!(series.covered, Coverage::one((60_000, 120_000)));
+    assert_eq!(series.covered, Coverage::one((0, 180_000)));
     assert_eq!(
         series.candles.len(),
         1,
@@ -437,7 +544,7 @@ fn late_core_upgrade_is_detected_between_pages() {
     assert!(!probe.stop(false, now, &none, || panic!("early rescan")));
     assert!(
         probe.stop(false, now + Duration::from_millis(500), &none, || Some(
-            core_series(true)
+            core_series(false)
         ))
     );
     assert!(probe.ready.into_inner().is_some());
@@ -472,49 +579,30 @@ fn paginator_publishes_contiguous_groups() {
 /// A partly walked tile proves only the stretch its cursor direction actually walked: a backward
 /// page to the right of the prefix is its own suffix, never the gap beside the prefix; a forward
 /// one abuts the prefix and extends it; an undocumented order proves nothing beside a completed
-/// stretch and only the rows' own extent with none.
+/// stretch or on its own.
 #[test]
 fn partial_page_progress_respects_pagination_direction() {
     let rows = [tick(250, 10.0), tick(299, 11.0)];
     let prefix = Coverage::one((100, 199));
     assert_eq!(
-        walked_part(
-            &prefix,
-            (200, 299),
-            &rows,
-            Some(rest::TradeCursor::LessThanId(42))
-        ),
-        Some((250, 299))
+        walked_part((200, 299), &rows, Some(rest::TradeCursor::LessThanId(42))),
+        Some((251, 299))
     );
     let mut backward = prefix.clone();
-    backward.add((250, 299));
-    assert_eq!(backward.spans(), &[(100, 199), (250, 299)]);
+    backward.add((251, 299));
+    assert_eq!(backward.spans(), &[(100, 199), (251, 299)]);
     assert_eq!(
-        walked_part(
-            &prefix,
-            (200, 299),
-            &rows,
-            Some(rest::TradeCursor::FromId(42))
-        ),
-        Some((200, 299))
+        walked_part((200, 299), &rows, Some(rest::TradeCursor::FromId(42))),
+        Some((200, 298))
     );
     let mut forward = prefix.clone();
-    forward.add((200, 299));
-    assert_eq!(forward.spans(), &[(100, 299)]);
+    forward.add((200, 298));
+    assert_eq!(forward.spans(), &[(100, 298)]);
     assert_eq!(
-        walked_part(&prefix, (200, 299), &rows, Some(rest::TradeCursor::Page(2))),
+        walked_part((200, 299), &rows, Some(rest::TradeCursor::Page(2))),
         None
     );
-    assert_eq!(
-        walked_part(
-            &Coverage::none(),
-            (200, 299),
-            &rows,
-            Some(rest::TradeCursor::Page(2))
-        ),
-        Some((250, 299))
-    );
-    assert_eq!(walked_part(&prefix, (200, 299), &[], None), None);
+    assert_eq!(walked_part((200, 299), &[], None), None);
 }
 
 /// Builds one real-looking trade row for a deterministic fake page.
@@ -788,7 +876,9 @@ fn tile_stage(request: &TradeReplayRequest) -> TickStage {
     let route = trade_route(request.address.venue.expect("known venue"))
         .expect("Binance spot trades route");
     TickStage {
+        desktop: true,
         baseline: None,
+        progress: RefCell::default(),
         route: Some(route),
         archive: None,
         key: OutcomeKey {
@@ -861,7 +951,7 @@ fn settled_walk_leaves_the_future_tail_open_for_capture() {
             std::time::UNIX_EPOCH + Duration::from_millis((close + after) as u64),
         ));
         let series = serve_ticks_with(
-            &rest::agent(),
+            no_page,
             &ReplayGate::new(),
             &request,
             &stage,
@@ -875,6 +965,290 @@ fn settled_walk_leaves_the_future_tail_open_for_capture() {
         assert_eq!(series.covered.covers(&full), count == 2);
         assert!(series.partial, "the wider candle context remains unchanged");
     }
+}
+
+/// A ring starting at entry must leave the lead to the next source, even if it has the tail.
+#[test]
+fn chart_lead_survives_partial_core_and_settled_cache_shortcuts() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.window.margin_ms = 600_000;
+    let stage = tile_stage(&request);
+    let mut native = core_series(true);
+    native.window = request.window;
+    native.covered = Coverage::one((1_800_000, 2_460_000));
+    native.ticks = vec![tick(1_800_000, 10.0), tick(1_860_000, 11.0)];
+    let bars = || Served {
+        outcome: TradeReplayOutcome::Ready(compose(&request, request.address.venue, Vec::new())),
+        tick_stage: Some(stage.clone()),
+    };
+    let served = core_first(|| Some(native.clone()), bars);
+    let upgrade = served.tick_stage.expect("entry alone cancelled the lead");
+    assert_eq!(upgrade.baseline.unwrap().covered, native.covered);
+    assert!(matches!(served.outcome, TradeReplayOutcome::Ready(s)
+        if s.tick_status == TickStatus::Streaming && s.ticks.len() == 2));
+    let probe = CoreUpgradeProbe::new(Instant::now());
+    assert!(
+        !probe.stop(false, probe.next.get(), &native.covered, || Some(
+            native.clone()
+        ))
+    );
+    let cache = Mutex::new(VecDeque::new());
+    remember_store(
+        &cache,
+        request.intent,
+        stage.key.clone(),
+        Remembered::Ready(native.clone()),
+    );
+    let gate = ReplayGate::new();
+    gate.refuse(stage.key.host, Instant::now());
+    let hit = serve(&rest::agent(), &gate, &cache, &request);
+    assert!(hit.tick_stage.is_some(), "a short cache hit hid the lead");
+    native.covered = Coverage::one((1_200_000, 1_860_000));
+    remember_store(
+        &cache,
+        request.intent,
+        stage.key.clone(),
+        Remembered::Ready(native.clone()),
+    );
+    let unpaid_tail = serve(&rest::agent(), &gate, &cache, &request);
+    assert!(
+        unpaid_tail.tick_stage.is_some(),
+        "cache hid the unpaid tail"
+    );
+    native.covered = Coverage::one((1_200_000, 2_460_000));
+    assert!(
+        core_first(|| Some(native.clone()), bars)
+            .tick_stage
+            .is_none()
+    );
+}
+
+/// An earlier page can end in the middle of several prints sharing one millisecond.
+#[test]
+fn replay_followup_excludes_the_last_incomplete_millisecond() {
+    let rows = [tick(120, 10.0), tick(140, 11.0), tick(140, 12.0)];
+    for (cursor, expected) in [
+        (rest::TradeCursor::FromId(3), Some((100, 139))),
+        (rest::TradeCursor::LessThanId(3), Some((121, 160))),
+        (rest::TradeCursor::Page(2), None),
+    ] {
+        assert_eq!(walked_part((100, 160), &rows, Some(cursor)), expected);
+    }
+}
+
+/// A short ring cannot finish the follow-up before its native archive arrives.
+#[test]
+fn replay_followup_waits_for_the_whole_lead() {
+    let now = Instant::now();
+    let mut served = Served {
+        outcome: TradeReplayOutcome::Ready(core_series(true)),
+        tick_stage: None,
+    };
+    let mut wait = prepare_native_wait(&mut served, now).expect("short ring");
+    assert!(wait.advance(Some(core_series(true)), false, now).is_none());
+    assert!(
+        matches!(wait.advance(Some(core_series(false)), false, now + Duration::from_secs(2)),
+        Some(TradeReplayOutcome::Ready(s)) if s.covered.contains((0, 120_000)))
+    );
+}
+
+/// After a machine was off the whole position can exist only on the station.
+#[test]
+fn replay_followup_requests_the_position_from_the_station() {
+    let (reply, _rx) = mpsc::channel();
+    let req = tile_request(reply);
+    let key = (req.address.exchange_key.clone(), req.market.clone());
+    let tiles = Mutex::new(TickTileStore::default());
+    ticks::station_tape(
+        &tiles,
+        None,
+        &key,
+        ticks::station_gaps(&tiles, &key, &req.window.focus_spans()),
+        &req.cancel,
+        |want, _, _| {
+            assert_eq!(want.spans, [(1_500_000, 2_160_000)]);
+            true
+        },
+    );
+}
+
+/// A soft stop on a busy lead must still leave room for the first tail tile.
+#[test]
+fn replay_followup_reserves_the_tail_and_leaves_unsettled_time_open() {
+    let (reply, _rx) = mpsc::channel();
+    let req = tile_request(reply);
+    let mut plan = tick_plan(
+        req.window,
+        TradeRoute::BinanceSpotAggTrades,
+        None,
+        ReplayIntent::Chart,
+    );
+    ticks::protect_chart_lead(&mut plan, req.window, 1_900_000);
+    assert_eq!(plan.slices.last(), Some(&(1_860_001, 1_890_000)));
+    assert_eq!(plan.trade_len, 3);
+}
+
+/// A fresh tail must stay writable by the settle capture. A dense position must leave the
+/// lead under the existing hard budget even when the soft page ceiling is exhausted.
+#[test]
+fn chart_lead_keeps_protection_and_excludes_future_tape() {
+    let (reply, _rx) = mpsc::channel();
+    let request = tile_request(reply);
+    for route in [
+        TradeRoute::BinanceSpotAggTrades,
+        TradeRoute::OkxHistoryTrades,
+    ] {
+        let mut plan = tick_plan(request.window, route, None, ReplayIntent::Chart);
+        assert!(ticks::protect_chart_lead(
+            &mut plan,
+            request.window,
+            1_900_000
+        ));
+        assert_eq!(plan.slices[2], (1_860_001, 1_890_000));
+        let mut calls = 0;
+        let answer = paginate_ticks(
+            route,
+            &plan,
+            TICK_BUDGET,
+            1,
+            || false,
+            |_| false,
+            &mut FakeObserver::default(),
+            |from, _, _| {
+                calls += 1;
+                page(vec![tick(from, 10.0)])
+            },
+        );
+        let TickVerdict::Ready(harvest) = answer else {
+            panic!("no prints")
+        };
+        assert_eq!(calls, 3);
+        assert_eq!(harvest.covered, Coverage::one((1_500_000, 1_890_000)));
+    }
+}
+
+/// Reusing a position-only tile as settled would hide both earlier prints and their volume.
+#[test]
+fn chart_lead_fills_once_and_survives_refusal() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.window.margin_ms = 600_000;
+    let mut stage = tile_stage(&request);
+    let tiles = Mutex::new(TickTileStore::default());
+    stage.baseline = freeze_core(
+        &request,
+        Some(&tiles),
+        CoreReplayTicks {
+            covered: (1_800_000, 1_860_000),
+            ticks: vec![tick(1_800_000, 10.0), tick(1_860_000, 11.0)],
+            archive_answered: true,
+        },
+    );
+    // The ring advances while the request waits. Its new tail is still core tape.
+    lock_tiles(&tiles).insert(
+        (request.address.exchange_key.clone(), request.market.clone()),
+        1_860_001,
+        2_460_000,
+        vec![tick(2_000_000, 12.0)],
+        TileSource::Core,
+    );
+    let calls = Cell::new(0);
+    for refuse in [true, false, false] {
+        let series = serve_ticks_with(
+            |route, from, to, cursor| {
+                calls.set(calls.get() + 1);
+                assert_eq!(Some(route), stage.route);
+                assert_eq!((from, to), (1_200_000, 1_799_999));
+                assert!(cursor.is_none());
+                if refuse {
+                    return Err(FetchError::Throttled {
+                        retry_after_s: Some(5),
+                        diagnostic: "limited".into(),
+                    });
+                }
+                page(vec![tick(from, 8.0), tick(to, 9.0)])
+            },
+            &ReplayGate::new(),
+            &request,
+            &stage,
+            &tiles,
+            None,
+            |_, _, _, _| panic!("unexpected archive"),
+        )
+        .expect("held prints must survive");
+        assert_eq!(ticks_settled(&series), !refuse);
+        if refuse {
+            assert_eq!(series.ticks.len(), 3);
+            assert_eq!(series.source, TradeReplaySource::CoreTicks);
+            assert!(matches!(series.tick_status, TickStatus::RateLimited { .. }));
+            assert!(!series.covered.contains_ms(1_799_999));
+            continue;
+        }
+        assert_eq!(series.covered, request.window.focus_spans());
+        assert_eq!(series.side_slots.len(), 5);
+        let mut chart = super::super::ChartHistoryBuffers::default();
+        series.read_into(0.0, 0.0, 3_600_000.0, None, &mut chart);
+        assert_eq!(
+            chart
+                .ticks
+                .iter()
+                .map(|t| t.time_ms as i64)
+                .collect::<Vec<_>>(),
+            [1_200_000, 1_799_999, 1_800_000, 1_860_000, 2_000_000]
+        );
+    }
+    assert_eq!(calls.get(), 2, "reopen must reuse the recovered lead");
+}
+
+/// A partial station reply must shrink the exchange request without covering the unpaid gap.
+#[test]
+fn chart_lead_uses_only_missing_station_stretches() {
+    let (reply, _rx) = mpsc::channel();
+    let request = tile_request(reply);
+    let key = (request.address.exchange_key.clone(), request.market.clone());
+    let tiles = Mutex::new(TickTileStore::default());
+    lock_tiles(&tiles).insert(
+        key.clone(),
+        1_700_000,
+        2_160_000,
+        vec![tick(1_800_000, 10.0)],
+        TileSource::Core,
+    );
+    ticks::station_tape(
+        &tiles,
+        None,
+        &key,
+        ticks::station_gaps(&tiles, &key, &request.window.focus_spans()),
+        &request.cancel,
+        |want, _, file| {
+            assert_eq!(want.spans, [(1_500_000, 1_699_999)]);
+            file(
+                1_600_000,
+                1_699_999,
+                vec![tick(1_600_000, 9.0)],
+                Some(TileSource::Core),
+            );
+            true
+        },
+    );
+    let stage = tile_stage(&request);
+    let series = serve_ticks_with(
+        |_, from, to, _| {
+            assert_eq!((from, to), (1_500_000, 1_599_999));
+            page(vec![tick(from, 8.0)])
+        },
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        None,
+        |_, _, _, _| panic!("unexpected archive"),
+    )
+    .expect("combined tape");
+    assert_eq!(series.covered, request.window.focus_spans());
+    assert_eq!(series.ticks.len(), 3);
+    assert!(ticks::station_gaps(&tiles, &key, &request.window.focus_spans()).is_empty());
 }
 
 /// Daily archives must serve Bybit and old Binance futures without entering REST paging.
@@ -904,7 +1278,7 @@ fn archived_focus_serves_bybit_and_old_binance_without_rest() {
             venue_caps::archive_route(request.address.venue.expect("known venue"), &request.market);
         let focus = request.window.focus_spans();
         let series = serve_ticks_with(
-            &rest::agent(),
+            no_page,
             &ReplayGate::new(),
             &request,
             &stage,
@@ -961,7 +1335,7 @@ fn bybit_chart_with_partial_tiles_covers_the_trade() {
     );
     let trade = (1_800_000, 1_860_000);
     let series = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1028,12 +1402,11 @@ fn chart_intent_fetches_only_uncovered_focus_days() {
         vec![tick(midnight - 1000, 10.0)],
         TileSource::Venue,
     );
-    let agent = rest::agent();
     let gate = ReplayGate::new();
     let fetched = Cell::new(false);
     for _ in 0..2 {
         let series = serve_ticks_with(
-            &agent,
+            no_page,
             &gate,
             &request,
             &stage,
@@ -1083,7 +1456,7 @@ fn chart_archive_covers_both_ends_crossing_midnight() {
     let stage = tile_stage_for_archive(&request);
     let expected = Coverage::from_spans([(open - 1000, open + 1000), (close - 1000, close + 1000)]);
     let series = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1128,7 +1501,7 @@ fn chart_archive_caps_a_ninety_day_focus_at_its_endpoints() {
         Coverage::from_spans([(open - 1000, open + day - 1), (close - day, close + 1000)]);
     let stage = tile_stage_for_archive(&request);
     let series = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1162,7 +1535,7 @@ fn cancelled_chart_archive_files_only_completed_spans() {
     let stage = tile_stage_for_archive(&request);
     let completed = Coverage::one((1_500_000, 1_799_999));
     let result = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1200,7 +1573,7 @@ fn chart_archive_transport_failure_retries_on_reopen() {
     let stage = tile_stage_for_archive(&request);
     let tiles = Mutex::new(TickTileStore::default());
     let mut series = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1219,7 +1592,7 @@ fn chart_archive_transport_failure_retries_on_reopen() {
     let next_stage = stage_and_stamp(request.address.venue, &stage.key, &mut series);
     assert_eq!(series.tick_status, TickStatus::Pending);
     let next = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &next_stage,
@@ -1272,7 +1645,7 @@ fn chart_keeps_archive_pending_with_or_without_held_ticks() {
     };
     let answer = || {
         serve_ticks_with(
-            &rest::agent(),
+            no_page,
             &ReplayGate::new(),
             &request,
             &stage,
@@ -1308,30 +1681,169 @@ fn chart_keeps_archive_pending_with_or_without_held_ticks() {
     }
 }
 
-/// A venue with a REST trade route keeps the chart off its daily archive after retention.
+/// After REST retention, the archive must fill only the lead and a reopen must reuse it.
 #[test]
-fn rest_venue_chart_skips_archive_after_retention() {
+fn rest_venue_chart_recovers_the_lead_after_retention() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = crate::venue::venue(4);
+    let stage = tile_stage_for_archive(&request);
+    assert!(stage.route.is_some() && stage.archive.is_some());
+    let tiles = Mutex::new(TickTileStore::default());
+    lock_tiles(&tiles).insert(
+        (request.address.exchange_key.clone(), request.market.clone()),
+        1_800_000,
+        2_160_000,
+        vec![tick(1_800_000, 10.0)],
+        TileSource::Core,
+    );
+    let called = Cell::new(false);
+    for _ in 0..2 {
+        let series = serve_ticks_with(
+            no_page,
+            &ReplayGate::new(),
+            &request,
+            &stage,
+            &tiles,
+            None,
+            |_, _, missing, _| {
+                assert!(!called.replace(true));
+                assert_eq!(*missing, Coverage::one((1_500_000, 1_799_999)));
+                Ok(archive::ArchiveFill {
+                    covered: missing.clone(),
+                    ticks: vec![tick(1_500_000, 9.0)],
+                    deferred: None,
+                })
+            },
+        )
+        .expect("chart tape");
+        assert_eq!(series.covered, request.window.focus_spans());
+        assert_eq!(series.ticks.len(), 2);
+    }
+}
+
+/// Keep the pending caption while waiting for an actual improvement from the core.
+#[test]
+fn pending_lead_keeps_the_core_source_and_publication_time() {
     let (reply, _rx) = mpsc::channel();
     let mut request = tile_request(reply);
     request.address.venue = Some(crate::venue::Venue {
-        brand: crate::venue::Brand::Binance,
+        brand: crate::venue::Brand::Bybit,
         kind: crate::venue::MarketKind::Futures,
     });
-    let stage = tile_stage_for_archive(&request);
-    assert!(stage.route.is_some() && stage.archive.is_some());
+    let tiles = Mutex::new(TickTileStore::default());
+    let mut stage = tile_stage_for_archive(&request);
+    stage.baseline = freeze_core(
+        &request,
+        Some(&tiles),
+        CoreReplayTicks {
+            covered: (1_800_000, 1_860_000),
+            ticks: vec![tick(1_800_000, 10.0), tick(1_860_000, 11.0)],
+            archive_answered: true,
+        },
+    );
+    let series = serve_ticks_with(
+        no_page,
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        None,
+        |_, _, _, _| Err(archive::ArchiveError::NotPublished),
+    )
+    .expect("core tape survives an unpublished day");
+    assert!(!ticks_settled(&series));
+    assert_eq!(series.source, TradeReplaySource::CoreTicks);
+    assert!(matches!(
+        series.tick_status,
+        TickStatus::ArchivePending { .. }
+    ));
+    let mut served = Served {
+        outcome: TradeReplayOutcome::Ready(series),
+        tick_stage: None,
+    };
+    let now = Instant::now();
+    let mut wait = prepare_native_wait(&mut served, now).expect("missing lead");
+    assert!(
+        matches!(&served.outcome, TradeReplayOutcome::Ready(s) if matches!(s.tick_status, TickStatus::ArchivePending { .. }))
+    );
+    assert!(wait.advance(stage.baseline.clone(), false, now).is_none());
+    let mut wider = stage.baseline.unwrap();
+    wider.covered = request.window.focus_spans();
+    assert!(
+        matches!(wait.advance(Some(wider), false, now + Duration::from_secs(1)), Some(TradeReplayOutcome::Ready(s)) if covers_lead(&s))
+    );
+}
+
+/// A temporary file outage must not masquerade as an expired REST window.
+#[test]
+fn expired_rest_with_an_unreachable_archive_reports_failure() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = crate::venue::venue(4);
     let result = serve_ticks_with(
-        &rest::agent(),
+        no_page,
+        &ReplayGate::new(),
+        &request,
+        &tile_stage_for_archive(&request),
+        &Mutex::new(TickTileStore::default()),
+        None,
+        |_, _, _, _| Err(archive::ArchiveError::Transient("offline".into())),
+    );
+    assert!(matches!(result, Err(Some(TickStatus::Failed))));
+}
+
+/// A file timeout interrupts bulk backoff without making the whole window appear closed.
+#[test]
+fn file_deadline_interrupts_only_the_bulk_read() {
+    let cancel = AtomicBool::new(false);
+    let result = archive::bounded_read(&cancel, Duration::ZERO, |stop| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !stop.load(Ordering::Relaxed) {
+            assert!(Instant::now() < deadline, "file retry never interrupted");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(archive::ArchiveError::Transient("stopped".into()))
+    });
+    assert!(result.is_err());
+    assert!(!cancel.load(Ordering::Relaxed));
+}
+
+/// Clipping a downloaded day at entry would leave a cold chart with only pre-trade prints.
+#[test]
+fn expired_chart_archive_keeps_the_position_on_a_cold_read() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.address.venue = crate::venue::venue(4);
+    let stage = tile_stage_for_archive(&request);
+    let series = serve_ticks_with(
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
         &Mutex::new(TickTileStore::default()),
         None,
-        |_, _, _, _| panic!("the chart reached the REST venue's archive"),
-    );
-    assert!(matches!(
-        result,
-        Err(Some(TickStatus::OutOfRetention { .. }))
-    ));
+        |_, _, missing, _| {
+            assert_eq!(*missing, Coverage::one((1_500_000, 2_160_000)));
+            Ok(archive::ArchiveFill {
+                covered: missing.clone(),
+                ticks: vec![tick(1_500_000, 9.0), tick(1_830_000, 10.0)],
+                deferred: None,
+            })
+        },
+    )
+    .expect("archived position");
+    assert_eq!(series.ticks[1].time_ms, 1_830_000.0);
+}
+
+/// An archive fixture must never fall through to a real REST request.
+fn no_page(
+    _: TradeRoute,
+    _: i64,
+    _: i64,
+    _: Option<rest::TradeCursor>,
+) -> Result<TradePage, FetchError> {
+    panic!("unexpected REST page")
 }
 
 /// A model spanning many days must not download more than three daily archives per request.
@@ -1357,7 +1869,7 @@ fn model_archive_request_is_limited_to_three_days() {
     };
     let stage = tile_stage_for_archive(&request);
     let series = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1388,7 +1900,9 @@ fn tile_stage_for_archive(request: &TradeReplayRequest) -> TickStage {
         margin_ms: request.window.margin_ms,
         long_position_ms: request.window.long_position_ms,
     };
-    tick_stage_for(request.address.venue, &key, &[])
+    let mut stage = tick_stage_for(request.address.venue, &key, &[]);
+    stage.desktop = true;
+    stage
 }
 
 /// Turning publication gaps into NoRoute strands linear rows; inverse and PERP stay terminal.
@@ -1423,7 +1937,7 @@ fn unpublished_archive_focus_is_retryable_and_published_focus_fetches_again() {
         let tiles = Mutex::new(TickTileStore::default());
         for _ in 0..2 {
             let answer = serve_ticks_with(
-                &rest::agent(),
+                no_page,
                 &ReplayGate::new(),
                 &request,
                 &stage,
@@ -1451,7 +1965,7 @@ fn unpublished_archive_focus_is_retryable_and_published_focus_fetches_again() {
             TileSource::Core,
         );
         let partial = serve_ticks_with(
-            &rest::agent(),
+            no_page,
             &ReplayGate::new(),
             &request,
             &stage,
@@ -1476,7 +1990,7 @@ fn unpublished_archive_focus_is_retryable_and_published_focus_fetches_again() {
         request.window.close_ms -= 5 * day_ms;
         let stage = tile_stage_for_archive(&request);
         let series = serve_ticks_with(
-            &rest::agent(),
+            no_page,
             &ReplayGate::new(),
             &request,
             &stage,
@@ -1510,7 +2024,7 @@ fn delayed_published_archive_remains_retryable() {
     });
     let stage = tile_stage_for_archive(&request);
     let answer = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1566,7 +2080,7 @@ fn warm_disk_cold_tiles_skip_archive() {
         .expect("fixture writes must finish before testing warm-disk hydration");
     let stage = tile_stage_for_archive(&request);
     let answer = serve_ticks_with(
-        &rest::agent(),
+        no_page,
         &ReplayGate::new(),
         &request,
         &stage,
@@ -1614,8 +2128,15 @@ fn a_focus_held_by_the_tiles_is_served_without_a_walk() {
         ],
         TileSource::Venue,
     );
-    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
-        .expect("served from the tiles");
+    let series = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        &ReplayIo::default(),
+    )
+    .expect("served from the tiles");
     assert!(ticks_settled(&series));
     assert_eq!(series.source, TradeReplaySource::Ticks);
     assert_eq!(series.tick_status, TickStatus::Served);
@@ -1649,7 +2170,14 @@ fn a_route_less_stage_serves_captured_tiles_or_prints_no_route() {
     stage.route = None;
     let key = (request.address.exchange_key.clone(), request.market.clone());
     let tiles = Mutex::new(TickTileStore::default());
-    let outcome = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles);
+    let outcome = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        &ReplayIo::default(),
+    );
     assert!(
         matches!(outcome, Err(Some(TickStatus::NoRoute))),
         "{outcome:?}"
@@ -1661,8 +2189,15 @@ fn a_route_less_stage_serves_captured_tiles_or_prints_no_route() {
         vec![tick(1_750_000, 9.0), tick(1_850_000, 10.0)],
         TileSource::Core,
     );
-    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
-        .expect("served from the captured tile");
+    let series = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        &ReplayIo::default(),
+    )
+    .expect("served from the captured tile");
     assert!(
         !ticks_settled(&series),
         "a later capture may widen the tiles, so a reopen re-decides"
@@ -1686,7 +2221,14 @@ fn a_window_past_the_routes_retention_is_served_from_the_tiles() {
     assert_eq!(stage.route, Some(TradeRoute::BinanceUsdMAggTrades));
     let key = (request.address.exchange_key.clone(), request.market.clone());
     let tiles = Mutex::new(TickTileStore::default());
-    let outcome = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles);
+    let outcome = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        &ReplayIo::default(),
+    );
     assert!(
         matches!(outcome, Err(Some(TickStatus::OutOfRetention { .. }))),
         "{outcome:?}"
@@ -1698,8 +2240,15 @@ fn a_window_past_the_routes_retention_is_served_from_the_tiles() {
         vec![tick(1_700_000, 10.0), tick(1_830_000, 11.0)],
         TileSource::Venue,
     );
-    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
-        .expect("served from the tiles past the retention");
+    let series = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        &ReplayIo::default(),
+    )
+    .expect("served from the tiles past the retention");
     assert_eq!(series.covered, Coverage::one((1_500_000, 2_160_000)));
     assert_eq!(series.ticks.len(), 2);
 }
@@ -1728,7 +2277,14 @@ fn an_empty_covered_focus_is_no_trades() {
         .lock()
         .unwrap()
         .insert(key, 1_400_000, 2_200_000, Vec::new(), TileSource::Venue);
-    let outcome = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles);
+    let outcome = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        &ReplayIo::default(),
+    );
     assert!(
         matches!(outcome, Err(Some(TickStatus::NoTrades))),
         "{outcome:?}"
@@ -1984,7 +2540,14 @@ fn an_unknown_venue_is_served_from_its_core() {
     assert!(stage.archive.is_none());
     let tiles = Mutex::new(TickTileStore::default());
     assert!(matches!(
-        serve_ticks(&rest::agent(), &ReplayGate::new(), &request, stage, &tiles),
+        serve_ticks(
+            &rest::agent(),
+            &ReplayGate::new(),
+            &request,
+            stage,
+            &tiles,
+            &ReplayIo::default()
+        ),
         Err(Some(TickStatus::NoRoute))
     ));
     for &(from, to) in request.window.focus_spans().spans() {
@@ -1999,7 +2562,15 @@ fn an_unknown_venue_is_served_from_its_core() {
             TileSource::Core,
         );
     }
-    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, stage, &tiles).unwrap();
+    let series = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        stage,
+        &tiles,
+        &ReplayIo::default(),
+    )
+    .unwrap();
     assert!(series.source.is_ticks());
     assert!(series.venue.is_none());
     let first_key = stage.key.clone();
@@ -2119,7 +2690,14 @@ fn a_remembered_empty_candle_answer_still_serves_the_held_tape() {
     );
     let tiles = Mutex::new(TickTileStore::default());
     assert!(matches!(
-        serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles),
+        serve_ticks(
+            &rest::agent(),
+            &ReplayGate::new(),
+            &request,
+            &stage,
+            &tiles,
+            &ReplayIo::default()
+        ),
         Err(Some(TickStatus::NoRoute))
     ));
     tiles.lock().unwrap().insert(
@@ -2129,8 +2707,15 @@ fn a_remembered_empty_candle_answer_still_serves_the_held_tape() {
         vec![tick(1_750_000, 9.0), tick(1_850_000, 10.0)],
         TileSource::Core,
     );
-    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
-        .expect("served from the held tape");
+    let series = serve_ticks(
+        &rest::agent(),
+        &ReplayGate::new(),
+        &request,
+        &stage,
+        &tiles,
+        &ReplayIo::default(),
+    )
+    .expect("served from the held tape");
     assert!(series.source.is_ticks());
     assert_eq!(series.ticks.len(), 2);
     assert!(series.candles.is_empty(), "prints without bars");
@@ -2322,4 +2907,714 @@ fn forgetting_a_market_drops_its_answers_and_keeps_the_rest() {
     for key in &dropped {
         assert!(remember_lookup(&cache, key, 1).is_none(), "{key:?} kept");
     }
+}
+
+/// A busy transport serves both windows in order, even after their exchange waits expire.
+/// A failed pull keeps the outage timer if its window closed during the call.
+#[test]
+fn station_handoff_resumes_once_and_files_late_answers() {
+    static SIGNALS: OnceLock<(Sender<String>, Mutex<Receiver<()>>)> = OnceLock::new();
+    let (started, entering) = mpsc::channel();
+    let (release, stalled) = mpsc::channel();
+    SIGNALS.set((started, Mutex::new(stalled))).unwrap();
+    let station = Arc::new(Station::new(
+        || true,
+        |want, _, file| {
+            let (started, stalled) = SIGNALS.get().unwrap();
+            started.send(want.market.clone()).unwrap();
+            stalled
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap();
+            assert_eq!(want.spans, [(1_500_000, 2_160_000)]);
+            file(
+                1_500_000,
+                1_799_999,
+                vec![tick(1_520_000, 1.0)],
+                Some(TileSource::Core),
+            );
+            want.market == "XALPHA"
+        },
+    ));
+    let tiles = Arc::new(Mutex::new(TickTileStore::default()));
+    let (send, receive) = mpsc::channel();
+    let make = |market: &str| {
+        let mut req = tile_request(mpsc::channel().0);
+        req.market = market.into();
+        let stage = tile_stage(&req);
+        (req, stage)
+    };
+    let second = make("XBETA");
+    let cancel = second.0.cancel.clone();
+    for job in [make("XALPHA"), second] {
+        assert!(
+            station_prefill(
+                &station,
+                job,
+                &send,
+                tiles.clone(),
+                None,
+                Duration::from_millis(25)
+            )
+            .is_none()
+        );
+        receive
+            .recv_timeout(Duration::from_secs(2))
+            .expect("exchange was blocked");
+    }
+    assert_eq!(
+        entering.recv_timeout(Duration::from_secs(3)).unwrap(),
+        "XALPHA"
+    );
+    release.send(()).unwrap();
+    assert_eq!(
+        entering.recv_timeout(Duration::from_secs(3)).unwrap(),
+        "XBETA"
+    );
+    cancel.store(true, Ordering::Relaxed);
+    release.send(()).unwrap();
+    assert!(
+        station_prefill(
+            &station,
+            make("XGAMMA"),
+            &send,
+            tiles.clone(),
+            None,
+            Duration::from_secs(10)
+        )
+        .is_none()
+    );
+    receive
+        .recv_timeout(Duration::from_secs(2))
+        .expect("backoff must resume without SSH");
+    assert!(entering.try_recv().is_err());
+    for name in ["XALPHA", "XBETA"] {
+        let key = ("3:00000000".into(), name.into());
+        assert!(
+            lock_tiles(&tiles)
+                .gaps(&key, 1_500_000, 1_799_999)
+                .is_empty()
+        );
+    }
+    assert!(receive.try_recv().is_err());
+    let crash = Arc::new(Station::new(|| true, |_, _, _| panic!("transport")));
+    assert!(
+        station_prefill(
+            &crash,
+            make("XDELTA"),
+            &send,
+            Arc::default(),
+            None,
+            Duration::from_secs(30)
+        )
+        .is_none()
+    );
+    receive
+        .recv_timeout(Duration::from_secs(5))
+        .expect("panic lost the continuation");
+    let held = Arc::new(Station::new(|| true, |_, _, _| true));
+    assert!(
+        station_prefill(
+            &held,
+            make("XALPHA"),
+            &send,
+            tiles,
+            None,
+            Duration::from_secs(5)
+        )
+        .is_some()
+    );
+}
+
+/// Exercise both production lanes with an installed station reader and a daily download
+/// that only finishes when the interactive deadline fires.
+#[test]
+fn same_host_candles_run_during_an_archive_read() {
+    static ENTERED: OnceLock<Sender<Coverage>> = OnceLock::new();
+    let (started, entering) = mpsc::channel();
+    ENTERED.set(started).unwrap();
+    set_chart_station(
+        || true,
+        |want, _, file| {
+            if want.market == "XLANE" {
+                file(
+                    1_500_000,
+                    1_799_999,
+                    vec![tick(1_520_000, 10.0)],
+                    Some(TileSource::Core),
+                );
+            }
+            true
+        },
+    );
+    let shared = Arc::new(Shared {
+        agent: rest::agent(),
+        gate: gate::shared(),
+        cache: Mutex::default(),
+        tiles: Arc::default(),
+        back: mpsc::channel().0,
+        io: ReplayIo {
+            cache: || None,
+            budget: Duration::from_secs(2),
+            daily: |_, market, spans, _, stop| {
+                assert_eq!(market, "XLANE");
+                ENTERED.get().unwrap().send(spans.clone()).unwrap();
+                let until = Instant::now() + Duration::from_secs(6);
+                while !stop.load(Ordering::Relaxed) {
+                    assert!(Instant::now() < until, "unbounded chart read");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(archive::ArchiveFill {
+                    ticks: vec![tick(1_810_000, 12.0)],
+                    covered: Coverage::one((1_800_000, 1_859_999)),
+                    deferred: None,
+                })
+            },
+        },
+    });
+    let (reply, answers) = mpsc::channel();
+    let make = |identity| {
+        let mut req = tile_request(reply.clone());
+        req.identity = identity;
+        req.ticks = identity == 1;
+        req.market = "XLANE".into();
+        req.address.venue = crate::venue::venue(4);
+        req
+    };
+    let first = make(1);
+    let mut key = tile_stage_for_archive(&first).key;
+    key.host = lane_key(&first).0;
+    let candle = ChartCandle {
+        t_open_ms: 1_800_000.0,
+        open: 10.0,
+        high: 12.0,
+        low: 9.0,
+        close: 11.0,
+        volume: 5.0,
+        quote_volume: 55.0,
+    };
+    remember_store(
+        &shared.cache,
+        first.intent,
+        key,
+        Remembered::Ready(compose(&first, first.address.venue, vec![candle])),
+    );
+    let lane = ingress::spawn_lane(lane_key(&first), shared).unwrap();
+    let next = || {
+        let TradeReplayOutcome::Ready(series) =
+            answers.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("window lost its candle layer")
+        };
+        assert_eq!(series.candles.len(), 1);
+        series
+    };
+    lane.tx.send(first).unwrap();
+    assert_eq!(next().identity, 1);
+    let missing = entering
+        .recv_timeout(Duration::from_secs(4))
+        .expect("tick stage never resumed");
+    assert_eq!(missing.spans(), &[(1_800_000, 2_160_000)]);
+    lane.tx.send(make(2)).unwrap();
+    assert_eq!(next().identity, 2);
+    let result = next();
+    assert_eq!(result.identity, 1);
+    assert_eq!(result.ticks.len(), 2);
+    assert_eq!(result.tick_status, TickStatus::Failed);
+}
+
+/// A lost tick receiver must end the station wait with the visible tape intact.
+#[test]
+fn station_wait_reports_a_disconnected_tick_lane() {
+    let station = Arc::new(Station::new(|| true, |_, _, _| true));
+    let (reply, answers) = mpsc::channel();
+    let request = tile_request(reply);
+    let mut stage = tile_stage(&request);
+    stage.baseline = freeze_core(
+        &request,
+        None,
+        CoreReplayTicks {
+            covered: (1_800_000, 1_860_000),
+            ticks: vec![tick(1_810_000, 11.0)],
+            archive_answered: true,
+        },
+    );
+    let (resume, receiver) = mpsc::channel();
+    drop(receiver);
+    assert!(
+        station_prefill(
+            &station,
+            (request, stage),
+            &resume,
+            Arc::default(),
+            None,
+            Duration::ZERO,
+        )
+        .is_none()
+    );
+    let TradeReplayOutcome::Ready(series) = answers.recv_timeout(Duration::from_secs(5)).unwrap()
+    else {
+        panic!("lost the visible tape")
+    };
+    assert_eq!(series.tick_status, TickStatus::Failed);
+    assert_eq!(series.ticks[0].price, 11.0);
+}
+
+/// A failure after the first page must finish with ticks because a streaming window rejects bars.
+#[test]
+fn tick_failure_after_progress_preserves_the_visible_page() {
+    let (reply, answers) = mpsc::channel();
+    let request = tile_request(reply);
+    let mut stage = tile_stage(&request);
+    stage.candles.push(context_bar());
+    let mut first = true;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        serve_ticks_with(
+            |_, from, _, _| {
+                assert!(first, "synthetic second page failure");
+                first = false;
+                page(vec![tick(from, 10.0)])
+            },
+            &ReplayGate::new(),
+            &request,
+            &stage,
+            &Mutex::new(TickTileStore::default()),
+            None,
+            |_, _, _, _| unreachable!(),
+        )
+    }));
+    assert!(result.is_err());
+    let TradeReplayOutcome::Ready(progress) = answers.try_recv().unwrap() else {
+        panic!("no first page")
+    };
+    assert_eq!(progress.tick_status, TickStatus::Streaming);
+    ingress::fail_ticks((request, stage));
+    let TradeReplayOutcome::Ready(failed) = answers.try_recv().unwrap() else {
+        panic!("no final frame")
+    };
+    assert_eq!(failed.tick_status, TickStatus::Failed);
+    assert_eq!(failed.source, TradeReplaySource::Ticks);
+    assert_eq!(failed.covered, progress.covered);
+    assert_eq!(failed.candles.len(), 1);
+    assert_eq!(failed.ticks.len(), 1);
+    assert_eq!(failed.ticks[0].time_ms, progress.ticks[0].time_ms);
+}
+
+/// A panicking archive must finish its window without killing the next tick job on this host.
+#[test]
+fn tick_panic_finishes_one_window_and_the_same_lane_serves_the_next() {
+    let (back, waits) = mpsc::channel();
+    let shared = Arc::new(Shared {
+        agent: rest::agent(),
+        gate: gate::shared(),
+        cache: Mutex::default(),
+        tiles: Arc::default(),
+        back,
+        io: ReplayIo {
+            cache: || None,
+            daily: |_, market, spans, _, _| {
+                if market == "XFAILUSDT" {
+                    panic!("synthetic archive failure");
+                }
+                Ok(archive::ArchiveFill {
+                    ticks: vec![tick(1_810_000, 12.0)],
+                    covered: spans.clone(),
+                    deferred: None,
+                })
+            },
+            ..ReplayIo::default()
+        },
+    });
+    let window = |market: &str| {
+        let (reply, answers) = mpsc::channel();
+        let mut request = tile_request(reply);
+        request.market = market.into();
+        request.address.venue = Some(crate::venue::Venue {
+            brand: crate::venue::Brand::Bybit,
+            kind: crate::venue::MarketKind::Futures,
+        });
+        let mut key = tile_stage_for_archive(&request).key;
+        key.host = lane_key(&request).0;
+        let bars = compose(&request, request.address.venue, vec![context_bar()]);
+        remember_store(&shared.cache, request.intent, key, Remembered::Ready(bars));
+        (request, answers)
+    };
+    let first = window("XFAILUSDT");
+    let second = window("XNEXTUSDT");
+    let lane = ingress::spawn_lane(lane_key(&first.0), shared).unwrap();
+    let run = |(request, answers): (TradeReplayRequest, Receiver<TradeReplayOutcome>)| {
+        lane.tx.send(request).unwrap();
+        let next = || {
+            let TradeReplayOutcome::Ready(series) =
+                answers.recv_timeout(Duration::from_secs(5)).unwrap()
+            else {
+                panic!("lost the candle layer")
+            };
+            assert_eq!(series.candles.len(), 1);
+            series
+        };
+        assert_eq!(next().tick_status, TickStatus::Pending);
+        next()
+    };
+    assert_eq!(run(first).tick_status, TickStatus::Failed);
+    let result = run(second);
+    assert_eq!(result.tick_status, TickStatus::Served);
+    assert_eq!(result.ticks.len(), 1);
+    assert_eq!(result.ticks[0].price, 12.0);
+    assert!(waits.try_recv().is_err(), "both answers must be final");
+}
+
+/// Mini App charts must not acquire the desktop's old REST or bulk archive requests.
+#[test]
+fn headless_chart_does_not_download_expired_rest_days() {
+    let mut req = tile_request(mpsc::channel().0);
+    req.address.venue = crate::venue::venue(4);
+    let mut stage = tile_stage_for_archive(&req);
+    stage.desktop = false;
+    let answer = serve_ticks_with(
+        no_page,
+        &ReplayGate::new(),
+        &req,
+        &stage,
+        &Mutex::new(TickTileStore::default()),
+        None,
+        |_, _, _, _| panic!("station requested desktop archive"),
+    );
+    assert!(matches!(
+        answer,
+        Err(Some(TickStatus::OutOfRetention { .. }))
+    ));
+}
+
+/// Spending the lead's share on one crowded millisecond must leave time for the tail.
+#[test]
+fn dense_lead_yields_to_first_tail_then_reopens_on_the_hole_only() {
+    let request = tile_request(mpsc::channel().0);
+    let route = TradeRoute::BinanceSpotAggTrades;
+    let mut plan = tick_plan(request.window, route, None, ReplayIntent::Chart);
+    ticks::protect_chart_lead(&mut plan, request.window, 4_000_000);
+    let gate = ReplayGate::new();
+    let mut observer = GateObserver {
+        tail: Some((request.window.open_ms, Instant::now())),
+        gate: &gate,
+        host: route.host(),
+        priority: request.intent.priority(),
+        page_interval: Duration::ZERO,
+        page_weight: 0,
+        progress: &mut |_, _| {},
+    };
+    assert_eq!(
+        observer.yield_lead(request.window.open_ms - 1, 180),
+        Some(TickAbandon::OverPageBudget)
+    );
+    let verdict = paginate_ticks(
+        route,
+        &plan,
+        TICK_BUDGET,
+        1,
+        || false,
+        |_| false,
+        &mut observer,
+        |from, _, _| page(vec![tick(from, 10.0)]),
+    );
+    let TickVerdict::Ready(harvest) = verdict else {
+        panic!("no position")
+    };
+    assert!(!harvest.complete);
+    assert_eq!(harvest.covered, Coverage::one((1_800_000, 2_160_000)));
+    assert_eq!(harvest.stop, Some(TickAbandon::Deadline));
+    let mut store = TickTileStore::default();
+    let key = (request.address.exchange_key, request.market);
+    store.insert(
+        key.clone(),
+        1_800_000,
+        2_160_000,
+        harvest.ticks,
+        TileSource::Venue,
+    );
+    assert_eq!(
+        residual_plan(&plan, &store, &key).slices,
+        [(1_500_000, 1_799_999)]
+    );
+}
+
+/// An archive refusal must remain visible alongside a successful REST suffix.
+#[test]
+fn rest_suffix_does_not_hide_a_refused_archive() {
+    let mut req = tile_request(mpsc::channel().0);
+    req.address.venue = crate::venue::venue(4);
+    let mut stage = tile_stage_for_archive(&req);
+    // Use a wider retention fixture so the archived day is published at every UTC hour.
+    stage.route = Some(TradeRoute::GateSpotTrades);
+    let edge = crate::util::time::now_unix_ms_i64() - stage.route.unwrap().retention_ms().unwrap()
+        + venue_caps::RETENTION_SAFETY_MS;
+    req.window = ReplayWindow {
+        from_ms: edge - 600_000,
+        to_ms: edge + 600_000,
+        open_ms: edge + 20_000,
+        close_ms: edge + 40_000,
+        ..req.window
+    };
+    for error in [
+        archive::ArchiveError::Throttled {
+            retry_after_s: Some(12),
+        },
+        archive::ArchiveError::Transient("offline".into()),
+        archive::ArchiveError::BudgetDeferred,
+    ] {
+        let expected = match error {
+            archive::ArchiveError::Throttled { .. } => TickStatus::RateLimited { retry_in_s: 12 },
+            archive::ArchiveError::BudgetDeferred => TickStatus::NoRoute,
+            _ => TickStatus::Failed,
+        };
+        let series = serve_ticks_with(
+            |_, from, _, _| page(vec![tick(from, 12.0)]),
+            &ReplayGate::new(),
+            &req,
+            &stage,
+            &Mutex::new(TickTileStore::default()),
+            None,
+            |_, _, _, _| Err(error),
+        )
+        .unwrap();
+        assert_eq!(series.tick_status, expected);
+        assert!(!ticks_settled(&series) && !series.ticks.is_empty());
+    }
+}
+
+/// Without REST or held ticks a refused file still needs the missing-history caption.
+#[test]
+fn declined_archive_without_a_rest_route_reports_no_earlier_ticks() {
+    let mut req = tile_request(mpsc::channel().0);
+    req.address.venue = Some(crate::venue::Venue {
+        brand: crate::venue::Brand::Bybit,
+        kind: crate::venue::MarketKind::Futures,
+    });
+    let answer = serve_ticks_with(
+        no_page,
+        &ReplayGate::new(),
+        &req,
+        &tile_stage_for_archive(&req),
+        &Mutex::new(TickTileStore::default()),
+        None,
+        |_, _, _, _| Err(archive::ArchiveError::BudgetDeferred),
+    );
+    assert!(matches!(answer, Err(Some(TickStatus::NoRoute))));
+}
+
+/// A faster allowance admits a 100 MiB month that cannot finish in the chart's 45 seconds.
+#[test]
+fn interactive_budget_declines_a_large_month() {
+    let mut file = moon_market_record::fetch::bulk::File {
+        url: "https://archive.test/trades".into(),
+        from_ms: 0,
+        to_ms: 30 * 86_400_000 - 1,
+        bytes: Some(2 * 1024 * 1024 * 1024),
+    };
+    assert!(!archive::fits_interactive_file(&file, JOB_DEADLINE));
+    let left = Duration::from_secs(45);
+    file.bytes = Some(100 * 1024 * 1024);
+    assert!(!archive::fits_interactive_file(&file, left));
+    file.bytes = Some(80 * 1024 * 1024);
+    assert!(archive::fits_interactive_file(&file, left));
+    file.bytes = Some(1024);
+    assert!(archive::fits_interactive_file(&file, JOB_DEADLINE));
+}
+
+/// Expiry stops the remaining days but must not discard an already validated one.
+#[test]
+fn expired_archive_deadline_preserves_finished_days() {
+    let cancel = AtomicBool::new(false);
+    let result = archive::bounded_read(&cancel, Duration::ZERO, |stop| {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !stop.load(Ordering::Relaxed) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(archive::ArchiveFill {
+            ticks: vec![tick(1_000, 10.0)],
+            covered: Coverage::one((0, 86_399_999)),
+            deferred: None,
+        })
+    })
+    .unwrap();
+    assert!(matches!(
+        result.deferred,
+        Some(archive::ArchiveError::Transient(_))
+    ));
+    assert_eq!(result.covered, Coverage::one((0, 86_399_999)));
+    assert_eq!(result.ticks.len(), 1);
+}
+
+/// Late station tiles and a paid REST page may describe the very same prints.
+#[test]
+fn station_filing_during_a_page_counts_each_print_once() {
+    let (reply, updates) = mpsc::channel();
+    let req = tile_request(reply);
+    let tiles = Mutex::new(TickTileStore::default());
+    let key = (req.address.exchange_key.clone(), req.market.clone());
+    let series = serve_ticks_with(
+        |_, from, to, _| {
+            let print = tick(from, 10.0);
+            lock_tiles(&tiles).insert(key.clone(), from, to, vec![print], TileSource::Core);
+            page(vec![print])
+        },
+        &ReplayGate::new(),
+        &req,
+        &tile_stage(&req),
+        &tiles,
+        None,
+        |_, _, _, _| unreachable!(),
+    )
+    .unwrap();
+    let check = |series: &TradeReplaySeries| {
+        let held = read_coverage(&lock_tiles(&tiles), &key, &series.covered, req.tick_value);
+        let (points, slots) = flatten_runs(held);
+        assert!(!points.is_empty());
+        assert_eq!(series.ticks.len(), points.len());
+        assert_eq!(series.side_slots, slots);
+    };
+    check(&series);
+    let TradeReplayOutcome::Ready(progress) = updates.try_recv().expect("missing streaming frame")
+    else {
+        panic!()
+    };
+    check(&progress);
+}
+
+/// Gate page numbers give no chronological frontier. Show their rows without filing a tile.
+#[test]
+fn partial_gate_spot_keeps_prints_and_the_refusal_without_claiming_coverage() {
+    let mut req = tile_request(mpsc::channel().0);
+    let mut stage = tile_stage(&req);
+    stage.route = Some(TradeRoute::GateSpotTrades);
+    let now = crate::util::time::now_unix_ms_i64() - 3_600_000;
+    req.window = ReplayWindow {
+        from_ms: now - 600_000,
+        to_ms: now + 600_000,
+        open_ms: now,
+        close_ms: now + 60_000,
+        ..req.window
+    };
+    let tiles = Mutex::new(TickTileStore::default());
+    let key = (req.address.exchange_key.clone(), req.market.clone());
+    for limited in [true, false] {
+        let answer = serve_ticks_with(
+            |_, from, _, cursor| match cursor {
+                None => Ok(TradePage {
+                    ticks: vec![tick(from, 10.0)],
+                    next: Some(rest::TradeCursor::Page(2)),
+                }),
+                Some(_) if limited => Err(FetchError::Throttled {
+                    retry_after_s: Some(60),
+                    diagnostic: "busy".into(),
+                }),
+                Some(_) => Err(FetchError::OutOfRetention),
+            },
+            &ReplayGate::new(),
+            &req,
+            &stage,
+            &tiles,
+            None,
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(answer.ticks.len(), 1);
+        assert!(!ticks_settled(&answer));
+        assert!(answer.covered.is_empty());
+        assert!(
+            held_coverage(
+                &lock_tiles(&tiles),
+                &key,
+                &req.window.focus_spans(),
+                Coverage::none()
+            )
+            .is_empty()
+        );
+        if limited {
+            assert!(matches!(answer.tick_status, TickStatus::RateLimited { .. }));
+        } else {
+            assert!(matches!(
+                answer.tick_status,
+                TickStatus::OutOfRetention { .. }
+            ));
+        }
+    }
+}
+
+/// The file adapter must reject a known oversized month and unknown disk capacity
+/// before opening the transport. A stopped next file cannot invalidate a finished file.
+#[test]
+fn chart_plan_keeps_only_validated_files_and_checks_the_reserve() {
+    use moon_market_record::fetch::bulk::{BulkError, Event, File, Piece, Plan, Source};
+    let plan = |bytes| Plan {
+        venue: crate::venue::venue(4).unwrap(),
+        market: "XALPHA".into(),
+        pieces: [0, 1000]
+            .into_iter()
+            .map(|from_ms| Piece {
+                from_ms,
+                to_ms: from_ms + 999,
+                source: Source::File(File {
+                    url: format!("https://archive.test/{from_ms}"),
+                    from_ms,
+                    to_ms: from_ms + 30 * 86_400_000 - 1,
+                    bytes,
+                }),
+            })
+            .collect(),
+    };
+    let wanted = Coverage::one((0, 1999));
+    let empty = || archive::ArchiveFill {
+        covered: Coverage::none(),
+        ticks: vec![],
+        deferred: None,
+    };
+    for (bytes, available, expected) in [
+        (
+            Some(2 * 1024 * 1024 * 1024),
+            Some(u64::MAX),
+            archive::ArchiveError::BudgetDeferred,
+        ),
+        (None, None, archive::ArchiveError::NoRoom),
+        (None, Some(0), archive::ArchiveError::NoRoom),
+    ] {
+        let mut fill = empty();
+        archive::read_chart_plan(
+            &mut fill,
+            plan(bytes),
+            &wanted,
+            JOB_DEADLINE,
+            available,
+            |_, _, _| panic!("refused file opened"),
+        );
+        assert_eq!(fill.deferred, Some(expected));
+        assert!(fill.covered.is_empty());
+    }
+    let mut fill = empty();
+    let keep_going = archive::read_chart_plan(
+        &mut fill,
+        plan(Some(100)),
+        &wanted,
+        JOB_DEADLINE,
+        Some(u64::MAX),
+        |_, _, emit| {
+            for at in [500, 1500] {
+                let _ = emit(Event::Prints {
+                    ticks: &[tick(at, 10.0)],
+                    through_ms: at + 499,
+                });
+            }
+            Err((BulkError::Stopped, Some(999)))
+        },
+    );
+    assert!(!keep_going);
+    assert_eq!(fill.covered, Coverage::one((0, 999)));
+    assert_eq!(fill.ticks.len(), 1);
+    assert_eq!(fill.ticks[0].time_ms, 500.0);
+    assert!(matches!(
+        fill.deferred,
+        Some(archive::ArchiveError::Transient(_))
+    ));
 }

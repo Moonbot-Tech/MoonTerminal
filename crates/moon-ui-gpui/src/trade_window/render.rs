@@ -60,6 +60,12 @@ pub(super) fn tick_caption(thinning: TickThinning, core: bool) -> String {
     .to_string()
 }
 
+/// Append the venue limitation to held prints only where no public lead is available.
+pub(super) fn lead_caption(base: &str, brand: &str) -> String {
+    let reason = t!("trade_window.source.no_public_lead", brand = brand);
+    format!("{base}. {reason}")
+}
+
 /// Show the expected venue publication time on both candle and partial-tick answers.
 fn archive_pending_caption(retry_at_ms: i64) -> String {
     t!(
@@ -377,19 +383,36 @@ impl TradeWindowView {
                     partial,
                     ends,
                     tick_status,
-                    ..
+                    brand,
                 } => {
                     let base = tick_caption(*thinning, *source == TradeReplaySource::CoreTicks);
                     let base = match tick_status {
                         TickStatus::Streaming => {
                             format!("{base}, {}", t!("trade_window.source.loading_more"))
                         }
+                        TickStatus::RateLimited { retry_in_s } => {
+                            format!(
+                                "{base}. {}",
+                                t!("trade_window.state.rate_limited", secs = retry_in_s)
+                            )
+                        }
+                        TickStatus::Failed => {
+                            format!("{base}. {}", t!("trade_window.state.failed"))
+                        }
                         TickStatus::ArchivePending { retry_at_ms } => {
                             format!("{base}. {}", archive_pending_caption(*retry_at_ms))
                         }
                         _ => base,
                     };
-                    if *tick_status == TickStatus::ContextUnavailable {
+                    if *tick_status == TickStatus::NoRoute {
+                        lead_caption(
+                            &base,
+                            &no_route_brand(
+                                *brand,
+                                self.backend.read(cx).session.core_venues().get(&self.core),
+                            ),
+                        )
+                    } else if *tick_status == TickStatus::ContextUnavailable {
                         format!("{base}, {}", t!("trade_window.source.context_unavailable"))
                     } else if *partial && !matches!(tick_status, TickStatus::ArchivePending { .. })
                     {

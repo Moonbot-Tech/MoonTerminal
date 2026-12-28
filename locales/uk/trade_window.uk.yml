@@ -80,6 +80,8 @@ trade_window.source.candles_ticks_pending: "свічки %{min} хв, тики �
 
 trade_window.source.candles_no_route: "свічки %{min} хв - у %{brand} немає публічних тиків"
 
+trade_window.source.no_public_lead: "Немає відкритого джерела раніших тиків для %{brand}"
+
 trade_window.source.candles_retention: "свічки %{min} хв - біржа зберігає тики лише %{hours} год"
 
 trade_window.source.candles_no_trades: "свічки %{min} хв - угод за цей час не було"

@@ -87,8 +87,8 @@ pub(super) fn capture_from_core(
 }
 
 /// File what the core's ring holds inside each stretch of `spans` into the tile store and its
-/// disk, as [`TileSource::Core`] tiles — the close-time capture's copy, run for a request whose
-/// requester reads the tiles ([`ReplayIntent::files_core`]) before the stage decides what is
+/// disk, as [`TileSource::Core`] tiles — the close-time capture's copy, run for models and
+/// charts with incomplete coverage before the stage decides what is
 /// left for the venue. Both stores file only what they do not hold, so a stretch the capture
 /// or an earlier session already filed costs nothing here, and a stretch the archive brings
 /// AFTER this read is filed by the next request for the same focus, which finds the store

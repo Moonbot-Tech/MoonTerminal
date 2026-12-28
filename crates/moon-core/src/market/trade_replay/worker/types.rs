@@ -105,7 +105,7 @@ pub(super) struct OutcomeKey {
 
 /// Which route, cache key and bar layer a queued tick stage answers.
 ///
-/// Carried on [`LaneJob::Ticks`] alongside the original [`TradeReplayRequest`] rather than re-derived
+/// Carried on [`TickJob`] alongside the original [`TradeReplayRequest`] rather than re-derived
 /// when the stage finally runs, so a stage queued behind a long line of candle jobs answers the
 /// same question `serve` decided it should — never a re-lookup that could disagree. `candles` is
 /// the exchange klines `serve` already composed for this window: carrying them here removes the
@@ -114,8 +114,13 @@ pub(super) struct OutcomeKey {
 /// [`TradeReplaySeries::partial`], cover only part of the window.
 #[derive(Clone, Debug)]
 pub(crate) struct TickStage {
+    /// Only desktop charts may extend REST retention or request bulk files.
+    pub(super) desktop: bool,
     /// Previously published cache answer; every retry must retain at least this tick span.
     pub(super) baseline: Option<TradeReplaySeries>,
+    /// Only the latest chart frame survives a panic. The window rejects candles alone
+    /// after streaming starts, and the walk has not filed its prints yet.
+    pub(super) progress: RefCell<Option<Box<TradeReplaySeries>>>,
     /// Public REST trade endpoint. When absent or past retention, the stage serves held tape
     /// and can fill missing coverage through an eligible daily archive.
     pub(super) route: Option<TradeRoute>,
@@ -132,7 +137,7 @@ pub(crate) struct TickStage {
 }
 
 /// One unit of the coordinator's priority queue: native probes and captures.
-/// Venue calls ([`LaneJob`]) and held reads use independent lanes and readers.
+/// Venue calls ([`TickJob`]) and held reads use independent lanes and readers.
 pub(crate) enum Job {
     /// Boxed: a request with its wait is several times the size of the other units.
     Native(Box<(TradeReplayRequest, NativeWait)>),
@@ -223,20 +228,12 @@ pub(super) enum Inbound {
     NativeWait(Box<(TradeReplayRequest, NativeWait)>),
 }
 
-/// One unit of a lane's own queue: the venue calls of one request.
-///
-/// A candle job and its own tick upgrade are two separate units on purpose: queuing the tick
-/// stage inline would make a second report-row double-click on the same host wait behind it for
-/// its OWN candles — see [`next_lane_job`], which is what keeps candle jobs strictly ahead.
-pub(super) enum LaneJob {
-    Candles(TradeReplayRequest),
-    /// The stage is boxed: it carries the window's bars, several times the request's size.
-    Ticks(TradeReplayRequest, Box<TickStage>),
-}
+/// A candle answer's continuation, consumed off the candle lane.
+pub(super) type TickJob = (TradeReplayRequest, TickStage);
 
-/// The handle to one lane thread.
+/// The input of a host's candle lane.
 pub(super) struct Lane {
-    pub(super) tx: Sender<LaneJob>,
+    pub(super) tx: Sender<TradeReplayRequest>,
 }
 
 /// What a lane serves: one host's calls of one intent.
@@ -276,7 +273,8 @@ impl NativeWait {
         }
     }
 
-    /// Finish on usable prints, a final archive answer or expiry.
+    /// Only a complete lead ends the wait early. At settlement or expiry keep any gain
+    /// that leaves the already displayed tick intervals intact.
     pub(super) fn advance(
         &mut self,
         native: Option<TradeReplaySeries>,
@@ -287,19 +285,40 @@ impl NativeWait {
             TradeReplayOutcome::Ready(series) if series.source.is_ticks() => series.covered.clone(),
             _ => Coverage::none(),
         };
-        if let Some(series) = native.filter(|series| preserves_coverage(&series.covered, &required))
-        {
-            return Some(TradeReplayOutcome::Ready(attach_context(
-                series,
-                &self.fallback,
-            )));
+        let finished = archives_settled || now >= self.expires;
+        if let Some(series) = native.filter(|series| {
+            preserves_coverage(&series.covered, &required)
+                && if finished {
+                    series.covered != required
+                } else {
+                    covers_lead(series)
+                }
+        }) {
+            let mut series = attach_context(series, &self.fallback);
+            if let TradeReplayOutcome::Ready(previous) = &self.fallback {
+                if !covers_lead(&series) && lead_status(previous.tick_status) {
+                    series.tick_status = previous.tick_status;
+                }
+            }
+            return Some(TradeReplayOutcome::Ready(series));
         }
-        if archives_settled || now >= self.expires {
+        if finished {
             return Some(self.fallback.clone());
         }
         self.next = now + Duration::from_millis(500);
         None
     }
+}
+
+/// These venue outcomes explain a missing lead even when some prints are available.
+pub(super) fn lead_status(status: TickStatus) -> bool {
+    matches!(
+        status,
+        TickStatus::ArchivePending { .. }
+            | TickStatus::RateLimited { .. }
+            | TickStatus::Failed
+            | TickStatus::NoRoute
+    )
 }
 
 /// Pop every pending [`Job::Native`] before captures; oldest first within each kind.
@@ -316,25 +335,6 @@ pub(super) fn next_job(queue: &mut VecDeque<Job>) -> Option<Job> {
     queue.pop_front()
 }
 
-/// Pop a lane's next unit of work: every pending candle job first, then the tick stages in
-/// arrival order — a second window on the same host gets its bars before the first window's
-/// paging starts.
-///
-/// Args:
-///     queue: The lane's own pending-work deque.
-///
-/// Returns:
-///     The next job to run, or `None` when the queue is empty.
-pub(super) fn next_lane_job(queue: &mut VecDeque<LaneJob>) -> Option<LaneJob> {
-    if let Some(index) = queue
-        .iter()
-        .position(|job| matches!(job, LaneJob::Candles(_)))
-    {
-        return queue.remove(index);
-    }
-    queue.pop_front()
-}
-
 /// Callback that publishes a tick snapshot to one replay window.
 pub(super) type TickProgress<'a> = dyn FnMut(&[Tick], &Coverage) + 'a;
 
@@ -346,6 +346,8 @@ pub(super) type TickProgress<'a> = dyn FnMut(&[Tick], &Coverage) + 'a;
 /// itself already guarantees. Pinning it at construction resolves that without widening the
 /// trait's parameter type.
 pub(super) struct GateObserver<'a> {
+    /// Entry and the time to leave the remaining hard allowance to the first tail.
+    pub(super) tail: Option<(i64, Instant)>,
     pub(super) gate: &'a ReplayGate,
     /// Who asks: see [`ReplayIntent::priority`].
     pub(super) priority: gate::Priority,
@@ -359,6 +361,20 @@ pub(super) struct GateObserver<'a> {
 }
 
 impl TickObserver for GateObserver<'_> {
+    /// Save a normal walk's worth of pages and time for an unpaid exit-side slice.
+    fn yield_lead(&self, to_ms: i64, pages: usize) -> Option<TickAbandon> {
+        let (entry, until) = self.tail?;
+        if to_ms >= entry {
+            return None;
+        }
+        if pages
+            >= moon_market_record::fetch::paging::TRADE_PAGE_BUDGET.saturating_sub(TICK_PAGE_BUDGET)
+        {
+            return Some(TickAbandon::OverPageBudget);
+        }
+        (Instant::now() >= until).then_some(TickAbandon::Deadline)
+    }
+
     fn claim(&mut self, _host: &str) -> Result<(), u32> {
         self.gate.claim(self.host, Instant::now())
     }
@@ -402,7 +418,7 @@ pub struct TradeReplayRequest {
     /// series a previous request already fetched and remembered is still served: it costs
     /// nothing, and the switch is about not paying, not about not seeing.
     pub ticks: bool,
-    /// Who is asking: decides the walk order of the margins, whether a short answer waits for
+    /// Who is asking: decides the protected padding, whether a short answer waits for
     /// the core's archive, and whether the remembered-answer ring is read or written — see
     /// [`ReplayIntent`].
     pub intent: ReplayIntent,

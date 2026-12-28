@@ -22,7 +22,7 @@ const DAY_MS: i64 = 86_400_000;
 
 /// How far behind now the newest trades asked for are: an exchange's list of them is filled in with
 /// a delay, and what is said to be whole must be.
-const SETTLE_MS: i64 = 10_000;
+pub const SETTLE_MS: i64 = 10_000;
 
 /// How far back an exchange's past trades can be had, whatever the market.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

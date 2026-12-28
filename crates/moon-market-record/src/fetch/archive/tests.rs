@@ -295,6 +295,62 @@ fn barrier_b7_connection_and_http_failures_recover() {
     }
 }
 
+/// Different chart cuts share one validated compressed day, never a partial download.
+#[test]
+fn chart_days_reuse_two_files_then_expire_and_clean_up() {
+    let root = root();
+    let orphan = root.path().join("chart-orphan.part");
+    std::fs::write(&orphan, b"incomplete").unwrap();
+    let lifetime = ChartFiles::start(root.path().to_owned()).unwrap();
+    assert!(!orphan.exists());
+    let route = ArchiveRoute::BinanceUmDaily;
+    let calls = std::cell::Cell::new(0);
+    let read = |market, at| {
+        let mut remaining = u64::MAX;
+        let fill = fill_at(
+            route,
+            market,
+            &Coverage::one((at, at)),
+            &ReplayGate::new(),
+            ArchiveRun {
+                root: root.path(),
+                days: vec![day()],
+                now: Instant::now,
+                cancel: Some(&AtomicBool::new(false)),
+            },
+            (|| Some(u64::MAX), &mut remaining),
+            |_| {
+                calls.set(calls.get() + 1);
+                Ok(response(body(route)))
+            },
+        )
+        .unwrap();
+        assert_eq!(fill.ticks.len(), 1);
+        assert_eq!(fill.ticks[0].time_ms as i64, at);
+    };
+    for n in 0..10 {
+        read("XALPHA", 1000 + (n % 2) * 1000);
+    }
+    assert_eq!(calls.get(), 1);
+    read("XBETA", 1000);
+    read("XGAMMA", 1000);
+    read("XALPHA", 2000);
+    assert_eq!(calls.get(), 4);
+    let files = || {
+        std::fs::read_dir(root.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .count()
+    };
+    assert_eq!(files(), 2);
+    day_cache::expire(root.path(), Instant::now() + Duration::from_secs(601));
+    assert_eq!(files(), 0);
+    read("XALPHA", 1000);
+    drop(lifetime);
+    assert_eq!(files(), 0);
+}
+
 /// A failed streamed day stays quiet for 24 hours and becomes fetchable at the boundary.
 #[test]
 fn barrier_b7_mid_body_latch_expires_after_24_hours() {
@@ -1388,5 +1444,54 @@ fn utc_midnight_is_the_days_first_unix_millisecond() {
         (jiff::civil::date(2026, 10, 9), 1_791_504_000_000),
     ] {
         assert_eq!(utc_midnight_ms(day), expected, "{day}");
+    }
+}
+
+/// Neither a background day reader nor a different day on its host can hold an expired chart.
+#[test]
+fn chart_deadline_cancels_lock_waits() {
+    let root = root();
+    let route = ArchiveRoute::BinanceUmDaily;
+    let market = "XLOCK";
+    let paths = day_cache::paths(root.path(), route, market, day()).unwrap();
+    let key = day_cache::in_flight(&paths.file);
+    let host = download_lock(route.host());
+    for same_day in [true, false] {
+        let guard = if same_day {
+            key.lock(None).unwrap()
+        } else {
+            host.lock().unwrap()
+        };
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let (done, finished) = std::sync::mpsc::channel();
+            let root = root.path();
+            let cancel = &stop;
+            scope.spawn(move || {
+                let mut remaining = u64::MAX;
+                let fill = fill_at(
+                    route,
+                    market,
+                    &Coverage::one((1000, 2000)),
+                    &ReplayGate::new(),
+                    ArchiveRun {
+                        root,
+                        days: vec![day()],
+                        now: Instant::now,
+                        cancel: Some(cancel),
+                    },
+                    (|| Some(u64::MAX), &mut remaining),
+                    |_| panic!("expired chart started a download"),
+                )
+                .unwrap();
+                assert!(fill.covered.is_empty());
+                done.send(()).unwrap();
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            stop.store(true, Ordering::Relaxed);
+            let result = finished.recv_timeout(Duration::from_secs(2));
+            drop(guard);
+            result.expect("chart waited for the background reader");
+        });
     }
 }

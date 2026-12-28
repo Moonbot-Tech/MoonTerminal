@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Storage owned by the archive pipeline below a caller-provided data directory.
 pub(super) const ARCHIVE_DIRECTORY: &str = "tape_archive";
@@ -105,8 +105,11 @@ pub(super) struct InFlight {
 
 impl InFlight {
     /// Serialize this caller with other current users of the same archive day.
-    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.key.lock().unwrap_or_else(|error| error.into_inner())
+    pub(super) fn lock(
+        &self,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Option<std::sync::MutexGuard<'_, ()>> {
+        super::lock_until_cancelled(&self.key, cancel)
     }
 }
 
@@ -257,4 +260,161 @@ fn sweep_directory(
         }
     }
     Ok(())
+}
+
+/// Keep two validated compressed files across nearby desktop opens. The in-memory index
+/// is authoritative: a leftover on disk is never trusted after restarting.
+const REUSE: Duration = Duration::from_secs(600);
+type Charts = HashMap<PathBuf, std::collections::VecDeque<Recent>>;
+static CHARTS: OnceLock<Mutex<Charts>> = OnceLock::new();
+
+/// One private temporary file, removed even on an interrupted download.
+struct Recent {
+    url: String,
+    path: PathBuf,
+    expires: Instant,
+}
+
+impl Drop for Recent {
+    /// These files live directly under the archive root, never under a market path.
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Lock only the small directory of names, never a download or a decoder.
+fn charts() -> std::sync::MutexGuard<'static, Charts> {
+    CHARTS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Own the desktop cache until normal shutdown. The existing startup sweep takes care
+/// of any orphaned .part files after a crash.
+pub struct ChartFiles {
+    root: PathBuf,
+    shutdown: std::sync::mpsc::Sender<()>,
+}
+
+impl ChartFiles {
+    /// Start housekeeping only for a desktop that actually uses interactive recovery.
+    pub fn start(root: PathBuf) -> std::io::Result<Self> {
+        sweep_once(&root)?;
+        let mut active = charts();
+        if active.contains_key(&root) {
+            return Err(std::io::Error::other("chart cache already open"));
+        }
+        let (shutdown, wait) = std::sync::mpsc::channel();
+        let directory = root.clone();
+        std::thread::Builder::new()
+            .name("chart-files".into())
+            .spawn(move || {
+                while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    wait.recv_timeout(Duration::from_secs(10))
+                {
+                    expire(&directory, Instant::now());
+                }
+            })?;
+        active.insert(root.clone(), Default::default());
+        Ok(Self { root, shutdown })
+    }
+}
+
+impl Drop for ChartFiles {
+    /// Drain synchronously, including on an application quit with work still in flight.
+    fn drop(&mut self) {
+        let _ = self.shutdown.send(());
+        charts().remove(&self.root);
+    }
+}
+
+/// Evict expired files even when no more charts are opened.
+pub(super) fn expire(root: &Path, now: Instant) {
+    if let Some(files) = charts().get_mut(root) {
+        files.retain(|file| file.expires > now);
+    }
+}
+
+/// Open under the lock so expiry cannot unlink the name between lookup and open.
+pub(crate) fn cached(root: &Path, url: &str) -> Option<std::fs::File> {
+    let mut active = charts();
+    let files = active.get_mut(root)?;
+    let now = Instant::now();
+    files.retain(|file| file.expires > now);
+    let at = files.iter().position(|file| file.url == url)?;
+    let mut entry = files.remove(at)?;
+    let file = std::fs::File::open(&entry.path).ok()?;
+    entry.expires = now + REUSE;
+    files.push_back(entry);
+    Some(file)
+}
+
+/// Name a compressed chart download independently of the untrusted URL.
+fn temporary(root: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = format!(
+        "chart-{}-{}.part",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    root.join(name)
+}
+
+/// Register only after the checksum, parsing and row ordering all succeeded.
+fn remember(root: &Path, mut entry: Recent) {
+    if let Some(files) = charts().get_mut(root) {
+        files.retain(|file| file.url != entry.url);
+        if files.len() == 2 {
+            files.pop_front();
+        }
+        entry.expires = Instant::now() + REUSE;
+        files.push_back(entry);
+    }
+}
+
+/// Preserve a validated day without a second copy, before its normal cleanup runs.
+pub(super) fn keep_day(root: &Path, url: String, path: &Path) {
+    if charts().contains_key(root) {
+        let target = temporary(root);
+        if std::fs::hard_link(path, &target).is_ok() {
+            remember(
+                root,
+                Recent {
+                    url,
+                    path: target,
+                    expires: Instant::now() + REUSE,
+                },
+            );
+        }
+    }
+}
+
+/// Staged bulk archive. No partial or damaged body can enter the index.
+pub(crate) struct Download(Recent);
+
+impl Download {
+    /// Allocate a new private file on the same filesystem as the guarded archive root.
+    pub(crate) fn create(root: &Path, url: String) -> std::io::Result<(Self, std::fs::File)> {
+        std::fs::create_dir_all(root)?;
+        let path = temporary(root);
+        let file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        Ok((
+            Self(Recent {
+                url,
+                path,
+                expires: Instant::now() + REUSE,
+            }),
+            file,
+        ))
+    }
+
+    /// The caller finished validating this file.
+    pub(crate) fn keep(self, root: &Path) {
+        remember(root, self.0);
+    }
 }

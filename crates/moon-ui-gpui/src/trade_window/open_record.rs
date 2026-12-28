@@ -92,24 +92,17 @@ impl RecordKey {
     }
 }
 
-/// Render one replicated stamp on the caller's time axis.
-///
-/// The zone is the caller's, not a second clock of the window's own: the times beside the chart
-/// must read exactly as the row the user clicked. The lift from core-local to true UTC happens
-/// inside: `buy_date`/`close_date` (and their millisecond siblings) carry the CORE's wall clock,
-/// so the user's display zone must not be applied on top of an already-zoned value.
+/// Render one reconciled chart instant in the caller's zone at its reported precision.
 ///
 /// Args:
-///     axis: Report axis that both lifts the stamp and supplies the display zone.
-///     core: Stable uid of the core that produced the row.
-///     stamp: The typed core-local stamp for this end.
+///     axis: Report axis supplying the display zone.
+///     utc_ms: Instant used by the chart marker.
+///     stamp: Source of the precision for this end.
 ///
 /// Returns:
 ///     `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD HH:MM:SS.mmm`, or a dash for an unusable stamp.
-fn stamp(axis: &db::ReportAxis, core: u64, stamp: db::ReportStamp) -> String {
-    let Some(moment) =
-        moon_core::util::display_time::at_millis(axis.stamp_to_utc_ms(stamp, core), axis.zone())
-    else {
+fn stamp(axis: &db::ReportAxis, utc_ms: i64, stamp: db::ReportStamp) -> String {
+    let Some(moment) = moon_core::util::display_time::at_millis(utc_ms, axis.zone()) else {
         return "-".to_string();
     };
     match stamp {
@@ -119,11 +112,12 @@ fn stamp(axis: &db::ReportAxis, core: u64, stamp: db::ReportStamp) -> String {
     .to_string()
 }
 
-/// Render a trade's entry and exit on `axis`; see [`stamp`].
+/// Keep the window's captions on the same pair of instants as its replay and markers.
 pub(super) fn trade_stamps(record: &ChartTradeRecord, axis: &db::ReportAxis) -> (String, String) {
+    let (buy, close) = super::utc_stamps_ms(record, axis);
     (
-        stamp(axis, record.core_uid, record.buy_stamp()),
-        stamp(axis, record.core_uid, record.close_stamp()),
+        stamp(axis, buy, record.buy_stamp()),
+        stamp(axis, close, record.close_stamp()),
     )
 }
 

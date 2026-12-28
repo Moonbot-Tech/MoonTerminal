@@ -80,6 +80,8 @@ trade_window.source.candles_ticks_pending: "%{min} dakikalık mum, tikler hâlâ
 
 trade_window.source.candles_no_route: "%{min} dakikalık mum — %{brand} genel tik vermiyor"
 
+trade_window.source.no_public_lead: "%{brand} için önceki işlemlerin herkese açık kaynağı yok"
+
 trade_window.source.candles_retention: "%{min} dakikalık mum — borsa tikleri yalnızca %{hours} sa tutar"
 
 trade_window.source.candles_no_trades: "%{min} dakikalık mum — bu aralıkta borsada işlem olmadı"
