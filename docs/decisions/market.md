@@ -19,13 +19,13 @@ Start with the core and canonical market chosen by the trader. A news item may s
 
 | What is being read | Which core can supply it |
 |---|---|
-| Label, order size rules, exchange tick and chart step | The catalogue provider. `order_rule_provider` does not follow per-market overrides. A local chart step groups prints. `price_tick` can instead use a trading tick or precision. |
+| Order size rules, trading tick and horizontal volume bins | `order_rule_provider` stays with the catalogue. Chart step sets a floor for bin width. Bubbles and ladder share `price_tick` with a book fallback. |
 | Last trade, touch, depth and candle history | `market_provider` first takes an explicit Compact owner, then a quote override for this venue, then the catalogue provider. A catalogue quote wins over parsing, particularly for an opaque symbol such as `@107`. |
 | Position, leverage, alert and trade command | The addressed account. A shared quote cannot make a missing instrument tradable. See [entry routing](orders.md#target). |
 | Open P&L | Orders uses that account's list price. The chart [marks the same position](#which-price-values-the-position) at its own price, possibly from a different provider. |
 | Historical public prints and the ticker used for a stop | [Recorded trades](reports.md#how-far-did-recording-get) can follow a narrower assignment. [Bid, ask and Mark](#what-price-did-the-stop-see) have a separate source election. |
 
-An ETH/USDC touch can come from the USDC provider while BTC and venue deltas, labels and lot rules come from the catalogue provider. Switching the quote route can change the [buy limit](orders.md#price-and-size) without repairing a missing lot rule.
+On an ETH/USDC chart, `PriceStep` and `MaxOrder` in the caption follow the quote provider. Change just that route and the [buy limit](orders.md#price-and-size) and displayed step can change while lot rules, volume bins at the same price and venue deltas still follow the original catalogue.
 
 ### When sharing a feed loses a market
 
@@ -39,17 +39,19 @@ The split participants keep their own catalogues. `owners_by_core` shares exact 
 
 ### When can old trades be resolved?
 
-For [backfill](reports.md#picture), an empty provider catalogue still means waiting. A nonempty catalogue with zero instruments trading in the account's currency is an answer. The core's own `catalog_names` can differ. Unresolved rows can block maintenance while a permanently unattributable row protects no market.
+**Delisted but still identifiable.** Without a catalogue match the [Report row](reports.md#from-a-report-row-to-main) cannot open trade detail. Once the catalogue is nonempty and the venue identified, the tuner can try `unlisted_spellings` and take the first with a stored interval for that venue and DEX. An interval on another day can identify the market without [covering this trade](research.md#coverage).
 
-The unknown-coin diagnostic checks catalogue and venue readiness again and records a coin once. It cannot veto a later match. Let the catalogue arrive between these reads before interpreting the count as a list of lost trades.
+A catalogue with no instruments in the account's currency can still be ready. A core's own list and its provider's can differ. An unknown-coin count cannot veto a later match after a catalogue update. [Cleanup](research.md#which-tapes-survive-cleanup) can protect several plausible markets while waiting.
 
 ### Who still wants the market?
 
 Chart owners hold separate references for market, book and strategy filter text. Temporary mini charts also lease markets. A change or periodic reconciliation translates demand to provider and market. The feed can add books requested by an agent. Compare two ETH panes with one book each, then turn off one book. Depth can remain subscribed. Book-only mode still needs it. Hiding the second tab stops its frame but can retain its references.
 
-BTC and ETH can both have books while only one market supplies filter text per core. The last registered takes priority until released.
+**Two books, one filter readout.** Books combine demand. For filter text the most recent request wins the core's single slot. An [agent read](channels.md#which-state-was-read) can borrow it. If the trader switches from BTC to ETH meanwhile, `MarketProbes::restore` must request ETH. Restoring BTC would leave the current panel waiting.
 
-After the last owner leaves, market and book have separate five-second grace periods. Return after a second and the view may survive. After market removal its candle subscription, deep request tracking and local view have to be re-established. A provider can keep receiving trades throughout. A book subscription names markets and can succeed before levels arrive.
+**Candles off, bars still arriving.** The pane clears its bars. The subscription belongs to a provider and market. A tick chart on another account or a [phone watching through this desktop](channels.md#who-supplies-this-market) can retain the same pair in `set_open`.
+
+Market and book have separate five-second grace periods after their last user leaves. Dropping the market releases candle history and outstanding request tracking. The provider can still receive trades. A book subscription can succeed before levels arrive.
 
 Compact's trade list limits local retention while each subscribed core still sends its whole stream. Count received packets, retained points and [frames actually drawn](runtime.md#is-the-panel-doing-the-work) separately.
 
@@ -65,7 +67,7 @@ An hourly BTC chart and a minute ETH chart share a provider. Reading history use
 | B answers from its own fresh continuous ETH candles of the requested interval | B can still cancel BTC |
 | B must fetch ETH because the interval differs, the series has a gap or the last update is over a minute old | B can cancel ETH. The choice can change even before the fetch succeeds. |
 
-Another client of B can make the intervening request. A visible ETH candle tells you neither who fetched it nor which orders remain. A take and an additional entry on the affected symbol can both disappear while the other entry can still fill. Check the surviving orders on **both** symbols against [the three cancellation scopes](exits.md#cancel-which-orders).
+Another client of B can make the intervening request. A visible ETH candle tells you neither who fetched it nor which orders remain. A take and an additional entry on the affected symbol can both disappear while the other entry can still fill. Check the surviving orders on **both** symbols against [the cancellation scopes](exits.md#cancel-which-orders).
 
 Exchange Entries asks the core to inspect outstanding entries. The all-cores shortcut starts from unfinished rows of Ready cores. Neither enumerates symbols from candle history. Changing which charts prefetch or reuse candles can change this outcome without touching any button.
 
@@ -102,13 +104,13 @@ The phone sorts points by time but can date freshness by the last arrival's time
 
 ### What price did the stop see?
 
-A list arrives at 12:00:02 with bid 98, ask 102 and Mark 99. A sell printed at 100. Three different readers can give a coherent account of the same second.
+A list arrives at 12:00:02 with bid 98, ask 102 and Mark 99. A sell printed at 100. At a live Last of 100 the caption's `MarkDelta` is −1%. Replay measures the midpoint above Mark and gets **+1%**. Reusing the display calculation would reverse the signal.
 
 * A deal chart draws recorded **Last = 100**, the midpoint, and **Mark = 99** at receipt time. `overlay_stored_price_lines` replaces ring points inside each recorded interval, holds values to its edges and breaks the line where a neighbouring point outside lies over ten seconds away. The ring still supplies points elsewhere.
 * In [individual replay](research.md#what-the-exit-needs-from-before-the-fill), `QuoteTrack::recorded` subtracts one second from the list time. Suppose an armed long stop samples the book, with no smoothing, after both observations. With the sell stamped 12:00:01.000 the tie goes to bid 98. With the same sell one millisecond later the proxy wins at 100. A level of 99 can separate the outcomes.
 
   A short compares the ask and a buy print. The next sample itself can move to a quote update within one and a half sampling periods. A fast stop follows its own rules. None of these numbers proves an exchange fill.
-* The entry model also asks whether Mark can change the shot corridor. Here the listed deviation is (100 − 99) / 100 = 1%. `anchor_mark` requires a nonzero report value within 0.5 percentage points at the reference instant, fill for MoonShot and placement for other kinds. With 0.6% the model keeps that report value at the matching point and can follow subsequent readings. With 0.4% it lacks that anchor. A working ticker for exits can coexist with a fixed report delta for entry.
+* The entry model also asks whether Mark can change the shot corridor. `anchor_mark` requires a nonzero report value within 0.5 percentage points at the reference instant, fill for MoonShot and placement for other kinds. With 0.6% the model keeps that report value at the matching point and can follow subsequent readings. With 0.4% it lacks that anchor. A working ticker for exits can coexist with a fixed report delta for entry.
 
 **How could the ticker be absent?** The price recorder elects one source per exchange and currency group on market-list arrivals. A fresh full owner keeps the group, a Compact owner yields immediately to a full one, and another sender can take over after more than five seconds of silence. This election does not split two Compact catalogues by coin.
 
@@ -200,7 +202,9 @@ Pan without prints and check the high and low within the displayed cap. Includin
 
 ### Where a gesture lands
 
-* Wheel dispatch can leave a book scroll to Main, reserve a strip on a numbered chart's left axis or scroll a label column. Over the plot, zoom consumes the gesture. A trading strip can remain enabled without visible depth. Disable both and the book gesture loses its target.
+**Hide the book.** An enabled trading strip can still take a [limit at the cursor](orders.md#which-price-did-the-pointer-choose). Hide both on a live chart. [Tab](exits.md#a-command-in-flight) loses the order line. A New Long mouse binding refuses outside the zone, yet the same action on the keyboard can send an [aggressive limit](orders.md#price-and-size) on the hovered market.
+
+* Wheel dispatch can leave a book scroll to Main, reserve a numbered chart's left axis or scroll a label column. Over the plot it zooms.
 * A left press passes controls and labels, drawing tools, assigned actions, trading, then ruler and pan. A deferred book press needs its own release. A tick can move under a stationary pointer. Recheck the line on release. Even a 0.001% fill can leave the entry [cancellable but immovable](exits.md#phase).
 * A nonempty visible range below 10⁻⁹ and a valid price tick still need not clear a relative movement tolerance. When dragging a stop, check the pinned exit's size and percentage too.
 * Holding cancel across removal should not repeat a missing-target warning. Hiding a panel drops unfinished presses, ruler, hover and order previews, but can finish an edit already applied to a figure.
@@ -217,7 +221,7 @@ Pan without prints and check the high and low within the displayed cap. Includin
 
 The order pass resets zones, horizontals, segments and markers even with no live orders. It appends session orders, archived lines, then remaining snapshot lines. A full report can displace a closed session order. A partial one still needs the missing end. The archived pass suppresses entry-fill arrows. Global sorting can change which end wins.
 
-A [trade window](reports.md#picture) supplies its own overlay. In Auto Overview [the chart’s history scope](reports.md#from-a-report-row-to-main) can add arrows from peers without changing the live target. The [archive request](reports.md#where-was-the-order) still looks at the core of each actual pane.
+A [trade window](reports.md#picture) supplies its own overlay. In Auto Overview [all-core history](reports.md#from-a-report-row-to-main) can add arrows from peers. The [archive request](reports.md#where-was-the-order) still looks at the core of each actual pane.
 
 All passes use the pane's strategy styles. A nonzero ID takes precedence even with individual colour disabled. Only a missing ID allows a unique nonempty name. A line pattern applies from the segment count before **that order**. Put a solid line before a dashed stop and repeat with an archived order.
 
@@ -235,7 +239,9 @@ Apply real and emulator visibility after retrieving history. Filtering in the qu
 
 ### Which price values the position?
 
-Core A holds one coin bought at 100. Its latest Orders snapshot has `p_last` 101. The chart gets trades from B at 103. Before fees, `order_pnl` on A can show +1 while the chart's caption uses its cached last price and shows +3. Changing providers can move that caption without touching the trade.
+**Hide every trade arrow. Can B still change A's caption?** In Auto Overview with all-core history, `load_history_scope` sets the [eligible cores](reports.md#from-a-report-row-to-main) before skipping the query. `SessionPnl` in account currency and `SessionProfit` in USDT can both include B on this market. Both require known, matching account currencies even if the header counts B.
+
+**Open P&L, liquidation price and [trading](orders.md#target) stay with A.** A holds one coin bought at 100. Its latest Orders snapshot has `p_last` 101. The chart gets trades from B at 103. Before fees, `order_pnl` on A can show +1 while the chart's caption uses its cached last price and shows +3. Changing providers can move that caption without touching the trade.
 
 With a [matching short from 110](orders.md#why-the-displays-disagree) the combined +10 hides stale prices. Keep just the long. Pan back to 90 while the ring ends at 102. Current valuation should still show +2. A full or lagged read can need the ring tail too. A delayed order row can change position age without moving any line.
 
@@ -285,9 +291,9 @@ Object updates and detects have separate switches. Detects alone can deliver a f
 The core reports an event. The terminal adds locally available strategy settings and receipt time. Session storage assigns sequence numbers and retains up to 2,000 events per core. Evicting an old row can clear the latest-market reference only if it still names that row. After initial synchronisation, send a loud detect then a quiet one for the same market before the next update.
 
 * Cards pick the newest first, then check sound or alert, AddToChart visibility and expiry. A rejected quiet event can leave no card. Zero KeepAlert means one second for an ordinary card, the configured alert duration for an alert. A mini chart prepared afterwards belongs only to that card generation. It cannot reconstruct depth at signal time.
-* Sound scans backwards for the first eligible fresh event per core under the quiet settings. The earlier one can still play. Strategy defaults resolve the switch and name separately. An alert can fall back to the global alert sound even after explicit NONE. Ordinary detects have no such fallback. Neither uses the card's one-second deadline. [Opening a trade](runtime.md#rows) has its own sound.
-* Numbered tabs consider every new positive AddToChart, even a quiet event hidden from cards. Zero chart lifetime disables this timeout. Hover and recent input can postpone removal. Detached tabs have their own capacity decision.
-* Main can use card admission, then chart lifetime for a named strategy and card lifetime otherwise. New charts go after the selection. A repeat renews a detect slot. Explicit opening takes it out of that pool. Only detect slots count against its limit and a protected selection can leave no victim.
+* Sound scans backwards for the first eligible fresh event per core under the quiet settings. The earlier one can still play. Strategy defaults resolve the switch and name separately. An alert can fall back to the global alert sound even after explicit NONE. Ordinary detects have no such fallback. Neither uses the card's one-second deadline. [Fills](runtime.md#why-did-a-fill-sound-before-the-row-changed) and [approach warnings](runtime.md#why-did-an-eth-bid-sound-when-btc-changed) have their own clocks.
+* Numbered tabs consider every new positive AddToChart, even a quiet event hidden from cards. Zero chart lifetime disables this timeout. Detached tabs make their own [capacity and eviction decision](workspace.md#can-the-next-signal-evict-my-chart).
+* Main can use card admission, then chart lifetime for a named strategy and card lifetime otherwise. New charts go after the selection. [Main counts only detect slots](workspace.md#can-the-next-signal-evict-my-chart). Opening the same chart by hand can free one.
 * In Auto, clicking B's card while A is selected can switch to B before opening. Overview need not enter single-core mode. A Crowd card lacks that original address. Like news it must resolve a coin in the available scope, possibly requiring a choice. Recheck access when choosing. A list of movers can stay fixed until the search field closes. Compare typing SOL directly with using the same keys in a different keyboard layout. After correction, Enter must follow the visible query even if another panel has its own search open.
 
 ### One signal on the desktop and phone

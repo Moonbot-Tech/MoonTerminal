@@ -52,6 +52,15 @@ In the second case `AssetsView::rebuild_cache` keeps the first list as `cached_c
 
 Elsewhere an explicitly restricted empty query must stay empty. `query_core_ids` can supply a no-match ID to a reader that interprets an empty list as unrestricted. Membership captions count eligible members before and after display rules. Distinguish a zero balance, a futures-only group and a preset showing zero of three.
 
+### What does clearing Profit Monitor restore?
+
+Enable filtering from Profit Monitor. In a Classic group with A and B, restrict Orders to A and Report to one strategy on A. Click a core in the monitor, then click it again to clear.
+
+* **C outside the group.** `apply_core_broadcast` ignores an empty intersection. Orders keeps A. Clearing sends an empty selection, which releases the restriction. The next [coin menu](#which-cores-does-the-coin-menu-reach) can now include B.
+* **B inside the group.** Report drops A's last selected strategy. Clearing brings A back with **all** strategies eligible under the [other filters](reports.md#which-strategies-count-today). A standalone Report ignores the broadcast.
+
+Auto can mask a changed Classic selection until the trader switches back.
+
 ### Which cores does the coin menu reach?
 
 In Classic, A and B both list ETH. Only A has an order. Its line and the padlock on the same chart both open a `ChartLine` menu. The line offers A alone. The padlock can offer **both cores**. Follow `CoinMenuCtx.selected_cores` back to the control that opened the menu.
@@ -62,10 +71,10 @@ In Classic, A and B both list ETH. Only A has an order. Its line and the padlock
 | Chart padlock | The chart's effective group scope. After switching to Auto B, a stale lock on A cannot open the menu. A lock held by a temporary ban alone lifts it directly on its core. |
 | Orders | The table's effective core filter, even if B has no matching order. |
 | Assets | The cores the panel queries, which can include other groups in global Assets. |
-| Report | Current effective core IDs even if the row came from an [older query](reports.md#from-a-report-row-to-main). An empty standalone selection reads across all cores but supplies no group targets. |
+| Report | In Auto Overview, narrowing **inside Report** to A leaves A+B eligible for a ban. Selecting A on the workspace rail limits it to A. An empty standalone selection reads all cores but supplies no group targets. See [the displayed row](reports.md#from-a-report-row-to-main). |
 | Screener | Displayed sessions admitted by the source filter. A grouped row further limits these to its members. |
 
-**What stays on A?** [Cancel](exits.md#phase) addresses the captured order. Orders omits order actions unless the stored UID and phase still match the row. [Join](exits.md#joining-exits) addresses the market and side. [Reset Session](strategies.md#session-limits) addresses the market. A strategy blacklist edits one strategy. None expands with the core filter.
+**What stays on A?** [Cancel](exits.md#phase) keeps the captured target. [Edit](exits.md#which-fields-travel-together) can open a later phase. Orders omits order actions unless the stored UID and phase still match the row. [Join](exits.md#joining-exits) addresses the market and side. [Reset Session](strategies.md#session-limits) addresses the market. A strategy blacklist edits one strategy. None expands with the core filter.
 
 **Which cores can take the ban?** A permanent ban uses each core's spelling of the coin. A temporary ban needs a market. Each group option for a single coin needs at least two resolved targets. A Report ticker can survive delisting without a market or a blacklist action.
 
@@ -91,7 +100,7 @@ The single-coin permanent toggle reads the lists again at the click. If every ta
 
 For Cancel Buy, [Panic](exits.md#panic) and Join keys, `aimed_target` uses a hovered market if its core belongs to the receiving group, even across windows. Otherwise it tries the [receiving window's target](#how-many-main-charts-can-take-a-command).
 
-A same-group hover over Main carries Main's scope. If the rail has made Main ineligible, refusal ends the action. A numbered chart's hover and a detached fallback can pass no Main scope here. Do not generalise this to entry or [cancel by UID](exits.md#phase). A chart disappearing under the mouse can also suppress the shell's unique fallback until fresh motion. `ChartPointerGuard` distinguishes the window and switch generation.
+A same-group hover over Main carries Main's scope. If the rail has made Main ineligible, refusal ends the action. A numbered chart's hover and a detached fallback can pass no Main scope here. Do not generalise this to entry or [Tab over an order line](exits.md#a-command-in-flight). A chart disappearing under the mouse can also suppress the shell's unique fallback until fresh motion. `ChartPointerGuard` distinguishes the window and switch generation.
 
 **Rest over ETH, cross BTC briefly, leave the stack.** In a numbered stack with two charts and no anchor, Cancel Buy can target BTC while the pointer crosses it. Exchange Books can still follow ETH. Off both charts there is no unique key target. `TabCharts` carries separate answers for keys and books. Closing ETH and reopening it loses the old rest. With a comparison anchor the fallback has a target again.
 
@@ -132,6 +141,8 @@ Set a limit of one, enable Main detects and open BTC by hand. Let an eligible ET
 * **Numbered tab** counts every live slot. A manually added BTC can occupy the one slot without being a victim, so ETH is dropped. A repeat detect for BTC itself is admitted before checking the limit. `AddChartStack::open_coin` updates ownership and lifetime even on a match. Once unpinned and idle, BTC can become a victim for the next ETH. A personal list does not acquire a detect cap from Apply to All.
 * A zero cap means unlimited. An absent override resolves to eight. At capacity, eviction needs permission and an eligible oldest detect. Pinned or in-use charts have no eviction rank. The independent expiry timer also waits through pointer presence and recent input. `UseTrack` rechecks hover after five seconds and can protect the chart for two minutes after interaction. A repeat refreshes the deadline. On expiry the chart releases market references and clears unused history. Check [other subscribers](market.md#who-still-wants-the-market) before expecting an unsubscribe.
 
+**Can a refused buy cost the next signal its slot?** Let BTC fill the only detect slot on a numbered tab with eviction and Auto-pin on order enabled. A limit or pending entry from that chart pins BTC on [local acceptance](orders.md#which-order-appeared). Even if the core refuses, ETH can still be dropped. A Market gesture or a limit from Exchange Books skips this pin, leaving idle BTC replaceable.
+
 In a horizontal comparison the anchor supplies the Y window and reference price to followers, which can show just a book. The [tab type](#how-many-main-charts-can-take-a-command) decides whether that anchor also leads the header and keys. Closing a follower keeps that relationship. Removing the anchor ends it.
 
 A held, vacant slot can outlive its market. Count live charts, then check scale, the armed sell zone, [key target](#one-pointer-three-decisions) and subscriptions after expiry or eviction. When a neighbour closes, follow the active pair through reindexing. When the active chart closes, look for the successor.
@@ -171,6 +182,8 @@ An import, a toolbar edit and a chart click can meet in the same Settings window
 
 `apply_local` resolves the selected connections against the current draft. Selecting A with shared settings updates its group, including B on that scale. A core keeping personal settings contributes no group. A missing or duplicate connection number with group edits selected rejects the **whole** application before shortcut changes. A shortcuts-only import can still work. Save the connections to settle ambiguous numbers.
 
+**Pull keys from a core.** `open_core_pull` takes the active trading core's [live settings](cores.md#what-came-back). If missing, the click requests them and stops. Once the preview opens, Apply uses the captured differences even if the core changes its keys again.
+
 Compare reachable actions before and after overlaying the chosen keys. Giving Cancel Buy the old Long key can silence Long without changing its assignment. `import_shadows` looks for newly shadowed keys, so an existing collision is a separate issue. For a Manual shortcut, absence of a slot table permits ordinal fallback. An existing table with a blank slot leaves the key unassigned. Reorder Manual strategies to distinguish the cases. A named slot and an [ID pin](orders.md#who-sets-the-exit) can diverge too.
 
 ### Where a draft stops being private
@@ -200,16 +213,18 @@ A saved chart, a detached panel and a connection are recovered by different mech
 
 **Close and reopen before autosave.** The current in-memory layout can be newer than disk. Move a column in detached Orders or Alerts. `StoredDock.hidden` can preserve dock order while a separate `:win` entry keeps the detached choice. Reset to empty, repin, restart, detach again. Merging an earlier choice into that empty entry resurrects an order the trader cleared. A panel can remember detached dimensions even after repinning.
 
-**Interrupt the connection save.** A [save marker](cores.md#which-copy-can-be-restored) protects backups and carries no pair of replacement files. Theme, drawing styles and keys can land before `servers.enc`. A new password may already apply while metadata is old. A connection lacking metadata can become active in the default group. Metadata alone can affect number allocation without creating a session. If only marker removal failed both writes may already be complete.
+**Interrupt the connection save.** Unlike the window journal, the [save marker](cores.md#which-copy-can-be-restored) protects backups but holds no replacement values. A new password may already apply while metadata is old. Leftover metadata can affect number allocation without restoring a session.
 
 **Read twice at startup.** A password-screen read may already have moved a damaged file aside. Absence at the next read then means something different from a busy file that succeeded on retry. A reset can bring up disabled cores under defaults and defer the daily pair backup until restart. A connection-only reset preserves language, groups and the UID counter. A missing format version alone need not erase existing tab bindings.
 
-**Which day?** The daily slot rolls at noon UTC. A pair copied at 12:05 stays that way after a 13:00 edit, including before migration. A fresh strategy database can still await cores at startup or noon. Existing inherited rows suffice. An empty one can miss that day while late trace and exit archives can still make a retry. Traces, exit portions and saved sets have their own jobs. The set's ticks and the [report replica](reports.md#recovery) live separately. A common folder date cannot establish a common trading instant.
+**Which day?** The [noon UTC backup](cores.md#which-copy-can-be-restored) can combine an earlier configuration with an incomplete strategy history. An empty strategy database can miss the day. Late traces and exit archives can still get another attempt. A saved set, its ticks and [reported trades](reports.md#recovery) have separate storage.
 
 ## Closing
 
-A visible tray icon, a terminal staying alive and at least one qualifying local core let `takes_over` retain the process. Start and restart qualify. Stop and removal do not. Between operations an unknown or failed poll can still qualify. Only a confirmed stopped result rules that core out then. The tray is insufficient evidence of [readiness](cores.md#readiness).
+**Which close can interrupt an edit?** Open Settings from A, then call it from B. B brings the same window forward. A still owns it. While both groups are open, closing A can prompt about unsaved changes. Closing B leaves the editor alone. The last main window and explicit Quit check the draft regardless of owner. A [terminal update](cores.md#which-machine-changes) can bypass that check.
 
-Closing the last window can offer to save, then remove Settings, its preview and the detached windows while the process still serves Telegram. Suppressing normal repin preserves the next launch. Hiding, quitting, stopping a local core and stopping the [station's bot](channels.md#ownership) have different effects on subscriptions, [pending stops](exits.md#matching-a-later-stop-to-one-order) and [outstanding writes](runtime.md#shutdown).
+With a visible tray icon, `takes_over` can keep the terminal alive for a [local service](cores.md#installation-local-services-and-keys) even on a disabled connection. Removing its last matching connection removes that reason to stay, yet leaves the service running. Start, restart or an uncertain poll can qualify. Stop, removal or a confirmed stopped service do not.
+
+Closing a group can leave its sessions serving [other charts](market.md#provider). Hiding to tray can remove Settings and detached windows while Telegram keeps running. Suppressing normal repin preserves the next launch. Hiding, quitting, stopping a local core and stopping the [station's bot](channels.md#ownership) have different effects on subscriptions, [pending stops](exits.md#matching-a-later-stop-to-one-order) and [outstanding writes](runtime.md#shutdown).
 
 A successful local save can precede a Station write queued behind a read. A saved grant can precede a bot restart. Save and Close waits for the queued write. A failure needs a visible owner. An edit made during the wait cancels the close, even if the older write succeeds. After regrouping replaces windows, check which window still owns that decision.
