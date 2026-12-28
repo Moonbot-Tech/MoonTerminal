@@ -1,7 +1,6 @@
 //! The Auto rail's ⚙ settings popup and the grouping and run-control preferences it edits.
 //!
-//! Same shape as the Profit Monitor's popup (`analytics/profit_monitor/settings.rs`): a
-//! `MoonPopover` anchored to a gear in the rail's summary bar, contents built only while it is
+//! A `MoonPopover` anchored to a gear in the rail's summary bar, contents built only while it is
 //! open, every checkbox stateless — it reads the preference back out of `layout.toml` on each
 //! render. Each preference is stored as an OPTION so an absent key means "never chosen".
 

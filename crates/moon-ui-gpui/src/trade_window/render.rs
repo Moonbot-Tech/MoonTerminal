@@ -521,7 +521,8 @@ impl TradeWindowView {
                     div()
                         .absolute()
                         .left(design::ui_px(cx, 8.0))
-                        .bottom(design::ui_px(cx, 6.0))
+                        // Above the time axis, whose labels it would otherwise print over.
+                        .bottom(px(moon_chart::TIME_AXIS_H) + design::ui_px(cx, 6.0))
                         .text_size(design::t_body(cx))
                         .text_color(moon(p.text_muted))
                         .child(caption),
