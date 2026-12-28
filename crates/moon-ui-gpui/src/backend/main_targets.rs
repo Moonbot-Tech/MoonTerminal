@@ -346,8 +346,24 @@ impl Backend {
             .map(|(core, market)| (core, market.to_owned()))
     }
 
-    /// Borrow that target only while its live core remains in the owning group.
+    /// A legacy strip left out of the dock can still drive the book on screen.
+    pub(super) fn hidden_without_book(&self, group: &str) -> bool {
+        self.preset_charts.get(group).is_some_and(|h| {
+            h.legacy_hidden
+                && (self.workspace_mode(group) != WorkspaceMode::Classic
+                    || h.visible_book
+                        .as_ref()
+                        .and_then(|book| book.upgrade())
+                        .is_none()
+                    || !crate::panels::ExchangeBooksPanel::follows_legacy_strip(self, group))
+        })
+    }
+
+    /// Borrow the visible target only while its live core remains in the owning group.
     pub(crate) fn main_chart_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
+        if self.hidden_without_book(group) {
+            return None;
+        }
         let shown = match self.tab_charts.get(group) {
             Some(TabCharts { keys, .. }) => match keys {
                 WindowTarget::Market(market) => Some(market),
@@ -390,11 +406,7 @@ impl Backend {
     /// Borrow the coin the Exchange books panel shows: the window's own target, or on a tab of
     /// several charts the one the pointer last rested on.
     pub(crate) fn books_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
-        if self
-            .preset_charts
-            .get(group)
-            .is_some_and(|h| h.legacy_hidden)
-        {
+        if self.hidden_without_book(group) {
             return None;
         }
         let followed = self
@@ -434,11 +446,7 @@ impl Backend {
 
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
     pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
-        if self
-            .preset_charts
-            .get(group)
-            .is_some_and(|h| h.legacy_hidden)
-        {
+        if self.hidden_without_book(group) {
             return WindowTarget::NoChart;
         }
         let target = if let Some(hosts) = self.preset_charts.get(group)

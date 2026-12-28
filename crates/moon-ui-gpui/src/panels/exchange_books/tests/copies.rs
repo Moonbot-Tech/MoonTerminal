@@ -6,6 +6,38 @@ use gpui::{App, AppContext, Context, VisualTestContext, px, size};
 use moon_core::config::{Placement, UiThemeMode};
 
 impl ExchangeBooksPanel {
+    /// Resolve builds a new chooser while the old nonempty vector is still owned by the model.
+    pub(crate) fn poll_chooser(&mut self, cx: &mut Context<Self>) -> usize {
+        self.poll(cx);
+        assert!(!self.model.chooser.rows.is_empty());
+        self.model.chooser.rows.as_ptr() as usize
+    }
+
+    /// Use the same handle the style button observes, then the venue picker's write path.
+    pub(crate) fn edit_copy(&self, cx: &mut Context<Self>) {
+        Self::select_kind(
+            &self.block_kind,
+            Some(moon_core::config::BookKind::Ladder),
+            cx,
+        );
+        let mut prefs = self.model.chooser.prefs.clone();
+        prefs.order.reverse();
+        let venue = self
+            .model
+            .visible()
+            .find(|c| c.selected.core == 3)
+            .expect("visible venue")
+            .selected
+            .venue
+            .clone();
+        prefs.off.push(venue.clone());
+        self.backend
+            .update(cx, |b, c| {
+                self.save_choices(b, c, &prefs, Some((&venue, 3)));
+            })
+            .unwrap();
+    }
+
     /// Identify the first visible book by its painted position, independent of construction order.
     pub(crate) fn painted_left(&self) -> Option<f32> {
         let bounds = self.areas.body.bounds();

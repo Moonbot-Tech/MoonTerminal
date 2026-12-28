@@ -34,8 +34,10 @@ pub(crate) struct ChartHosts {
     pub order: Vec<String>,
     pub ordered: bool,
     pub parked: Vec<String>,
-    /// A v1 manual dock may retain a strip solely for its settings and detects.
+    /// A v1 manual dock may retain a strip outside its layout.
     pub legacy_hidden: bool,
+    /// Only a visible docked book can expose the retained strip's coin.
+    pub visible_book: Option<WeakEntity<crate::panels::ExchangeBooksPanel>>,
     pub by_name: HashMap<String, HostState>,
     pub rested: Option<ActiveChart>,
     pub revision: u64,

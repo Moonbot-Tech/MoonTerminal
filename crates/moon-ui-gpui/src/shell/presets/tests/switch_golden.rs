@@ -231,7 +231,7 @@ fn journal(shell: &mut Shell, window: &mut gpui::Window, cx: &mut gpui::Context<
     })
 }
 
-/// Read live entities and backing stores independently of the picker's capture.
+/// Observe the retained strip's selection even when the dock offers no public trading target.
 fn observe(t: &mut Terminal) -> Value {
     let peer = t.peer.as_ref().map(|(shell, _)| shell.clone());
     t.with_shell(|shell, window, cx| {
@@ -239,6 +239,11 @@ fn observe(t: &mut Terminal) -> Value {
         let b = shell.backend.read(cx);
         let strip = b.preset_charts[GROUP].upgrade().expect("live strip");
         let tabs = strip.read(cx);
+        let (_, retained) = b.preset_charts[GROUP].live().next().expect("live strip");
+        let active = match &retained.tab {
+            Some(tab) => tab.keys.clone().market(),
+            None => retained.target.clone(),
+        };
         let mut specs: Vec<_> = b.chart_specs.iter().filter(|s| s.group == GROUP).collect();
         specs.sort_by_key(|s| (s.num, s.bucket()));
         let lite = LiteView::for_group(&b.layout, GROUP);
@@ -266,7 +271,7 @@ fn observe(t: &mut Terminal) -> Value {
                 "kinds": tabs.preset_kinds(cx),
                 "view": tabs.preset_view(cx),
                 "main": b.main_open_markets(GROUP),
-                "active": b.main_chart_target_ref(GROUP),
+                "active": active,
             },
             "columns": sections::columns::saved(&b.layout, GROUP, b.dock_states.get(GROUP)),
             "lite": {

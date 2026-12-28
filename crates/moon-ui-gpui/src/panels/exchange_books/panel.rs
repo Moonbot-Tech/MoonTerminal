@@ -20,6 +20,29 @@ use crate::panels::chart::{
 use crate::persistence::{dock_persist, panel_meta};
 
 impl ExchangeBooksPanel {
+    /// Publish only dock visibility. A parked reader can stay alive across many mode changes.
+    fn publish_visibility(&self, active: bool, cx: &mut Context<Self>) {
+        if self.name != Self::NAME || self.dock.is_none() {
+            return;
+        }
+        let book = cx.weak_entity();
+        let _ = self.backend.update(cx, |b, cx| {
+            let Some(hosts) = b.preset_charts.get_mut(&self.group) else {
+                return;
+            };
+            let current = hosts
+                .visible_book
+                .as_ref()
+                .is_some_and(|p| p.entity_id() == book.entity_id());
+            if current != active {
+                hosts.visible_book = active.then_some(book);
+                if hosts.legacy_hidden {
+                    cx.notify();
+                }
+            }
+        });
+    }
+
     /// Stable dock key shared between the reconstructed panel and its saved group payload.
     pub(super) const NAME: &'static str = "ExchangeBooks";
 
@@ -127,9 +150,9 @@ impl ExchangeBooksPanel {
         }
     }
 
-    /// The view and model follow the same strip as the prices.
+    /// The bare book inherits its dock or window style when the block overrides other fields.
     fn effective_kind(&self, source: &super::source::Source, cx: &App) -> BookKind {
-        let choice = *self.style_handle(cx).read(cx);
+        let choice = (*self.style_handle(cx).read(cx)).or(*self.kind.read(cx));
         let chart = source.host.as_ref().map(|tabs| tabs.read(cx).book_kind(cx));
         Self::resolve_kind(choice, chart)
     }
@@ -184,11 +207,7 @@ impl ExchangeBooksPanel {
         let mut chooser_changed = false;
         let notify = backend.update(cx, |b, bcx| {
             if self.catalog_dirty
-                || (self.settings(b).is_none_or(|s| s.venues.is_none())
-                    && b.layout
-                        .book_venues
-                        .as_ref()
-                        .is_some_and(|p| p != &self.model.chooser.prefs))
+                || b.layout.book_venues != self.resolved_venues
                 || self.source_changed(&selected)
                 || self.catalog.books_changed(b.chart_books(&self.group))
             {
@@ -201,6 +220,7 @@ impl ExchangeBooksPanel {
                 if !self.owns_settings(b) && model.chooser.remember_new(&mut b.layout.book_venues) {
                     b.layout_dirty = true;
                 }
+                self.resolved_venues.clone_from(&b.layout.book_venues);
                 model.retain_offline(&self.model);
                 self.ledger.sync(b, model.desired());
                 if model.instrument != self.model.instrument {
@@ -531,8 +551,9 @@ impl Focusable for ExchangeBooksPanel {
 }
 
 impl Panel for ExchangeBooksPanel {
-    /// A hidden tab owes one fresh snapshot on return.
+    /// Revoke the retained strip's target on cover and catch up when this tab returns.
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.publish_visibility(active, cx);
         if !active {
             self.menu
                 .update(cx, |menu, cx| menu.close(false, window, cx));
@@ -602,6 +623,7 @@ impl Panel for ExchangeBooksPanel {
 
     /// Parking and closing both release the sibling plot's reserved header space.
     fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.publish_visibility(false, cx);
         self.menu
             .update(cx, |menu, cx| menu.close(false, window, cx));
         self.stop_tracking(cx);
@@ -634,6 +656,7 @@ impl Panel for ExchangeBooksPanel {
 impl Render for ExchangeBooksPanel {
     /// Bind prices and picker gestures weakly so obsolete cells cannot keep the panel subscribed.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.device_scale = window.scale_factor();
         self.track_plot(window, cx);
         let panel = cx.weak_entity();
         let picker = panel.clone();

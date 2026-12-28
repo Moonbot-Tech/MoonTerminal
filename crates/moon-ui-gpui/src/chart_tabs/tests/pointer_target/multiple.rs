@@ -165,22 +165,32 @@ fn two_hosts_send_only_to_the_chart_under_the_pointer() {
     );
 }
 
-/// The chart keeps the second reader's reservation when the larger reader goes away.
+/// Two readers measure the same painted plot. Their requests must never add up, even for one frame.
 #[test]
 fn remaining_book_keeps_its_insets() {
     with_cores(
         concat!(module_path!(), "::remaining_book_keeps_its_insets"),
         |app, backend| {
             let mut stand = pair(app, backend.clone());
-            stand.visual.update(|_, cx| {
+            let (chart, b) = stand.visual.update(|_, cx| {
                 let hosts = &backend.read(cx).preset_charts[GROUP];
-                let chart = hosts.named(BARE).unwrap();
-                let a = chart.entity_id();
-                let b = hosts.named(COPY).unwrap().entity_id();
+                (
+                    hosts.named(BARE).unwrap(),
+                    hosts.named(COPY).unwrap().entity_id(),
+                )
+            });
+            let a = chart.entity_id();
+            stand.visual.update(|_, cx| {
                 chart.update(cx, |tabs, c| {
                     tabs.align_book(a, Some([12., 3.]), c);
-                    tabs.align_book(b, Some([-5., 2.]), c);
+                    tabs.align_book(b, Some([7., 5.]), c);
                     assert_eq!(tabs.book_insets, [12., 5.]);
+                });
+            });
+            stand.draw();
+            stand.visual.update(|_, cx| {
+                chart.update(cx, |tabs, c| {
+                    tabs.align_book(b, Some([-5., 0.]), c);
                     tabs.align_book(a, None, c);
                     assert_eq!(tabs.book_insets, [7., 5.]);
                     tabs.align_book(b, None, c);

@@ -18,6 +18,17 @@ pub(super) struct Preferences {
 }
 
 impl ExchangeBooksPanel {
+    /// Only the bare book can be present in a legacy dock, and a fixed coin never follows Main.
+    pub(crate) fn follows_legacy_strip(b: &Backend, group: &str) -> bool {
+        !matches!(
+            b.block(group, Self::NAME).and_then(|e| e.settings.as_ref()),
+            Some(BlockSettings::Books(BooksBlock {
+                coin: CoinRef::Fixed(_),
+                ..
+            }))
+        )
+    }
+
     /// Even a label-only entry opts in to block-local edits.
     pub(super) fn owns_settings(&self, b: &Backend) -> bool {
         self.name != Self::NAME || b.block(&self.group, &self.name).is_some()

@@ -321,6 +321,8 @@ pub struct ChartTabs {
     host_visible: bool,
     /// Space needed above and below the plot by a visible sibling book's chrome.
     book_insets: [f32; 2],
+    /// The last rendered padding may lag pending requests from sibling books.
+    painted_book_insets: [f32; 2],
     book_requests: HashMap<EntityId, [f32; 2]>,
     pub(crate) book_slot: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Number of markets already seen while each `(number, bucket)` tab was active.
@@ -768,6 +770,7 @@ impl ChartTabs {
             active: Tab::Main,
             host_visible: true,
             book_insets: [0.; 2],
+            painted_book_insets: [0.; 2],
             book_requests: HashMap::new(),
             book_slot: Default::default(),
             seen: HashMap::new(),
@@ -1377,7 +1380,7 @@ impl ChartTabs {
             .book_axis(core, market)
     }
 
-    /// Each reader measures against the current plot. Reserve the largest request on each edge.
+    /// Every reader measures against the painted plot, even when another has requested a redraw.
     pub(crate) fn align_book(
         &mut self,
         book: EntityId,
@@ -1387,7 +1390,7 @@ impl ChartTabs {
         if let Some(gaps) = gaps {
             self.book_requests.insert(
                 book,
-                std::array::from_fn(|i| (self.book_insets[i] + gaps[i]).max(0.).round()),
+                std::array::from_fn(|i| (self.painted_book_insets[i] + gaps[i]).max(0.).round()),
             );
         } else {
             self.book_requests.remove(&book);

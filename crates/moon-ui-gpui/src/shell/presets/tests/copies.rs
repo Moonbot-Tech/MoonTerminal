@@ -24,6 +24,8 @@ use super::{panel, terminal::Terminal};
 use crate::{Backend, panels::ExchangeBooksPanel, test_support::fixtures};
 
 mod navigation;
+mod neighbours;
+mod preferences;
 mod profile;
 
 const GROUP: &str = "UNIT_01";

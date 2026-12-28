@@ -701,6 +701,7 @@ impl Render for ChartTabs {
             .gap(design::ui_px(cx, design::CHROME_GAP))
             .children(sections);
         let slot = self.book_slot.clone();
+        self.painted_book_insets = self.book_insets;
         v_flex()
             .size_full()
             .relative()
@@ -770,8 +771,8 @@ impl Render for ChartTabs {
             .child(
                 div()
                     .track_focus(&self.body_focus)
-                    .pt(px(self.book_insets[0]))
-                    .pb(px(self.book_insets[1]))
+                    .pt(px(self.painted_book_insets[0]))
+                    .pb(px(self.painted_book_insets[1]))
                     .flex_1()
                     .w_full()
                     .min_h(px(0.0))

@@ -3,6 +3,7 @@
 use gpui::{App, Bounds, Entity, EntityId, Pixels};
 use moon_core::config::presets::sections::blocks::CoinRef;
 use moon_core::session::CoreId;
+use std::cmp::Reverse;
 
 use super::{ExchangeBooksPanel, alignment::Band};
 use crate::chart_tabs::ChartTabs;
@@ -32,8 +33,10 @@ impl Source {
     }
 }
 
-/// Dock siblings have a six-pixel divider and a one-pixel border on each slot.
-fn neighbour(slot: Bounds<Pixels>, book: Bounds<Pixels>) -> Option<bool> {
+/// MoonUI snaps the two inside edges independently to the device grid.
+fn neighbour(slot: Bounds<Pixels>, book: Bounds<Pixels>, scale: f32) -> Option<bool> {
+    const HANDLE: f32 = 6.;
+    const BORDER: f32 = 1.;
     if slot.is_empty()
         || book.is_empty()
         || slot.bottom() <= book.top()
@@ -47,7 +50,8 @@ fn neighbour(slot: Bounds<Pixels>, book: Bounds<Pixels>) -> Option<bool> {
     } else {
         book.left() - slot.right()
     };
-    (0.0..=8.0).contains(&f32::from(gap)).then_some(right)
+    let limit = HANDLE + 2. * (BORDER + scale.recip());
+    (0.0..=limit).contains(&f32::from(gap)).then_some(right)
 }
 
 impl ExchangeBooksPanel {
@@ -61,7 +65,8 @@ impl ExchangeBooksPanel {
                 .is_some_and(|i| i.host != source.id())
     }
 
-    /// Multiple strips choose by drawn edge first. A lone strip retains the legacy target.
+    /// Prefer the longest shared edge on the left, then the right. A lone strip keeps its
+    /// legacy target unless a fixed book needs to establish actual adjacency.
     pub(super) fn source(&self, cx: &App) -> Source {
         let Some(backend) = self.backend.upgrade() else {
             return Source::default();
@@ -69,48 +74,59 @@ impl ExchangeBooksPanel {
         let b = backend.read(cx);
         let hosts = b.preset_charts.get(&self.group);
         let multiple = hosts.is_some_and(|h| h.live().nth(1).is_some());
+        let fixed = match self.settings(b).map(|s| &s.coin) {
+            Some(CoinRef::Fixed(market)) => Some(market),
+            _ => None,
+        };
         let book = self.areas.body.bounds();
         let beside = hosts
-            .filter(|_| multiple && self.dock.is_some())
+            .filter(|_| (multiple || fixed.is_some()) && self.dock.is_some())
             .and_then(|hosts| {
                 hosts
                     .live()
                     .filter(|(_, s)| s.visible)
                     .filter_map(|(_, state)| {
                         let view = state.view.as_ref()?.upgrade()?;
-                        let edge = neighbour(view.read(cx).book_slot.get(), book)?;
-                        Some((edge, view, state))
+                        let slot = view.read(cx).book_slot.get();
+                        let right = neighbour(slot, book, self.device_scale)?;
+                        let overlap = slot.bottom().min(book.bottom()) - slot.top().max(book.top());
+                        Some(((right, Reverse(overlap)), view, state))
                     })
-                    .min_by_key(|(right, _, _)| *right)
+                    .min_by_key(|(key, _, _)| *key)
             });
-        let (host, mut target, aligned) = if let Some((_, view, state)) = beside {
+        let adjacent = beside.is_some();
+        let (host, target, aligned) = if let Some((_, view, state)) = beside {
             let market = match &state.tab {
                 Some(tab) => tab.books.clone(),
                 None => state.target.clone(),
             };
             (Some(view), market, true)
-        } else {
-            let host = hosts.and_then(|h| {
-                if multiple {
-                    h.named(&h.active()?.host)
-                } else {
-                    h.upgrade()
-                }
+        } else if multiple {
+            let pane = hosts.and_then(|h| {
+                h.active().or_else(|| {
+                    h.live()
+                        .filter(|(_, s)| s.visible)
+                        .find_map(|(_, s)| s.panes.first())
+                })
             });
-            let target = if multiple && host.is_none() {
-                None
-            } else {
-                b.books_target_ref(&self.group)
-                    .map(|(core, market)| (core, market.to_owned()))
-            };
-            (host, target, !multiple)
+            let host = pane.and_then(|p| hosts?.named(&p.host));
+            (host, pane.map(|p| p.market.clone()), false)
+        } else {
+            let host = hosts.and_then(|h| h.upgrade());
+            let target = b
+                .books_target_ref(&self.group)
+                .map(|(core, market)| (core, market.to_owned()));
+            (host, target, true)
         };
-        if let Some(CoinRef::Fixed(market)) = self.settings(b).map(|s| &s.coin) {
-            target = target
-                .as_ref()
-                .map(|p| p.0)
-                .or_else(|| b.active_trade_core(&self.group))
-                .map(|core| (core, market.clone()));
+        if let Some(market) = fixed
+            && (!adjacent || target.as_ref().is_none_or(|p| p.1 != *market))
+        {
+            return Source {
+                target: b
+                    .active_trade_core(&self.group)
+                    .map(|core| (core, market.clone())),
+                ..Source::default()
+            };
         }
         let band = if aligned && self.dock.is_some() {
             host.as_ref().and_then(|view| {
@@ -129,3 +145,6 @@ impl ExchangeBooksPanel {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

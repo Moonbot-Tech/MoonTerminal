@@ -3,7 +3,7 @@
 use gpui::Context;
 use moon_core::config::WorkspaceMode;
 use moon_core::config::presets::PresetMode;
-use moon_core::config::presets::ids::kind_of;
+use moon_core::config::presets::ids::{BlockKind, kind_of};
 use moon_core::config::presets::sections::blocks::{BlockEntry, effective};
 
 use crate::Backend;
@@ -34,7 +34,8 @@ impl Backend {
         }
     }
 
-    /// The first local edit inherits all shared fields. Other windows keep the original.
+    /// The first local edit inherits all shared fields. A read-only book keeps session choices
+    /// in the live layer without scheduling a journal write.
     pub(crate) fn edit_block(
         &mut self,
         group: &str,
@@ -42,7 +43,10 @@ impl Backend {
         edit: impl FnOnce(&mut BlockEntry),
         cx: &mut Context<Self>,
     ) {
-        if !self.presets_writable || kind_of(name).is_none() {
+        let Some(kind) = kind_of(name) else {
+            return;
+        };
+        if !self.presets_writable && kind != BlockKind::Books {
             return;
         }
         let mut entry = self.block(group, name).cloned().unwrap_or_default();
@@ -69,7 +73,7 @@ impl Backend {
             live.blocks.entries.insert(name.to_owned(), entry);
         }
         self.presets.invalidate_rows();
-        self.presets_dirty = true;
+        self.presets_dirty |= self.presets_writable;
         cx.notify();
     }
 }
