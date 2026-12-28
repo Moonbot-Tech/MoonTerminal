@@ -40,7 +40,7 @@ Suppose the terminal has received record 105 live, committed catch-up through 95
 
 **What if the core started a new database?** It can already have grown past 105 and reused 90. A saved epoch distinguishes these histories. Without it a numeric resume can leave the old contents for a reused, still-visible closed ID. The map cannot correct those values. A detected recreation clears rows and checkpoint together and records frontier zero. Without local rows the next start asks for everything even if an old checkpoint remains.
 
-### When the history writer delays trading
+### Why the feed stops accepting pages instead of waiting
 
 The writer batches up to 512 **messages**, each potentially a page. Failed attempts must keep the candidate state, frontier, pending acknowledgements and post-commit actions together. Compare retrying before commit with losing an acknowledgement after it. A queued page cannot authorise the next page. Check commit and write health before acknowledgement. [Publication](runtime.md#publication), valuation and a visible refresh can all follow at different times.
 
@@ -117,7 +117,9 @@ Even on that older row the [coin menu](workspace.md#which-cores-does-the-coin-me
 * The chart matches aliases from those catalogues and the clicked spelling. An empty chart scope must return no trades. An empty Report list means All.
 * **Which 1,000 trades?** Date filters can use [historical offsets](#time), but all cores share a cap ordered by raw `closedate`. An earlier close on a clock three hours ahead can displace a later one. Report's emulator filter runs before the cap. Hiding simulated arrows on the chart frees no slots. The clicked row's focus key reserves no slot either.
 
-**Another trade in the separate window.** Filter yesterday by close and open an ETH trade. A second ETH trade entered yesterday and closed today. Main excludes it. With unchanged offsets, `period_history` admits it to the window's arrow history because either endpoint qualifies. It uses the row's core, exact coin spelling and current core offset.
+**Which neighbours belong in the trade window?** Filter yesterday by close. An ETH trade entered yesterday and closed today is absent on Main. The separate window for yesterday's ETH trade can include it because `period_history` accepts **either** endpoint on that core and exact coin spelling.
+
+**The selected trade itself can fail to open.** Report maps a UTC day using [historical offsets](#time). A trade at 00:10–00:20 UTC was stored at 02:10–02:20 on a UTC+2 core. If the core is now at UTC+3, the window starts its search at 03:00. It discards the selected trade. The tuner's embedded pane uses the same lookup, so the calculation can exist without its picture.
 
 **Export reads again.** The request carries filters, columns, order and time zone from the click through the file picker. Its own read of up to 200,000 rows can include a matching close that arrived meanwhile. A workspace change can invalidate the request. A log dialog tied to a trade can finish its own read across that change, with time following the header. A [tuner snapshot](research.md#sample) can instead preserve the starting rows.
 
@@ -137,7 +139,9 @@ The display zone then defines civil days. A calendar shortcut such as Today shou
 
 The hour grid gives the repeated hour one cell starting at its first occurrence. A skipped hour can have no start at all. If just the start is missing, a database bucket can begin at the first valid minute instead. Hourly averages count active cells matched at the exact hour boundary. Daily money covers everything between consecutive day boundaries. An empty hour in the grid cannot settle the day's total.
 
-An entry yesterday at 23:58 closes today at 00:03. OpenDate and CloseDate affect both rows and totals. The closed trade can contribute to yesterday by entry or today by close. Neither changes the version that placed the entry. A Mini App query through the last civil day can include a close slightly ahead of the local clock. Preserve the actual read time when reusing a cached response.
+An entry yesterday at 23:58 closes today at 00:03. OpenDate and CloseDate affect both rows and totals. The closed trade can contribute to yesterday by entry or today by close. Neither chooses which strategy version replay reads. A Mini App query through the last civil day can include a close slightly ahead of the local clock. Preserve the actual read time when reusing a cached response.
+
+The [phone chart](channels.md#same-trade-different-clocks) can start its day at a different midnight from the report beside it.
 
 ### Same last record, three results
 
@@ -149,7 +153,7 @@ Let version B start at 200. Record 100 entered at 190 under A. Record 105 entere
 | 100 closes at 230 for −15 | One entry, none open, −15 | +7 | −8 |
 | 100 hidden | −15 | +7 | +7 |
 
-Version statistics use entry from the version start inclusive to the next start exclusive. They count open rows and include hidden closes. Hiding 100 also removes it from the tuner's fresh query, but the desktop tape owner query still sees it. With an eligible strategy, [exit reason](research.md#who-decided-to-sell) and known market, that hidden trade can still [protect local tape](research.md#which-tapes-survive-cleanup).
+Version statistics count entries from the start of each version up to, but excluding, its end. [Deletion can leave a gap](strategies.md#when-two-observers-disagree). They count open rows and include hidden closes. Hiding 100 also removes it from the tuner's fresh query, but the desktop tape owner query still sees it. With an eligible strategy, [exit reason](research.md#who-decided-to-sell) and known market, that hidden trade can still [protect local tape](research.md#which-tapes-survive-cleanup).
 
 A refresh key needs to see report changes as well as [version history](strategies.md#history). The maximum record remains 105 throughout. With unreliable report or offset data the version list can still be meaningful without figures. Counts can span currencies even when profit cannot.
 

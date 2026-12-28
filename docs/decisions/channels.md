@@ -49,7 +49,9 @@ Enter at 23:58, close at 00:03. A chat report can count that trade on either day
 
 **Today** recomputes the period. **Next page** retains UTC bounds and time basis. Each read uses one snapshot for rows and totals. A later page can include late arrivals. The chat's grouping also affects scheduled reports. Groups can overlap, so subtotals need not add up. Exchange grouping distinguishes market type and DEX.
 
-The Mini App summary reads through the end of the local day. The newest-trade list excludes funding before limiting real trades. The [monetary report](reports.md#money) can include funding. Check the [cached answer](#which-reply-can-arrive-late) as well as the dates.
+**Two midnights on the same phone.** At 00:30 UTC, a 22:30 UTC close from yesterday belongs to today's [chart session](#whose-line-and-whose-money) on a UTC+3 phone. `sessionFromMs` uses device midnight. The Mini App's Today report uses the host's report zone, so a host on UTC still puts that close in yesterday. The summary reads through day end.
+
+The newest-trade list excludes funding before limiting real trades. [Monetary totals](reports.md#money) can include it. Check [cached results](#which-reply-can-arrive-late) too.
 
 ### Which event starts the clock?
 
@@ -113,10 +115,10 @@ ETH has a real take and an emulated take, both calm. The trader opens the emulat
 | Confirmation | Which order can change? |
 |---|---|
 | Position card in chat | A single UID. The question, confirmation and redraw each look up the filled, unfinished order again. Confirmation also checks owner, known core and connection. If a partial fill is still BuySet in the SDK, no individual Panic packet is produced. Its remainder can still fill. |
-| Mini App order row | The core and market. **Both takes can change, including the real one.** The neighbouring Cancel button carries a UID and phase. |
+| Mini App order row | The confirmation names all orders for the pair on this core. Both takes can change, including the real one. The neighbouring Cancel button names a UID and phase. |
 | All positions on the core | A filled real order qualifies ETH. An emulated exit alone cannot. Once chosen, the market includes emulated exits. If one already shows Panic the host can count ETH as armed and leave the real take untouched. |
 
-**A stop fires during the tap.** If the host sees Panic on, `panic_market` can answer without sending. If it sees calm, it sends a toggle. The SDK can already see a triggered exit and turn **all** exits there off, even requesting [removal of automatic protection](exits.md#panic). An offline refusal leaves local Panic unset. A local indication says nothing about fills.
+**The phone asks for On, the host sends a toggle.** `panic_market` skips the send if the host already sees On. If an automatic stop fires between that check and the SDK's decision, the toggle can instead turn Panic off across the market and request [removal of automatic protection](exits.md#panic).
 
 Chat pages sort by descending UID. Looking up a single filled unfinished row can take its first match without sorting, preserving the order of ties. That shortcut cannot replace the page sort or the later lookup at confirmation.
 
@@ -147,9 +149,9 @@ Suppose chat A's cached answer is current and the inputs for B change during cal
 
 ## Phone chart
 
-Local storage can draw the first tabs, active market, sizes, exits and view. Telegram CloudStorage can restore them after an address change. The device also retains column widths, collapsed folders and editor sections. A delayed read must preserve newer gestures, even a divider drag in progress.
+The phone can open from local storage before Telegram CloudStorage replies. A local edit protects a preset list and its selection together. A [tap in progress](#which-price-and-which-stop-leave-the-phone) need not count as an edit.
 
-Transferring the bot's chat permissions does **not** renumber saved chart tabs. Check names, market and accessible cores from the current host before trading.
+**Move the bot, reopen a saved tab.** [Local core 4 became Station 19](#which-notices-follow-the-bot), but the phone saved `4|BTCUSDT`. On Station that number can identify another account. The name and balance now describe Station 4. If the owner can trade there and the market exists, Buy targets it too. Migration translates chat permissions and notifications but keeps the tab’s numeric target.
 
 ### Who supplies this market?
 
@@ -168,9 +170,9 @@ Transferring the bot's chat permissions does **not** renumber saved chart tabs. 
 
 The coin response admits visible cores on the tab's venue and projects the exact market's orders. A viewer receives no movable UID. On completion the host rechecks permission for **every included core**. Closed deals also require a matching configured quote before the limit of 50. Highlighting can change the lines without changing the tab's balance, session result or trade target.
 
-A earns $10 and B loses $4. Both deals can be marked on A's chart while A shows **+$10**. `session_usd` sums valued closes for the selected core and coin since the chosen start. Its request is bounded at 10,000 rows. The five-second cache keyed by those three inputs can also hold no value. An empty value can mean no valued closes. A sum of zero requires at least one. The page starts asking for this field only after the host has returned a book key.
+A earns $10 and B loses $4. With matching quotes both deals can be marked on A's chart while A shows **+$10**. `session_usd` sums valued closes for the selected core and coin since the [device's chosen start](#same-trade-different-clocks). Its request is bounded at 10,000 rows. The five-second cache keyed by those three inputs can also hold no value. An empty value can mean no valued closes. A sum of zero requires at least one. The page starts asking for this field only after the host has returned a book key.
 
-**LONG 2 at 110, +5%.** Buy one coin at 100 and one at 120. At 105 the pair is down 10 before fees. The host combines filled unfinished quantities by side, including eligible emulated rows. The caption uses the first usable non-pending percentage for that core without matching the side. Put the 100 row first and it can show +5%. Reverse the order and it can show −12.5%. Only the percentage changed. Compare [position quantity](exits.md#phase) and [wallet totals](cores.md#one-wallet-two-connections).
+**LONG 2 at 110, +5%.** Buy one coin at 100 and one at 120. At 105 the pair is down 10 before fees. The caption combines [quantities](exits.md#phase) by side, including eligible emulated rows, but `paintPosition` takes the first usable non-pending percentage on that core, even from the opposite side. Reverse the two rows and +5% becomes −12.5%. The percentage describes one worker beside a position total.
 
 An ineligible event can displace the previous detect on the phone while the [desktop card](market.md#one-signal-on-the-desktop-and-phone) lives on. Chat alerts follow the [event cursor](#which-event-starts-the-clock).
 
@@ -196,7 +198,8 @@ On tab A highlight B. B owns the visible lines. The tab still trades on A.
 **When does a long press pick the order?** Start with no orders on A. The first poll showing one switches the highlight to A. If this happens before the hold timer fires, `lineNear` can pick A's line under the finger. If the timer already captured B and B's line stays hidden, releasing sends nothing.
 
 * **Drag B's Take to 102.** `currentLine` matches core, UID, kind and movement permission on release. Buy and Take must still be in the displayed phase. `chart_move` rechecks the live row on B. The market string keys the page's lock and is omitted from this move on the wire. A partly filled entry cannot be moved as untouched. Moving Take can first turn Panic off on that UID. Moving Stop requires a live row with a stop but can outlive a phase change.
-* **Choose Take and tap 102.** `chart_take` sends A's market. `first_move_with_orders` chooses one eligible group on a later snapshot, skipping immune orders. Exits have priority. If the exit disappeared and an eligible BuySet remains, **the tap can move entries and buy more on A**. It sends a parallel shift. With both sides eligible, follow the earlier [side hint](exits.md#moving-a-price-or-a-group).
+* **Choose Take and tap 102.** `chart_take` sends A's market. `first_move_with_orders` chooses one eligible group on a later snapshot, skipping immune orders. Exits have priority. If the exit disappeared and an eligible BuySet remains, **the tap can move entries and buy more on A**. It sends a parallel shift. When both sides qualify, the [side hint](exits.md#moving-a-price-or-a-group) comes from the first order on that market.
+* **SHORT in the caption, Take moves LONG.** Put an unfilled short entry first, then a movable long take and a short take. Remove just the entry on the PC. The phone's `followPosition` sees the same filled positions. Its caption can keep SHORT while the next tap takes the new first row's side, LONG.
 * **Hold Cancel or Panic.** The gesture captures the starting tab and pair. A changed tab, hidden button or lost capture can interrupt it. A highlight change alone cannot retarget it. Cancel targets that market's buys. Panic requests `on: true` and follows [market state](#one-panic-label-three-targets).
 * **Join vs Split.** Join sends the displayed side. `chart_join` needs at least two active real SellSet rows without click immunity on the displayed side, and fewer than two on the other side. If a short closed in between, silently joining long takes would change another position. Split instead asks for the market's single sell in fixed parts.
 
@@ -204,9 +207,11 @@ On tab A highlight B. B owns the visible lines. The tab still trades on A.
 
 A fresh book can supply the exact decimal of the closest level. At ten seconds without an observed book change it dims and `orderPrice` can fall back to the price under the finger. A new book can move the valid hit area even while the finger stands still. On release the current area and the **painted** price tag matter. A cancelled pointer, stale tag or changed side can prevent a send.
 
+**Which size did the trader choose?** Start a one-tap spot buy with 50 USD selected. During the gesture the cloud restores 500 USD on the same tab. If the size was untouched this session and the price and side still pass, `onTradeTap` sends 500 USD. The gesture captures the side but reads size, take and stop on release.
+
 An entry needs a selected size. Take can move an existing group without one. Choosing a take preset disables fine take. Clearing it leaves no requested take. `chart_order` checks ownership, readiness, short versus spot, Compact membership, quote, conversion from dollars and the known minimum. Below minimum is refused. A leverage change is a separate action using a known futures maximum. The core puts the price on the exchange grid.
 
-**SL off on the phone.** The host starts from the trading core's retained client settings. A positive stop sets a negative deviation on the toolbar grid and enables panic on price drop. Off sends `stop_pct: null`, leaving the existing switch and percentage in place. An enabled negative stop can therefore still request AtFill.
+**SL off on the phone can write an old stop back.** Start at −3%. Request −2% on BTC, then turn off the phone override for ETH. With `stop_pct: null` the host queues its last snapshot of the exit settings. If the BTC echo arrived before the host handled ETH, that snapshot says −2%. Otherwise ETH can put −3% back on the core. Both entries can need their own [pin at fill](exits.md#matching-a-later-stop-to-one-order).
 
 A selected take is calculated by direction from the expected entry. Submitted price, expected fill and actual fill can differ. There is no explicit strategy ID. The order requests [exit synchronization](orders.md#dispatch) without committing the phone presets as a desktop group.
 
@@ -220,7 +225,7 @@ There are **three separate answers** for the same tap.
 
 **Which market is locked?** `writeLocked` checks both the shown tab and the requested target. While checking B's drag on A's chart, another order on A can still be possible. While checking A itself, a drag targeting B from A can also be blocked. The inline warning matches market alone. A fresh Orders read can retire feedback without resolving the intent.
 
-After 15 seconds **from the start of checking**, an absent answer can release the lock with “not sent”. The host remembers up to 1,024 results for 600 seconds in memory. Eviction, restart or handover can give that answer after real submission. Loss of access says nothing about execution. A new tap gets another ID and can double the intended amount. Match open orders and fills before deciding whether the entry is missing.
+**“Not sent” can describe a lost record.** The host remembers up to 1,024 results for ten minutes in memory. After 15 seconds of checking, the phone can treat an absent record as permission to retry. A host restart can erase that record after submission while the bid still works. A new tap gets a new ID and can double the entry. The lookup establishes only what the host remembers.
 
 **Change a viewer's rights between placement and fill.** Adding a chat without altering existing rights can reconfigure the service in place. Changing a grant can replace the transport and discard stale read caches. The stop desk survives. The same bot can retain intent results subject to current rights.
 
