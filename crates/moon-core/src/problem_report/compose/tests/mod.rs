@@ -46,26 +46,35 @@ fn file(name: &str, input: &ReportInput) -> Report {
         data.push_str("11:17:58.004\tINFO\tmoonterminal::startup\tstarted\n");
         std::fs::write(dir.path().join("2026-12-27_app.log"), data).unwrap();
     }
-    let previous = runs::PreviousRun {
+    let mut launches = Vec::new();
+    if name == "update" {
+        let mut old = run();
+        old.id = "before".into();
+        old.state = runs::State::Clean;
+        old.labels = 0;
+        old.last_alive = r.start - 1;
+        launches.push(runs::PreviousRun {
+            id: old.id.clone(),
+            run: Some(old),
+            crash: None,
+        });
+    }
+    launches.push(runs::PreviousRun {
         id: "run".into(),
         run: Some(r),
         crash: None,
-    };
+    });
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let mut blocks = logs::collect_in(
+    let blocks = logs::collect_in(
         dir.path(),
         &input.logs,
-        &[previous],
+        &launches,
         Some("run"),
         &memory,
         budget(input, &mut cleaner),
         |s, l| clean_record(&mut cleaner, s, l),
         |_, _| {},
     );
-    if name == "no_disk" {
-        // This fixture represents a confirmed tail. Prefix recovery has a separate oracle.
-        blocks[0].notes.memory_is_tail = true;
-    }
     compose(input, &mut cleaner, &blocks)
 }
 
@@ -164,7 +173,10 @@ fn native_module_is_still_cleaned() {
         .native
         .as_mut()
         .unwrap();
-    event.frames = vec!["private/HiddenModule +0x01234".into()];
+    event.frames = vec![
+        "private/HiddenModule +0x01234".into(),
+        r"private\nvwgf2umx.dll+0x1A2B".into(),
+    ];
     event.location = Some(r"private\HiddenModule+0xABCD".into());
     let mut cleaner = Cleaner::new(clean::KnownValues {
         servers: vec!["HiddenModule".into()],
@@ -172,9 +184,10 @@ fn native_module_is_still_cleaned() {
     })
     .unwrap();
     let text = compose(&i, &mut cleaner, &[]).text;
-    assert!(text.contains("<модуль>+0x01234"));
-    assert!(text.contains("место        <модуль>+0xABCD, поток"));
-    assert!(text.contains("at instruction 0x00007FF6A1BA4F2C (<модуль>+0xABCD)"));
+    assert!(text.contains("nvwgf2umx.dll+0x1A2B"));
+    assert!(text.contains("<адрес>+0x01234"));
+    assert!(text.contains("место        <адрес>+0xABCD, поток"));
+    assert!(text.contains("at instruction 0x00007FF6A1BA4F2C (<адрес>+0xABCD)"));
     assert!(!text.contains("HiddenModule"));
     assert!(!text.contains("private"));
 }
@@ -656,8 +669,7 @@ fn different_revision_and_foreign_frame() {
         .insert(0, "other +0x40".into());
     let text = file("linux", &i).text;
     assert!(text.contains("место        неизвестно, стек ниже, главный поток"));
-    assert!(text.contains("0: <модуль>+0x40"));
-    assert!(!text.contains("other+0x40"));
+    assert!(text.contains("0: other+0x40"));
     assert!(text.contains("отчёт мог сделать сам macOS"));
     assert!(text.contains("release_base=неизвестно moonui=неизвестно"));
 }
@@ -803,6 +815,7 @@ fn repeated_receipts_leave_room_for_other_observations() {
     let (notes, _) = text.split_once("\nЯДРА").unwrap();
     assert!(notes.contains("ордер (196) SOL открыт на ядре в 26.12 23:50:00"));
     assert!(!notes.contains("ордер (195)"));
+    assert!(notes.find("ещё 96").unwrap() < notes.find("выросла с").unwrap());
     for expected in ["ещё 96", "терминал поймал сбой", "замер на", "выросла с"]
     {
         assert!(notes.contains(expected));

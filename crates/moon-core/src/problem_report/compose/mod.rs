@@ -166,7 +166,12 @@ fn assemble(
         .as_ref()
         .and_then(assess)
         .filter(|c| (0..DAY_MS).contains(&input.pressed_at.saturating_sub(c.event.at)));
-    let last_at = latest.as_ref().map(|c| c.event.at);
+    let last_at = attached
+        .into_iter()
+        .chain(latest.as_ref())
+        .map(|c| c.event.at)
+        .filter(|&at| (0..DAY_MS).contains(&input.pressed_at.saturating_sub(at)))
+        .max();
     let previous = failed_run(input, attached);
     let mut parts = vec![
         header::render(input, words),

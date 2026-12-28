@@ -119,15 +119,15 @@ pub(super) fn disk_time(
 }
 
 /// Split the measured live tail at clock corrections. Within a stable interval the
-/// largest delta has the least transport delay. Keep the zone separate for display.
+/// largest delta has the least transport delay. Return the number of uncertain tail rows.
 pub(super) fn align(
     periods: &mut Vec<Period>,
     core: &CoreSource,
     live: Option<Span>,
     earlier_launch: bool,
-) {
+) -> usize {
     let Some(last) = periods.last_mut() else {
-        return;
+        return 0;
     };
     let active = live.and_then(|span| span.intersect(last.utc));
     let zone = last.shift;
@@ -141,29 +141,38 @@ pub(super) fn align(
             (delta.unsigned_abs() <= REMAINDER_MS as u64).then_some((row.recv_ms, delta))
         })
         .collect();
-    let Some(utc) = active else { return };
+    let Some(utc) = active else { return 0 };
     samples.sort_by_key(|&(recv, _)| recv);
     let groups: Vec<_> = samples
         .chunk_by(|a, b| a.1.abs_diff(b.1) <= REORDER_MS as u64)
         .collect();
     for (i, part) in groups.iter().enumerate() {
-        if part.len() < 2 {
-            continue;
-        }
         let delta = part
             .iter()
             .map(|&(_, d)| d)
             .max()
             .expect("nonempty clock segment");
-        // The first group establishes the baseline. A trailing drop or a return to
-        // the accepted baseline cannot distinguish a correction from queued delivery.
+        // A short burst may be queued delivery. Only a sustained return towards zero
+        // on both clocks can overturn a previously fast baseline at the end of the ring.
         let previous = periods.last_mut().expect("measured period");
         let prior = previous.shift - zone;
+        if delta < prior && i > 0 && i + 1 == groups.len() {
+            let drop = prior - delta;
+            let (first, first_delta) = part[0];
+            let (last, last_delta) = part[part.len() - 1];
+            let receipts = last.saturating_sub(first);
+            let stamps = receipts.saturating_add(last_delta - first_delta);
+            if prior <= 0 || delta.abs() >= prior || receipts <= drop || stamps <= drop {
+                return part.len();
+            }
+        }
+        if part.len() < 2 {
+            continue;
+        }
         if delta < prior
-            && ((i > 0 && i + 1 == groups.len())
-                || groups[i + 1..]
-                    .iter()
-                    .any(|g| g[0].1.abs_diff(prior) <= REORDER_MS as u64))
+            && groups[i + 1..]
+                .iter()
+                .any(|g| g[0].1.abs_diff(prior) <= REORDER_MS as u64)
         {
             continue;
         }
@@ -193,6 +202,7 @@ pub(super) fn align(
             previous.shift = shift;
         }
     }
+    0
 }
 
 /// A repeated day after a clock change is opened only once.

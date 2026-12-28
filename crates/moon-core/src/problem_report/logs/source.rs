@@ -131,6 +131,9 @@ impl Selection<'_> {
         if self.last_position.is_none_or(|last| time.position >= last) {
             self.last_position = Some(time.position);
             notes.last_ms = Some(time.display);
+            if time.position > self.evidence.window.to {
+                notes.ahead_ms = Some(time.position.saturating_sub(self.evidence.window.to));
+            }
         }
         rows.retain(time, priority, writer, fields, message, self.budget, notes);
     }
@@ -532,9 +535,9 @@ pub(in crate::problem_report) fn collect_in(
         let label = core.map_or("app", |c| c.label.as_str());
         let mut periods = clock::for_window(core, evidence.window, evidence.history_start(source));
         let offset_secs = periods.last().map(|p| (p.shift / 1000) as i32);
-        if let Some(core) = core {
-            clock::align(&mut periods, core, evidence.live, evidence.earlier_launch());
-        }
+        let unresolved_near_window = core.map_or(0, |core| {
+            clock::align(&mut periods, core, evidence.live, evidence.earlier_launch())
+        });
         let mut selection = Selection {
             source,
             evidence: &evidence,
@@ -552,6 +555,7 @@ pub(in crate::problem_report) fn collect_in(
             state: CoverageState::Whole,
             notes: Notes {
                 offset_secs,
+                unresolved_near_window,
                 clock_shifted: selection
                     .periods
                     .iter()

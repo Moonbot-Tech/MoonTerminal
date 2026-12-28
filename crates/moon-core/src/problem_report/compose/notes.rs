@@ -22,6 +22,7 @@ impl Notes {
         let rank = match mark {
             "!!" => 0,
             "!" => 1,
+            "…" => self.lines.last().map_or(2, |line| line.0),
             _ => 2,
         };
         self.lines
@@ -344,9 +345,12 @@ pub(super) fn render(
     let click = input.pressed_at;
     if failure(input).is_none() {
         if let Some(at) = last_at {
-            out.push("!!", "Падение", || {
-                format!("{}, запись ниже", moment(at, click))
-            });
+            let window = coverage::window_start(input)..=input.logs.until_utc_ms;
+            out.push(
+                if window.contains(&at) { "!!" } else { "!" },
+                "Падение",
+                || format!("{}, запись ниже", moment(at, click)),
+            );
         }
         connections(&mut out, input);
         missing_rows(&mut out, input);

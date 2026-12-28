@@ -72,8 +72,8 @@ pub(super) fn location(event: &Incident) -> Field {
     }
 }
 
-/// Both writers can emit a space before the offset. Never export a private image name.
-fn image_offset(raw: &str, panic: bool) -> Option<String> {
+/// Keep native image basenames subject to redaction. Panic frames require our own image.
+fn image_offset(raw: &str, panic: bool) -> Option<Field> {
     let (path, hex) = raw.rsplit_once("+0x")?;
     let module = path.trim_end().rsplit(['/', '\\']).next()?;
     if matches!(module, "" | "?" | "." | "..")
@@ -82,21 +82,20 @@ fn image_offset(raw: &str, panic: bool) -> Option<String> {
     {
         return None;
     }
-    let image = if module.eq_ignore_ascii_case("moonterminal")
+    if module.eq_ignore_ascii_case("moonterminal")
         || module.eq_ignore_ascii_case("moonterminal.exe")
     {
-        "moonterminal"
-    } else if panic {
-        return None;
+        Some(lit(format!("moonterminal+0x{hex}")))
+    } else if panic || module.contains([':', '\r', '\n', '\t']) {
+        None
     } else {
-        "<модуль>"
-    };
-    Some(format!("{image}+0x{hex}"))
+        Some(Field::ForCleaner(format!("{module}+0x{hex}")))
+    }
 }
 
 /// Only the recorded instruction identifies a fault.
 pub(super) fn native_location(event: &Incident) -> Option<Field> {
-    image_offset(event.location.as_deref()?, false).map(lit)
+    image_offset(event.location.as_deref()?, false)
 }
 
 /// Match the implementing crate, including qualified trait and borrowed receiver frames.
@@ -405,9 +404,7 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
     })]);
     let before = lines.len();
     for (index, raw) in event.frames.iter().enumerate() {
-        if let Some(name) = image_offset(raw, panic)
-            .map(lit)
-            .or_else(|| frame(raw, panic).map(Field::Code))
+        if let Some(name) = image_offset(raw, panic).or_else(|| frame(raw, panic).map(Field::Code))
         {
             lines.push(vec![lit(format!("{index:4}: ")), name]);
         }

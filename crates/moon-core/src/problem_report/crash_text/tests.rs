@@ -50,9 +50,9 @@ fn windows_fields_are_rebuilt() {
     assert!(text.contains("02.01 00:00:00 UTC"));
     assert!(text.contains("code=0xC0000005 at instruction 0x0000000000001000"));
     assert!(text.contains("working_set=12MiB (peak 13MiB)"));
-    assert!(text.contains("<модуль>+0x18"));
+    assert!(text.contains("module.dll+0x18"));
     assert!(text.contains("dump: written"));
-    for forbidden in ["private", "folder", "module.dll", "typed", "WM_CHAR"] {
+    for forbidden in ["private", "folder", "typed", "WM_CHAR"] {
         assert!(!text.contains(forbidden))
     }
 }
@@ -140,9 +140,10 @@ fn stripped_frames_keep_own_offsets_on_both_platforms() {
             };
             let text = render(&crash, platform);
             assert!(text.contains("0: moonterminal+0x1f\n   1: moonterminal+0x002A"));
-            assert_eq!(text.contains("2: <модуль>+0x42"), !panic);
-            assert_eq!(text.contains("3: <модуль>+0x43"), !panic);
-            for forbidden in ["private", "HiddenModule", "0x1x", "0x12345678901234567"] {
+            assert_eq!(text.contains("2: HiddenModule+0x42"), !panic);
+            assert_eq!(text.contains("3: HiddenModule+0x43"), !panic);
+            assert_eq!(text.contains("HiddenModule"), !panic);
+            for forbidden in ["private", "0x1x", "0x12345678901234567"] {
                 assert!(!text.contains(forbidden));
             }
         }

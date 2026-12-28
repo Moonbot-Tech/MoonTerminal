@@ -50,7 +50,14 @@ fn memory(n: usize, tail: bool) -> String {
     }
 }
 
-/// The last observed zone does not describe residual corrections or older segments.
+/// A receipt replaces only its own row's otherwise unmeasured clock.
+fn has_raw_stamps(block: &LogBlock) -> bool {
+    matches!(block.source, Source::Core(_))
+        && block.notes.offset_secs.is_none()
+        && block.notes.receipt_rows < block.records.len()
+}
+
+/// Name the clock used for display and distinguish zone conversion from residual drift.
 fn clock(block: &LogBlock) -> Vec<String> {
     let mut parts = Vec::new();
     if !matches!(block.source, Source::Core(_)) || block.records.is_empty() {
@@ -58,11 +65,32 @@ fn clock(block: &LogBlock) -> Vec<String> {
     }
     let n = &block.notes;
     match n.offset_secs {
-        Some(secs) => parts.push(format!("последний часовой пояс ядра {}", offset(secs))),
+        Some(0) if !n.clock_shifted => {}
+        Some(secs) => {
+            let correction = if n.clock_shifted {
+                "поправлены и "
+            } else {
+                ""
+            };
+            parts.push(format!(
+                "часы ядра {}, {correction}пересчитаны в UTC",
+                offset(secs)
+            ));
+        }
+        None if has_raw_stamps(block) => {
+            parts.push("часы ядра не сверены, время в начале строк ядра, а не UTC".into())
+        }
         None => parts.push("часы ядра не сверены".into()),
     }
-    if n.clock_shifted {
-        parts.push("часы ядра поправлены".into());
+    if let Some(ms) = n.ahead_ms {
+        let ahead = if ms % 1000 == 0 {
+            format!("{} с", ms / 1000)
+        } else {
+            format!("{ms} мс")
+        };
+        parts.push(format!(
+            "часы ядра спешили не меньше чем на {ahead}, время строк не поправлено"
+        ));
     }
     if n.receipt_rows > 0 {
         let noun = plural(n.receipt_rows as u64, ["строки", "строк", "строк"]);
@@ -90,6 +118,13 @@ fn interruptions(input: &ReportInput, uid: u64, previous: Option<&runs::RunRecor
                 "обрыв связи в {}, до {} восстановление не записано",
                 moment(from, input.pressed_at),
                 moment(until, input.pressed_at)
+            ));
+            return;
+        }
+        if to.is_none() {
+            gaps.push(format!(
+                "без связи с {}, ещё не восстановлена",
+                moment(from, input.pressed_at)
             ));
             return;
         }
@@ -332,7 +367,7 @@ fn status(input: &ReportInput, block: &LogBlock, previous: Option<&runs::RunReco
 }
 
 /// Share the collector's bounded lookback with the interval labels.
-fn window_start(input: &ReportInput) -> i64 {
+pub(super) fn window_start(input: &ReportInput) -> i64 {
     let req = &input.logs;
     req.until_utc_ms
         .saturating_sub(req.window_ms.clamp(0, logs::WINDOW_MS))
@@ -392,7 +427,17 @@ pub(super) fn summary(
         .iter()
         .any(|b| matches!(b.source, Source::Core(_)) && !b.records.is_empty())
     {
-        lines.push("  Время в тексте строки лога ядра — по часам ядра.".into());
+        let note = if !blocks.iter().any(has_raw_stamps) {
+            "  Время в начале строки UTC, время внутри сообщения по часам ядра."
+        } else if blocks
+            .iter()
+            .any(|b| !b.records.is_empty() && !has_raw_stamps(b))
+        {
+            "  В остальных логах время в начале строки UTC, время внутри сообщения ядра по часам ядра."
+        } else {
+            "  Время внутри сообщения по часам ядра."
+        };
+        lines.push(note.into());
     }
     lines.join("\n")
 }
@@ -424,6 +469,7 @@ pub(super) fn draft(input: &ReportInput) -> Vec<LogBlock> {
                 join_unproven: true,
                 receipt_rows: usize::MAX,
                 clock_shifted: true,
+                ahead_ms: Some(i64::MAX),
                 incomplete: usize::MAX,
                 malformed: usize::MAX,
                 unlabelled: usize::MAX,

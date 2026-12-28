@@ -45,6 +45,7 @@ fn attached_and_latest_have_separate_evidence() {
         at: at(11, 19, 40),
         facts: Box::new(earlier),
     };
+    assert!(text(&i, &[]).contains("за сутки одно: 27.12 11:19:40, запись ниже"));
     let mut latest = fixtures::crash("panic");
     latest.crash.id = "second".into();
     latest.crash.panics[0].at = at(11, 20, 45);
@@ -65,6 +66,8 @@ fn attached_and_latest_have_separate_evidence() {
     assert!(report.contains("build: moonterminal=abcdef123"));
     assert_eq!(report.matches("ЗАПИСЬ О ПАДЕНИИ").count(), 2);
     assert!(!report.contains("первый запуск"));
+    i.last_crash.as_mut().unwrap().crash.panics[0].at = at(11, 18, 30);
+    assert!(text(&i, &[]).contains("за сутки 2, последнее: 27.12 11:19:40, запись ниже"));
 }
 
 /// A manual report must not declare the system healthy beside a recent crash.
@@ -88,6 +91,19 @@ fn manual_crash_and_signal_names() {
         assert!(manual.contains("!!  Падение      11:19:40, запись ниже"));
         assert!(!manual.contains("явных отклонений"));
     }
+}
+
+/// A recent crash leads the notes only while the requested log still covers it.
+#[test]
+fn current_outage_outranks_an_older_crash() {
+    let mut i = case("compact");
+    i.cores[0].link = Some(Link::Offline);
+    i.last_crash = Some(fixtures::crash("windows"));
+    let recent = text(&i, &[]);
+    assert!(recent.find("!!  Падение").unwrap() < recent.find("!!  Ядро 3").unwrap());
+    i.logs.window_ms = 60_000;
+    let older = text(&i, &[]);
+    assert!(older.find("!!  Ядро 3").unwrap() < older.find("!   Падение").unwrap());
 }
 
 /// A queue explains only its own rows. Unknown queues still leave the remainder unexplained.
@@ -174,7 +190,7 @@ fn coverage_distinguishes_clock_and_memory_evidence() {
     let report = text(&i, std::slice::from_ref(&block));
     assert_eq!(
         report
-            .matches("последний часовой пояс ядра UTC+0, часы ядра поправлены")
+            .matches("часы ядра UTC+0, поправлены и пересчитаны в UTC")
             .count(),
         2
     );
@@ -197,6 +213,27 @@ fn coverage_distinguishes_clock_and_memory_evidence() {
     assert!(report.contains("последняя строка этого запуска из памяти"));
 }
 
+/// Raw wall stamps and measured UTC rows can coexist without a blanket UTC claim.
+#[test]
+fn mixed_clock_evidence_describes_each_source() {
+    let i = case("compact");
+    let mut unmeasured = core_block(3);
+    unmeasured.notes.offset_secs = None;
+    let raw = text(&i, std::slice::from_ref(&unmeasured));
+    assert!(raw.contains("часы ядра не сверены, время в начале строк ядра, а не UTC"));
+    assert!(!raw.contains("в начале строки UTC"));
+    let mut fast = core_block(4);
+    fast.notes.ahead_ms = Some(40_000);
+    let mixed = text(&i, &[unmeasured, fast]);
+    assert!(mixed.contains("В остальных логах время в начале строки UTC"));
+    assert_eq!(
+        mixed
+            .matches("часы ядра спешили не меньше чем на 40 с, время строк не поправлено")
+            .count(),
+        2
+    );
+}
+
 /// The current run's gap must not contaminate an older log, even for the same core.
 #[test]
 fn log_outages_follow_the_selected_run() {
@@ -208,6 +245,17 @@ fn log_outages_follow_the_selected_run() {
     let block = core_block(3);
     let live = text(&i, std::slice::from_ref(&block));
     assert!(live.contains("есть пропуски, без потока 10:52:16 .. 11:00:00"));
+    assert!(!live.contains("часы ядра UTC+0"));
+    i.cores[0].drops.drops.push(LinkDrop {
+        lost_ms: at(11, 21, 0),
+        back_ms: None,
+        ended_ms: None,
+    });
+    i.cores[0].drops.count = 1;
+    assert!(
+        text(&i, std::slice::from_ref(&block))
+            .contains("без связи с 11:21:00, ещё не восстановлена")
+    );
     let mut r = run();
     r.facts.entries.push(runs::Fact::LinkDrop {
         uid: 3,
@@ -282,4 +330,76 @@ fn long_status_never_evicts_the_newest_record() {
         report.text.matches('\t').count(),
         cap - tail.len() - block.records.len()
     );
+}
+
+/// Fill the shared byte allowance with all sixty rings and every retained outage.
+#[test]
+fn all_sources_keep_their_newest_rows_at_capacity() {
+    let mut i = input();
+    i.words = "🟢".repeat(8000);
+    let mut launch = run();
+    launch.disk_logging = false;
+    for uid in 1..=60 {
+        let mut core = CoreFacts {
+            uid,
+            ..Default::default()
+        };
+        core.drops.count = 64;
+        for n in 1..=64 {
+            let lost_ms = CLICK - n * 10_000;
+            core.drops.drops.push(LinkDrop {
+                lost_ms,
+                back_ms: Some(lost_ms + 1000),
+                ended_ms: None,
+            });
+        }
+        i.cores.push(core);
+        let mut source =
+            crate::problem_report::tests::source(uid, &format!("UNIT_{uid}"), &mut launch);
+        for n in 0..32 {
+            let at = CLICK - (31 - n) * 1000;
+            source.memory.push(crate::feed::CoreLogLine {
+                time_ms: at,
+                recv_ms: at,
+                msg: format!("{} tail-{uid}-{n}", "x".repeat(1900)),
+            });
+        }
+        i.logs.cores.push(source);
+    }
+    let terminal = [crate::applog::LogLine {
+        ts: "2026-12-27 11:22:15.800".into(),
+        level: log::Level::Info,
+        target: "moonterminal".into(),
+        msg: "terminal tail".into(),
+    }];
+    let dir = tempfile::tempdir().unwrap();
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let cap = budget(&i, &mut cleaner);
+    let blocks = logs::collect_in(
+        dir.path(),
+        &i.logs,
+        &[runs::PreviousRun {
+            id: launch.id.clone(),
+            run: Some(launch),
+            crash: None,
+        }],
+        Some("run"),
+        &terminal,
+        cap,
+        |s, line| clean_record(&mut cleaner, s, line),
+        |_, _| {},
+    );
+    let size = blocks.iter().map(LogBlock::bytes).sum::<usize>();
+    assert!((cap - 2048..=cap).contains(&size), "{size} of {cap}");
+    let report = compose(&i, &mut cleaner, &blocks);
+    preview(&report);
+    assert_eq!(report.sections.len(), 62);
+    assert_eq!(report.text.matches("без связи ").count(), 60 * 64);
+    assert!(report.text.contains("terminal tail"));
+    for uid in 1..=60 {
+        assert!(
+            report.text.contains(&format!("tail-{uid}-31")),
+            "core {uid}"
+        );
+    }
 }

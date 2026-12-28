@@ -1640,6 +1640,48 @@ fn live_clock_correction_keeps_each_shift() -> io::Result<()> {
     Ok(())
 }
 
+/// A fast clock needs a full correction interval on both clocks before changing the last shift.
+#[test]
+fn trailing_drop_requires_sustained_receipts_and_stamps() -> io::Result<()> {
+    let first = MIDNIGHT + MINUTE;
+    let last = MIDNIGHT + 25 * MINUTE;
+    for (stamp_span, receipt_span, accepted) in [
+        (1000, 2500, false),
+        (40_000, 41_000, false),
+        (41_000, 41_000, true),
+    ] {
+        let mut c = core(1, "A");
+        c.memory = vec![
+            raw(first + 40_000, first, "first"),
+            raw(first + 41_000, first + 1000, "confirmed"),
+            raw(last, last, "last"),
+            raw(last + stamp_span, last + receipt_span, "tail"),
+        ];
+        let disk = format!(
+            "00:01:40.000\tINFO\t\tfirst\n00:25:00.000\tINFO\t\tlast\n00:25:{:02}.000\tINFO\t\ttail\n",
+            stamp_span / 1000
+        );
+        let b = live_log(MIDNIGHT, c, &disk)?;
+        assert_eq!(b.records.len(), 4);
+        assert_eq!(b.records[0].at_ms, first);
+        assert_eq!(b.records[1].at_ms, first + 1000);
+        let at = if accepted { last } else { last - 40_000 };
+        assert_eq!(b.records[2].at_ms, at);
+        assert_eq!(b.records[3].at_ms, at + stamp_span);
+        assert_eq!(b.notes.clock_shifted, accepted);
+        assert_eq!(b.notes.unresolved_near_window, if accepted { 0 } else { 2 });
+        assert_eq!(
+            b.state,
+            if accepted {
+                CoverageState::Whole
+            } else {
+                CoverageState::Cut
+            }
+        );
+    }
+    Ok(())
+}
+
 /// The unaligned history before launch cannot claim the slow writer's first seconds.
 #[test]
 fn slow_live_writer_at_launch() -> io::Result<()> {
@@ -1906,7 +1948,10 @@ fn ordinary_days() -> io::Result<()> {
                 assert_eq!((gap.from_ms, gap.to_ms), (split - 30_000, split - 30_000));
             }
             FastPair => assert_eq!(b.records[0].at_ms, end - MINUTE),
-            FastCrash => assert_eq!(n.last_ms, Some(end + 40_000)),
+            FastCrash => {
+                assert_eq!(n.last_ms, Some(end + 40_000));
+                assert_eq!(n.ahead_ms, Some(40_000));
+            }
             _ => {}
         }
     }
@@ -2107,6 +2152,10 @@ fn delayed_groups_use_the_accepted_baseline() -> io::Result<()> {
         assert!(lines(&b).contains(&"00:03:30.000\tINFO\t\tfirst"));
         assert!(lines(&b).contains(&"00:05:30.000\tINFO\t\tlast"));
         assert!(!b.notes.clock_shifted);
+        if deltas[0] == 0 {
+            assert_eq!(b.notes.unresolved_near_window, 2);
+            assert_eq!(b.state, CoverageState::Cut);
+        }
     }
     Ok(())
 }

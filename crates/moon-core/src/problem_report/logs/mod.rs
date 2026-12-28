@@ -114,6 +114,8 @@ pub struct Notes {
     pub receipt_rows: usize,
     /// The rows needed more than one clock correction.
     pub clock_shifted: bool,
+    /// Largest excess of a retained core timestamp over the recorded end of its launch.
+    pub ahead_ms: Option<i64>,
     pub incomplete: usize,
     pub malformed: usize,
     pub unlabelled: usize,

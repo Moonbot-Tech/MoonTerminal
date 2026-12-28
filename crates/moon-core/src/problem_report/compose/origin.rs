@@ -254,7 +254,7 @@ pub(super) fn render(
             lines.push(key(
                 "конец",
                 format!(
-                    "последний признак жизни {}, штатного выхода не было",
+                    "последний признак жизни {}, нет отметки штатного выхода",
                     moment(run.last_alive, input.pressed_at)
                 ),
             ));
