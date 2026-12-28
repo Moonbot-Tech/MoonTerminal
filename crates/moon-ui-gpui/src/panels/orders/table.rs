@@ -51,7 +51,14 @@ fn open_row_coin_menu(
     let (selected_cores, core_name, order) = {
         let b = backend.read(app);
         let sessions = b.session.sessions();
-        let selected = view.read(app).effective_scope(b).ids().to_vec();
+        let panel = view.read(app);
+        let selected = if panel.block.entry(b).is_some() {
+            b.effective_workspace_scope(&panel.group, RetainedCoreScope::All)
+                .ids()
+                .to_vec()
+        } else {
+            panel.effective_scope(b).ids().to_vec()
+        };
         let name = sessions
             .iter()
             .find(|s| s.id == core)
@@ -121,12 +128,13 @@ pub(super) fn orders_table(
     );
     let row_cols = visible.clone();
 
-    crate::panels::common::data_table_host(
+    crate::panels::common::whole_rows::host(
         "orders-table-host",
         empty,
         scope_marker::scope_empty_text(Some(&marker), t!("orders.empty").to_string()),
         p,
         cx,
+        Some(panel.row_scroll.clone()),
         MoonDataTable::new("orders-table", row_count, move |ix, _window, _app| {
             order_table_row(
                 &table_rows[ix],
@@ -139,7 +147,6 @@ pub(super) fn orders_table(
         })
         .columns(visible.iter().map(|c| column_def(*c)).collect::<Vec<_>>())
         .state(state)
-        .track_scroll(&panel.row_scroll)
         .style(design::table_style(p))
         .on_sort(move |key, ascending, _window, app| {
             let key = key.to_string();

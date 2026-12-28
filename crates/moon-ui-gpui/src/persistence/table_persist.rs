@@ -30,6 +30,14 @@ use moon_core::config::{ReportFilterPrefs, TableSortPreference};
 use moon_ui::{MoonButton, MoonDataTableState};
 
 use crate::Backend;
+use crate::panels::instance::BlockCx;
+use crate::workspace::{EffectiveCoreScope, RetainedCoreScope, resolve_group_scope};
+use moon_core::config::WorkspaceMode;
+use moon_core::config::presets::ids::{BlockKind, is_copy, kind_of};
+use moon_core::config::presets::sections::blocks::{
+    BlockEntry, BlockSettings, CoreRef, ReportBlock, TableBlock,
+};
+use moon_core::config::presets::sections::columns::TableColumns;
 
 /// Preset visibility is shared, but drag order is independent in each docked report.
 pub(crate) fn report_order_id(group: &str) -> String {
@@ -88,9 +96,9 @@ pub fn base_of(ctx_id: &str) -> Option<&str> {
 ///
 /// This is the button equivalent of Shift+double-clicking a divider. `id` must uniquely identify
 /// the button element. Persistence occurs when the state observer subsequently calls [`persist`].
-pub fn reset_button(id: &'static str, state: &Entity<MoonDataTableState>) -> AnyElement {
+pub fn reset_button(id: impl Into<SharedString>, state: &Entity<MoonDataTableState>) -> AnyElement {
     let state = state.clone();
-    MoonButton::new(SharedString::from(id))
+    MoonButton::new(Into::<SharedString>::into(id))
         .ghost()
         .label("⤢")
         .tooltip(rust_i18n::t!("tables.reset_widths").to_string())
@@ -492,3 +500,331 @@ fn update_column_order(
 
 #[cfg(test)]
 mod tests;
+
+impl BlockCx {
+    /// Global wallets and scoped trade popups have no dock key, even in an unnamed group.
+    pub(crate) fn standalone() -> Self {
+        Self {
+            name: String::new(),
+            group: String::new(),
+        }
+    }
+
+    /// Reload retained views after the dock and the block layers are applied separately.
+    /// The common feed wake compares borrowed settings without cloning column lists.
+    pub(crate) fn observe_table<P: 'static>(
+        &self,
+        backend: &Entity<Backend>,
+        cx: &mut gpui::Context<P>,
+        identity: fn(&P) -> &BlockCx,
+        reload: fn(&mut P, BlockCx, &mut gpui::Context<P>),
+    ) {
+        let active = |block: &BlockCx, b: &Backend| {
+            block
+                .table(b)
+                .filter(|t| t.cores == CoreRef::Active)
+                .and_then(|_| b.active_trade_core(&block.group))
+        };
+        let mut last_name = self.name.clone();
+        let mut last = self.entry(backend.read(cx)).cloned();
+        let mut last_active = active(self, backend.read(cx));
+        cx.observe(backend, move |panel, backend, cx| {
+            let b = backend.read(cx);
+            let block = identity(panel);
+            let current = block.entry(b);
+            let current_active = active(block, b);
+            if last_name != block.name || last.as_ref() != current || current_active != last_active
+            {
+                last_name.clone_from(&block.name);
+                last = current.cloned();
+                last_active = current_active;
+                let block = block.clone();
+                reload(panel, block, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// The legacy visibility store stays shared even if a copy has its own widths.
+    fn visibility_id<'a>(&self, id: &'a str) -> std::borrow::Cow<'a, str> {
+        if is_copy(&self.name)
+            && let Some(base) = base_of(id)
+                .and_then(|key| key.strip_suffix(&self.name))
+                .and_then(|key| key.strip_suffix(':'))
+        {
+            return ctx_id(base, id.ends_with(":win")).into();
+        }
+        id.into()
+    }
+
+    /// GPUI scopes descendant ids at the nearest named ancestor.
+    pub(crate) fn element_id(&self, base: &'static str) -> SharedString {
+        if is_copy(&self.name) {
+            format!("{base}:{}", self.name).into()
+        } else {
+            base.into()
+        }
+    }
+
+    /// Resolve on every read so a retained panel follows a preset switch.
+    pub(crate) fn entry<'a>(&self, b: &'a Backend) -> Option<&'a BlockEntry> {
+        if self.name.is_empty() {
+            return None;
+        }
+        b.block(&self.group, &self.name)
+    }
+
+    /// Report nests its common fields beside its own filters.
+    pub(crate) fn table<'a>(&self, b: &'a Backend) -> Option<&'a TableBlock> {
+        match self.entry(b)?.settings.as_ref()? {
+            BlockSettings::Table(t) => Some(t),
+            BlockSettings::Report(r) => Some(&r.table),
+            _ => None,
+        }
+    }
+
+    /// Missing settings leave legacy toolbars visible.
+    pub(crate) fn filters_visible(&self, b: &Backend) -> bool {
+        self.table(b).and_then(|t| t.filter_row).unwrap_or(true)
+    }
+
+    /// Retain the old layout store until a preset explicitly owns the panel.
+    pub(crate) fn edit_table(
+        &self,
+        backend: &Entity<Backend>,
+        cx: &mut App,
+        edit: impl FnOnce(&mut TableBlock),
+    ) -> bool {
+        if self.entry(backend.read(cx)).is_none() {
+            return false;
+        }
+        backend.update(cx, |b, cx| {
+            b.edit_block(
+                &self.group,
+                &self.name,
+                |entry| {
+                    let settings = entry.settings.get_or_insert_with(|| {
+                        let table = TableBlock {
+                            cores: CoreRef::All,
+                            real: None,
+                            filter_row: None,
+                            columns: None,
+                        };
+                        if kind_of(&self.name) == Some(BlockKind::Report) {
+                            BlockSettings::Report(ReportBlock {
+                                table,
+                                filters: None,
+                            })
+                        } else {
+                            BlockSettings::Table(table)
+                        }
+                    });
+                    match settings {
+                        BlockSettings::Table(t) => edit(t),
+                        BlockSettings::Report(r) => edit(&mut r.table),
+                        _ => {}
+                    }
+                },
+                cx,
+            );
+        });
+        true
+    }
+
+    /// An absent list inherits the current dock or window preference.
+    pub(crate) fn visible(&self, b: &Backend, id: &str) -> Option<Vec<String>> {
+        self.table(b)
+            .and_then(|t| t.columns.as_ref())
+            .map(|c| c.visible.clone())
+            .filter(|v| !v.is_empty())
+            .or_else(|| visible(b, &self.visibility_id(id)))
+    }
+
+    /// Never publish an instance's column choice to the profile.
+    pub(crate) fn set_visible(
+        &self,
+        backend: &Entity<Backend>,
+        id: &str,
+        keys: Vec<String>,
+        cx: &mut App,
+    ) {
+        if self.entry(backend.read(cx)).is_some() {
+            self.edit_table(backend, cx, |t| {
+                t.columns.get_or_insert_with(TableColumns::default).visible = keys;
+            });
+        } else {
+            set_visible(backend, &self.visibility_id(id), keys, cx);
+        }
+    }
+
+    /// A portable order follows a panel across dock and detached contexts.
+    pub(crate) fn order(&self, b: &Backend, live: &[&str]) -> Option<Vec<SharedString>> {
+        let keys = &self.table(b)?.columns.as_ref()?.order;
+        (!keys.is_empty()).then(|| {
+            merge_column_order(keys, live)
+                .into_iter()
+                .map(Into::into)
+                .collect()
+        })
+    }
+
+    /// Consume an order notification only for a journal-owned table. A resize is not a drag.
+    pub(crate) fn save_order(
+        &self,
+        backend: &Entity<Backend>,
+        state: &Entity<MoonDataTableState>,
+        seen: &mut Vec<SharedString>,
+        cx: &mut App,
+    ) -> bool {
+        if self.entry(backend.read(cx)).is_none() {
+            return false;
+        }
+        if remember_column_order(seen, &state.read(cx).column_order) {
+            self.edit_table(backend, cx, |t| {
+                t.columns.get_or_insert_with(TableColumns::default).order =
+                    seen.iter().map(ToString::to_string).collect();
+            });
+        }
+        true
+    }
+
+    /// Resolve the entry inside the workspace boundary, including the AUTO rail.
+    pub(crate) fn scope(&self, b: &Backend, retained: RetainedCoreScope<'_>) -> EffectiveCoreScope {
+        if self.entry(b).is_none() {
+            return b.effective_workspace_scope(&self.group, retained);
+        }
+        self.narrow(
+            b,
+            b.effective_workspace_scope(&self.group, RetainedCoreScope::All),
+        )
+    }
+
+    /// An empty intersection still names the rail's core in the pinned header.
+    pub(crate) fn header_scope(
+        &self,
+        b: &Backend,
+        scope: EffectiveCoreScope,
+    ) -> EffectiveCoreScope {
+        if scope.is_workspace_owned() && scope.ids().is_empty() && self.entry(b).is_some() {
+            return b.effective_workspace_scope(&self.group, RetainedCoreScope::All);
+        }
+        scope
+    }
+
+    /// Intersect after resolving the group so a mismatching rail never becomes "all".
+    pub(crate) fn narrow(&self, b: &Backend, scope: EffectiveCoreScope) -> EffectiveCoreScope {
+        let Some(table) = self.table(b) else {
+            return scope;
+        };
+        let core = match table.cores {
+            CoreRef::All => return scope,
+            CoreRef::Active => b.active_trade_core(&self.group),
+            CoreRef::Uid(id) => Some(id),
+        };
+        narrow_scope(scope, core)
+    }
+
+    /// Update the Classic picker without changing the window's trading selection.
+    pub(crate) fn restore_selection(&self, b: &Backend, selection: &mut HashSet<u64>) {
+        if self.entry(b).is_some() {
+            selection.clear();
+            match self.table(b).map(|t| &t.cores) {
+                Some(CoreRef::Uid(id)) => {
+                    selection.insert(*id);
+                }
+                Some(CoreRef::Active) => selection.extend(b.active_trade_core(&self.group)),
+                _ => {}
+            }
+        }
+    }
+
+    /// The portable selector supports one core or all. A second click replaces the old pick.
+    pub(crate) fn save_selection(
+        &self,
+        backend: &Entity<Backend>,
+        selection: &mut HashSet<u64>,
+        cx: &mut App,
+    ) {
+        let b = backend.read(cx);
+        if self.entry(b).is_none() {
+            return;
+        }
+        let mut old = HashSet::new();
+        self.restore_selection(b, &mut old);
+        if selection.len() > 1 {
+            let mut added = selection.difference(&old);
+            let one = added.next().copied();
+            if added.next().is_some() || one.is_none() {
+                *selection = old;
+                return;
+            }
+            selection.clear();
+            selection.extend(one);
+        }
+        let next = selection
+            .iter()
+            .next()
+            .copied()
+            .map_or(CoreRef::All, CoreRef::Uid);
+        self.edit_table(backend, cx, |t| t.cores = next);
+    }
+
+    /// Suppress misleading zeros until the selected source has supplied data.
+    pub(crate) fn missing(&self, b: &Backend, scope: &EffectiveCoreScope) -> Option<String> {
+        self.entry(b)?;
+        if scope.ids().is_empty() {
+            let uid = self.table(b).and_then(|table| match table.cores {
+                CoreRef::Uid(uid) => Some(uid),
+                _ => None,
+            });
+            let known = b
+                .config
+                .servers
+                .iter()
+                .any(|s| s.group == self.group && uid.is_none_or(|id| id == s.uid));
+            let reason = if !known {
+                rust_i18n::t!("tables.no_core")
+            } else if b.valid_auto_workspace_core(&self.group).is_some() {
+                rust_i18n::t!("tables.outside_scope")
+            } else {
+                rust_i18n::t!("telegram.mini_core_disconnected")
+            };
+            return Some(format!("— {reason}"));
+        }
+        let store = b.session.store();
+        scope
+            .ids()
+            .iter()
+            .all(|id| {
+                store.core(*id).is_none_or(|data| {
+                    data.status != moon_core::feed::ConnStatus::Ready
+                        && match kind_of(&self.name) {
+                            Some(BlockKind::Orders) => {
+                                data.orders_table_rev == 0 && data.orders.is_empty()
+                            }
+                            Some(BlockKind::Assets) => data.assets_rev == 0,
+                            Some(BlockKind::CoreStatus) => data.sys_rev == 0,
+                            _ => true,
+                        }
+                })
+            })
+            .then(|| format!("— {}", rust_i18n::t!("telegram.mini_core_disconnected")))
+    }
+}
+
+/// Preserve AUTO ownership even when the requested core is absent from the rail.
+fn narrow_scope(scope: EffectiveCoreScope, core: Option<u64>) -> EffectiveCoreScope {
+    let ids = core.filter(|id| scope.contains(*id));
+    let mode = if scope.is_workspace_owned() {
+        WorkspaceMode::AutoTrading
+    } else {
+        WorkspaceMode::Classic
+    };
+    resolve_group_scope(
+        mode,
+        scope.is_auto_core().then_some(ids).flatten(),
+        ids.as_slice(),
+        RetainedCoreScope::Explicit(ids.as_slice()),
+    )
+    .with_membership_counts(scope.membership_shown(), scope.membership_total())
+}

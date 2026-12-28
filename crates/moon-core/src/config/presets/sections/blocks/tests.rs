@@ -115,3 +115,108 @@ fn choices_are_local_to_each_instance() {
     );
     assert!(effective(None, &local, "ChartTabs~copy").is_none());
 }
+
+/// Private strategy queries must never travel with an otherwise portable filter.
+#[test]
+fn report_mask_stays_on_this_machine() {
+    let mut v = json!({"entries":{"Report":{"settings":{"kind":"report","table":{"cores":"all"},
+        "filters":{"strategy_name_mask":"private","overview_cores":[42],"show_open":false}}}}});
+    BLOCKS.sanitize(&mut v);
+    let filters = &v["entries"]["Report"]["settings"]["filters"];
+    assert_eq!(filters["show_open"], false);
+    assert!(filters["strategy_name_mask"].is_null() && filters["overview_cores"].is_null());
+}
+
+/// Block views must reject the same damaged values as their standalone sections.
+#[test]
+fn nested_views_reject_lossy_decoding() {
+    let detects = json!({"entries":{"Detects":{"settings":{"kind":"detects","view":{"size":99}}}}});
+    assert!(BLOCKS.validate(&detects, PresetMode::Manual).is_err());
+    let mut tab = chart();
+    tab["tabs"][0]["view"] = json!({"chart_graphics":{"last_price_line":"broken"}});
+    assert!(
+        BLOCKS
+            .validate(
+                &json!({"entries":{"ChartTabs":{"settings":tab}}}),
+                PresetMode::Manual
+            )
+            .is_err()
+    );
+}
+
+/// A private label alone must not force recipients to upgrade.
+#[test]
+fn label_only_export_is_legacy() {
+    let mut v = json!({"entries":{"News":{"label":"Private"}}});
+    BLOCKS.sanitize(&mut v);
+    assert_eq!(v["entries"], json!({}));
+    assert_eq!(BLOCKS.format(&json!({"entries":{"Log":{}}})), 1);
+}
+
+/// The allowlist must not erase a valid column or pass through an arbitrary string.
+#[test]
+fn table_keys_survive_only_for_their_own_kind() {
+    for (name, key) in [
+        ("Assets", "qty"),
+        ("CoreStatus", "cpu_proc"),
+        ("Coins", "vol24"),
+        ("Alerts", "figure"),
+    ] {
+        let mut v = json!({"entries":{(name):{"settings":{"kind":"table","cores":"all",
+            "columns":{"order":["private",key],"visible":[key,"private"]}}}}});
+        BLOCKS.sanitize(&mut v);
+        let columns = &v["entries"][name]["settings"]["columns"];
+        assert_eq!(columns["visible"], json!([key]));
+        assert_eq!(columns["order"], json!([key]));
+    }
+}
+
+/// A different selected tab must not make a local copy of shared settings look edited.
+#[test]
+fn auto_navigation_follows_shared_settings() {
+    let shared = json!({"entries":{"ChartTabs":{"settings":chart()}}});
+    let mut local = shared.clone();
+    local["entries"]["ChartTabs"]["settings"]["shown"] = json!("add");
+    assert!(BlocksSection::equivalent_over(
+        &json!({}),
+        &local,
+        Some(&shared)
+    ));
+    local["entries"]["ChartTabs"]["header"] = json!(false);
+    assert!(!BlocksSection::equivalent_over(
+        &json!({}),
+        &local,
+        Some(&shared)
+    ));
+}
+
+/// Selection and market names are single-line identifiers from bounded collections.
+#[test]
+fn invalid_selection_and_market_are_rejected() {
+    for v in [
+        json!({"shown":["Orders~bad"]}),
+        json!({"shown":vec!["News";65]}),
+        json!({"entries":{"ExchangeBooks":{"settings":{"kind":"books","coin":{"fixed":" "}}}}}),
+    ] {
+        assert!(BLOCKS.validate(&v, PresetMode::Manual).is_err());
+    }
+}
+
+/// Optional local identifiers accept explicit absence without admitting unknown keys.
+#[test]
+fn omitted_local_fields_accept_null() {
+    let mut tab = chart();
+    tab["tabs"][0]["set"] = Value::Null;
+    let v = json!({"entries":{"ChartTabs":{"settings":tab,"label":null}}});
+    BLOCKS
+        .validate(&v, PresetMode::Manual)
+        .expect("optional fields");
+    assert!(
+        BLOCKS
+            .validate(
+                &json!({"entries":{"News":{"extra":null}}}),
+                PresetMode::Manual
+            )
+            .is_err()
+    );
+}

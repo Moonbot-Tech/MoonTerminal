@@ -1157,6 +1157,89 @@ fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// Every copy ingests the same ring. Dispatching a sound or opening a market here
+/// would multiply the feed-wide action by the number of copies.
+#[test]
+fn card_ingest_cannot_dispatch_feed_actions() {
+    let source = include_str!("mod.rs");
+    let ingest = source
+        .split_once("fn ingest(")
+        .expect("card ingest")
+        .1
+        .split_once("\n    }")
+        .expect("end of ingest")
+        .0;
+    assert!(ingest.contains("b: &Backend"));
+    for action in [
+        "play_detect_sounds(",
+        "open_on_main",
+        "open_main_request",
+        "add_to_chart(",
+    ] {
+        assert!(
+            !ingest.contains(action),
+            "display-only ingest called {action}"
+        );
+    }
+}
+
+/// A replay preference belongs to the edited copy and must not reach the other feed.
+#[test]
+fn card_view_write_stays_in_its_entry() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px, size};
+    use moon_core::config::presets::sections::blocks::BlockEntry;
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::card_view_write_stays_in_its_entry"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                backend.update(&mut app, |backend, _| {
+                    backend.presets_writable = true;
+                    backend
+                        .presets
+                        .group_mut("A")
+                        .live_manual
+                        .blocks
+                        .entries
+                        .insert(
+                            "Detects~ab12".into(),
+                            BlockEntry {
+                                header: Some(true),
+                                ..Default::default()
+                            },
+                        );
+                });
+                app.open_window(size(px(520.), px(240.)), |window, cx| {
+                    let panel = cx.new(|cx| {
+                        super::DetectsPanel::new(
+                            backend.clone(),
+                            "A".into(),
+                            window.window_handle(),
+                            cx,
+                        )
+                    });
+                    panel.update(cx, |panel, cx| {
+                        panel.set_block(
+                            super::BlockCx {
+                                group: "A".into(),
+                                name: "Detects~ab12".into(),
+                            },
+                            cx,
+                        );
+                        panel.write_view(cx, |cfg| cfg.show_add_to_chart = true);
+                        assert!(panel.view_cfg(cx).show_add_to_chart);
+                    });
+                    assert!(!backend.read(cx).detects_view.shows_add_to_chart("A"));
+                    moon_ui::Root::new(panel, window, cx)
+                });
+            });
+        },
+    );
+}
+
 /// The strip lists the admitted detects newest-born first; equal births keep feed order.
 #[test]
 fn strip_orders_by_birth_newest_left() {

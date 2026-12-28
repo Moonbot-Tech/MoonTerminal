@@ -359,7 +359,7 @@ impl CoreStatusView {
             return model;
         }
         let cores = self.displayed_scope_cores(b);
-        let scope = self.effective_scope(b);
+        let scope = self.block.header_scope(b, self.effective_scope(b));
         let pinned_label = match scope.label() {
             crate::workspace::EffectiveScopeLabel::Overview => {
                 Some(t!("workspace.overview").to_string())

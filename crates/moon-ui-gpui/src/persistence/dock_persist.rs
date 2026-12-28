@@ -282,31 +282,118 @@ pub(crate) fn register_instances(
         }
         let backend = _backend.clone();
         register_panel(cx, &name, move |state, info, window, cx| {
-            let mut block = BlockCx::first(kind, &group_of(info));
-            if kind == moon_core::config::presets::ids::BlockKind::Chart {
-                block.name.clone_from(&state.panel_name);
-                let theme = backend.read(cx).config.chart_theme().clone();
-                let inner = cx.new(|cx| {
-                    ChartTabs::for_block(
+            use moon_core::config::presets::ids::BlockKind as K;
+            let group = group_of(info);
+            let block = BlockCx {
+                name: state.panel_name.clone(),
+                group: group.clone(),
+            };
+            let inner: Rc<dyn moon_ui::PanelView> = match kind {
+                K::Orders => Rc::new(cx.new(|cx| {
+                    crate::panels::OrdersPanel::for_block(
                         backend.clone(),
                         block.clone(),
-                        None,
-                        _epoch,
-                        theme,
+                        info,
                         window,
                         cx,
                     )
-                });
-                return InstancePanel::wrap(block, Rc::new(inner));
-            }
-            let mut bare = panel_state_with_group(&block.name, &block.group);
-            if let PanelInfo::Panel(_) = info {
-                bare.info = info.clone();
-            }
-            let moon_ui::DockItem::Panel(inner) = bare.to_item(window, cx) else {
-                unreachable!("a PanelInfo::Panel leaf always builds a panel")
+                })),
+                K::CoreStatus => Rc::new(cx.new(|cx| {
+                    crate::panels::CoreStatusView::for_block(
+                        backend.clone(),
+                        block.clone(),
+                        false,
+                        window,
+                        cx,
+                    )
+                })),
+                K::Assets => Rc::new(cx.new(|cx| {
+                    let mut panel = crate::panels::AssetsView::restored_group(
+                        backend.clone(),
+                        group,
+                        window,
+                        cx,
+                    );
+                    panel.set_block(block.clone(), cx);
+                    panel
+                })),
+                K::Figures => Rc::new(cx.new(|cx| {
+                    crate::panels::AlertsPanel::for_block(
+                        backend.clone(),
+                        block.clone(),
+                        Some(info),
+                        window,
+                        cx,
+                    )
+                })),
+                K::Report => Rc::new(cx.new(|cx| {
+                    let mut panel =
+                        crate::panels::ReportPanel::new(backend.clone(), group, window, cx);
+                    panel.set_block(block.clone(), cx);
+                    panel
+                })),
+                K::Coins => Rc::new(cx.new(|cx| {
+                    let mut panel =
+                        crate::panels::CoinsPanel::new(backend.clone(), group, false, cx);
+                    panel.set_block(block.clone(), cx);
+                    panel
+                })),
+                K::News => Rc::new(cx.new(|cx| {
+                    crate::panels::NewsView::for_block(backend.clone(), block.clone(), window, cx)
+                })),
+                K::Log => Rc::new(cx.new(|cx| {
+                    let mut panel =
+                        crate::panels::LogPanel::new(backend.clone(), group, window, cx);
+                    panel.set_block(block.clone(), cx);
+                    panel
+                })),
+                K::BtcMini => Rc::new(cx.new(|cx| {
+                    let mut panel =
+                        crate::panels::BtcMiniPanel::new(backend.clone(), group, window, cx);
+                    panel.set_block(block.clone(), cx);
+                    panel
+                })),
+                K::Detects => Rc::new(cx.new(|cx| {
+                    let mut panel = crate::panels::DetectsPanel::new(
+                        backend.clone(),
+                        group,
+                        window.window_handle(),
+                        cx,
+                    );
+                    panel.set_block(block.clone(), cx);
+                    panel
+                })),
+                K::DetectsStrip => Rc::new(cx.new(|cx| {
+                    let mut panel =
+                        DetectsPanel::new_strip(backend.clone(), group, window.window_handle(), cx);
+                    panel.set_block(block.clone(), cx);
+                    panel
+                })),
+                K::Chart => {
+                    let theme = backend.read(cx).config.chart_theme().clone();
+                    Rc::new(cx.new(|cx| {
+                        ChartTabs::for_block(
+                            backend.clone(),
+                            block.clone(),
+                            None,
+                            _epoch,
+                            theme,
+                            window,
+                            cx,
+                        )
+                    }))
+                }
+                K::Books => {
+                    let mut bare = panel_state_with_group(kind.panel_name(), &group);
+                    if let PanelInfo::Panel(_) = info {
+                        bare.info = info.clone();
+                    }
+                    let moon_ui::DockItem::Panel(inner) = bare.to_item(window, cx) else {
+                        unreachable!("a PanelInfo::Panel leaf always builds a panel")
+                    };
+                    inner
+                }
             };
-            block.name.clone_from(&state.panel_name);
             InstancePanel::wrap(block, inner)
         });
     }

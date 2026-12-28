@@ -271,3 +271,10 @@ fn a_filtered_server_keeps_its_fleet_number() {
 fn cyrillic_server_names_compare_by_numeric_suffix_regardless_of_case() {
     assert!(natural_cmp("сервер 2", "Сервер 10").is_lt());
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::STATUS_KEYS;
+    assert_eq!(STATUS_KEYS, super::table::order_keys());
+}

@@ -209,3 +209,66 @@ fn unchanged_local_column_order_is_not_a_write() {
     assert_eq!(seen, dragged);
     assert!(!remember_column_order(&mut seen, &dragged));
 }
+
+/// All first copies retain their old layout keys. A journal-owned drag or visibility
+/// edit must leave both the other copy and the legacy layout untouched.
+#[test]
+fn independent_columns_in_each_table_context() {
+    use crate::panels::instance::BlockCx;
+    use crate::test_support::fixtures;
+    use moon_core::config::presets::ids::BlockKind;
+    use moon_core::config::presets::sections::blocks::BlockEntry;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::independent_columns_in_each_table_context"
+        ),
+        0,
+        |backend, cx| {
+            backend.update(cx, |b, _| b.presets_writable = true);
+            for (kind, base, key) in [
+                (BlockKind::Orders, "orders-table", "side"),
+                (BlockKind::Assets, "assets-table", "qty"),
+                (BlockKind::Report, "report-table-v2", "buydate"),
+                (BlockKind::CoreStatus, "core-status-table", "ping"),
+                (BlockKind::Coins, "coins-table", "coin"),
+                (BlockKind::Figures, "alerts-table", "figure"),
+            ] {
+                let first = BlockCx::first(kind, "GROUP_A");
+                let id = first.table_id(base, false);
+                assert_eq!(id, format!("{base}:dock"));
+                assert_eq!(first.table_id(base, true), format!("{base}:win"));
+                let copy = BlockCx {
+                    name: format!("{}~ab12", first.name),
+                    group: first.group.clone(),
+                };
+                assert_ne!(copy.element_id("menu"), first.element_id("menu"));
+                assert_ne!(copy.table_id(base, true), first.table_id(base, true));
+                backend.update(cx, |b, _| b.presets_dirty = false);
+                first.set_visible(&backend, &id, vec!["core".into()], cx);
+                assert!(!backend.read(cx).presets_dirty);
+                assert_eq!(backend.read(cx).layout.table_visible_columns[&id], ["core"]);
+                backend.update(cx, |b, _| {
+                    let entries = &mut b.presets.group_mut("GROUP_A").live_manual.blocks.entries;
+                    for name in [&first.name, &copy.name] {
+                        entries.insert(
+                            name.clone(),
+                            BlockEntry {
+                                header: Some(true),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                });
+                let copy_id = copy.table_id(base, false);
+                copy.set_visible(&backend, &copy_id, vec![key.into()], cx);
+                first.set_visible(&backend, &id, vec!["core".into(), key.into()], cx);
+                let b = backend.read(cx);
+                assert_eq!(copy.visible(b, &copy_id).expect("copy"), [key]);
+                assert_eq!(first.visible(b, &id).expect("first"), ["core", key]);
+                assert_eq!(b.layout.table_visible_columns[&id], ["core"]);
+                assert!(!b.layout.table_visible_columns.contains_key(&copy_id));
+            }
+        },
+    );
+}

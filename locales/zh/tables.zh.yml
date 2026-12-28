@@ -2,3 +2,6 @@
 _version: 1
 
 tables.reset_widths: "重置列宽（自动）"
+
+tables.no_core: "无核心"
+tables.outside_scope: "核心不在选择范围内"

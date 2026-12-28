@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::chart_tabs::TabKind;
 use super::chart_view::KindView;
-use super::columns::{ORDER_KEYS, TableColumns};
+use super::columns::{TableColumns, table_keys};
 use crate::config::layout::{MiniCoin, VenueKey};
 use crate::config::presets::ids::{BlockKind, kind_of};
 use crate::config::presets::{PresetMode, SectionCodec, SectionScope, Sections};
@@ -173,15 +173,104 @@ impl BlocksSection {
     fn edits(mut self, shared: Option<&Self>) -> Self {
         self.shown.clear();
         self.entries.retain(|name, entry| {
-            if let Some(BlockSettings::Chart(chart)) = &mut entry.settings {
-                chart.shown = None;
-            }
-            *entry != BlockEntry::default()
-                || shared
-                    .and_then(|s| s.entries.get(name))
-                    .is_some_and(|e| *e != BlockEntry::default())
+            entry.clear_navigation();
+            let mut inherited = shared
+                .and_then(|s| s.entries.get(name))
+                .cloned()
+                .unwrap_or_default();
+            inherited.clear_navigation();
+            *entry != inherited
         });
         self
+    }
+}
+
+impl BlockEntry {
+    /// Navigation changes neither the local settings nor their shared baseline.
+    fn clear_navigation(&mut self) {
+        if let Some(BlockSettings::Chart(chart)) = &mut self.settings {
+            chart.shown = None;
+        }
+    }
+
+    /// Check the original JSON as live configuration decoders may replace invalid values.
+    pub(in crate::config::presets) fn decode_checked(
+        name: &str,
+        raw: &Value,
+    ) -> Result<Self, String> {
+        use BlockKind as K;
+        use BlockSettings as S;
+        let kind = kind_of(name).ok_or("invalid block name")?;
+        let entry = Self::deserialize(raw).map_err(|e| e.to_string())?;
+        let mut output = serde_json::json!(&entry);
+        // Only these two optional fields are omitted on serialization. Their owning
+        // types deny unknown fields, so accepting null cannot hide a misspelling.
+        if let Some(object) = output.as_object_mut() {
+            object.entry("label").or_insert(Value::Null);
+        }
+        let settings = raw.get("settings").unwrap_or(&Value::Null);
+        match (kind, &entry.settings) {
+            (_, None) => {}
+            (K::Chart, Some(S::Chart(chart))) => {
+                chart.validate()?;
+                if let Some(tabs) = output
+                    .pointer_mut("/settings/tabs")
+                    .and_then(Value::as_array_mut)
+                {
+                    for tab in tabs.iter_mut().filter_map(Value::as_object_mut) {
+                        tab.entry("set").or_insert(Value::Null);
+                    }
+                }
+                for tab in settings
+                    .get("tabs")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(view) = tab.get("view").filter(|v| !v.is_null()) {
+                        super::chart_view::CHART_VIEW
+                            .validate(&serde_json::json!({"main":view}), PresetMode::Manual)?;
+                    }
+                }
+            }
+            (K::Books, Some(S::Books(book))) if book.coin.valid() => {}
+            (K::Detects | K::DetectsStrip, Some(S::Detects(_))) => {
+                super::detects::DETECTS.validate(
+                    settings.get("view").ok_or("missing view")?,
+                    PresetMode::Manual,
+                )?;
+            }
+            (
+                K::Orders | K::Assets | K::CoreStatus | K::Coins | K::News | K::Figures | K::Log,
+                Some(S::Table(_)),
+            )
+            | (K::Report, Some(S::Report(_)))
+            | (K::BtcMini, Some(S::BtcMini(_))) => {}
+            _ => return Err(format!("settings do not match {name}")),
+        }
+        // ReportFilterPrefs tolerates corrupt primitives in layout.toml. A journal
+        // entry losing one of these would silently query a different set of trades.
+        if settings
+            .get("filters")
+            .and_then(Value::as_object)
+            .is_some_and(|fields| {
+                let saved = output.pointer("/settings/filters");
+                fields
+                    .iter()
+                    .any(|(key, value)| saved.and_then(|s| s.get(key)) != Some(value))
+            })
+        {
+            return Err("unsupported report filter value".into());
+        }
+        super::check_keys(raw, &output)?;
+        Ok(entry)
+    }
+}
+
+impl CoinRef {
+    /// A fixed market can be displayed on one line.
+    fn valid(&self) -> bool {
+        !matches!(self, Self::Fixed(name) if !super::valid_identifier(name))
     }
 }
 
@@ -191,12 +280,7 @@ impl ChartBlock {
         let mut ids = HashSet::new();
         if self.tabs.len() > 16
             || self.tabs.iter().any(|tab| {
-                !super::valid_identifier(&tab.id)
-                    || !ids.insert(&tab.id)
-                    || tab
-                        .view
-                        .as_ref()
-                        .is_some_and(|v| v.candle_view.carried_lines.is_some())
+                !super::valid_identifier(&tab.id) || !ids.insert(&tab.id) || !tab.coin.valid()
             })
             || self.shown.as_ref().is_some_and(|id| !ids.contains(id))
         {
@@ -256,7 +340,9 @@ impl SectionCodec for BlocksCodec {
 
     /// Navigation alone also requires an instance-aware reader.
     fn format(&self, v: &Value) -> u32 {
-        if BlocksSection::deserialize(v).is_ok_and(|s| s.is_empty()) {
+        if BlocksSection::deserialize(v).is_ok_and(|s| {
+            s.shown.is_empty() && s.entries.values().all(|e| *e == BlockEntry::default())
+        }) {
             1
         } else {
             2
@@ -265,32 +351,16 @@ impl SectionCodec for BlocksCodec {
 
     /// Reject mismatched payloads before any panel receives them.
     fn validate(&self, v: &Value, mode: PresetMode) -> Result<(), String> {
-        use BlockKind as K;
-        use BlockSettings as S;
-        let section: BlocksSection = super::validate_settings(self, v, mode)?;
-        if section.entries.len() > 64 {
-            return Err("too many block entries".into());
+        let section: BlocksSection = super::decode(self, v, mode)?;
+        if section.entries.len() > 64
+            || section.shown.len() > 64
+            || section.shown.iter().any(|name| kind_of(name).is_none())
+        {
+            return Err("invalid block count or selection".into());
         }
-        for (name, entry) in section.entries {
-            let kind = kind_of(&name).ok_or("invalid block name")?;
-            match (kind, entry.settings) {
-                (_, None) => {}
-                (K::Chart, Some(S::Chart(chart))) => chart.validate()?,
-                (K::Books, Some(S::Books(_)))
-                | (
-                    K::Orders
-                    | K::Assets
-                    | K::CoreStatus
-                    | K::Coins
-                    | K::News
-                    | K::Figures
-                    | K::Log,
-                    Some(S::Table(_)),
-                )
-                | (K::Report, Some(S::Report(_)))
-                | (K::BtcMini, Some(S::BtcMini(_)))
-                | (K::Detects | K::DetectsStrip, Some(S::Detects(_))) => {}
-                _ => return Err(format!("settings do not match {name}")),
+        if let Some(entries) = v.get("entries").and_then(Value::as_object) {
+            for (name, raw) in entries {
+                BlockEntry::decode_checked(name, raw)?;
             }
         }
         Ok(())
@@ -330,21 +400,33 @@ impl SectionCodec for BlocksCodec {
                     }
                 }
                 Some(BlockSettings::Table(table)) => {
-                    table.sanitize(if kind_of(name) == Some(BlockKind::Orders) {
-                        ORDER_KEYS
-                    } else {
-                        &[]
-                    });
+                    table.sanitize(table_keys(kind_of(name)));
                 }
                 Some(BlockSettings::Report(report)) => {
                     report.table.sanitize(crate::db::DISPLAY_COLUMNS);
                     if let Some(filters) = &mut report.filters {
-                        filters.overview_cores = None;
+                        let ReportFilterPrefs {
+                            side: _,
+                            kind: _,
+                            deleted_only: _,
+                            show_open: _,
+                            period_basis: _,
+                            period: _,
+                            period_overview: _,
+                            enabled_strategies_only: _,
+                            strategy_name_mask,
+                            overview_cores,
+                        } = filters;
+                        *strategy_name_mask = None;
+                        *overview_cores = None;
                     }
                 }
                 _ => {}
             }
         }
+        section
+            .entries
+            .retain(|_, entry| *entry != BlockEntry::default());
         *value = serde_json::json!(section);
     }
 

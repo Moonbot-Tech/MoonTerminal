@@ -10,6 +10,8 @@ mod facts;
 mod history;
 mod plot;
 
+use crate::panels::instance::BlockCx;
+use moon_core::config::presets::ids::BlockKind;
 use std::rc::Rc;
 
 use gpui::*;
@@ -49,6 +51,7 @@ struct LineKey {
 
 /// The mini chart keeps its selection even when the chosen coin has no live market.
 pub struct BtcMiniPanel {
+    block: BlockCx,
     backend: Entity<Backend>,
     group: String,
     focus: FocusHandle,
@@ -97,6 +100,7 @@ impl BtcMiniPanel {
         .detach();
         let held = Held::restore(&backend.read(cx).layout, &group);
         let mut this = Self {
+            block: BlockCx::first(BlockKind::BtcMini, &group),
             backend,
             group,
             focus: cx.focus_handle(),
@@ -108,8 +112,25 @@ impl BtcMiniPanel {
             line_task: None,
             gate: RenderGate::default(),
         };
-        this.repick(cx);
+        this.set_block(this.block.clone(), cx);
         this
+    }
+
+    /// Retain the selected market without writing a preset change back to the layout.
+    pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
+        self.block = block;
+        self.held.coin = self.selected_coin(self.backend.read(cx));
+        self.repick(cx);
+        cx.notify();
+    }
+
+    /// Group choice remains the default until this preset names a coin.
+    fn selected_coin(&self, b: &Backend) -> MiniCoin {
+        use moon_core::config::presets::sections::blocks::BlockSettings;
+        match self.block.entry(b).and_then(|e| e.settings.as_ref()) {
+            Some(BlockSettings::BtcMini(mini)) => mini.coin,
+            _ => b.layout.mini_coin(&self.group),
+        }
     }
 
     /// The window's cores in workspace order, each with its eligible market and connection.
@@ -147,6 +168,10 @@ impl BtcMiniPanel {
 
     /// Gated backend notify: re-pick, and repaint for the caption's live figures.
     fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.selected_coin(self.backend.read(cx)) != self.held.coin {
+            self.set_block(self.block.clone(), cx);
+            return;
+        }
         let sig = self.held.current().map_or(0, |(c, _)| *c + 1);
         match self.gate.step(sig, moon_chart::paint::now_unix_ms()) {
             GateStep::Idle => {}
@@ -168,10 +193,25 @@ impl BtcMiniPanel {
         let chart = b.main_chart_target_ref(&self.group).map(|(core, _)| core);
         let pick = facts::pick_market(chart, &self.candidates(b, coin));
         if coin != self.held.coin || pick.as_ref() != self.held.current() {
-            self.backend.update(cx, |b, _| {
-                let change =
+            self.backend.update(cx, |b, bcx| {
+                let change = if self.block.entry(b).is_some() {
+                    use moon_core::config::presets::sections::blocks::{BlockSettings, BtcBlock};
+                    if coin != self.held.coin {
+                        b.edit_block(
+                            &self.group,
+                            &self.block.name,
+                            |entry| {
+                                entry.settings = Some(BlockSettings::BtcMini(BtcBlock { coin }));
+                            },
+                            bcx,
+                        );
+                        self.held.coin = coin;
+                    }
+                    self.held.switch(pick)
+                } else {
                     self.held
-                        .select(coin, pick, &self.group, &mut b.layout, &mut b.layout_dirty);
+                        .select(coin, pick, &self.group, &mut b.layout, &mut b.layout_dirty)
+                };
                 if let Some((core, market)) = &change.release {
                     b.release_chart_market(*core, market);
                 }
@@ -302,7 +342,7 @@ impl Panel for BtcMiniPanel {
     /// The detached title and the dock toolbar share the same two choices.
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.weak_entity();
-        selector(self.held.coin, cx, move |coin, window, cx| {
+        let control = selector(self.held.coin, cx, move |coin, window, cx| {
             let _ = panel.update(cx, |this, cx| {
                 if this.held.coin != coin {
                     this.select(coin, cx);
@@ -311,7 +351,10 @@ impl Panel for BtcMiniPanel {
             });
             // Both the dock tab and the detached title are rendered by the parent.
             window.refresh();
-        })
+        });
+        h_flex()
+            .id(self.block.element_id("mini-coin-selector"))
+            .child(control)
     }
     /// The Moon dock draws a text-only tab and hosts active controls in this same row.
     fn toolbar_buttons(
@@ -521,14 +564,18 @@ impl Render for BtcMiniPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let Some((core, market)) = self.held.current().cloned() else {
-            return v_flex().id("btc-mini").size_full().p_2().child(
-                div()
-                    .debug_selector(|| "btc-mini-empty".into())
-                    .font_family(design::ui_font())
-                    .text_size(design::t_body(cx))
-                    .text_color(rgb(p.text_muted))
-                    .child(empty_text(self.held.coin)),
-            );
+            return v_flex()
+                .id(self.block.element_id("btc-mini"))
+                .size_full()
+                .p_2()
+                .child(
+                    div()
+                        .debug_selector(|| "btc-mini-empty".into())
+                        .font_family(design::ui_font())
+                        .text_size(design::t_body(cx))
+                        .text_color(rgb(p.text_muted))
+                        .child(empty_text(self.held.coin)),
+                );
         };
         let backend = self.backend.read(cx);
         let source = backend.session.market_source();

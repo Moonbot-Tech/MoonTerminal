@@ -656,12 +656,13 @@ pub(super) fn core_status_table(
     let all_view = view.clone();
     let row_selection = selection.clone();
 
-    crate::panels::common::data_table_host(
+    crate::panels::common::whole_rows::host(
         SharedString::from(format!("{id}-host")),
         empty,
         scope_marker::scope_empty_text(Some(marker), t!("core_status.empty").to_string()),
         p,
         cx,
+        None,
         MoonDataTable::new(id, row_count, move |ix, _window, app| match &lines[ix] {
             FlatLine::Section(section) => {
                 // The column COUNT is all a heading needs now. It used to need the column

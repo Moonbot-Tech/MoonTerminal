@@ -25,6 +25,8 @@ mod tests;
 
 pub(crate) use card::{coin_news, coin_news_sig, news_row};
 // The card reuses this panel's badge so a source reads the same on both.
+use crate::panels::instance::BlockCx;
+use moon_core::config::presets::ids::BlockKind;
 use render::badge as news_badge;
 
 use std::collections::HashSet;
@@ -121,6 +123,7 @@ fn item_matches_query(item: &NewsItem, q: &str) -> bool {
 
 /// Group-scoped News panel for a dock tab or detached window.
 pub struct NewsView {
+    block: BlockCx,
     backend: Entity<Backend>,
     /// IANA zone selected by the shared header clock for subscription dates.
     display_zone: jiff::tz::TimeZone,
@@ -180,6 +183,17 @@ impl NewsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::for_block(backend, BlockCx::first(BlockKind::News, &group), window, cx)
+    }
+
+    /// Resolve the feed before anchoring this group's first read watermark.
+    pub(crate) fn for_block(
+        backend: Entity<Backend>,
+        block: BlockCx,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let group = block.group.clone();
         let display_zone =
             moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone());
         // Rebuild + repaint only when the scoped cores' news revision changes. News is event-driven
@@ -247,6 +261,7 @@ impl NewsView {
         .detach();
 
         let mut this = Self {
+            block,
             backend,
             display_zone,
             group,
@@ -266,8 +281,7 @@ impl NewsView {
             dock: None,
             focus: cx.focus_handle(),
         };
-        let b = this.backend.clone();
-        this.rebuild(b.read(cx));
+        this.set_block(this.block.clone(), cx);
         // Opening the panel for the first time on a profile that never had one: whatever the store
         // already holds is history nobody was offered, so anchor on it HERE, before the next item
         // arrives. Doing it only from the observe hook would delay the anchor to the next feed
@@ -279,10 +293,19 @@ impl NewsView {
         this
     }
 
+    /// Rebuild just the displayed feed. A copy shares the group's read watermark.
+    pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
+        self.block = block;
+        let backend = self.backend.clone();
+        self.rebuild_workspace_scope(backend.read(cx));
+        cx.notify();
+    }
+
     /// Return the effective workspace cores in canonical group order.
     fn scope_cores(&self, b: &Backend) -> OrderedCores {
-        let scope =
-            b.effective_workspace_scope(&self.group, crate::workspace::RetainedCoreScope::All);
+        let scope = self
+            .block
+            .scope(b, crate::workspace::RetainedCoreScope::All);
         CoreOrder::new(&b.config).from_sessions(b.session.sessions(), |session| {
             session.group == self.group && scope.contains(session.id)
         })
@@ -666,7 +689,7 @@ impl NewsView {
         // the panel, and throw the tree away. (The settings clone above stays — the trigger label
         // needs it whether the popover is open or not.)
         let content = self.tags_open.then(|| self.tags_content(cx));
-        let mut popover = MoonPopover::new("news-tags-popover")
+        let mut popover = MoonPopover::new(self.block.element_id("news-tags-popover"))
             .placement(MoonPopoverPlacement::BottomStart)
             .content_width_ui(260.0)
             .close_on_content_click(false)
@@ -1085,7 +1108,7 @@ impl Panel for NewsView {
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
         Some(vec![crate::panels::detach_button(
-            PANEL_NAME,
+            self.block.name.clone(),
             self.group.clone(),
             self.backend.clone(),
             self.dock.clone(),
@@ -1207,7 +1230,7 @@ impl Render for NewsView {
         };
 
         v_flex()
-            .id("news-panel")
+            .id(self.block.element_id("news-panel"))
             .size_full()
             .min_h(px(0.0))
             .overflow_hidden()
@@ -1216,7 +1239,9 @@ impl Render for NewsView {
             // Facet skin: the body stays unfilled so the dock's own surface shows through, and
             // the rules between the bands fade toward the panel edges.
             .when(!design::is_facet(cx), |this| this.bg(rgb(p.table_body)))
-            .child(controls)
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(controls)
+            })
             .child(design::panel_rule(
                 cx,
                 p,

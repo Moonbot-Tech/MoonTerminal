@@ -40,7 +40,7 @@ impl CoreStatusView {
         } else {
             RetainedCoreScope::Explicit(&retained)
         };
-        b.effective_workspace_scope(&self.group, retained)
+        self.block.scope(b, retained)
     }
 
     /// Build this panel's scope marker for the health strip and empty-state text.

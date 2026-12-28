@@ -34,6 +34,7 @@ impl LogPanel {
         sources: &[LogSourceItem],
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let owned = self.block.entry(self.backend.read(cx)).is_some();
         let (effective_source, _, workspace_owned) =
             self.effective_selection(self.backend.read(cx));
         let venues = self.backend.read(cx).session.core_venues();
@@ -87,7 +88,10 @@ impl LogPanel {
         let mut items = Vec::with_capacity(sources.len() + sections.len() + 1);
         for (index, item) in sources
             .iter()
-            .filter(|item| !matches!(item.source, LogSource::Core(_)))
+            .filter(|item| {
+                !matches!(item.source, LogSource::Core(_))
+                    && (!owned || !matches!(item.source, LogSource::Local))
+            })
             .enumerate()
         {
             let source = item.source.clone();
@@ -107,7 +111,7 @@ impl LogPanel {
         }
         for (section_index, (venue, members)) in sections.into_iter().enumerate() {
             let exchange_label = crate::controls::venue_section_label(venue);
-            if let Some(venue) = venue {
+            if let Some(venue) = venue.filter(|_| !owned) {
                 let exchange = venue.id;
                 let selected = matches!(&effective_source, LogSource::Exchange(current) if *current == exchange);
                 let item_view = view.clone();
@@ -174,7 +178,7 @@ impl LogPanel {
             LogFile::Live => live.clone(),
             LogFile::Named(n) => n.clone(),
         };
-        if workspace_owned {
+        if workspace_owned || self.block.entry(self.backend.read(cx)).is_some() {
             let p = MoonPalette::active(cx);
             let width = px(crate::controls::pinned_scope_width(
                 cx,

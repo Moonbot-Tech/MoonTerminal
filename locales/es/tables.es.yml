@@ -2,3 +2,6 @@
 _version: 1
 
 tables.reset_widths: "Restablecer anchos de columna (auto)"
+
+tables.no_core: "Sin núcleo"
+tables.outside_scope: "Núcleo fuera de la selección"

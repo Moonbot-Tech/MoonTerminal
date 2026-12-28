@@ -911,9 +911,7 @@ impl CoreStatusView {
     /// Returns:
     ///     Canonical column ids the user has hidden. Empty when the layout has no entry.
     pub(super) fn user_hidden_columns(&self, cx: &App) -> HashSet<String> {
-        let Some(shown) =
-            crate::persistence::table_persist::visible(self.backend.read(cx), &self.widths_id)
-        else {
+        let Some(shown) = self.block.visible(self.backend.read(cx), &self.widths_id) else {
             return HashSet::new();
         };
         let shown: HashSet<&str> = shown.iter().map(String::as_str).collect();

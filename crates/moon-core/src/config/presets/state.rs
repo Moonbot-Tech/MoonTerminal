@@ -50,9 +50,56 @@ pub enum DockBasis {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LiveWorkspace {
+    #[serde(deserialize_with = "live_engine")]
     pub engine: Option<DockEngine>,
+    #[serde(deserialize_with = "live_blocks")]
     pub blocks: BlocksSection,
     pub pending_add: BTreeSet<String>,
+}
+
+/// Ignore an unsupported layout engine without abandoning the group's selection.
+fn live_engine<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<DockEngine>, D::Error> {
+    let raw = serde_json::Value::deserialize(de)?;
+    Ok(Option::<DockEngine>::deserialize(raw).unwrap_or_else(|_| {
+        log::warn!("ignoring invalid live dock engine");
+        None
+    }))
+}
+
+/// A live journal recovers valid siblings even when a panel has an unknown setting.
+fn live_blocks<'de, D: serde::Deserializer<'de>>(de: D) -> Result<BlocksSection, D::Error> {
+    use super::ids::kind_of;
+    use super::sections::blocks::BlockEntry;
+    use serde_json::Value;
+    let raw = Value::deserialize(de)?;
+    let mut blocks = BlocksSection::default();
+    if let Some(entries) = raw.get("entries").and_then(Value::as_object) {
+        for (name, value) in entries {
+            match BlockEntry::decode_checked(name, value) {
+                Ok(entry) if blocks.entries.len() < 64 => {
+                    blocks.entries.insert(name.clone(), entry);
+                }
+                _ => log::warn!("ignoring invalid or excess live block {name:?}"),
+            }
+        }
+    } else if raw.get("entries").is_some() || !raw.is_object() {
+        log::warn!("ignoring invalid live block collection");
+    }
+    if let Some(shown) = raw.get("shown").and_then(Value::as_array) {
+        for item in shown {
+            if let Some(name) = item
+                .as_str()
+                .filter(|n| kind_of(n).is_some() && blocks.shown.len() < 64)
+            {
+                blocks.shown.push(name.to_owned());
+            } else {
+                log::warn!("ignoring invalid or excess open panel");
+            }
+        }
+    } else if raw.get("shown").is_some() {
+        log::warn!("ignoring invalid open panel list");
+    }
+    Ok(blocks)
 }
 
 impl LiveWorkspace {
@@ -237,12 +284,6 @@ impl PresetState {
                 version = version.max(2);
             }
             referenced.insert(&group.active_manual);
-            if let Some((id, memory)) = &group.deleted_manual {
-                referenced.insert(id);
-                if let Some(sections) = memory {
-                    version = version.max(format_of(sections));
-                }
-            }
         }
         for (id, sections) in self
             .groups
@@ -574,3 +615,6 @@ impl PresetState {
         Some((undo.group, undo.preset))
     }
 }
+
+#[cfg(test)]
+mod tests;

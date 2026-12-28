@@ -32,8 +32,10 @@ mod server_day;
 mod tests;
 mod view;
 
+use crate::panels::instance::BlockCx;
 use crate::panels::line_list::{self, RowSelection};
 use gpui::*;
+use moon_core::config::presets::ids::BlockKind;
 use moon_ui::{
     DockArea, MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput,
     MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette, MoonScrollbarVisibility,
@@ -142,6 +144,7 @@ pub(super) struct LogSourceItem {
 
 /// Stateful dock, detached-window, or group-window Log panel.
 pub struct LogPanel {
+    block: BlockCx,
     pub(super) backend: Entity<Backend>,
     /// A named-file job can finish after the tab or window it served has closed.
     weak_self: WeakEntity<Self>,
@@ -300,6 +303,7 @@ impl LogPanel {
         })
         .detach();
         Self {
+            block: BlockCx::first(BlockKind::Log, &group),
             backend,
             weak_self: cx.weak_entity(),
             group,
@@ -380,7 +384,14 @@ impl LogPanel {
     /// Returns:
     ///     Effective source, effective file, and whether Auto owns the selectors.
     fn effective_selection(&self, b: &Backend) -> (LogSource, LogFile, bool) {
-        let scope = b.effective_workspace_scope(&self.group, RetainedCoreScope::All);
+        let scope = self.block.scope(b, RetainedCoreScope::All);
+        if self.block.entry(b).is_some() {
+            let source = match scope.ids() {
+                [core] => LogSource::Core(*core),
+                _ => LogSource::Aggregate,
+            };
+            return (source, LogFile::Live, scope.is_workspace_owned());
+        }
         let workspace_core = match scope.label() {
             EffectiveScopeLabel::Core(core) => Some(core),
             EffectiveScopeLabel::All
@@ -393,6 +404,15 @@ impl LogPanel {
             &self.source,
             &self.file,
         )
+    }
+
+    /// A new source starts with a fresh cursor so old rows cannot leak between copies.
+    pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
+        self.block = block;
+        self.reset_to_live();
+        let backend = self.backend.clone();
+        self.reload_rows(backend.read(cx), cx);
+        cx.notify();
     }
 
     /// Limit data-facing source metadata to the effective Auto core.
@@ -411,6 +431,10 @@ impl LogPanel {
         workspace_owned: bool,
     ) -> Vec<LogSourceItem> {
         let mut sources = self.sources(b);
+        if self.block.entry(b).is_some() {
+            let scope = self.block.scope(b, RetainedCoreScope::All);
+            sources.retain(|item| matches!(item.source, LogSource::Core(id) if scope.contains(id)));
+        }
         if workspace_owned && let LogSource::Core(core) = source {
             sources.retain(|item| matches!(item.source, LogSource::Core(id) if id == *core));
         }
@@ -1125,6 +1149,18 @@ impl LogPanel {
         if workspace_owned {
             return;
         }
+        if self.block.entry(backend.read(cx)).is_some() {
+            use moon_core::config::presets::sections::blocks::CoreRef;
+            let core = match s {
+                LogSource::Aggregate => CoreRef::All,
+                LogSource::Core(id) => CoreRef::Uid(id),
+                LogSource::Local | LogSource::Exchange(_) => return,
+            };
+            self.block
+                .edit_table(&backend, cx, |table| table.cores = core);
+            self.set_block(self.block.clone(), cx);
+            return;
+        }
         if self.source != s {
             self.source = s;
             // A source change returns to Live and forgets the cached file list.
@@ -1205,7 +1241,7 @@ impl Panel for LogPanel {
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
         Some(vec![crate::panels::detach_button(
-            "Log",
+            self.block.name.clone(),
             self.group.clone(),
             self.backend.clone(),
             self.dock.clone(),

@@ -109,7 +109,7 @@ impl Panel for CoreStatusView {
             CoreStatusMode::Problems => &self.problems_table_state,
         };
         Some(vec![crate::persistence::table_persist::reset_button(
-            "core-status-reset-widths",
+            self.block.element_id("core-status-reset-widths"),
             state,
         )])
     }

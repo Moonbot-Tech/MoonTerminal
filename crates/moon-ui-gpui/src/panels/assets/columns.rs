@@ -380,9 +380,7 @@ impl AssetsView {
     /// An entry listing no known column is ignored: it would hide every field and leave a table
     /// with only the action buttons.
     pub(super) fn apply_ctx_columns(&mut self, cx: &App) {
-        let Some(keys) =
-            crate::persistence::table_persist::visible(self.backend.read(cx), &self.widths_id)
-        else {
+        let Some(keys) = self.block.visible(self.backend.read(cx), &self.widths_id) else {
             return;
         };
         let shown: Vec<AssetCol> = keys.iter().filter_map(|k| AssetCol::from_key(k)).collect();
@@ -414,7 +412,8 @@ impl AssetsView {
             .into_iter()
             .map(|c| c.key().to_string())
             .collect();
-        crate::persistence::table_persist::set_visible(&self.backend, &self.widths_id, keys, cx);
+        self.block
+            .set_visible(&self.backend, &self.widths_id, keys, cx);
     }
 
     /// Toggle one field, refusing to hide the last visible one so the table cannot go blank.

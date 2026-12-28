@@ -45,13 +45,28 @@ impl Panel for OrdersPanel {
         // settings. Since schema v11, Core IDs equal stable `ServerConfig.uid` values, but the
         // product intentionally resets the selected-core filter to All instead of persisting it,
         // matching the egui behavior.
+        let owned = self.block_owned;
+        let kind = if owned {
+            self.dock_kind
+        } else {
+            self.view.kind
+        };
+        let mut view = self.view;
+        if owned {
+            view.columns = self.dock_columns;
+        }
+        let order = if owned {
+            &self.dock_order
+        } else {
+            &self.table_state.read(cx).column_order
+        };
         PanelState {
             panel_name: "Orders".to_string(),
             children: Vec::new(),
             info: PanelInfo::panel(serde_json::json!({
                 "group": self.group,
                 "primary": self.view.primary.to_u8(),
-                "kind": self.view.kind.to_u8(),
+                "kind": kind.to_u8(),
                 "origin": self.view.origin.to_u8(),
                 "newest_first": self.view.newest_first,
                 "only_current": self.view.only_current_market,
@@ -60,18 +75,14 @@ impl Panel for OrdersPanel {
                 "main_on_top": self.view.main_on_top.to_u8(),
                 // Store visible columns as stable keys rather than a mask so enum reordering is
                 // harmless. A missing field restores every column as visible.
-                "columns": self
-                    .view
+                "columns": view
                     .visible_columns()
                     .iter()
                     .map(|c| c.key())
                     .collect::<Vec<_>>(),
                 // Persist header drag order as stable keys. It lives in `table_state`, so read it
                 // directly; an empty list leaves the default `ALL` order.
-                "column_order": self
-                    .table_state
-                    .read(cx)
-                    .column_order
+                "column_order": order
                     .iter()
                     .map(|k| k.to_string())
                     .collect::<Vec<_>>(),
@@ -93,11 +104,11 @@ impl Panel for OrdersPanel {
     ) -> Option<Vec<AnyElement>> {
         Some(vec![
             crate::persistence::table_persist::reset_button(
-                "orders-reset-widths",
+                self.block.element_id("orders-reset-widths"),
                 &self.table_state,
             ),
             crate::panels::detach_button(
-                "Orders",
+                self.block.name.clone(),
                 self.group.clone(),
                 self.backend.clone(),
                 self.dock.clone(),
@@ -171,7 +182,10 @@ impl Render for OrdersPanel {
         let _render_us = crate::diag::scope(&crate::diag::ORDERS_RENDER_US);
         let view = self.view;
         let scope = self.effective_scope(self.backend.read(cx));
-        let auto_core = scope.is_auto_core();
+        let auto_core = self
+            .block
+            .header_scope(self.backend.read(cx), scope.clone())
+            .is_auto_core();
         let marker = self.scope_marker(self.backend.read(cx), &scope);
         let cores = self.group_cores(self.backend.read(cx));
         let p = MoonPalette::active(cx);
@@ -273,7 +287,11 @@ impl Render for OrdersPanel {
                 .collect(),
         );
         let table = table::orders_table(self, stop_overlay, marker, cx);
-        let (head, mut head_tip) = footer_counts(view.kind, self.count_real, self.count_emu);
+        let (head, mut head_tip) = self
+            .block
+            .missing(self.backend.read(cx), &scope)
+            .map(|message| (message.clone(), message))
+            .unwrap_or_else(|| footer_counts(view.kind, self.count_real, self.count_emu));
         // Name the active origin filter alongside the filtered counts.
         let origin_label = match view.origin {
             OrderOrigin::All => None,
@@ -296,8 +314,10 @@ impl Render for OrdersPanel {
         let footer_split = scope_marker::scope_footer(head, Some(&marker));
         let footer_tip = scope_marker::scope_footer_tooltip(&footer_split, Some(&marker));
         let footer = crate::panels::footer_row(cx)
-            .child(
+            .overflow_hidden()
+            .child(crate::panels::common::whole_rows::figure(
                 footer_head(&footer_split.head, p, cx)
+                    .flex_none()
                     .child(footer_split.head)
                     // The id is what lets the head carry a tooltip at all — GPUI hangs one off an
                     // interactive element only. It changes nothing about the layout.
@@ -305,7 +325,7 @@ impl Render for OrdersPanel {
                     .tooltip(crate::panels::common::text_tooltip(SharedString::from(
                         head_tip,
                     ))),
-            )
+            ))
             .children(scope_marker::scope_footer_tail(
                 "orders-footer-tail",
                 footer_split.tail,
@@ -315,7 +335,8 @@ impl Render for OrdersPanel {
             ));
 
         v_flex()
-            .id("orders-panel")
+            .id(self.block.element_id("orders-panel"))
+            .debug_selector(|| self.block.element_id("orders-panel").to_string())
             .size_full()
             .min_h(px(0.0))
             .overflow_hidden()
@@ -325,7 +346,9 @@ impl Render for OrdersPanel {
             // Facet skin: the body stays unfilled so the dock's own surface shows through, and
             // the rules between the bands fade toward the panel edges.
             .when(!design::is_facet(cx), |this| this.bg(rgb(p.table_body)))
-            .child(controls)
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(controls)
+            })
             .child(design::panel_rule(
                 cx,
                 p,

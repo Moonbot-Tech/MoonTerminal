@@ -38,9 +38,10 @@ impl Backend {
         edit(&mut entry);
         let mode = self.workspace_mode(group);
         // Clearing the last inherited field must mask the shared entry in this window.
-        let inherited = mode == WorkspaceMode::AutoTrading
-            && self.presets.live_auto.blocks.entries.contains_key(name);
-        let remove = entry == BlockEntry::default() && !inherited;
+        let inherited = (mode == WorkspaceMode::AutoTrading)
+            .then(|| self.presets.live_auto.blocks.entries.get(name))
+            .flatten();
+        let remove = inherited.map_or_else(|| entry == BlockEntry::default(), |e| *e == entry);
         if !remove && self.block(group, name) == Some(&entry) {
             return;
         }

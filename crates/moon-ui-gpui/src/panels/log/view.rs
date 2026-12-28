@@ -230,7 +230,7 @@ impl Render for LogPanel {
         };
 
         v_flex()
-            .id("log-panel")
+            .id(self.block.element_id("log-panel"))
             .size_full()
             // The same body colour Orders and Report paint their roots with. Without it the panel
             // showed the dock's own surface and read as a different kind of window.
@@ -259,7 +259,9 @@ impl Render for LogPanel {
                 MouseButton::Left,
                 cx.listener(|t, _ev: &MouseUpEvent, _w, _cx| t.release_press()),
             )
-            .child(controls)
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(controls)
+            })
             .child(crate::design::panel_rule(
                 cx,
                 p,

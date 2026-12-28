@@ -146,12 +146,13 @@ pub(super) fn mode_ctx_id(detached: bool) -> String {
 pub(super) fn ordered_log_state(
     cx: &mut Context<CoreStatusView>,
     backend: &Entity<Backend>,
+    block: &crate::panels::instance::BlockCx,
     base: &str,
     detached: bool,
     keys: &[&str],
     sort: Option<(&str, bool)>,
 ) -> Entity<MoonDataTableState> {
-    let id = crate::persistence::table_persist::ctx_id(base, detached);
+    let id = block.table_id(base, detached);
     let order = crate::persistence::table_persist::restored_order(backend.read(cx), &id, keys);
     let state = cx.new(|_| {
         let mut table = MoonDataTableState::new();

@@ -113,3 +113,15 @@ fn locale_change_moves_data_sig() {
     assert_ne!(en, locale_data_sig(18, "en"));
     assert_eq!(en, locale_data_sig(17, "en"));
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::ALERT_KEYS;
+    assert_eq!(
+        ALERT_KEYS,
+        super::model::AlCol::ALL
+            .map(super::model::AlCol::key)
+            .as_slice()
+    );
+}

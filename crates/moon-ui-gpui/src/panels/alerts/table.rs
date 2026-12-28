@@ -85,12 +85,13 @@ impl AlertsPanel {
         let table_state = self.table_state.clone();
         let state_reset = table_state.clone();
 
-        crate::panels::common::data_table_host(
+        crate::panels::common::whole_rows::host(
             "alerts-table-host",
             row_count == 0,
             t!("alerts.empty").to_string(),
             p,
             cx,
+            None,
             MoonDataTable::new("alerts-table", row_count, move |ix, _window, app| {
                 match rows.get(ix) {
                     Some(row) => build_row(row, &ctx, app),

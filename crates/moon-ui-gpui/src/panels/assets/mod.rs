@@ -41,8 +41,12 @@ mod tests;
 mod wallets;
 mod window;
 
+mod block;
+
+use crate::panels::instance::BlockCx;
 use collect::{AssetEntry, WalletColumnSnapshot, money};
 use columns::AssetCol;
+use moon_core::config::presets::ids::BlockKind;
 use wallets::{WalletCacheKey, core_brand};
 pub use window::open;
 use window::{ASSETS_HEADER_H, assets_header};
@@ -85,6 +89,7 @@ pub(super) enum AssetsScope {
 
 /// Assets dock panel or standalone window content.
 pub struct AssetsView {
+    block: BlockCx,
     /// Native FireTest form uses the ordinary Assets host, never a diagnostic window.
     #[cfg(debug_assertions)]
     pub(crate) firetest_f1: Option<Entity<crate::firetest::f1::Form>>,
@@ -228,6 +233,8 @@ impl crate::controls::CoreComboHost for AssetsView {
 
     /// Rebuild the cached rows against the new filter and repaint.
     fn after_core_selection_change(&mut self, cx: &mut Context<Self>) {
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         let backend = self.backend.clone();
         self.rebuild_cache(backend.read(cx));
         cx.notify();
@@ -309,7 +316,11 @@ impl AssetsView {
 
         // Standalone and detached views with wallet containers use the `:win` width context; dock
         // tabs use `:dock`, retaining separate widths for each mode.
-        let widths_id = crate::persistence::table_persist::ctx_id("assets-table", show_wallets);
+        let block = match &scope {
+            AssetsScope::Group(group) => BlockCx::first(BlockKind::Assets, group),
+            AssetsScope::All => BlockCx::standalone(),
+        };
+        let widths_id = block.table_id("assets-table", show_wallets);
         // The one-shot column migration runs before anything reads the saved sets: the column
         // order is seeded into the table state just below, and a migration after it would leave
         // the new column past the action buttons for this whole session.
@@ -336,6 +347,12 @@ impl AssetsView {
         // resize or a click so another open table on this id keeps the drag it just saved.
         cx.observe(&table_state, |this, state, cx| {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
+            if this
+                .block
+                .save_order(&this.backend, &state, &mut this.col_order_cache, cx)
+            {
+                return;
+            }
             crate::persistence::table_persist::persist_order(
                 &this.backend,
                 &this.widths_id,
@@ -348,8 +365,7 @@ impl AssetsView {
 
         // Roster column's own width bag, mirroring `table_state` above but for the single-entry
         // roster geometry (`roster_width::WIDTH_KEY`) instead of a `MoonDataTable`'s columns.
-        let roster_widths_id =
-            crate::persistence::table_persist::ctx_id("assets-roster", show_wallets);
+        let roster_widths_id = block.table_id("assets-roster", show_wallets);
         let saved_roster =
             crate::persistence::table_persist::saved(backend.read(cx), &roster_widths_id);
         let roster_widths = cx.new(|_| {
@@ -414,6 +430,7 @@ impl AssetsView {
         .detach();
 
         let mut this = Self {
+            block,
             #[cfg(debug_assertions)]
             firetest_f1: None,
             backend,
@@ -469,6 +486,13 @@ impl AssetsView {
         this.selected_core = all_cores.first().copied();
         // Restore the persisted field set before the first cache build so the initial frame already
         // renders the user's columns (already migrated above).
+        if matches!(this.scope, AssetsScope::Group(_)) {
+            this.observe_block(cx);
+            if this.block.entry(this.backend.read(cx)).is_some() {
+                this.set_block(this.block.clone(), cx);
+                return this;
+            }
+        }
         this.apply_ctx_columns(cx);
         this.apply_ctx_sort(cx);
         // A group panel created while a filter is on air joins it, so a detached or restored tab is
@@ -542,7 +566,7 @@ impl AssetsView {
     /// Returns:
     ///     Effective group scope, or `None` for the deliberately aggregate global view.
     pub(super) fn effective_scope(&self, b: &Backend) -> Option<EffectiveCoreScope> {
-        let AssetsScope::Group(group) = &self.scope else {
+        let AssetsScope::Group(_) = &self.scope else {
             return None;
         };
         let retained: Vec<CoreId> = self.sel_cores.iter().copied().collect();
@@ -551,7 +575,7 @@ impl AssetsView {
         } else {
             RetainedCoreScope::Explicit(&retained)
         };
-        Some(b.effective_workspace_scope(group, retained))
+        Some(self.block.scope(b, retained))
     }
 
     /// Build the balance summary's scope marker.
@@ -679,6 +703,8 @@ impl AssetsView {
         if !crate::controls::toggle_core_selection(&mut self.sel_cores, id) {
             return;
         }
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         let backend = self.backend.clone();
         self.rebuild_cache(backend.read(cx));
         cx.notify();
@@ -715,6 +741,8 @@ impl AssetsView {
             .map(|(id, _)| id)
             .collect();
         if crate::controls::toggle_exchange_cores(&mut self.sel_cores, &available, exchange_cores) {
+            self.block
+                .save_selection(&self.backend, &mut self.sel_cores, cx);
             let backend = self.backend.clone();
             self.rebuild_cache(backend.read(cx));
             cx.notify();
@@ -753,6 +781,8 @@ impl AssetsView {
             return;
         }
         self.sel_cores = crate::controls::next_core_filter(&self.sel_cores, &[id], false);
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         let backend = self.backend.clone();
         self.rebuild_cache(backend.read(cx));
         cx.notify();
@@ -776,6 +806,9 @@ impl AssetsView {
     ///     Nothing; the global window, a broadcast about other groups, and an unchanged selection
     ///     all rebuild nothing.
     fn adopt_broadcast_core_filter(&mut self, cx: &mut Context<Self>) {
+        if self.block.entry(self.backend.read(cx)).is_some() {
+            return;
+        }
         let broadcast = self.backend.read(cx).core_filter().clone();
         // Nothing published and nothing retained: leave before paying for the scope's core list.
         if broadcast.is_empty() && self.sel_cores.is_empty() {

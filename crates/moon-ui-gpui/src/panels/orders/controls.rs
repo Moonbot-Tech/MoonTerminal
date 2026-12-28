@@ -38,7 +38,8 @@ impl OrdersPanel {
     /// Returns:
     ///     Interactive Classic selector or non-interactive pinned scope chip.
     pub(super) fn source_combo(&self, cores: &OrderedCores, cx: &Context<Self>) -> AnyElement {
-        let scope = self.effective_scope(self.backend.read(cx));
+        let b = self.backend.read(cx);
+        let scope = self.block.header_scope(b, self.effective_scope(b));
         let workspace_owned = scope.is_workspace_owned();
         let effective_selection: HashSet<CoreId> = scope.ids().iter().copied().collect();
         let pinned_label = match scope.label() {

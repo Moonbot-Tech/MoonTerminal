@@ -2225,3 +2225,74 @@ fn an_open_report_keeps_configured_names_and_language() {
             .contains("|= locale_moved(&mut self.strategy_select_locale);")
     );
 }
+
+/// A ready AUTO preset may update the shared switch without rewriting either entry.
+#[test]
+fn auto_reports_keep_opposite_open_position_choices() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px, size};
+    use moon_core::config::presets::PresetId;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::auto_reports_keep_opposite_open_position_choices"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                backend.update(&mut app, |b, _| {
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert("A".into(), WorkspaceMode::AutoTrading);
+                    for (name, show) in [("Report", true), ("Report~ab12", false)] {
+                        let entry = serde_json::from_value(serde_json::json!({"settings":{
+                            "kind":"report", "table":{"cores":"all"}, "filters":{"show_open":show}
+                        }}))
+                        .expect("report block");
+                        b.presets
+                            .live_auto
+                            .blocks
+                            .entries
+                            .insert(name.into(), entry);
+                    }
+                });
+                app.open_window(size(px(1000.), px(480.)), |window, cx| {
+                    let a = cx
+                        .new(|cx| super::ReportPanel::new(backend.clone(), "A".into(), window, cx));
+                    let b = cx.new(|cx| {
+                        let mut view =
+                            super::ReportPanel::new(backend.clone(), "A".into(), window, cx);
+                        view.set_block(
+                            super::BlockCx {
+                                group: "A".into(),
+                                name: "Report~ab12".into(),
+                            },
+                            cx,
+                        );
+                        view
+                    });
+                    backend.update(cx, |backend, _| {
+                        let previous = backend.presets.clone();
+                        backend.presets.active_auto = PresetId::builtin("full_auto");
+                        assert!(!super::ReportPanel::apply_preset_filters(
+                            &mut backend.layout,
+                            &previous,
+                            &mut backend.presets,
+                            None
+                        ));
+                    });
+                    for (panel, show) in [(&a, true), (&b, false)] {
+                        panel.update(cx, |panel, cx| {
+                            assert!(!panel.sync_open_positions(cx));
+                            assert_eq!(panel.show_open, show);
+                        });
+                    }
+                    moon_ui::Root::new(a, window, cx)
+                });
+            });
+        },
+    );
+}

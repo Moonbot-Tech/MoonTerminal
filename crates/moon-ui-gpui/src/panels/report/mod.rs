@@ -34,8 +34,12 @@ mod trade_log;
 mod widths;
 mod window;
 
+mod block;
+
+use crate::panels::instance::BlockCx;
 use columns::{as_i64, value_to_string};
 use controls::ReportScopeControl;
+use moon_core::config::presets::ids::BlockKind;
 use query::ReportData;
 use selection::ReportSelection;
 use strategy_filter::{
@@ -810,6 +814,7 @@ const DEFAULT_VISIBLE: &[&str] = &[
 
 /// Closed-trade report surface shared by docked, detached, and scoped standalone hosts.
 pub struct ReportPanel {
+    block: BlockCx,
     pub(super) backend: Entity<Backend>,
     /// User-selected zone applied to every visible date and civil period boundary.
     pub(super) display_zone: TimeZone,
@@ -1002,6 +1007,8 @@ pub struct ReportPanel {
     /// A newly discovered column is visible only if its name is already present in the resolved
     /// default, `app_meta`, or per-context set.
     pub(super) visible: HashSet<String>,
+    /// Retain the database fallback while a block supplies a different set of columns.
+    legacy_visible: HashSet<String>,
     table_state: Entity<MoonDataTableState>,
     /// Order this table last observed. Group reports share `report-table-v2:dock`, so a resize
     /// or a click on one must not replace a drag another open report just saved.
@@ -1062,6 +1069,8 @@ impl crate::controls::CoreComboHost for ReportPanel {
         if self.overview_universe(self.backend.read(cx)).is_some() {
             self.persist_filters(None, cx);
         } else {
+            self.block
+                .save_selection(&self.backend, &mut self.sel_cores, cx);
             self.reconcile_strategy_core(cx);
         }
         self.request_requery(cx);
@@ -1130,7 +1139,7 @@ impl ReportPanel {
         }
         let retained = self.retained_core_ids();
         let retained = Self::retained_core_scope(&retained);
-        Some(b.effective_workspace_scope(&self.group, retained))
+        Some(self.block.scope(b, retained))
     }
 
     /// Resolve the group's Report scope, widened when its session-derived universe is empty.
@@ -1151,11 +1160,15 @@ impl ReportPanel {
             return None;
         }
         let retained = self.retained_core_ids();
-        let retained_scope = Self::retained_core_scope(&retained);
-        Some(
-            b.effective_workspace_scope(&self.group, retained_scope)
-                .or_configured(|| b.configured_workspace_scope(&self.group, retained_scope)),
-        )
+        let retained_scope = if self.block.entry(b).is_some() {
+            RetainedCoreScope::All
+        } else {
+            Self::retained_core_scope(&retained)
+        };
+        let scope = b
+            .effective_workspace_scope(&self.group, retained_scope)
+            .or_configured(|| b.configured_workspace_scope(&self.group, retained_scope));
+        Some(self.block.narrow(b, scope))
     }
 
     /// Collect the panel's retained Classic filter as owned IDs.
@@ -1224,6 +1237,12 @@ impl ReportPanel {
     ///     no-match sentinel — an action path must never see a scope narrower than what is really
     ///     selected.
     pub(super) fn effective_core_ids(&self, b: &Backend) -> Vec<CoreId> {
+        if self.block.entry(b).is_some() && !self.standalone {
+            return b
+                .effective_workspace_scope(&self.group, RetainedCoreScope::All)
+                .ids()
+                .to_vec();
+        }
         if let Some(scope) = self.workspace_scope(b) {
             return scope.ids().to_vec();
         }
@@ -1268,9 +1287,10 @@ impl ReportPanel {
         // would broaden a narrow selection to the whole fleet.
         // Auto Overview's Report-only narrowing never empties the list (a stale one falls back to
         // the whole scope), so the sentinel decision below stays the scope's own.
+        let scoped = scope.membership_total() > 0 || self.block.table(b).is_some();
         match self.overview_narrowed_ids(&scope) {
-            Some(ids) => query_core_ids(ids, scope.membership_total() > 0),
-            None => query_core_ids(scope.ids().to_vec(), scope.membership_total() > 0),
+            Some(ids) => query_core_ids(ids, scoped),
+            None => query_core_ids(scope.ids().to_vec(), scoped),
         }
     }
 
@@ -1284,6 +1304,9 @@ impl ReportPanel {
     ///     `None` for Classic, a selected Auto core and the standalone window.
     pub(super) fn overview_universe(&self, b: &Backend) -> Option<Vec<CoreId>> {
         let scope = self.report_scope(b)?;
+        if self.block.entry(b).is_some() && b.valid_auto_workspace_core(&self.group).is_some() {
+            return None;
+        }
         (scope.label() == crate::workspace::EffectiveScopeLabel::Overview)
             .then(|| scope.ids().to_vec())
     }

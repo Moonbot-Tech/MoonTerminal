@@ -237,3 +237,15 @@ fn log_shortcuts_keep_the_shell_rail_as_auto_authority() {
     assert!(compact.contains("b.open_on_main_if_authorized(workspace_group.as_deref()"));
     assert!(compact.contains("(!self.group.is_empty()).then(||self.group.clone())"));
 }
+
+/// A non-tabular feed cannot export arbitrary keys masquerading as columns.
+#[test]
+fn a_feed_has_no_exportable_column_names() {
+    use moon_core::config::presets::SectionCodec;
+    use moon_core::config::presets::sections::blocks::BLOCKS;
+    let mut value = serde_json::json!({"entries":{"Log~ab12":{"settings":{
+        "kind":"table","cores":"all","columns":{"visible":["private"],"order":["private"]}
+    }}}});
+    BLOCKS.sanitize(&mut value);
+    assert!(!value.to_string().contains("private"));
+}

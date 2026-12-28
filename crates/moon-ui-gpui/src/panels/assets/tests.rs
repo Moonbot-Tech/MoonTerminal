@@ -564,3 +564,15 @@ fn unsellable_assets_explain_the_action_and_spot_pnl_dashes() {
     assert!(spot_arm.contains("t!(\"assets.pnl.spot_unavailable\").to_string()"));
     assert!(pnl.contains("None=>MoonDataCell::text(\"–\").tone(MoonTone::Muted)"));
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::ASSET_KEYS;
+    assert_eq!(
+        ASSET_KEYS,
+        super::columns::AssetCol::ALL
+            .map(super::columns::AssetCol::key)
+            .as_slice()
+    );
+}

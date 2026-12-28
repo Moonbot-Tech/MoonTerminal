@@ -1030,3 +1030,148 @@ fn dock_orders_origin_shows_both_sources(cx: &mut gpui::TestAppContext) {
         },
     );
 }
+
+/// Two live Orders copies share a GPUI element tree.
+struct OrderPair([gpui::Entity<super::OrdersPanel>; 2]);
+
+impl gpui::Render for OrderPair {
+    /// Each half has enough height for the real toolbar and rows.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        moon_ui::v_flex().size_full().children(
+            self.0
+                .iter()
+                .map(|view| gpui::div().flex_1().min_h(gpui::px(0.)).child(view.clone())),
+        )
+    }
+}
+
+/// Intersect the portable core with the AUTO rail before counting either kind of order.
+#[test]
+fn two_blocks_keep_disjoint_rows_and_footer_counts() {
+    use super::{BlockCx, OrdersPanel};
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px, size};
+    use moon_core::config::WorkspaceMode;
+    use moon_core::config::presets::sections::blocks::BlockEntry;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::two_blocks_keep_disjoint_rows_and_footer_counts"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                let group = backend.update(&mut app, |b, _| {
+                    *b.session.store_mut() = fixtures::core_store(2, 0, 7, 0, 0);
+                    let group = b.config.servers[0].group.clone();
+                    // Production registers the opening window before constructing its first panel.
+                    b.opening_group_windows.insert(group.clone());
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(group.clone(), WorkspaceMode::AutoTrading);
+                    assert_eq!(b.group_workspace_scope(&group).ids().len(), 2);
+                    for (name, id) in [("Orders", 1), ("Orders~ab12", 2), ("Orders~lost", 77)] {
+                        let entry: BlockEntry = serde_json::from_value(serde_json::json!({
+                            "settings":{"kind":"table","cores":{"uid":id},"real":true}
+                        }))
+                        .expect("table block");
+                        b.presets
+                            .live_auto
+                            .blocks
+                            .entries
+                            .insert(name.into(), entry);
+                    }
+                    group
+                });
+                let window = app.open_window(size(px(1000.), px(480.)), |window, cx| {
+                    let info = moon_ui::PanelInfo::panel(serde_json::json!({"group":group}));
+                    let mut build = |name: &str, cx: &mut gpui::App| {
+                        cx.new(|cx| {
+                            let block = BlockCx {
+                                group: group.clone(),
+                                name: name.into(),
+                            };
+                            OrdersPanel::for_block(backend.clone(), block, &info, window, cx)
+                        })
+                    };
+                    let a = build("Orders", cx);
+                    let b = build("Orders~ab12", cx);
+                    let lost = build("Orders~lost", cx);
+                    let rows = |p: &OrdersPanel| {
+                        p.cached_entries.iter().map(|e| e.core).collect::<Vec<_>>()
+                    };
+                    assert_eq!(rows(a.read(cx)), [1, 1]);
+                    assert_eq!(a.read(cx).count_real, 2);
+                    assert_eq!(rows(b.read(cx)), [2]);
+                    assert_eq!(b.read(cx).count_real, 1);
+                    let reason = |p: &OrdersPanel, cx: &gpui::App| {
+                        let backend = backend.read(cx);
+                        p.block.missing(backend, &p.effective_scope(backend))
+                    };
+                    assert_eq!(reason(lost.read(cx), cx).as_deref(), Some("— No core"));
+                    backend.update(cx, |b, _| {
+                        b.layout
+                            .auto_workspace_core_by_group
+                            .insert(group.clone(), 1);
+                    });
+                    for panel in [&a, &b] {
+                        panel.update(cx, |p, cx| p.rebuild_cache(backend.read(cx)));
+                    }
+                    assert_eq!(rows(a.read(cx)), [1, 1]);
+                    assert!(rows(b.read(cx)).is_empty());
+                    assert_eq!(
+                        reason(b.read(cx), cx).as_deref(),
+                        Some("— Core outside selection")
+                    );
+                    let source = backend.read(cx);
+                    let second = b.read(cx);
+                    assert_eq!(
+                        second
+                            .block
+                            .header_scope(source, second.effective_scope(source))
+                            .ids(),
+                        &[1]
+                    );
+                    moon_ui::Root::new(cx.new(|_| OrderPair([a, b])), window, cx)
+                });
+                let mut view = gpui::VisualTestContext::from_window(window.into(), &app);
+                for _ in 0..3 {
+                    view.update(|window, cx| {
+                        let _ = window.draw(cx);
+                    });
+                }
+                let top = view.debug_bounds("orders-panel").expect("first panel");
+                let bottom = view
+                    .debug_bounds("orders-panel:Orders~ab12")
+                    .expect("second panel");
+                assert!(top.bottom() <= bottom.top() && bottom.bottom() <= gpui::px(480.));
+            });
+        },
+    );
+}
+
+/// Walking a dock by kind instead of by bare name would capture the copy's order.
+#[test]
+fn shared_columns_skip_a_leading_copy() {
+    use crate::persistence::dock_persist::StoredDock;
+    use crate::shell::presets::sections::columns;
+    use moon_ui::{PanelInfo, PanelState};
+    let mut dock = StoredDock::default();
+    let panel = |name, key: &str| {
+        PanelState::new(name).info(PanelInfo::panel(serde_json::json!({"column_order":[key]})))
+    };
+    dock.dock.center = PanelState::new("Tabs")
+        .info(PanelInfo::tabs(0))
+        .child(panel("Orders~ab12", "size"))
+        .child(panel("Orders", "side"));
+    let saved = columns::saved(&Default::default(), "A", Some(&dock));
+    assert_eq!(saved.orders.order, ["side"]);
+}

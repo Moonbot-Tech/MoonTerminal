@@ -176,7 +176,7 @@ pub(super) fn toolbar(
 ) -> Div {
     let entity = cx.entity();
     let gear = crate::panels::popup_gear_trigger(
-        "detects-view-gear",
+        this.block.element_id("detects-view-gear"),
         t!("detects.cfg.title").to_string(),
         this.popup_open,
     );
@@ -184,7 +184,7 @@ pub(super) fn toolbar(
     // otherwise rebuild three group boxes, three sliders and the whole slot grid with its per-slot
     // dropdowns on every render of the panel, and throw the tree away.
     let body = this.popup_open.then(|| content(this, cfg, p, cx));
-    let mut popover = MoonPopover::new("detects-view-popover")
+    let mut popover = MoonPopover::new(this.block.element_id("detects-view-popover"))
         .placement(MoonPopoverPlacement::BottomStart)
         .content_width_ui(popup_w(cx))
         .close_on_content_click(false)
@@ -648,7 +648,7 @@ fn content(
 
     // Chrome is MoonPopover's; see `popover_contents_do_not_paint_a_second_surface`.
     v_flex()
-        .id("detects-view-popup")
+        .id(this.block.element_id("detects-view-popup"))
         .w_full()
         .gap(design::ui_px(cx, 8.0))
         .child(head)

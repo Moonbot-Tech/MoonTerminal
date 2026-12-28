@@ -57,6 +57,10 @@ pub(crate) use presentation::connection_status_text;
 pub(crate) use restart::confirm_core_restart;
 pub(crate) use startup::{problem_diagnostic_text, startup_diagnostic_text};
 
+mod block;
+
+use crate::panels::instance::BlockCx;
+use moon_core::config::presets::ids::BlockKind;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -78,6 +82,7 @@ use mode::{ChartWindow, CoreStatusMode, mode_ctx_id, ordered_log_state};
 
 /// Group-scoped Core Status panel for a dock tab or detached window.
 pub struct CoreStatusView {
+    block: BlockCx,
     pub(super) backend: Entity<Backend>,
     /// Window group whose cores define this panel's scope, matching the Assets panel.
     group: String,
@@ -236,26 +241,45 @@ impl crate::controls::CoreComboHost for CoreStatusView {
 
     /// Rebuild the cached rows against the new filter and repaint.
     fn after_core_selection_change(&mut self, cx: &mut Context<Self>) {
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         self.rebuild_cache(cx);
         cx.notify();
     }
 }
 
 impl CoreStatusView {
+    /// Keep a bare panel on its original storage keys.
+    fn new(
+        backend: Entity<Backend>,
+        group: String,
+        detached: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::for_block(
+            backend,
+            BlockCx::first(BlockKind::CoreStatus, &group),
+            detached,
+            window,
+            cx,
+        )
+    }
+
     /// Construct a group-scoped Core Status panel and its table/tree state.
     ///
     /// Args:
     ///     backend: Shared terminal backend.
-    ///     group: Window group that defines the core scope.
+    ///     block: Window group and instance that define the core scope.
     ///     detached: Whether widths and presentation mode use the detached-window persistence keys.
     ///     window: Host window used to build the toolbar search field.
     ///     cx: View context used for observers and child entities.
     ///
     /// Returns:
     ///     A panel restored to its saved presentation, or Flat when no usable mode was stored.
-    fn new(
+    pub(crate) fn for_block(
         backend: Entity<Backend>,
-        group: String,
+        block: BlockCx,
         detached: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -318,17 +342,24 @@ impl CoreStatusView {
         })
         .detach();
 
-        let widths_id = crate::persistence::table_persist::ctx_id("core-status-table", detached);
+        let widths_id = block.table_id("core-status-table", detached);
         let flat_sort = ordering::restore_flat_sort(crate::persistence::table_persist::saved_sort(
             backend.read(cx),
             &widths_id,
         ));
         // Restore only: writing the resolved code back here would insert an entry for every context
         // on first launch and arm a layout flush merely by opening the panel.
-        let mode = crate::persistence::table_persist::core_status_mode(
-            backend.read(cx),
-            &mode_ctx_id(detached),
-        )
+        let mode = if moon_core::config::presets::ids::is_copy(&block.name) {
+            crate::persistence::table_persist::core_status_mode(
+                backend.read(cx),
+                &block.table_id("core-status-mode", detached),
+            )
+        } else {
+            crate::persistence::table_persist::core_status_mode(
+                backend.read(cx),
+                &mode_ctx_id(detached),
+            )
+        }
         .map_or_else(CoreStatusMode::default, CoreStatusMode::from_code);
         let saved_widths = crate::persistence::table_persist::saved(backend.read(cx), &widths_id);
         let saved_order = crate::persistence::table_persist::restored_order(
@@ -354,6 +385,14 @@ impl CoreStatusView {
             }
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
             let id = this.widths_id.clone();
+            if this.block.save_order(
+                &this.backend,
+                &state,
+                this.order_seen.entry(id.clone()).or_default(),
+                cx,
+            ) {
+                return;
+            }
             crate::persistence::table_persist::persist_order(
                 &this.backend,
                 &id,
@@ -366,13 +405,13 @@ impl CoreStatusView {
         let warn_table_state = ordered_log_state(
             cx,
             &backend,
+            &block,
             "core-status-warnings",
             detached,
             warnings::ORDER_KEYS,
             None,
         );
-        let problems_sort_id =
-            crate::persistence::table_persist::ctx_id("core-status-problems", detached);
+        let problems_sort_id = block.table_id("core-status-problems", detached);
         let problems_sort = problems::restore_problems_sort(
             crate::persistence::table_persist::saved_sort(backend.read(cx), &problems_sort_id),
         );
@@ -382,6 +421,7 @@ impl CoreStatusView {
         let problems_table_state = ordered_log_state(
             cx,
             &backend,
+            &block,
             "core-status-problems",
             detached,
             problems::ORDER_KEYS,
@@ -390,6 +430,7 @@ impl CoreStatusView {
         let updates_table_state = ordered_log_state(
             cx,
             &backend,
+            &block,
             "core-status-updates",
             detached,
             updates_list::ORDER_KEYS,
@@ -398,15 +439,15 @@ impl CoreStatusView {
         let mut order_seen = HashMap::new();
         order_seen.insert(widths_id.clone(), flat_order_seen);
         order_seen.insert(
-            crate::persistence::table_persist::ctx_id("core-status-warnings", detached),
+            block.table_id("core-status-warnings", detached),
             warn_table_state.read(cx).column_order.clone(),
         );
         order_seen.insert(
-            crate::persistence::table_persist::ctx_id("core-status-problems", detached),
+            block.table_id("core-status-problems", detached),
             problems_table_state.read(cx).column_order.clone(),
         );
         order_seen.insert(
-            crate::persistence::table_persist::ctx_id("core-status-updates", detached),
+            block.table_id("core-status-updates", detached),
             updates_table_state.read(cx).column_order.clone(),
         );
         let search_input = cx.new(|cx| MoonInputState::new(window, cx));
@@ -418,7 +459,9 @@ impl CoreStatusView {
         .detach();
         let focus = cx.focus_handle();
 
+        let group = block.group.clone();
         let mut this = Self {
+            block,
             backend,
             group,
             sel_cores: HashSet::new(),
@@ -470,16 +513,17 @@ impl CoreStatusView {
             dock: None,
             focus,
         };
-        // A panel created while a filter is on air joins it, so a detached or restored tab is not
-        // the one surface still showing every core.
-        this.adopt_broadcast_core_filter(cx);
-        this.rebuild_cache(cx);
+        this.observe_block(cx);
+        this.set_block(this.block.clone(), cx);
         this.take_updates_request(cx);
         this
     }
 
     /// Consume this group's Updates request once, persist the mode, and reveal the docked panel.
     fn take_updates_request(&mut self, cx: &mut Context<Self>) {
+        if moon_core::config::presets::ids::is_copy(&self.block.name) {
+            return;
+        }
         let group = self.group.clone();
         let mut requested_mode = self.mode;
         let uid = self.backend.update(cx, |backend, _| {

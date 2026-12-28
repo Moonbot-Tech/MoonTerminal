@@ -58,6 +58,42 @@ fn clearing_the_only_shared_field_survives_reload() {
     );
 }
 
+/// Restoring a shared value must let subsequent profile edits reach the window.
+#[test]
+fn restoring_shared_value_resumes_inheritance() {
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::restoring_shared_value_resumes_inheritance"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                backend.update(&mut app, |b, cx| {
+                    b.presets_writable = true;
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert("A".into(), WorkspaceMode::AutoTrading);
+                    b.presets.live_auto.blocks.entries.insert(
+                        "Orders".into(),
+                        BlockEntry {
+                            header: Some(false),
+                            ..Default::default()
+                        },
+                    );
+                    b.edit_block("A", "Orders", |e| e.header = Some(true), cx);
+                    b.edit_block("A", "Orders", |e| e.header = Some(false), cx);
+                    b.presets.live_auto.blocks.entries.clear();
+                    assert!(b.block("A", "Orders").is_none());
+                });
+            });
+        },
+    );
+}
+
 /// Keep the two mode records independent even when an instance has the same name.
 #[test]
 fn edit_inherits_shared_choices_without_mutating_siblings() {

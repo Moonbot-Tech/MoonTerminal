@@ -619,7 +619,10 @@ impl ReportPanel {
     ///     compaction saving and the row's composition digest are resolved from them rather than
     ///     from a constant, which a pinned name outgrows by up to three times.
     pub(super) fn core_combo(&self, compact: bool, cx: &Context<Self>) -> (AnyElement, CoreFit) {
-        let workspace_scope = self.workspace_scope(self.backend.read(cx));
+        let b = self.backend.read(cx);
+        let workspace_scope = self
+            .workspace_scope(b)
+            .map(|scope| self.block.header_scope(b, scope));
         let workspace_owned = workspace_scope
             .as_ref()
             .is_some_and(EffectiveCoreScope::is_workspace_owned);

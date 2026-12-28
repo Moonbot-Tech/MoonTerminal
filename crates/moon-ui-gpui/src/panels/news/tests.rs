@@ -49,3 +49,65 @@ fn saved_custom_tag_color_is_fixed_while_symbolic_color_follows_theme() {
         assert_eq!(super::tag_color("neutral", &settings, palette), None);
     }
 }
+
+/// A non-tabular feed cannot export arbitrary keys masquerading as columns.
+#[test]
+fn a_feed_has_no_exportable_column_names() {
+    use moon_core::config::presets::SectionCodec;
+    use moon_core::config::presets::sections::blocks::BLOCKS;
+    let mut value = serde_json::json!({"entries":{"News~ab12":{"settings":{
+        "kind":"table","cores":"all","columns":{"visible":["private"],"order":["private"]}
+    }}}});
+    BLOCKS.sanitize(&mut value);
+    assert!(!value.to_string().contains("private"));
+}
+
+/// A copy must advance the bare News watermark for both badges, including a sibling kept in the background.
+#[test]
+fn reading_one_copy_clears_both_badges() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px, size};
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::reading_one_copy_clears_both_badges"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                let mut first = None;
+                app.open_window(size(px(800.), px(480.)), |window, cx| {
+                    let mut build = |name: &str, cx: &mut gpui::App| {
+                        cx.new(|cx| {
+                            let mut view =
+                                super::NewsView::new(backend.clone(), "A".into(), window, cx);
+                            view.set_block(
+                                super::BlockCx {
+                                    group: "A".into(),
+                                    name: name.into(),
+                                },
+                                cx,
+                            );
+                            view.cached = std::rc::Rc::new(vec![moon_core::feed::NewsItem {
+                                time_ms: 1234,
+                                ..Default::default()
+                            }]);
+                            view.recount(backend.read(cx));
+                            view
+                        })
+                    };
+                    let a = build("News", cx);
+                    let b = build("News~ab12", cx);
+                    assert_eq!((a.read(cx).unread_total, b.read(cx).unread_total), (1, 1));
+                    b.update(cx, |panel, cx| panel.mark_read(cx));
+                    assert_eq!(b.read(cx).unread_total, 0);
+                    first = Some(a);
+                    assert_eq!(backend.read(cx).tab_badges.watermark("News", "A"), 1234);
+                    moon_ui::Root::new(b, window, cx)
+                });
+                let first = first.expect("the first copy");
+                app.update(|cx| assert_eq!(first.read(cx).unread_total, 0));
+            });
+        },
+    );
+}

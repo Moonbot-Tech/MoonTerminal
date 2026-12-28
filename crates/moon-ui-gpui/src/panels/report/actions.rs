@@ -138,6 +138,8 @@ impl ReportPanel {
         if !crate::controls::toggle_core_selection(&mut self.sel_cores, uid) {
             return;
         }
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         self.reconcile_strategy_core(cx);
         self.request_requery(cx);
     }
@@ -188,6 +190,8 @@ impl ReportPanel {
             if narrowing {
                 self.persist_filters(None, cx);
             } else {
+                self.block
+                    .save_selection(&self.backend, &mut self.sel_cores, cx);
                 self.reconcile_strategy_core(cx);
             }
             self.request_requery(cx);
@@ -223,6 +227,8 @@ impl ReportPanel {
             return;
         }
         self.sel_cores = crate::controls::next_core_filter(&self.sel_cores, &[uid], false);
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         self.reconcile_strategy_core(cx);
         self.request_requery(cx);
     }
@@ -243,6 +249,9 @@ impl ReportPanel {
     ///     Nothing; standalone, a broadcast about other groups, and an unchanged selection all
     ///     requery nothing.
     pub(super) fn adopt_broadcast_core_filter(&mut self, cx: &mut Context<Self>) {
+        if self.block.entry(self.backend.read(cx)).is_some() {
+            return;
+        }
         let broadcast = self.backend.read(cx).core_filter().clone();
         // Nothing published and nothing retained: leave before resolving any core list.
         if broadcast.is_empty() && self.sel_cores.is_empty() {
@@ -386,7 +395,7 @@ impl ReportPanel {
         let prefs = {
             let backend = self.backend.read(cx);
             next_prefs_for_period_pick(
-                crate::persistence::table_persist::report_filters(backend, &id),
+                self.block_filters(backend, &id).as_ref(),
                 period_bucket,
                 picked_period,
                 &super::state::ReportFilterSet {
@@ -405,6 +414,10 @@ impl ReportPanel {
         let mut overview_cores: Vec<u64> = self.overview_cores.iter().copied().collect();
         overview_cores.sort_unstable();
         prefs.overview_cores = Some(overview_cores);
+        if self.block.entry(self.backend.read(cx)).is_some() {
+            self.save_block_filters(prefs, cx);
+            return;
+        }
         if self.autopilot {
             // A change to another filter must not copy the Auto switch into Manual.
             prefs.show_open =
@@ -574,7 +587,7 @@ impl ReportPanel {
     pub(super) fn set_show_open(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.show_open != on {
             self.show_open = on;
-            if self.autopilot {
+            if self.autopilot && self.block.entry(self.backend.read(cx)).is_none() {
                 self.backend.update(cx, |b, app| {
                     b.layout
                         .report_filters

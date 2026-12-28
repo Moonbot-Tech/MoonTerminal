@@ -425,3 +425,16 @@ fn a_first_start_fits_the_columns_to_the_tab(cx: &mut TestAppContext) {
         &[1_902.0, 330.0, 500.0],
     );
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::COIN_KEYS;
+    assert_eq!(
+        COIN_KEYS,
+        super::facts::columns()
+            .map(|column| column.0)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+}
