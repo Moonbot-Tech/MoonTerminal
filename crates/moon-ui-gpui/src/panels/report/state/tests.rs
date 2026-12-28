@@ -240,3 +240,58 @@ fn a_language_switch_is_noticed_once() {
     assert!(super::locale_moved(&mut held));
     assert!(!super::locale_moved(&mut held));
 }
+
+/// A copied Report cannot enqueue writes to any SQLite preference key on its first edit.
+#[test]
+fn tablefix_copy_never_schedules_shared_preferences() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    use std::sync::atomic::Ordering;
+    with_panel(
+        concat!(
+            module_path!(),
+            "::tablefix_copy_never_schedules_shared_preferences"
+        ),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    let mut p = super::ReportPanel::new(b.clone(), "UNIT_01".into(), w, cx);
+                    p.set_block(instance("Report~ab12"), cx);
+                    p
+                })
+            });
+            let before = super::REPORT_PREFERENCE_SEQUENCE.load(Ordering::Acquire);
+            panel.update(&mut t.app, |p, cx| {
+                p.cols = std::rc::Rc::new(vec!["coin".into(), "buydate".into()]);
+                p.visible = p.cols.iter().cloned().collect();
+                p.toggle_comment_pane(cx);
+                p.toggle_column("coin".into(), cx);
+                p.set_report_sort("coin", false, cx);
+                p.set_kind(super::ReportKind::All, cx);
+            });
+            assert_eq!(
+                super::REPORT_PREFERENCE_SEQUENCE.load(Ordering::Acquire),
+                before
+            );
+            t.step(|b, _, cx| {
+                let b = b.read(cx);
+                let saved = serde_json::json!(b.block("UNIT_01", "Report~ab12"));
+                assert_eq!(
+                    saved.pointer("/settings/show_comment"),
+                    Some(&serde_json::json!(false))
+                );
+                assert_eq!(
+                    saved.pointer("/settings/table/real"),
+                    Some(&serde_json::json!("all"))
+                );
+                assert!(b.layout.report_filters.is_empty());
+                assert!(b.layout.table_visible_columns.is_empty());
+                assert!(
+                    b.layout
+                        .table_sorts
+                        .contains_key("report-table-v2:Report~ab12:dock")
+                );
+            });
+        },
+    );
+}

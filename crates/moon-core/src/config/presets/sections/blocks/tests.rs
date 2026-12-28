@@ -47,7 +47,7 @@ fn rejects_bad_entries_before_application() {
 /// Both import and export use the same portable projection, local saves retain UIDs.
 #[test]
 fn no_local_references_cross_the_wire() {
-    let table = json!({"cores":{"uid":987654},"columns":{"visible":["side","private"],"order":["private","core"]}});
+    let table = json!({"cores":{"uids":[987654,876543]},"columns":{"visible":["side","private"],"order":["private","core"]}});
     let mut orders = table.clone();
     orders["kind"] = json!("table");
     let file = json!({"format":2,"id":"user.sample","name":{"text":"Sample"},"mode":"manual",
@@ -217,6 +217,45 @@ fn omitted_local_fields_accept_null() {
                 &json!({"entries":{"News":{"extra":null}}}),
                 PresetMode::Manual
             )
+            .is_err()
+    );
+}
+
+/// The local codec keeps explicit All distinct from inheritance and rejects ambiguous sets.
+#[test]
+fn tablefix_table_choices_validate_and_travel_without_ids() {
+    let make = |ids: Value, real: Value| {
+        json!({"entries":{
+            "Orders":{"settings":{"kind":"table","cores":{"uids":ids},"real":real}},
+            "Report":{"settings":{"kind":"report","table":{"cores":{"uids":ids},"real":real}}}
+        }})
+    };
+    for kind in [json!("real"), json!("emu"), json!("all"), Value::Null] {
+        let mut v = make(json!([4, 7]), kind.clone());
+        BLOCKS
+            .validate(&v, PresetMode::Manual)
+            .expect("local choices");
+        BLOCKS.sanitize(&mut v);
+        for key in ["/entries/Orders/settings", "/entries/Report/settings/table"] {
+            let table = v.pointer(key).expect("portable table");
+            assert_eq!(table["cores"], "all");
+            assert_eq!(table["real"], kind);
+        }
+    }
+    for ids in [
+        json!([]),
+        json!([4, 4]),
+        json!((0..1025).collect::<Vec<_>>()),
+    ] {
+        assert!(
+            BLOCKS
+                .validate(&make(ids, json!("all")), PresetMode::Manual)
+                .is_err()
+        );
+    }
+    assert!(
+        BLOCKS
+            .validate(&make(json!([4]), json!("unknown")), PresetMode::Manual)
             .is_err()
     );
 }

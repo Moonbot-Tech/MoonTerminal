@@ -614,3 +614,30 @@ fn mini_coin_override_leaves_group_layout_alone() {
         },
     );
 }
+
+/// Editing an inherited choice in a second tab must not publish it to the whole group.
+#[test]
+fn tablefix_first_edit_is_local() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_first_edit_is_local"),
+        |t| {
+            t.step(|b, w, cx| {
+                let panel =
+                    cx.new(|cx| super::BtcMiniPanel::new(b.clone(), "UNIT_01".into(), w, cx));
+                panel.update(cx, |p, cx| {
+                    p.set_block(instance("BtcMini~ab12"), cx);
+                    p.select(moon_core::config::layout::MiniCoin::Eth, cx);
+                });
+                let b = b.read(cx);
+                assert!(!b.layout.mini_coin_by_group.contains_key("UNIT_01"));
+                assert!(
+                    b.block("UNIT_01", "BtcMini~ab12")
+                        .and_then(|e| e.settings.as_ref())
+                        .is_some()
+                );
+            });
+        },
+    );
+}

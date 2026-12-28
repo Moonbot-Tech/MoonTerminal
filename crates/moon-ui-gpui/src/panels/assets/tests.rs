@@ -576,3 +576,44 @@ fn portable_columns_match_the_panel_catalogue() {
             .as_slice()
     );
 }
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, w, cx| {
+            let panel = cx.new(|cx| {
+                let mut panel =
+                    super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx);
+                panel.set_block(instance("Assets~ab12"), cx);
+                panel
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "Assets~ab12",
+            state,
+            moon_core::config::presets::sections::columns::ASSET_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// Check real assets figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx))
+            });
+
+            t.check_figures(panel, None);
+        },
+    );
+}

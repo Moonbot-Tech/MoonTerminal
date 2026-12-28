@@ -12,27 +12,25 @@ impl AssetsView {
     /// Keep the machine's width and sort keys separate from portable display choices.
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        let b = backend.read(cx);
-        self.block = block;
-        if self.block.entry(b).is_some() {
-            self.block.restore_selection(b, &mut self.sel_cores);
-        } else {
-            self.sel_cores.clear();
+        self.block = crate::persistence::table_persist::TableBinding::new(block, backend.read(cx));
+        let detached = self.widths_id.ends_with(":win");
+
+        (self.widths_id, self.col_order_cache) = self.block.restore_table(
+            &backend,
+            &self.table_state,
+            Some(&mut self.sel_cores),
+            crate::persistence::table_persist::TableSource {
+                base: "assets-table",
+                detached,
+                keys: &AssetCol::ALL.map(AssetCol::key),
+                dock_order: None,
+            },
+            cx,
+        );
+        if !self.block.owns_display() {
             self.adopt_broadcast_core_filter(cx);
         }
-        let b = backend.read(cx);
-        let detached = self.widths_id.ends_with(":win");
-        self.widths_id = self.block.table_id("assets-table", detached);
-        let keys = AssetCol::ALL.map(AssetCol::key);
-        let order = self.block.order(b, &keys).unwrap_or_else(|| {
-            crate::persistence::table_persist::restored_order(b, &self.widths_id, &keys)
-        });
-        self.col_order_cache = order.clone();
-        let widths = crate::persistence::table_persist::saved(b, &self.widths_id);
-        self.table_state.update(cx, |s, _| {
-            s.column_widths = widths;
-            s.column_order = order;
-        });
+
         self.roster_widths_id = self.block.table_id("assets-roster", detached);
         let roster =
             crate::persistence::table_persist::saved(backend.read(cx), &self.roster_widths_id);

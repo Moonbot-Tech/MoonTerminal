@@ -336,7 +336,7 @@ fn prepare_entries(
 
 /// Panel displaying open orders for one core group.
 pub struct OrdersPanel {
-    block: BlockCx,
+    block: crate::persistence::table_persist::TableBinding,
     pub(super) backend: Entity<Backend>,
     pub(super) group: String,
     pub(super) view: OrdersViewState,
@@ -382,8 +382,6 @@ pub struct OrdersPanel {
     /// Retain the dock payload separately so an entry never overwrites it.
     dock_order: Vec<SharedString>,
     dock_columns: u32,
-    /// Dock dumps can run inside Backend::update, so use ownership from the displayed view.
-    block_owned: bool,
     dock_kind: OrderKind,
     /// Context-qualified column-storage ID: `orders-table:dock` or `orders-table:win`.
     /// [`Self::mark_table_detached`] switches detached windows to `:win`, keeping widths per mode.
@@ -598,7 +596,7 @@ impl OrdersPanel {
         .detach();
         Self::observe_preset_columns(&backend, cx);
         let this = Self {
-            block,
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             group,
             view: OrdersViewState::default(),
@@ -619,7 +617,6 @@ impl OrdersPanel {
             widths_id,
             dock_order: initial_order.clone(),
             dock_columns: OrdersViewState::default().columns,
-            block_owned: false,
             dock_kind: OrdersViewState::default().kind,
             col_order_cache: initial_order,
             highlight: Rc::new(HashSet::new()),

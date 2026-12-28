@@ -39,7 +39,7 @@ const TABLE_ID: &str = "coins-table";
 
 /// The Coins dock panel.
 pub struct CoinsPanel {
-    block: BlockCx,
+    block: crate::persistence::table_persist::TableBinding,
     backend: Entity<Backend>,
     group: String,
     focus: FocusHandle,
@@ -101,24 +101,16 @@ impl CoinsPanel {
         cx.observe(&workspace, |this, _, cx| this.bump_revision(cx))
             .detach();
         cx.observe(&table_state, |this, state, cx| {
-            table_persist::persist(&this.backend, &this.table_id, &state, cx);
-            if !this
-                .block
-                .save_order(&this.backend, &state, &mut this.col_order_cache, cx)
-            {
-                table_persist::persist_order(
-                    &this.backend,
-                    &this.table_id,
-                    &state,
-                    &mut this.col_order_cache,
-                    cx,
-                );
+            if this.block.writes_block(this.backend.read(cx)) {
+                table_persist::persist(&this.backend, &this.table_id, &state, cx);
+                this.block
+                    .save_order(&this.backend, &state, &mut this.col_order_cache, cx);
             }
         })
         .detach();
         let mut this = Self {
             col_order_cache: Vec::new(),
-            block,
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             group,
             focus: cx.focus_handle(),
@@ -435,12 +427,17 @@ impl Render for CoinsPanel {
         let group = self.group.clone();
         let rows = self.rows.clone();
         let (count_text, exchange_text) = facts::footer(rows.len(), &exchange);
-        let missing = self.block.missing(
-            b,
-            &self
-                .block
-                .scope(b, crate::workspace::RetainedCoreScope::All),
-        );
+        let has_rows = !rows.is_empty();
+        let missing = if !has_rows {
+            self.block.missing(
+                b,
+                &self
+                    .block
+                    .scope(b, crate::workspace::RetainedCoreScope::All),
+            )
+        } else {
+            None
+        };
         let view = cx.entity();
         let body = match &state {
             CoinsState::NoCore => {
@@ -537,10 +534,13 @@ impl Render for CoinsPanel {
                         ))
                     })
                     .when(
-                        missing.is_none() && matches!(state, CoinsState::Rows),
+                        missing.is_none() && (matches!(state, CoinsState::Rows) || has_rows),
                         |band| {
                             band.child(crate::panels::common::whole_rows::figure(
-                                div().flex_none().child(count_text),
+                                div()
+                                    .flex_none()
+                                    .debug_selector(|| "coins-total-count".into())
+                                    .child(count_text),
                             ))
                             .child(div().flex_none().child("·"))
                             .child(

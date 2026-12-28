@@ -194,7 +194,7 @@ impl BtcMiniPanel {
         let pick = facts::pick_market(chart, &self.candidates(b, coin));
         if coin != self.held.coin || pick.as_ref() != self.held.current() {
             self.backend.update(cx, |b, bcx| {
-                let change = if self.block.entry(b).is_some() {
+                let change = if self.block.writes_block(b) {
                     use moon_core::config::presets::sections::blocks::{BlockSettings, BtcBlock};
                     if coin != self.held.coin {
                         b.edit_block(

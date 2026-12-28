@@ -82,7 +82,7 @@ use mode::{ChartWindow, CoreStatusMode, mode_ctx_id, ordered_log_state};
 
 /// Group-scoped Core Status panel for a dock tab or detached window.
 pub struct CoreStatusView {
-    block: BlockCx,
+    block: crate::persistence::table_persist::TableBinding,
     pub(super) backend: Entity<Backend>,
     /// Window group whose cores define this panel's scope, matching the Assets panel.
     group: String,
@@ -461,7 +461,7 @@ impl CoreStatusView {
 
         let group = block.group.clone();
         let mut this = Self {
-            block,
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             group,
             sel_cores: HashSet::new(),

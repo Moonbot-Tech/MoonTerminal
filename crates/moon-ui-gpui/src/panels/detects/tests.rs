@@ -1157,6 +1157,34 @@ fn detects_strip_empty_and_overflow(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// Editing an inherited choice in a second tab must not publish it to the whole group.
+#[test]
+fn tablefix_first_edit_is_local() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_first_edit_is_local"),
+        |t| {
+            t.step(|b, w, cx| {
+                let panel = cx.new(|cx| {
+                    super::DetectsPanel::new(b.clone(), "UNIT_01".into(), w.window_handle(), cx)
+                });
+                panel.update(cx, |p, cx| {
+                    p.set_block(instance("Detects~ab12"), cx);
+                    p.write_view(cx, |cfg| cfg.show_add_to_chart = true);
+                });
+                let b = b.read(cx);
+                assert!(!b.detects_view.shows_add_to_chart("UNIT_01"));
+                assert!(
+                    b.block("UNIT_01", "Detects~ab12")
+                        .and_then(|e| e.settings.as_ref())
+                        .is_some()
+                );
+            });
+        },
+    );
+}
+
 /// Every copy ingests the same ring. Dispatching a sound or opening a market here
 /// would multiply the feed-wide action by the number of copies.
 #[test]

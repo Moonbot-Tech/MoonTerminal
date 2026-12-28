@@ -102,12 +102,61 @@ pub struct VenueChoice {
     pub on: bool,
 }
 
+/// An explicit selection is local to the profile. Empty means All only in the picker.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableCores {
+    Active,
+    #[default]
+    All,
+    Uids(Vec<u64>),
+}
+
+impl TableCores {
+    /// Bound both the picker and an untrusted preset before intersecting with the group.
+    pub const MAX_SELECTION: usize = 1024;
+
+    /// Write a stable list regardless of the order in which the user selected its members.
+    pub fn from_selection(selection: &HashSet<u64>) -> Option<Self> {
+        if selection.len() > Self::MAX_SELECTION {
+            return None;
+        }
+        if selection.is_empty() {
+            return Some(Self::All);
+        }
+        let mut ids: Vec<_> = selection.iter().copied().collect();
+        ids.sort_unstable();
+        Some(Self::Uids(ids))
+    }
+
+    /// Duplicate and empty sets have no unambiguous picker representation.
+    fn validate(&self) -> Result<(), String> {
+        let Self::Uids(ids) = self else { return Ok(()) };
+        if ids.is_empty()
+            || ids.len() > Self::MAX_SELECTION
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+        {
+            return Err("invalid table core selection".into());
+        }
+        Ok(())
+    }
+}
+
+/// An explicit All overrides a host that normally shows only real trades.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableKind {
+    Real,
+    Emu,
+    All,
+}
+
 /// Common table choices with optional column preferences.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableBlock {
-    pub cores: CoreRef,
-    pub real: Option<bool>,
+    pub cores: TableCores,
+    pub real: Option<TableKind>,
     pub filter_row: Option<bool>,
     pub columns: Option<TableColumns>,
 }
@@ -118,6 +167,8 @@ pub struct TableBlock {
 pub struct ReportBlock {
     pub table: TableBlock,
     pub filters: Option<ReportFilterPrefs>,
+    #[serde(default)]
+    pub show_comment: Option<bool>,
 }
 
 /// The mini chart selects its own asset.
@@ -242,10 +293,10 @@ impl BlockEntry {
             }
             (
                 K::Orders | K::Assets | K::CoreStatus | K::Coins | K::News | K::Figures | K::Log,
-                Some(S::Table(_)),
-            )
-            | (K::Report, Some(S::Report(_)))
-            | (K::BtcMini, Some(S::BtcMini(_))) => {}
+                Some(S::Table(table)),
+            ) => table.cores.validate()?,
+            (K::Report, Some(S::Report(report))) => report.table.cores.validate()?,
+            (K::BtcMini, Some(S::BtcMini(_))) => {}
             _ => return Err(format!("settings do not match {name}")),
         }
         // ReportFilterPrefs tolerates corrupt primitives in layout.toml. A journal
@@ -293,8 +344,8 @@ impl ChartBlock {
 impl TableBlock {
     /// Remove profile references and free text outside the public column registry.
     fn sanitize(&mut self, keys: &[&str]) {
-        if matches!(self.cores, CoreRef::Uid(_)) {
-            self.cores = CoreRef::All;
+        if matches!(self.cores, TableCores::Uids(_)) {
+            self.cores = TableCores::All;
         }
         if let Some(columns) = &mut self.columns {
             columns.order.retain(|k| keys.contains(&k.as_str()));

@@ -188,11 +188,12 @@ impl OrdersPanel {
                 let cols_changed = next.columns != this.view.columns;
                 if next.kind != this.view.kind
                     && !this.block.edit_table(&this.backend, cx, |table| {
-                        table.real = match next.kind {
-                            OrderKind::All => None,
-                            OrderKind::Real => Some(true),
-                            OrderKind::Emu => Some(false),
-                        };
+                        use moon_core::config::presets::sections::blocks::TableKind;
+                        table.real = Some(match next.kind {
+                            OrderKind::All => TableKind::All,
+                            OrderKind::Real => TableKind::Real,
+                            OrderKind::Emu => TableKind::Emu,
+                        });
                     })
                 {
                     this.dock_kind = next.kind;

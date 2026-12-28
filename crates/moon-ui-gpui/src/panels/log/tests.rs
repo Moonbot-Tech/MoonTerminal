@@ -249,3 +249,43 @@ fn a_feed_has_no_exportable_column_names() {
     BLOCKS.sanitize(&mut value);
     assert!(!value.to_string().contains("private"));
 }
+
+/// A caption must not pin the file selector. Equal revisions on two cores still need new rows.
+#[test]
+fn tablefix_retained_source_tracks_selection() {
+    use crate::panels::common::tests::with_panel;
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(
+            module_path!(),
+            "::tablefix_retained_source_tracks_selection"
+        ),
+        |t| {
+            t.publish("Log", serde_json::json!({"label":"Local"}));
+            let panel =
+                t.step(|b, w, cx| cx.new(|cx| LogPanel::new(b.clone(), "UNIT_01".into(), w, cx)));
+            panel.update(&mut t.app, |p, cx| {
+                p.source = LogSource::Local;
+                p.file = LogFile::Named("unit.log".into());
+                assert_eq!(
+                    p.effective_selection(p.backend.read(cx)),
+                    (LogSource::Local, p.file.clone(), false)
+                );
+                p.file = LogFile::Live;
+                p.set_refresh_active(true, cx);
+            });
+            for id in [1, 2] {
+                t.publish(
+                    "Log",
+                    serde_json::json!({"settings":{"kind":"table","cores":{"uids":[id]}}}),
+                );
+                panel.read_with(&t.app, |p, _| {
+                    assert_eq!(
+                        p.loaded_selection,
+                        Some((LogSource::Core(id), LogFile::Live))
+                    )
+                });
+            }
+        },
+    );
+}

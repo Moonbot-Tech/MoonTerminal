@@ -12,26 +12,26 @@ impl CoreStatusView {
     /// Keep the machine's width and sort keys separate from portable display choices.
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        let b = backend.read(cx);
-        self.block = block;
-        if self.block.entry(b).is_some() {
-            self.block.restore_selection(b, &mut self.sel_cores);
-        } else {
-            self.sel_cores.clear();
+        self.block = crate::persistence::table_persist::TableBinding::new(block, backend.read(cx));
+        let detached = self.detached;
+
+        let (id, order) = self.block.restore_table(
+            &backend,
+            &self.table_state,
+            Some(&mut self.sel_cores),
+            crate::persistence::table_persist::TableSource {
+                base: "core-status-table",
+                detached,
+                keys: table::order_keys(),
+                dock_order: None,
+            },
+            cx,
+        );
+        if !self.block.owns_display() {
             self.adopt_broadcast_core_filter(cx);
         }
-        let b = backend.read(cx);
-        self.widths_id = self.block.table_id("core-status-table", self.detached);
-        let order = self.block.order(b, table::order_keys()).unwrap_or_else(|| {
-            crate::persistence::table_persist::restored_order(
-                b,
-                &self.widths_id,
-                table::order_keys(),
-            )
-        });
-        self.order_seen
-            .insert(self.widths_id.clone(), order.clone());
-        self.table_state.update(cx, |s, _| s.column_order = order);
+        self.widths_id = id;
+        self.order_seen.insert(self.widths_id.clone(), order);
         self.rebuild_cache(cx);
         cx.notify();
     }

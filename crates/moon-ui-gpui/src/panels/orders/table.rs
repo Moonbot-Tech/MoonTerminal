@@ -52,13 +52,7 @@ fn open_row_coin_menu(
         let b = backend.read(app);
         let sessions = b.session.sessions();
         let panel = view.read(app);
-        let selected = if panel.block.entry(b).is_some() {
-            b.effective_workspace_scope(&panel.group, RetainedCoreScope::All)
-                .ids()
-                .to_vec()
-        } else {
-            panel.effective_scope(b).ids().to_vec()
-        };
+        let selected = panel.effective_scope(b).ids().to_vec();
         let name = sessions
             .iter()
             .find(|s| s.id == core)

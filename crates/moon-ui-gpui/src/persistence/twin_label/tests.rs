@@ -1,7 +1,9 @@
 //! Strip-local differences take priority over positional numbers.
 
 use super::*;
-use moon_core::config::presets::sections::blocks::{BooksBlock, ChartBlock, ChartTab, TableBlock};
+use moon_core::config::presets::sections::blocks::{
+    BooksBlock, ChartBlock, ChartTab, TableBlock, TableCores, TableKind,
+};
 
 /// Use a known locale and neutral local names for every displayed field.
 fn suffix(kind: &str, settings: BlockSettings, label: Option<&str>) -> Option<String> {
@@ -15,7 +17,7 @@ fn suffix(kind: &str, settings: BlockSettings, label: Option<&str>) -> Option<St
         &copy,
         &[kind.into(), copy.clone()],
         |name| (name == copy).then_some(&entry),
-        |_| Some("CORE_B".into()),
+        |uid| Some(if uid == 2 { "CORE_B" } else { "CORE_C" }.into()),
     )
 }
 
@@ -32,15 +34,24 @@ fn label_core_and_trade_mode() {
             columns: None,
         })
     };
-    let core = table(CoreRef::Uid(2), false);
+    let core = table(TableCores::Uids(vec![2]), TableKind::Emu);
     assert_eq!(
         suffix("Orders", core.clone(), Some("Local")).as_deref(),
         Some("Local")
     );
     assert_eq!(suffix("Orders", core, None).as_deref(), Some("CORE_B"));
-    for (real, text) in [(true, "Real"), (false, "Emulator")] {
+    let several = table(TableCores::Uids(vec![2, 3]), TableKind::Real);
+    assert_eq!(
+        suffix("Orders", several, None).as_deref(),
+        Some("CORE_B, CORE_C")
+    );
+    for (real, text) in [
+        (TableKind::Real, "Real"),
+        (TableKind::Emu, "Emulator"),
+        (TableKind::All, "All"),
+    ] {
         assert_eq!(
-            suffix("Orders", table(CoreRef::Active, real), None).as_deref(),
+            suffix("Orders", table(TableCores::Active, real), None).as_deref(),
             Some(text)
         );
     }

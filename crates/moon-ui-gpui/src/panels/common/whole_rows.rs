@@ -35,13 +35,12 @@ impl RenderOnce for Rows {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let header = design::table_head_h(cx);
         let row = design::table_row_h(cx);
-        let state = window.use_keyed_state("whole-rows", cx, |_, _| {
-            (header + row, MoonVirtualListScrollHandle::new())
-        });
-        let (height, fallback) = state.read(cx);
-        let height = *height;
-        let scroll = self.scroll.unwrap_or_else(|| fallback.clone());
-        let table = self.table.track_scroll(&scroll);
+        let state = window.use_keyed_state("whole-rows", cx, |_, _| header + row);
+        let height = *state.read(cx);
+        let table = match self.scroll {
+            Some(scroll) => self.table.track_scroll(&scroll),
+            None => self.table,
+        };
         div()
             .relative()
             .size_full()
@@ -50,15 +49,9 @@ impl RenderOnce for Rows {
                 canvas(
                     move |bounds, _, cx| {
                         let next = fitted_height(f32::from(bounds.size.height), header, row);
-                        let base = scroll.0.borrow().base_handle.clone();
-                        let offset = base.offset();
-                        let top = px((f32::from(offset.y) / row).round() * row);
-                        if top != offset.y {
-                            base.set_offset(point(offset.x, top));
-                        }
                         if next != height {
                             state.update(cx, |state, cx| {
-                                state.0 = next;
+                                *state = next;
                                 cx.notify();
                             });
                         }
@@ -144,13 +137,15 @@ impl Element for Figure {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        _bounds: Bounds<Pixels>,
         _: &mut (),
         visible: &mut bool,
         window: &mut Window,
         cx: &mut App,
     ) {
         if *visible {
+            #[cfg(test)]
+            super::tests::record_figure(_bounds, window.content_mask().bounds);
             self.0.paint(window, cx);
         }
     }

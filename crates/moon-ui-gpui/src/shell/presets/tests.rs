@@ -2650,3 +2650,116 @@ fn p3_fix_portable_keys_track_live_registries() {
     assert_eq!(orders.len(), ORDER_KEYS.len());
     assert!(orders.iter().all(|key| ORDER_KEYS.contains(&key.as_str())));
 }
+
+/// Switch a real Shell so live adapter writes precede the publication of the planned journal.
+#[test]
+fn tablefix_report_follows_incoming_auto_and_reset() {
+    use crate::test_support::fixtures;
+    use moon_core::config::WorkspaceMode;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::tablefix_report_follows_incoming_auto_and_reset"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                const GROUP: &str = "UNIT_01";
+                const KEY: &str = "report-filters:autopilot";
+                let mut cx = terminal::Terminal::app();
+                let backend = cx.update(|cx| fixtures::backend_with_cores(2, cx));
+                let full = PresetId::builtin("full_auto");
+                backend.update(&mut cx, |b,_| {
+                b.presets_writable = true;
+                b.presets.group_mut(GROUP);
+                b.layout.workspace_mode_by_group.insert(GROUP.into(),WorkspaceMode::AutoTrading);
+                b.presets.auto_memory.entry(full.clone()).or_default().insert("auto_blocks".into(),
+                    json!({"entries":{"Report":{"settings":{"kind":"report","table":{"cores":"all"},"filters":{"show_open":false}}}}}));
+            });
+                let mut t = terminal::Terminal::open(cx, backend, GROUP, [1300., 800.], None);
+                t.choose(&full);
+                t.backend.read_with(&t.cx, |b, _| {
+                    assert!(b.block(GROUP, "Report").is_some());
+                    assert!(!b.layout.report_filters.contains_key(KEY));
+                });
+                assert!(t.act(|s, w, cx| s.reset_preset(PresetMode::Auto, &full, w, cx)));
+                t.backend.read_with(&t.cx, |b, _| {
+                    assert!(b.block(GROUP, "Report").is_none());
+                    assert_eq!(b.layout.report_filters[KEY].show_open, Some(true));
+                });
+                t.choose(&MINE_AUTO.into());
+                t.backend.update(&mut t.cx, |b, _| {
+                    b.layout.report_filters.remove(KEY);
+                    b.presets.live_auto.blocks.entries.insert(
+                        "Report".into(),
+                        serde_json::from_value(
+                            json!({"settings":{"kind":"report","table":{"cores":"all"}}}),
+                        )
+                        .expect("leaving report"),
+                    );
+                });
+                t.choose(&full);
+                t.backend.read_with(&t.cx, |b, _| {
+                    assert!(b.block(GROUP, "Report").is_none());
+                    assert_eq!(b.layout.report_filters[KEY].show_open, Some(true));
+                });
+            });
+        },
+    );
+}
+
+/// A flip changes the backend mode before it captures the departing dock's columns and cards.
+#[test]
+fn tablefix_flip_retains_manual_preferences() {
+    use crate::test_support::fixtures;
+    use moon_core::config::WorkspaceMode;
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::tablefix_flip_retains_manual_preferences"),
+        || {
+            fixtures::on_visual_stack(|| {
+                const GROUP: &str = "UNIT_01";
+                let mut cx = terminal::Terminal::app();
+                let backend = cx.update(|cx| fixtures::backend_with_cores(2, cx));
+                backend.update(&mut cx, |b, _| {
+                    b.presets_writable = true;
+                    b.presets.group_mut(GROUP);
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(GROUP.into(), WorkspaceMode::Classic);
+                });
+                let mut t = terminal::Terminal::open(cx, backend, GROUP, [1300., 800.], None);
+                t.backend.update(&mut t.cx, |b, cx| {
+                    b.layout
+                        .table_visible_columns
+                        .insert("orders-table:dock".into(), vec!["side".into()]);
+                    let mut cards = b.detects_view.group(GROUP);
+                    cards.show_add_to_chart = true;
+                    b.detects_view.set_group(GROUP, cards);
+                    b.presets.live_auto.blocks = serde_json::from_value(json!({"entries":{
+                        "Orders":{"settings":{"kind":"table","cores":"all"}},
+                        "Detects":{"settings":{"kind":"detects","view":cards}}
+                    }}))
+                    .expect("auto settings");
+                    assert!(b.set_workspace_mode(GROUP, WorkspaceMode::AutoTrading, cx));
+                });
+                t.settle();
+                t.backend.update(&mut t.cx, |b, cx| {
+                    b.layout
+                        .table_visible_columns
+                        .insert("orders-table:dock".into(), vec!["size".into()]);
+                    let mut cards = b.detects_view.group(GROUP);
+                    cards.show_add_to_chart = false;
+                    b.detects_view.set_group(GROUP, cards);
+                    assert!(b.set_workspace_mode(GROUP, WorkspaceMode::Classic, cx));
+                });
+                t.settle();
+                t.backend.read_with(&t.cx, |b, _| {
+                    assert_eq!(
+                        b.layout.table_visible_columns["orders-table:dock"],
+                        ["side"]
+                    );
+                    assert!(b.detects_view.shows_add_to_chart(GROUP));
+                });
+            });
+        },
+    );
+}

@@ -160,6 +160,7 @@ impl ReportPanel {
         .into_any_element()
     }
 
+    /// Persist the copy's sort under its local table id without changing other Reports.
     pub(super) fn set_report_sort(&mut self, col: &str, sort_desc: bool, cx: &mut Context<Self>) {
         if self.sort_key == col && self.sort_desc == sort_desc {
             return;
@@ -171,7 +172,7 @@ impl ReportPanel {
             state.set_sort(col.to_string(), !sort_desc);
         });
         let sort_key = self.sort_key.clone();
-        if self.block.entry(self.backend.read(cx)).is_some() {
+        if self.block.writes_block(self.backend.read(cx)) {
             crate::persistence::table_persist::set_sort(
                 &self.backend,
                 &self.widths_id,
@@ -642,8 +643,7 @@ impl Render for ReportPanel {
         );
         let b = self.backend.read(cx);
         if let Some(scope) = self.report_scope(b)
-            && (scope.ids().is_empty()
-                || self.data.data().is_none_or(|data| data.totals.orders == 0))
+            && (scope.ids().is_empty() || self.data.data().is_none())
             && let Some(message) = self.block.missing(b, &scope)
         {
             facts.essential = vec![totals::FooterFact {
@@ -685,6 +685,9 @@ impl Render for ReportPanel {
             };
             let el = div()
                 .id(index)
+                .when(fact.spelled.is_some() && index == 0, |el| {
+                    el.debug_selector(|| "report-total-count".into())
+                })
                 .flex_none()
                 .text_size(body)
                 .text_color(rgb(color))
@@ -775,12 +778,8 @@ impl Render for ReportPanel {
             // selection first (`query.rs`, the `Err` arm), so this is `None` there.
             .children(selection_actions);
 
-        let root = if moon_core::config::presets::ids::is_copy(&self.block.name) {
-            v_flex().id(self.block.element_id("report-panel"))
-        } else {
-            v_flex().id("report-panel")
-        };
-        let root = root
+        let root = v_flex()
+            .id(self.block.element_id("report-panel"))
             .size_full()
             .relative()
             .track_focus(&self.focus)

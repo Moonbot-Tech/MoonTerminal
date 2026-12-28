@@ -20,16 +20,15 @@ impl ReportPanel {
     /// Keep the machine's width and sort keys separate from portable display choices.
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        let b = backend.read(cx);
-        self.block = block;
-        if self.block.entry(b).is_some() {
-            self.block.restore_selection(b, &mut self.sel_cores);
-        } else {
-            self.sel_cores.clear();
+        self.block = crate::persistence::table_persist::TableBinding::new(block, backend.read(cx));
+        self.load_block_order(cx);
+        if !self.block.owns_display() {
             self.adopt_broadcast_core_filter(cx);
         }
-        self.widths_id = self.block.table_id("report-table-v2", self.detached);
         self.autopilot = false;
+        self.show_comment = self
+            .block_comment(backend.read(cx))
+            .unwrap_or(self.legacy_comment);
         // An omitted field inherits the host, never the previously displayed preset.
         self.visible.clone_from(&self.legacy_visible);
         self.side = SideFilter::All;
@@ -37,14 +36,17 @@ impl ReportPanel {
         self.deleted_only = false;
         self.show_open = true;
         self.period_basis = db::PeriodBasis::CloseDate;
-        self.period = Period::Today;
+        self.period = if self.from_query.is_some() || self.to_query.is_some() {
+            Period::All
+        } else {
+            Period::Today
+        };
         self.enabled_strategies_only = false;
         self.overview_cores.clear();
         self.strategy_name_mask.clear();
         self.strategy_name_mask_input
             .update(cx, |input, cx| input.sync_value(String::new(), cx));
         self.apply_ctx_columns(cx);
-        self.load_block_order(cx);
         self.restore_persisted_filters(cx);
         self.sync_open_positions(cx);
         self.request_requery(cx);
@@ -53,6 +55,15 @@ impl ReportPanel {
 }
 
 impl ReportPanel {
+    /// A local comment choice outranks late metadata from the shared preference store.
+    pub(super) fn block_comment(&self, b: &Backend) -> Option<bool> {
+        use moon_core::config::presets::sections::blocks::BlockSettings;
+        match self.block.entry(b)?.settings.as_ref()? {
+            BlockSettings::Report(report) => report.show_comment,
+            _ => None,
+        }
+    }
+
     /// Apply partial entry filters over the legacy context, preserving unmentioned fields.
     pub(super) fn block_filters(
         &self,
@@ -68,7 +79,16 @@ impl ReportPanel {
         };
         let mut prefs = report.filters.clone().unwrap_or_default();
         if let Some(real) = report.table.real {
-            prefs.kind = Some(if real { "real" } else { "emu" }.into());
+            use moon_core::config::presets::sections::blocks::TableKind;
+            prefs.kind = Some(
+                match real {
+                    TableKind::All => ReportKind::All,
+                    TableKind::Real => ReportKind::Real,
+                    TableKind::Emu => ReportKind::Emu,
+                }
+                .id()
+                .into(),
+            );
         }
         if let Some(old) = fallback {
             prefs.kind = prefs.kind.or_else(|| old.kind.clone());
@@ -97,64 +117,52 @@ impl ReportPanel {
         prefs: moon_core::config::ReportFilterPrefs,
         cx: &mut App,
     ) {
-        use moon_core::config::presets::sections::blocks::{
-            BlockSettings, CoreRef, ReportBlock, TableBlock,
-        };
-        self.backend.update(cx, |b, cx| {
-            b.edit_block(
-                &self.group,
-                &self.block.name,
-                |entry| {
-                    let settings = entry.settings.get_or_insert_with(|| {
-                        BlockSettings::Report(ReportBlock {
-                            table: TableBlock {
-                                cores: CoreRef::All,
-                                columns: None,
-                                filter_row: None,
-                                real: None,
-                            },
-                            filters: None,
-                        })
-                    });
-                    if let BlockSettings::Report(report) = settings {
-                        report.table.real = self.kind.to_filter().map(|emu| !emu);
-                        report.filters = Some(prefs);
-                    }
-                },
-                cx,
-            );
+        use moon_core::config::presets::sections::blocks::{BlockSettings, TableKind};
+        self.block.edit_settings(&self.backend, cx, |settings| {
+            if let BlockSettings::Report(report) = settings {
+                report.table.real = Some(match self.kind {
+                    ReportKind::All => TableKind::All,
+                    ReportKind::Real => TableKind::Real,
+                    ReportKind::Emu => TableKind::Emu,
+                });
+                report.filters = Some(prefs);
+            }
         });
     }
 
     /// Restore the complete column catalogue until the database supplies this host's schema.
     pub(super) fn load_block_order(&mut self, cx: &mut Context<Self>) {
         use crate::persistence::table_persist as tables;
-        let b = self.backend.read(cx);
-        let order = self.block.order(b, db::DISPLAY_COLUMNS).unwrap_or_else(|| {
-            if self.detached {
-                tables::restored_order(b, &self.widths_id, db::DISPLAY_COLUMNS)
-            } else {
-                tables::report_order(&b.layout, &self.group)
-                    .into_iter()
-                    .map(Into::into)
-                    .collect()
-            }
-        });
-        let mut widths = tables::saved(b, &self.widths_id);
-        widths::complete_widths(&mut widths, &self.cols);
-        let sort = tables::saved_sort(b, &self.widths_id)
+        let dock: Vec<SharedString> =
+            tables::report_order(&self.backend.read(cx).layout, &self.group)
+                .into_iter()
+                .map(Into::into)
+                .collect();
+        (self.widths_id, _) = self.block.restore_table(
+            &self.backend,
+            &self.table_state,
+            Some(&mut self.sel_cores),
+            tables::TableSource {
+                base: "report-table-v2",
+                detached: self.detached,
+                keys: db::DISPLAY_COLUMNS,
+                dock_order: Some(&dock),
+            },
+            cx,
+        );
+        let sort = tables::saved_sort(self.backend.read(cx), &self.widths_id)
             .filter(|s| db::DISPLAY_COLUMNS.contains(&s.column.as_str()));
-        self.col_order_cache = order.clone();
         if let Some(sort) = sort {
             self.sort_key = sort.column;
             self.sort_desc = !sort.ascending;
             self.preference_revisions.sort = self.preference_revisions.sort.wrapping_add(1);
         }
         self.table_state.update(cx, |state, _| {
-            state.column_order = order;
-            state.column_widths = widths;
+            widths::complete_widths(&mut state.column_widths, &self.cols);
             state.set_sort(self.sort_key.clone(), !self.sort_desc);
         });
         self.reconcile_column_order(cx);
+        self.col_order_cache
+            .clone_from(&self.table_state.read(cx).column_order);
     }
 }

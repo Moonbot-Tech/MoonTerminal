@@ -414,7 +414,7 @@ impl ReportPanel {
         let mut overview_cores: Vec<u64> = self.overview_cores.iter().copied().collect();
         overview_cores.sort_unstable();
         prefs.overview_cores = Some(overview_cores);
-        if self.block.entry(self.backend.read(cx)).is_some() {
+        if self.block.writes_block(self.backend.read(cx)) {
             self.save_block_filters(prefs, cx);
             return;
         }
@@ -517,6 +517,17 @@ impl ReportPanel {
         self.preference_revisions.comment = self.preference_revisions.comment.wrapping_add(1);
         let detached = self.detached;
         let show_comment = self.show_comment;
+        if self.block.edit_settings(&self.backend, cx, |settings| {
+            if let moon_core::config::presets::sections::blocks::BlockSettings::Report(report) =
+                settings
+            {
+                report.show_comment = Some(show_comment);
+            }
+        }) {
+            cx.notify();
+            return;
+        }
+        self.legacy_comment = show_comment;
         schedule_report_preference(
             cx,
             ReportPreferenceWrite::Comment {
@@ -587,7 +598,7 @@ impl ReportPanel {
     pub(super) fn set_show_open(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.show_open != on {
             self.show_open = on;
-            if self.autopilot && self.block.entry(self.backend.read(cx)).is_none() {
+            if self.autopilot && !self.block.writes_block(self.backend.read(cx)) {
                 self.backend.update(cx, |b, app| {
                     b.layout
                         .report_filters

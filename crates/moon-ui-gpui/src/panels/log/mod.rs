@@ -267,6 +267,11 @@ impl LogPanel {
             if !this.refresh.is_active() || !matches!(file, LogFile::Live) {
                 return;
             }
+            if this.loaded_selection.as_ref() != Some(&(source.clone(), file)) {
+                this.reload_rows(backend.read(cx), cx);
+                cx.notify();
+                return;
+            }
             let sig = render::log_sig(backend.read(cx), &this.group, &source);
             if this.refresh.observe(sig) {
                 cx.notify();
@@ -1112,10 +1117,11 @@ impl LogPanel {
     /// and the scroll position — every time the user visits another tab and comes back.
     fn set_refresh_active(&mut self, active: bool, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        let (source, _, _) = self.effective_selection(backend.read(cx));
+        let (source, file, _) = self.effective_selection(backend.read(cx));
+        let changed = self.loaded_selection.as_ref() != Some(&(source.clone(), file));
         let sig = render::log_sig(backend.read(cx), &self.group, &source);
         let loaded = self.refresh.has_loaded();
-        if self.refresh.set_active(active, sig) {
+        if self.refresh.set_active(active, sig) || (active && changed) {
             if loaded {
                 self.pull_rows(backend.read(cx), cx);
             } else {
@@ -1149,15 +1155,30 @@ impl LogPanel {
         if workspace_owned {
             return;
         }
-        if self.block.entry(backend.read(cx)).is_some() {
-            use moon_core::config::presets::sections::blocks::CoreRef;
+        if self.block.table(backend.read(cx)).is_some() {
+            use moon_core::config::presets::sections::blocks::TableCores;
             let core = match s {
-                LogSource::Aggregate => CoreRef::All,
-                LogSource::Core(id) => CoreRef::Uid(id),
+                LogSource::Aggregate => TableCores::All,
+                LogSource::Core(id) => TableCores::Uids(vec![id]),
                 LogSource::Local | LogSource::Exchange(_) => return,
             };
-            self.block
-                .edit_table(&backend, cx, |table| table.cores = core);
+            backend.update(cx, |b, cx| {
+                b.edit_block(
+                    &self.group,
+                    &self.block.name,
+                    |entry| {
+                        if let Some(
+                            moon_core::config::presets::sections::blocks::BlockSettings::Table(
+                                table,
+                            ),
+                        ) = &mut entry.settings
+                        {
+                            table.cores = core;
+                        }
+                    },
+                    cx,
+                );
+            });
             self.set_block(self.block.clone(), cx);
             return;
         }

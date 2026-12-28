@@ -364,7 +364,13 @@ impl ReportPanel {
 
     /// Request current rows and retain the scope already consumed by this explicit change.
     pub(super) fn request_requery(&mut self, cx: &mut Context<Self>) {
-        self.last_workspace_scope = self.report_scope(self.backend.read(cx));
+        let scope = self.report_scope(self.backend.read(cx));
+        if self.last_workspace_scope != scope {
+            self.data = LoadState::default();
+            self.selection.clear();
+            self.last_strategy_scope = None;
+        }
+        self.last_workspace_scope = scope;
         self.needs_query = true;
         cx.notify();
     }

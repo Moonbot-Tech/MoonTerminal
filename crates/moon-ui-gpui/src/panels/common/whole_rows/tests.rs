@@ -88,3 +88,52 @@ fn whole_figures_at_both_scales(cx: &mut gpui::TestAppContext) {
         }
     }
 }
+
+/// Repainting between touchpad events must not discard a fraction of a row.
+struct ScrollProbe(moon_ui::MoonVirtualListScrollHandle);
+
+impl Render for ScrollProbe {
+    /// Use the real table's row and header metrics so its maximum is also under test.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let table = MoonDataTable::new("scroll-table", 100, |_, _, _| MoonDataRow::new([]))
+            .row_height(crate::design::table_row_h(cx))
+            .header_height(crate::design::table_head_h(cx));
+        moon_ui::v_flex().size_full().child(host(
+            "scroll-host",
+            false,
+            "",
+            MoonPalette::active(cx),
+            cx,
+            Some(self.0.clone()),
+            table,
+        ))
+    }
+}
+
+/// Small moves accumulate, a full wheel step survives and the last row fits exactly.
+#[gpui::test]
+fn tablefix_scroll_preserves_motion_until_the_end(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    let handle = moon_ui::MoonVirtualListScrollHandle::new();
+    let mut view = crate::test_scale::draw_at(cx, (360., 187.), 1., ScrollProbe(handle.clone()));
+    let scroll = handle.0.borrow().base_handle.clone();
+    let row = view.update(|_, cx| crate::design::table_row_h(cx));
+    let mut moved = 0.;
+    for delta in [3., 4., 5., 6., 7., 8., 3., 8., row * 3.] {
+        moved += delta;
+        scroll.set_offset(gpui::point(px(0.), scroll.offset().y - px(delta)));
+        view.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
+        assert_eq!(scroll.offset().y, px(-moved));
+    }
+    let end = scroll.max_offset().y;
+    assert!(end > px(moved));
+    scroll.set_offset(gpui::point(px(0.), -end));
+    view.update(|w, cx| {
+        let _ = w.draw(cx);
+    });
+    assert_eq!(scroll.offset().y, -end);
+    assert_eq!(f32::from(end) % row, 0.);
+}

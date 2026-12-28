@@ -93,7 +93,7 @@ const NO_STRATEGY: &str = "—";
 
 /// Panel listing every figure drawn on this group's cores.
 pub struct AlertsPanel {
-    block: BlockCx,
+    block: crate::persistence::table_persist::TableBinding,
     backend: Entity<Backend>,
     group: String,
     /// Filters, sort and visible columns — everything persisted about the view.
@@ -133,8 +133,6 @@ pub struct AlertsPanel {
     /// Original dock fields stay dormant while an entry owns the table.
     dock_order: Vec<SharedString>,
     dock_columns: u32,
-    /// Dock dumps can run inside Backend::update, so use ownership from the displayed view.
-    block_owned: bool,
     /// Context-qualified column-storage ID: `alerts-table:dock` or `alerts-table:win`.
     widths_id: String,
     /// Dock area used by the detach button, assigned in `on_added_to`.
@@ -291,7 +289,7 @@ impl AlertsPanel {
         })
         .detach();
         let mut this = Self {
-            block,
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             group,
             view: info.map(view_from_info).unwrap_or_default(),
@@ -308,7 +306,6 @@ impl AlertsPanel {
             col_order_cache: Vec::new(),
             dock_order: Vec::new(),
             dock_columns: 0,
-            block_owned: false,
             widths_id,
             dock: None,
             focus: cx.focus_handle(),
@@ -557,7 +554,7 @@ impl AlertsPanel {
                 // canonical order costs a manual arrangement that the toggle was already redrawing.
                 this.col_order_cache.clear();
                 this.table_state.update(cx, |s, _| s.column_order.clear());
-                if this.block.entry(this.backend.read(cx)).is_some() {
+                if this.block.writes_block(this.backend.read(cx)) {
                     this.block.edit_table(&this.backend, cx, |table| {
                         if let Some(columns) = &mut table.columns {
                             columns.order.clear();
@@ -574,7 +571,7 @@ impl AlertsPanel {
                 this.save_ctx_columns(cx);
             }
             if sort_changed {
-                if this.block.entry(this.backend.read(cx)).is_some() {
+                if this.block.writes_block(this.backend.read(cx)) {
                     let sort = moon_core::config::TableSortPreference {
                         column: this.view.sort.key().into(),
                         ascending: this.view.sort_asc,
@@ -907,7 +904,7 @@ impl Panel for AlertsPanel {
         crate::persistence::panel_meta::panel_title(self.panel_name())
     }
     fn dump(&self, cx: &App) -> PanelState {
-        let owned = self.block_owned;
+        let owned = self.block.owns_display();
         let mut view = self.view;
         if owned {
             view.columns = self.dock_columns;

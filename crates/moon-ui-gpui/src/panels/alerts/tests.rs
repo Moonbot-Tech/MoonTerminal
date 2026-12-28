@@ -125,3 +125,63 @@ fn portable_columns_match_the_panel_catalogue() {
             .as_slice()
     );
 }
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, w, cx| {
+            let panel = cx.new(|cx| {
+                super::AlertsPanel::for_block(b.clone(), instance("Alerts~ab12"), None, w, cx)
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "Alerts~ab12",
+            state,
+            moon_core::config::presets::sections::columns::ALERT_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// Figures are local even while the selected core is offline.
+#[test]
+fn tablefix_local_figures_keep_their_count() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(module_path!(), "::tablefix_local_figures_keep_their_count"),
+        |t| {
+            t.publish(
+                "Alerts",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            t.step(|b, _, cx| {
+                let b = b.read(cx);
+                let block = instance("Alerts");
+                let scope = block.scope(b, crate::workspace::RetainedCoreScope::All);
+                assert!(!scope.ids().is_empty());
+                assert!(block.missing(b, &scope).is_none());
+            });
+        },
+    );
+}
+
+/// Check real alerts figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::AlertsPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+
+            t.check_figures(panel, None);
+        },
+    );
+}

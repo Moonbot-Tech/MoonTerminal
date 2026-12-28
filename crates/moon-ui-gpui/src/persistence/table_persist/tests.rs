@@ -234,7 +234,8 @@ fn independent_columns_in_each_table_context() {
                 (BlockKind::Coins, "coins-table", "coin"),
                 (BlockKind::Figures, "alerts-table", "figure"),
             ] {
-                let first = BlockCx::first(kind, "GROUP_A");
+                let first =
+                    super::TableBinding::new(BlockCx::first(kind, "GROUP_A"), backend.read(cx));
                 let id = first.table_id(base, false);
                 assert_eq!(id, format!("{base}:dock"));
                 assert_eq!(first.table_id(base, true), format!("{base}:win"));
@@ -242,6 +243,7 @@ fn independent_columns_in_each_table_context() {
                     name: format!("{}~ab12", first.name),
                     group: first.group.clone(),
                 };
+                let copy = super::TableBinding::new(copy, backend.read(cx));
                 assert_ne!(copy.element_id("menu"), first.element_id("menu"));
                 assert_ne!(copy.table_id(base, true), first.table_id(base, true));
                 backend.update(cx, |b, _| b.presets_dirty = false);
@@ -250,15 +252,20 @@ fn independent_columns_in_each_table_context() {
                 assert_eq!(backend.read(cx).layout.table_visible_columns[&id], ["core"]);
                 backend.update(cx, |b, _| {
                     let entries = &mut b.presets.group_mut("GROUP_A").live_manual.blocks.entries;
-                    for name in [&first.name, &copy.name] {
-                        entries.insert(
-                            name.clone(),
-                            BlockEntry {
-                                header: Some(true),
-                                ..Default::default()
-                            },
-                        );
-                    }
+                    let settings = if kind == BlockKind::Report {
+                        serde_json::json!({"kind":"report","table":{"cores":"all"}})
+                    } else {
+                        serde_json::json!({"kind":"table","cores":"all"})
+                    };
+                    entries.insert(
+                        first.name.clone(),
+                        BlockEntry {
+                            settings: Some(
+                                serde_json::from_value(settings).expect("table settings"),
+                            ),
+                            ..Default::default()
+                        },
+                    );
                 });
                 let copy_id = copy.table_id(base, false);
                 copy.set_visible(&backend, &copy_id, vec![key.into()], cx);

@@ -278,3 +278,91 @@ fn portable_columns_match_the_panel_catalogue() {
     use moon_core::config::presets::sections::columns::STATUS_KEYS;
     assert_eq!(STATUS_KEYS, super::table::order_keys());
 }
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, w, cx| {
+            let panel = cx.new(|cx| {
+                super::CoreStatusView::for_block(
+                    b.clone(),
+                    instance("CoreStatus~ab12"),
+                    false,
+                    w,
+                    cx,
+                )
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "CoreStatus~ab12",
+            state,
+            moon_core::config::presets::sections::columns::STATUS_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// Row selection can only narrow the table's core scope, including a conflicting rail.
+#[test]
+fn tablefix_status_recipients() {
+    use crate::panels::common::tests::with_panel;
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_status_recipients"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                })
+            });
+            let recipients = |t: &mut crate::panels::common::tests::PanelTest| {
+                t.step(|b, _, cx| {
+                    let p = panel.read(cx);
+                    p.selected_or_visible(p.effective_scope(b.read(cx)).ids())
+                })
+            };
+            panel.update(&mut t.app, |p, cx| p.toggle_core(Some(2), cx));
+            assert_eq!(recipients(t), [2]);
+            t.publish(
+                "CoreStatus",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            panel.update(&mut t.app, |p, cx| {
+                p.toggle_core(Some(1), cx);
+                p.toggle_core(Some(3), cx);
+            });
+            assert_eq!(recipients(t), [1, 3]);
+            t.rail(2);
+            t.publish(
+                "CoreStatus",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1,3]}}}),
+            );
+            assert!(recipients(t).is_empty());
+            t.rail(1);
+            assert_eq!(recipients(t), [1]);
+        },
+    );
+}
+
+/// Check real core status figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                })
+            });
+
+            t.check_figures(panel, None);
+        },
+    );
+}

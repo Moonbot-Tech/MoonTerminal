@@ -814,7 +814,7 @@ const DEFAULT_VISIBLE: &[&str] = &[
 
 /// Closed-trade report surface shared by docked, detached, and scoped standalone hosts.
 pub struct ReportPanel {
-    block: BlockCx,
+    block: crate::persistence::table_persist::TableBinding,
     pub(super) backend: Entity<Backend>,
     /// User-selected zone applied to every visible date and civil period boundary.
     pub(super) display_zone: TimeZone,
@@ -926,8 +926,7 @@ pub struct ReportPanel {
     ///
     /// This and the three fields below are the scope control's FILTER members: they decide which
     /// trades the panel reads, so they are stored where a quit cannot lose them and a report-replica
-    /// recovery cannot take them with it. Their neighbour `show_comment` is a display choice and
-    /// stays in `app_meta`; the split is deliberate.
+    /// recovery cannot take them with it. A preset-owned Report stores its own display choices.
     pub(super) side: SideFilter,
     /// Period preset, defaulting to Today as in Moonbot. Persisted beside [`Self::side`].
     ///
@@ -974,6 +973,8 @@ pub struct ReportPanel {
     /// default and persisted in `app_meta` per host: a docked tab and a detached window keep
     /// separate answers, exactly as their column sets and widths do. A display choice, not a filter.
     pub(super) show_comment: bool,
+    /// Last host preference, restored when leaving a preset with its own comment pane.
+    legacy_comment: bool,
     /// Whether the background metadata read has supplied the current host preference.
     comment_metadata_loaded: bool,
     /// User-edit generations that reject stale initial or host-specific metadata.
@@ -1237,12 +1238,6 @@ impl ReportPanel {
     ///     no-match sentinel — an action path must never see a scope narrower than what is really
     ///     selected.
     pub(super) fn effective_core_ids(&self, b: &Backend) -> Vec<CoreId> {
-        if self.block.entry(b).is_some() && !self.standalone {
-            return b
-                .effective_workspace_scope(&self.group, RetainedCoreScope::All)
-                .ids()
-                .to_vec();
-        }
         if let Some(scope) = self.workspace_scope(b) {
             return scope.ids().to_vec();
         }
@@ -1304,7 +1299,10 @@ impl ReportPanel {
     ///     `None` for Classic, a selected Auto core and the standalone window.
     pub(super) fn overview_universe(&self, b: &Backend) -> Option<Vec<CoreId>> {
         let scope = self.report_scope(b)?;
-        if self.block.entry(b).is_some() && b.valid_auto_workspace_core(&self.group).is_some() {
+        if self.block.entry(b).is_some()
+            && (b.valid_auto_workspace_core(&self.group).is_some()
+                || self.block.header_scope(b, scope.clone()).is_auto_core())
+        {
             return None;
         }
         (scope.label() == crate::workspace::EffectiveScopeLabel::Overview)

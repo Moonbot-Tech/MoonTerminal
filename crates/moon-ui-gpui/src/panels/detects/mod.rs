@@ -456,7 +456,7 @@ impl DetectsPanel {
             if cfg == before {
                 return false;
             }
-            if self.block.entry(b).is_some() {
+            if self.block.writes_block(b) {
                 use moon_core::config::presets::sections::blocks::{BlockSettings, DetectsBlock};
                 b.edit_block(
                     &group,

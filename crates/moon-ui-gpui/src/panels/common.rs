@@ -6,6 +6,7 @@
 //! by the chart tab strip and the Profit Monitor too, because a popup should look the same wherever
 //! it opens.
 
+pub(crate) mod table_scope;
 pub(crate) mod whole_rows;
 
 use std::time::{Duration, Instant};

@@ -438,3 +438,81 @@ fn portable_columns_match_the_panel_catalogue() {
             .as_slice()
     );
 }
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, _w, cx| {
+            let panel = cx.new(|cx| {
+                let mut panel = super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx);
+                panel.set_block(instance("Coins~ab12"), cx);
+                panel
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "Coins~ab12",
+            state,
+            moon_core::config::presets::sections::columns::COIN_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// Bare Coins previously stored only visibility and sort, even on a header resize.
+#[test]
+fn tablefix_bare_coins_keeps_legacy_bytes() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_bare_coins_keeps_legacy_bytes"),
+        |t| {
+            let panel = t.step(|b, _, cx| {
+                cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx))
+            });
+            t.step(|_, _, cx| {
+                let state = panel.read(cx).table_state.clone();
+                state.update(cx, |s, cx| {
+                    s.column_widths.insert("coin".into(), 98.);
+                    s.column_order = vec!["d3h".into(), "coin".into()];
+                    cx.notify();
+                });
+            });
+            t.step(|b, _, cx| {
+                let b = b.read(cx);
+                assert!(
+                    b.layout.table_column_order.is_empty()
+                        && b.layout.table_column_widths.is_empty()
+                );
+                assert!(!b.presets_dirty);
+            });
+        },
+    );
+}
+
+/// Check real coins figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, _w, cx| {
+                cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx))
+            });
+            t.publish(
+                "Coins",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            panel.update(&mut t.app, |p, _| {
+                p.rows = std::rc::Rc::new(vec![row("XALPHA", 1., 1.)]);
+                p.order = std::rc::Rc::new(vec![0]);
+                p.loaded_for = Some(1);
+            });
+            t.check_figures(panel, Some("coins-total-count"));
+        },
+    );
+}

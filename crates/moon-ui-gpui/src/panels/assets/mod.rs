@@ -89,7 +89,7 @@ pub(super) enum AssetsScope {
 
 /// Assets dock panel or standalone window content.
 pub struct AssetsView {
-    block: BlockCx,
+    block: crate::persistence::table_persist::TableBinding,
     /// Native FireTest form uses the ordinary Assets host, never a diagnostic window.
     #[cfg(debug_assertions)]
     pub(crate) firetest_f1: Option<Entity<crate::firetest::f1::Form>>,
@@ -430,7 +430,7 @@ impl AssetsView {
         .detach();
 
         let mut this = Self {
-            block,
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             #[cfg(debug_assertions)]
             firetest_f1: None,
             backend,

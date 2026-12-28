@@ -6,7 +6,7 @@ use gpui::{App, Entity, Global, SharedString, WeakEntity};
 use moon_core::config::presets::{
     ids::{is_copy, kind_of},
     sections::{
-        blocks::{BlockEntry, BlockSettings, CoinRef, CoreRef, ReportBlock},
+        blocks::{BlockEntry, BlockSettings, CoinRef, CoreRef, ReportBlock, TableCores, TableKind},
         chart_tabs::TabKind,
     },
 };
@@ -112,13 +112,18 @@ impl Choices {
         match &entry.settings {
             Some(BlockSettings::Table(table))
             | Some(BlockSettings::Report(ReportBlock { table, .. })) => {
-                out.core = core(&table.cores);
-                out.real = table.real.map(|real| {
-                    if real {
-                        t!("orders.kind.real").to_string()
-                    } else {
-                        t!("orders.kind.emu").to_string()
+                out.core = match &table.cores {
+                    TableCores::Active => None,
+                    TableCores::All => Some(t!("orders.all_cores").to_string()),
+                    TableCores::Uids(ids) => {
+                        let names: Vec<_> = ids.iter().filter_map(|id| resolve(*id)).collect();
+                        (!names.is_empty()).then(|| names.join(", "))
                     }
+                };
+                out.real = table.real.map(|kind| match kind {
+                    TableKind::Real => t!("orders.kind.real").to_string(),
+                    TableKind::Emu => t!("orders.kind.emu").to_string(),
+                    TableKind::All => t!("orders.kind.all").to_string(),
                 });
             }
             Some(BlockSettings::Chart(chart)) => {

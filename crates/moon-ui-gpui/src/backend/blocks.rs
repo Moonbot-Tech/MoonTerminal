@@ -2,6 +2,7 @@
 
 use gpui::Context;
 use moon_core::config::WorkspaceMode;
+use moon_core::config::presets::PresetMode;
 use moon_core::config::presets::ids::kind_of;
 use moon_core::config::presets::sections::blocks::{BlockEntry, effective};
 
@@ -10,10 +11,20 @@ use crate::Backend;
 impl Backend {
     /// Resolve a whole instance before a panel reads or edits it.
     pub(crate) fn block(&self, group: &str, name: &str) -> Option<&BlockEntry> {
+        self.block_for_mode(group, name, self.workspace_mode(group).into())
+    }
+
+    /// During a flip capture still belongs to the leaving mode.
+    pub(crate) fn block_for_mode(
+        &self,
+        group: &str,
+        name: &str,
+        mode: PresetMode,
+    ) -> Option<&BlockEntry> {
         let local = self.presets.groups.get(group);
-        match self.workspace_mode(group) {
-            WorkspaceMode::Classic => effective(None, &local?.live_manual.blocks, name),
-            WorkspaceMode::AutoTrading => {
+        match mode {
+            PresetMode::Manual => effective(None, &local?.live_manual.blocks, name),
+            PresetMode::Auto => {
                 let shared = &self.presets.live_auto.blocks;
                 match local {
                     Some(group) => effective(Some(shared), &group.live_auto.blocks, name),

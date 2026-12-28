@@ -302,3 +302,217 @@ pub(in crate::panels) fn assert_first_start(
         );
     }
 }
+
+/// A real backend and window with no panel root, so a frame cannot consume pending requests.
+pub(in crate::panels) struct PanelTest {
+    pub backend: gpui::Entity<crate::Backend>,
+    window: gpui::WindowHandle<moon_ui::Root>,
+    host: gpui::Entity<FooterDock>,
+    pub app: gpui::TestAppContext,
+}
+
+/// Exercise observers between edits on an isolated synthetic group.
+pub(in crate::panels) fn with_panel(test: &str, check: fn(&mut PanelTest)) {
+    use crate::test_support::fixtures;
+    use gpui::AppContext as _;
+    fixtures::in_own_data_dir(test, || {
+        fixtures::on_visual_stack(move || {
+            crate::test_locale::warm();
+            let mut app = fixtures::visual_app();
+            app.update(moon_ui::init);
+            let backend = app.update(|cx| fixtures::backend_with_cores(3, cx));
+            backend.update(&mut app, |b, _| {
+                b.presets_writable = true;
+                b.opening_group_windows.insert("UNIT_01".into());
+                b.layout
+                    .workspace_mode_by_group
+                    .insert("UNIT_01".into(), moon_core::config::WorkspaceMode::Classic);
+            });
+            let host = app.new(|_| FooterDock::default());
+            let window = app.open_window(gpui::size(gpui::px(920.), gpui::px(480.)), |w, cx| {
+                moon_ui::Root::new(host.clone(), w, cx)
+            });
+            let mut test = PanelTest {
+                backend,
+                window,
+                host,
+                app,
+            };
+            check(&mut test);
+        })
+    });
+}
+
+impl PanelTest {
+    /// Each step returns to GPUI before the next assertion.
+    pub(in crate::panels) fn step<R>(
+        &mut self,
+        f: impl FnOnce(&gpui::Entity<crate::Backend>, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R {
+        self.window
+            .update(&mut self.app, |_, w, cx| f(&self.backend, w, cx))
+            .expect("test window")
+    }
+
+    /// Replace the live entry as a preset application would.
+    pub(in crate::panels) fn publish(&mut self, name: &str, value: serde_json::Value) {
+        self.backend.update(&mut self.app, |b, cx| {
+            b.edit_block(
+                "UNIT_01",
+                name,
+                |entry| *entry = serde_json::from_value(value).expect("entry"),
+                cx,
+            );
+        });
+    }
+
+    /// Switch rail authority without replacing any retained view.
+    pub(in crate::panels) fn rail(&mut self, id: u64) {
+        self.backend.update(&mut self.app, |b, cx| {
+            b.layout.workspace_mode_by_group.insert(
+                "UNIT_01".into(),
+                moon_core::config::WorkspaceMode::AutoTrading,
+            );
+            b.layout
+                .auto_workspace_core_by_group
+                .insert("UNIT_01".into(), id);
+            cx.notify();
+        });
+    }
+
+    /// A real MoonUI drag must update only this copy, even when it started with no settings.
+    pub(in crate::panels) fn drag(
+        &mut self,
+        name: &str,
+        state: gpui::Entity<moon_ui::MoonDataTableState>,
+        keys: &[&'static str],
+    ) {
+        let before = self
+            .backend
+            .read_with(&self.app, |b, _| b.layout.table_column_order.clone());
+        state.update(&mut self.app, |s, cx| {
+            assert!(s.move_column_before(
+                &keys[1].into(),
+                &keys[0].into(),
+                keys.iter().copied().map(Into::into)
+            ));
+            cx.notify();
+        });
+        self.backend.read_with(&self.app, |b, _| {
+            assert_eq!(b.layout.table_column_order, before);
+            let block = b.block("UNIT_01", name).expect("copy owns the drag");
+            let value = serde_json::json!(block);
+            let order = value
+                .pointer("/settings/columns/order")
+                .and_then(|v| v.as_array())
+                .expect("saved order");
+            assert_eq!(order[0], keys[1]);
+            assert_eq!(order[1], keys[0]);
+            assert!(
+                b.block("UNIT_01", name.split_once('~').expect("copy").0)
+                    .is_none()
+            );
+        });
+    }
+}
+
+/// A second dock tab sharing the group's stores until the first edit.
+pub(in crate::panels) fn instance(name: &str) -> crate::panels::instance::BlockCx {
+    crate::panels::instance::BlockCx {
+        group: "UNIT_01".into(),
+        name: name.into(),
+    }
+}
+
+/// The same clipped slot a dock gives the panel. Its width is in content pixels.
+#[derive(Default)]
+struct FooterDock {
+    panel: Option<gpui::AnyView>,
+    width: f32,
+}
+
+impl gpui::Render for FooterDock {
+    /// Mount the production panel under a measurable viewport.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+        gpui::div()
+            .debug_selector(|| "footer-slot".into())
+            .w(gpui::px(self.width))
+            .h(gpui::px(425.))
+            .overflow_hidden()
+            .children(self.panel.clone())
+    }
+}
+
+type FigureBounds = gpui::Bounds<gpui::Pixels>;
+
+thread_local! {
+    static PAINTED: std::cell::RefCell<Option<Vec<(FigureBounds, FigureBounds)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Observe actual paint calls, including a figure a broken clipping decision might reveal.
+pub(super) fn record_figure(bounds: FigureBounds, clip: FigureBounds) {
+    PAINTED.with_borrow_mut(|probe| {
+        if let Some(figures) = probe {
+            figures.push((bounds, clip));
+        }
+    });
+}
+
+impl PanelTest {
+    /// Cover the longest translations by drawing all eight languages at both pixel scales.
+    pub(in crate::panels) fn check_figures<P: gpui::Render>(
+        &mut self,
+        panel: gpui::Entity<P>,
+        count: Option<&'static str>,
+    ) {
+        use gpui::px;
+        let mut visual = gpui::VisualTestContext::from_window(self.window.into(), &self.app);
+        self.host
+            .update(&mut visual, |host, _| host.panel = Some(panel.into()));
+        for code in ["ru", "en", "es", "uk", "tr", "pt", "vi", "zh"] {
+            let _locale = crate::test_locale::force(code);
+            for scale in [1., 2.] {
+                visual.update(|w, cx| w.set_content_zoom(scale / 2., cx));
+                let mut saw_figure = false;
+                for width in [220., 260., 320., 400., 480., 540., 600.] {
+                    self.host.update(&mut visual, |host, cx| {
+                        host.width = width;
+                        cx.notify();
+                    });
+                    PAINTED.set(Some(Vec::new()));
+                    visual.update(|w, cx| {
+                        w.refresh();
+                        let _ = w.draw(cx);
+                    });
+                    let slot = visual.debug_bounds("footer-slot").expect("real panel slot");
+                    assert_eq!(slot.size.width, px(width));
+                    if width == 600.
+                        && let Some(selector) = count
+                    {
+                        assert!(
+                            visual.debug_bounds(selector).is_some(),
+                            "{selector} replaced by a connection warning"
+                        );
+                    }
+                    let figures = PAINTED.take().expect("frame");
+                    saw_figure |= !figures.is_empty();
+                    for (bounds, clip) in figures {
+                        assert!(
+                            bounds.left() >= slot.left()
+                                && bounds.right() <= slot.right()
+                                && bounds.left() >= clip.left()
+                                && bounds.right() <= clip.right(),
+                            "{code} {width} {scale}: {bounds:?} outside {slot:?} or {clip:?}"
+                        );
+                    }
+                }
+                assert!(saw_figure, "no figure was drawn for {code} at {scale}");
+            }
+        }
+    }
+}

@@ -338,13 +338,14 @@ impl AlertsPanel {
                         }))
                         .render(),
                 )
-                .child(
+                .child(crate::panels::common::whole_rows::figure(
                     div()
+                        .flex_none()
                         .w(value_w)
                         .text_center()
                         .text_color(moon(p.text))
                         .child(val),
-                )
+                ))
                 .child(
                     MoonButton::new((id, 1u64))
                         .label("›")

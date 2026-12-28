@@ -1080,7 +1080,7 @@ fn two_blocks_keep_disjoint_rows_and_footer_counts() {
                     assert_eq!(b.group_workspace_scope(&group).ids().len(), 2);
                     for (name, id) in [("Orders", 1), ("Orders~ab12", 2), ("Orders~lost", 77)] {
                         let entry: BlockEntry = serde_json::from_value(serde_json::json!({
-                            "settings":{"kind":"table","cores":{"uid":id},"real":true}
+                            "settings":{"kind":"table","cores":{"uids":[id]},"real":"real"}
                         }))
                         .expect("table block");
                         b.presets
@@ -1174,4 +1174,128 @@ fn shared_columns_skip_a_leading_copy() {
         .child(panel("Orders", "side"));
     let saved = columns::saved(&Default::default(), "A", Some(&dock));
     assert_eq!(saved.orders.order, ["side"]);
+}
+
+/// An explicit All must outlive a restore over the dock's default Real.
+#[test]
+fn tablefix_all_orders_survives_reload() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_all_orders_survives_reload"),
+        |t| {
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            let panel = t.step(|b, w, cx| {
+                let info = moon_ui::PanelInfo::panel(serde_json::json!({"kind":1}));
+                let panel = cx.new(|cx| {
+                    super::OrdersPanel::for_block(b.clone(), instance("Orders"), &info, w, cx)
+                });
+                super::OrdersPanel::mutate(&panel, cx, |view| view.kind = super::OrderKind::All);
+                panel
+            });
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Orders"), cx);
+                assert!(p.view.kind == super::OrderKind::All);
+            });
+        },
+    );
+}
+
+/// Check real orders figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+
+            t.check_figures(panel, None);
+        },
+    );
+}
+
+/// Preserve exchange picks, independent display filters and the AUTO intersection in the menu.
+#[test]
+fn tablefix_orders_picker_and_recipients() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_orders_picker_and_recipients"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            panel.update(&mut t.app, |p, cx| {
+                p.toggle_core(Some(2), cx);
+                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [2]);
+            });
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            panel.update(&mut t.app, |p, cx| {
+                p.toggle_exchange_cores(vec![1, 3], cx);
+                p.set_block(instance("Orders"), cx);
+                p.coin_query = "NO_MATCH".into();
+                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [1, 3]);
+                p.toggle_core(Some(3), cx);
+                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [1]);
+            });
+            t.rail(2);
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
+            );
+            panel.read_with(&t.app, |p, cx| {
+                assert!(p.effective_scope(p.backend.read(cx)).ids().is_empty())
+            });
+            t.rail(1);
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [1])
+            });
+            let table = include_str!("table.rs");
+            let recipients = table
+                .split_once("let selected =")
+                .expect("menu recipients")
+                .1
+                .split_once(';')
+                .expect("scope expression")
+                .0;
+            assert!(
+                recipients.contains("panel.effective_scope(b)")
+                    && !recipients.contains("effective_workspace_scope")
+            );
+        },
+    );
+}
+
+/// AUTO overview must name the one configured core even without a rail choice.
+#[test]
+fn tablefix_pinned_header_in_overview() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(module_path!(), "::tablefix_pinned_header_in_overview"),
+        |t| {
+            t.rail(999);
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
+            );
+            t.step(|b, _, cx| {
+                let b = b.read(cx);
+                let block = instance("Orders");
+                let scope = block.scope(b, crate::workspace::RetainedCoreScope::All);
+                assert_eq!(
+                    block.header_scope(b, scope).label(),
+                    crate::workspace::EffectiveScopeLabel::Core(1)
+                );
+            });
+        },
+    );
 }

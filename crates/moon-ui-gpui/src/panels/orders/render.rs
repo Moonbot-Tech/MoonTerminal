@@ -45,7 +45,7 @@ impl Panel for OrdersPanel {
         // settings. Since schema v11, Core IDs equal stable `ServerConfig.uid` values, but the
         // product intentionally resets the selected-core filter to All instead of persisting it,
         // matching the egui behavior.
-        let owned = self.block_owned;
+        let owned = self.block.owns_display();
         let kind = if owned {
             self.dock_kind
         } else {
