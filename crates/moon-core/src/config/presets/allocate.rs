@@ -113,47 +113,69 @@ pub fn reservation_share(children: &[(PresetNode, Option<f32>)], axis: Axis, res
     smallest.min(reserved / count as f32)
 }
 
-/// Equal share of unclaimed space in an entirely sized split. Use full-split gap
-/// accounting even before a drag so claiming the space never moves a peer's edges.
-fn unused_share(children: &[(PresetNode, Option<f32>)], d: usize, extent: f32, gap: f32) -> f32 {
-    let mut claimed = 0_f32;
-    let mut count = 0;
-    let mut fixed = 0.;
-    for (node, fraction) in children {
-        if let Some(px) = wish(node, None, d, extent) {
-            if fraction.is_some_and(|f| f > 0.) {
-                return 0.;
+/// Geometry shared by allocation and capture. A flexible child takes the remainder.
+/// Once all shares are specified, one slot pays the gaps or fixed rows are set aside.
+struct SplitBudget {
+    room: f32,
+    extra: f32,
+    payer: usize,
+    charge: f32,
+}
+
+/// A horizontal chart can absorb the gaps and fixed columns when its rest becomes explicit.
+fn chart_column(node: &PresetNode, d: usize, gap: f32) -> bool {
+    d == 0 && required(node, gap)[d] > minimum(node, gap)[d]
+}
+
+impl SplitBudget {
+    /// Distribute any unclaimed fraction before applying minimums at every host size.
+    fn new(children: &[(PresetNode, Option<f32>)], d: usize, extent: f32, gap: f32) -> Self {
+        let mut budget = Self {
+            room: extent,
+            extra: 0.,
+            payer: 0,
+            charge: 0.,
+        };
+        let mut claimed = 0.;
+        let mut count = 0;
+        let mut fixed = 0.;
+        let mut chart = None;
+        for (i, (node, fraction)) in children.iter().enumerate() {
+            if let Some(px) = wish(node, None, d, extent) {
+                if fraction.is_some_and(|f| f > 0.) {
+                    return budget;
+                }
+                fixed += px.max(minimum(node, gap)[d]);
+            } else if let Some(f) = fraction {
+                claimed += f;
+                count += 1;
+                if chart.is_none() && chart_column(node, d, gap) {
+                    chart = Some(i);
+                }
+            } else {
+                return budget;
             }
-            fixed += px.max(minimum(node, gap)[d]);
-        } else if let Some(f) = fraction {
-            claimed += f;
-            count += 1;
+        }
+        if count == 0 {
+            return budget;
+        }
+        if claimed < 1. - 1e-6 {
+            budget.extra = (1. - claimed) / count as f32;
+        }
+        let charge = fixed + gap * children.len().saturating_sub(1) as f32;
+        if fixed > 0. && chart.is_none() {
+            budget.room = (extent - charge).max(0.);
         } else {
-            return 0.;
+            budget.payer = chart.unwrap_or(0);
+            budget.charge = charge;
         }
+        budget
     }
-    let free = 1. - claimed;
-    if free <= 1e-6 || count == 0 {
-        return 0.;
+
+    /// Convert an effective fraction, charging the designated slot before the floor.
+    fn pixels(&self, index: usize, fraction: f32) -> f32 {
+        fraction * self.room - if index == self.payer { self.charge } else { 0. }
     }
-    let share = free / count as f32;
-    let gaps = gap * children.len().saturating_sub(1) as f32;
-    let room = if fixed > 0. {
-        extent - fixed - gaps
-    } else {
-        extent
-    };
-    for (i, (node, fraction)) in children.iter().enumerate() {
-        if wish(node, None, d, extent).is_some() {
-            continue;
-        }
-        let charge = if fixed == 0. && i == 0 { gaps } else { 0. };
-        if (fraction.unwrap_or_default() + share) * room - charge + 0.001 < minimum(node, gap)[d] {
-            // A squeezed split still needs its original wishes when it grows.
-            return 0.;
-        }
-    }
-    share
 }
 
 /// Fit one split. The last resort scales dividers and all minimums together.
@@ -176,7 +198,7 @@ fn lengths(
         return (sizes, gap * scale);
     }
     let room = extent - dividers;
-    let extra = unused_share(children, d, extent, gap);
+    let budget = SplitBudget::new(children, d, extent, gap);
     let mut flexible = Vec::new();
     let mut scalable = Vec::new();
     let mut comfort = Vec::with_capacity(children.len());
@@ -184,17 +206,19 @@ fn lengths(
     for (i, (node, fraction)) in children.iter().enumerate() {
         let target = required(node, gap)[d];
         let natural = wish(node, None, d, extent);
-        let mut fraction = *fraction;
-        if natural.is_none() {
+        let want = if let Some(fixed) = natural {
+            wish(node, *fraction, d, extent).unwrap_or(fixed)
+        } else {
             scalable.push(i);
-            fraction = fraction.map(|f| f + extra);
+            match fraction {
+                Some(f) => budget.pixels(i, f + budget.extra),
+                None => {
+                    flexible.push(i);
+                    target
+                }
+            }
         }
-        let want = wish(node, fraction, d, extent)
-            .unwrap_or_else(|| {
-                flexible.push(i);
-                target
-            })
-            .max(sizes[i]);
+        .max(sizes[i]);
         // An explicit choice below chart comfort is already a concession.
         comfort.push(target.min(want));
         wants.push(want);
@@ -211,45 +235,8 @@ fn lengths(
             wants[*rest] = sizes[*rest];
         }
     }
-    let full = extra > 0.
-        || (flexible.is_empty()
-            && (children.iter().filter_map(|(_, f)| *f).sum::<f32>() - 1.).abs() < 1e-6);
-    if full && scalable.len() < children.len() {
-        let available = room
-            - children
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (node, _))| wish(node, None, d, extent).map(|_| wants[i]))
-                .sum::<f32>();
-        for &i in &scalable {
-            wants[i] = ((children[i].1.unwrap_or_default() + extra) * available).max(sizes[i]);
-            comfort[i] = comfort[i].min(wants[i]);
-        }
-    }
-    // Full fractions describe the whole split. Its first slot pays for the dividers,
-    // matching the implicit flexible child in a native fully specified row.
-    if scalable.len() == children.len() && full && !wants.is_empty() {
-        let rest = room - wants[1..].iter().sum::<f32>();
-        if rest + 0.001 >= sizes[0] {
-            wants[0] = rest;
-            return (wants, gap);
-        }
-    }
-    // When every chart is below comfort, respect an explicit concession before
-    // redistributing the shortage. The remaining chart takes the free pixels.
-    if flexible.len() == 1
-        && wants
-            .iter()
-            .zip(&comfort)
-            .all(|(want, target)| want == target)
-    {
-        let rest = flexible[0];
-        let available = room - wants.iter().sum::<f32>() + wants[rest];
-        if available >= sizes[rest] {
-            wants[rest] = available;
-            return (wants, gap);
-        }
-    }
+    // Each set of targets grows by at most the added room. Interpolating from
+    // minimums to comfort and then to wishes keeps every length nondecreasing.
     let comfortable = comfort.iter().sum::<f32>();
     if room < comfortable {
         let scale = (extent - floor) / (comfortable + dividers - floor).max(f32::EPSILON);
@@ -362,8 +349,8 @@ pub fn resize_split(
     save_lengths(children, d, extent, gap, &before, after, index);
 }
 
-/// Claim spare space once, then preserve the changed slots' own sum.
-/// A fixed strip stores pixels and its sized donor pays before a flexible sibling.
+/// Claim spare space before sharing the moving slots' budget. A chart that gives
+/// up comfort must explicitly retain the space it used to pay for fixed edges.
 fn save_lengths(
     children: &mut [(PresetNode, Option<f32>)],
     d: usize,
@@ -377,7 +364,7 @@ fn save_lengths(
     if !(0..children.len()).any(changed) {
         return;
     }
-    let extra = unused_share(children, d, extent, gap);
+    let budget = SplitBudget::new(children, d, extent, gap);
     let mut moving = Vec::new();
     let mut other_rest = false;
     let mut fixed_changed = false;
@@ -392,13 +379,13 @@ fn save_lengths(
                 fixed_changed = true;
             }
             if wish(node, None, d, extent).is_some() {
-                fixed += before[i];
+                fixed += after[i];
                 free -= fraction.unwrap_or_default();
                 continue;
             }
         }
-        if extra > 0. {
-            *fraction = fraction.map(|f| f + extra);
+        if budget.extra > 0. {
+            *fraction = fraction.map(|f| f + budget.extra);
         }
         if changed(i) {
             moving.push(i);
@@ -414,15 +401,35 @@ fn save_lengths(
     let remainder =
         rest.max_by_key(|&i| (after[i] >= required(&children[i].0, gap)[d], i != dragged));
     if remainder.is_some() || (fixed_changed && other_rest) {
-        // Keep a moving remainder implicit. With an untouched remainder the
-        // changed flexible slots must both state their new lengths.
+        // With two charts the remaining one already concedes to its sized peer.
+        // Otherwise an implicit chart would reclaim comfort on the next projection.
+        let mut charge = None;
         if let Some(rest) = remainder.filter(|_| !other_rest) {
-            moving.retain(|&i| i != rest);
+            let comfort = required(&children[rest].0, gap)[d];
+            if after[rest] < comfort
+                && chart_column(&children[rest].0, d, gap)
+                && !children
+                    .iter()
+                    .enumerate()
+                    .any(|(i, (node, _))| i != rest && chart_column(node, d, gap))
+            {
+                charge = Some(rest);
+            } else {
+                moving.retain(|&i| i != rest);
+            }
         }
-        let total = moving.iter().map(|&i| after[i]).sum::<f32>();
+        let charge_px = fixed + gap * children.len().saturating_sub(1) as f32;
+        let pixels = |i: usize| {
+            if Some(i) == charge {
+                after[i] + charge_px
+            } else {
+                after[i]
+            }
+        };
+        let total = moving.iter().map(|&i| pixels(i)).sum::<f32>();
         let scale = (1. / extent).min(free.max(0.) / total.max(1.));
         for i in moving {
-            children[i].1 = Some((after[i] * scale).clamp(0., 1.));
+            children[i].1 = Some((pixels(i) * scale).clamp(0., 1.));
         }
         return;
     }
@@ -430,24 +437,12 @@ fn save_lengths(
         return;
     }
     let sum = moving.iter().filter_map(|&i| children[i].1).sum::<f32>();
-    let full = !other_rest && (free - sum).abs() < 1e-6;
-    let gaps = gap * children.len().saturating_sub(1) as f32;
-    let room = if full && fixed > 0. {
-        extent - fixed - gaps
-    } else {
-        extent
-    };
-    let squeezed = room <= 0.
+    let squeezed = budget.room <= 0.
         || children.iter().enumerate().any(|(i, (child, fraction))| {
             if wish(child, None, d, extent).is_some() {
                 return false;
             }
-            let target = fraction.map_or_else(|| required(child, gap)[d], |f| f * room)
-                - if full && fixed == 0. && i == 0 {
-                    gaps
-                } else {
-                    0.
-                };
+            let target = fraction.map_or_else(|| required(child, gap)[d], |f| budget.pixels(i, f));
             target + 0.5 < minimum(child, gap)[d]
                 || (other_rest && before[i] + 0.5 < target)
                 || (changed(i) && target + after[i] - before[i] < 0.)
@@ -460,7 +455,7 @@ fn save_lengths(
         } else if squeezed {
             sum * (after[i] / total)
         } else {
-            children[i].1.unwrap_or_default() + (after[i] - before[i]) / room
+            children[i].1.unwrap_or_default() + (after[i] - before[i]) / budget.room
         };
         let size = size.clamp(0., left.min(1.));
         children[i].1 = Some(size);

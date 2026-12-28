@@ -54,6 +54,156 @@ fn shares(tree: &PresetTopology) -> Vec<Option<f32>> {
     children.iter().map(|(_, f)| *f).collect()
 }
 
+/// A flexible chart can pay for a table down to its hard minimum, even after a restart.
+#[test]
+fn flexible_chart_saves_a_release_below_comfort() {
+    for fixed in [false, true] {
+        let mut tree = row(&["ChartTabs", "Orders"], &[None, Some(0.5)]);
+        let (width, end) = if fixed {
+            let Node::Split { children, .. } = &mut tree.center else {
+                panic!("split")
+            };
+            let mut coins = panel("Coins");
+            let Node::Panel { fixed_px, .. } = &mut coins else {
+                panic!("panel")
+            };
+            *fixed_px = Some(340.);
+            children[1].1 = Some(0.15);
+            children.insert(0, (panel("Log"), Some(0.2)));
+            children.insert(0, (coins, Some(0.)));
+            (1800., 500.)
+        } else {
+            (1366., 900.)
+        };
+        let host = [width, 900.];
+        let mut local = bridge::Projection::new(tree, host);
+        let before = drawn(&local.layout.center, width);
+        let last = before.len() - 1;
+        let saved = release(&mut local, last, end - before[last], width);
+        let after = drawn(&bridge::project(&saved, host).center, width);
+        let expected = if fixed {
+            vec![340., 360., 582., 500.]
+        } else {
+            vec![460., 900.]
+        };
+        assert!(
+            after
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| (a - b).abs() < 0.01),
+            "{after:?} vs {expected:?}"
+        );
+        assert!(shares(&saved)[last - 1].is_some());
+    }
+}
+
+/// Exercise both axes and every handle with closed and temporarily absent panels.
+/// A fresh projection must match the held release for every slot whose wishes fit.
+#[test]
+fn random_releases_refit_at_every_width() {
+    let mut seed = 9307_u32;
+    let mut next = |limit: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % limit
+    };
+    let mut refits = [0; 2];
+    for width in 500..=3000 {
+        let extent = width as f32;
+        let d = next(2) as usize;
+        let mut host = [1400., 900.];
+        host[d] = extent;
+        let mut names = ["Orders", "ChartTabs", "Log"];
+        if next(3) == 0 {
+            names[2] = "ChartTabs~copy";
+        }
+        names.rotate_left(next(3) as usize);
+        let mut fractions = [None; 3];
+        for f in &mut fractions {
+            *f = (next(3) != 0).then(|| (5 + next(22)) as f32 / 100.);
+        }
+        let mut full = row(&names, &fractions);
+        let Node::Split { axis, children, .. } = &mut full.center else {
+            panic!("split")
+        };
+        let strip = d == 1 && next(3) != 0;
+        if d == 1 {
+            *axis = Axis::Vertical;
+        }
+        if strip {
+            children.push((panel("DetectsStrip"), Some(0.)));
+        }
+        children.push((panel("Assets"), Some(0.2)));
+        let mut visible = full.clone();
+        visible.retain_panels(|name| name != "Assets");
+        let detached = next(2) == 0;
+        let mut local = bridge::Projection::new(visible.clone(), host);
+        let before = drawn(&local.layout.center, extent);
+        let handle = next(before.len() as u32) as usize;
+        let delta = next(901) as f32 - 450.;
+        let changed = release(&mut local, handle, delta, extent);
+        let released = drawn(&local.layout.center, extent);
+        let saved = if detached {
+            let mut kept = round_trip(&super::super::slots::keep(
+                changed.clone(),
+                full,
+                &["Assets".into()],
+                host,
+            ));
+            kept.retain_panels(|name| name != "Assets");
+            kept
+        } else {
+            changed.clone()
+        };
+        // A capped hidden reservation can only be paid from the visible increase.
+        let sizes = shares(&changed);
+        let minimum_hidden = ((if d == 0 { 220. } else { 112. }) / extent).min(0.2);
+        let loan = if sizes[..3].iter().all(Option::is_some) {
+            sizes[..3].iter().flatten().copied().fold(1., f32::min) * 3.
+        } else {
+            0.
+        };
+        let capped =
+            detached && sizes.iter().flatten().sum::<f32>() + minimum_hidden - loan > 1.000001;
+        let full_strip_drag =
+            strip && fractions.iter().all(Option::is_some) && (released[3] - before[3]).abs() > 0.5;
+        let compressed = names.iter().enumerate().any(|(i, name)| {
+            let chart = name.starts_with("ChartTabs");
+            let floor = match (d, chart) {
+                (0, true) if fractions[i].is_none() => 640.,
+                (0, true) => 320.,
+                (0, false) => 220.,
+                (_, true) => 180.,
+                (_, false) => 112.,
+            };
+            before[i] <= floor + 0.001
+        });
+        let fresh = drawn(&bridge::project(&saved, host).center, extent);
+        if !compressed && !full_strip_drag && !capped {
+            refits[d] += 1;
+            assert!(
+                fresh
+                    .iter()
+                    .zip(&released)
+                    .all(|(a, b)| (a - b).abs() <= 1.),
+                "{extent} {visible:?} {before:?} handle {handle} delta {delta}: {released:?} -> {fresh:?} {saved:?}"
+            );
+        }
+        // Even a compressed or capped split must grow continuously.
+        for (tree, at_width) in [(&visible, &before), (&saved, &fresh)] {
+            host[d] = extent + 1.;
+            let wider = drawn(&bridge::project(tree, host).center, extent + 1.);
+            assert!(
+                at_width
+                    .iter()
+                    .zip(&wider)
+                    .all(|(a, b)| (-0.001..=2.).contains(&(b - a))),
+                "{extent} {tree:?}: {at_width:?} -> {wider:?}"
+            );
+        }
+    }
+    assert!(refits.iter().all(|&count| count > 300), "{refits:?}");
+}
+
 /// A long drag after closing a column must survive a fresh fit at every scale.
 #[test]
 fn random_closed_columns_restore_released_lengths() {

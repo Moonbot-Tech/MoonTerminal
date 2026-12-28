@@ -198,7 +198,7 @@ fn fractional_spare_is_not_a_donor() {
     assert_eq!(children, before);
 }
 
-/// In a squeezed row the displaced pair share their former sum by released pixels.
+/// A compressed pair must divide its effective budget, including the unclaimed tenth.
 #[test]
 fn squeezed_pair_divides_only_its_own_budget() {
     let mut children = vec![
@@ -217,9 +217,126 @@ fn squeezed_pair_divides_only_its_own_budget() {
         &mut sizes,
     );
     for (i, pixels) in [(0, 420.), (1, 500.)] {
-        assert!((children[i].1.expect("sized") - pixels * 0.6 / 920.).abs() < 1e-6);
+        assert!((children[i].1.expect("sized") - pixels * (2. / 3.) / 920.).abs() < 1e-6);
     }
-    assert_eq!(children[2].1, Some(0.3));
+    assert!((children[2].1.expect("third") - 1. / 3.).abs() < 1e-6);
+}
+
+/// Closing the fourth column gives each survivor a tenth even below the first floor.
+#[test]
+fn closed_slot_is_shared_before_squeezing() {
+    let mut children = vec![
+        (panel("Orders"), Some(0.1)),
+        (panel("Log"), Some(0.3)),
+        (panel("News"), Some(0.3)),
+    ];
+    let (mut pixels, _) = lengths(&children, 0, 1100., 6., false);
+    assert!((pixels[0] - 220.).abs() < 0.001, "{pixels:?}");
+    resize_split(
+        &mut children,
+        Axis::Horizontal,
+        1100.,
+        6.,
+        0,
+        240.,
+        &mut pixels,
+    );
+    assert!((pixels[0] - 240.).abs() < 0.001);
+    assert!((children[2].1.expect("far") - 0.4).abs() < 1e-6);
+    assert!((children[0].1.expect("first") - 0.6 * 240. / (240. + pixels[1])).abs() < 1e-6);
+}
+
+/// A chart crossing comfort must absorb the same dividers as when it took the rest.
+#[test]
+fn chart_concession_keeps_both_tables_after_reload() {
+    for (index, basis, expected) in [
+        (0, 500., [500., 580.8, 273.2]),
+        (2, 500., [273.2, 580.8, 500.]),
+    ] {
+        let mut children = vec![
+            (panel("Orders"), Some(0.2)),
+            (panel("ChartTabs"), None),
+            (panel("Log"), Some(0.2)),
+        ];
+        let (mut pixels, _) = lengths(&children, 0, 1366., 6., false);
+        resize_split(
+            &mut children,
+            Axis::Horizontal,
+            1366.,
+            6.,
+            index,
+            basis,
+            &mut pixels,
+        );
+        let (fresh, _) = lengths(&children, 0, 1366., 6., false);
+        assert!(
+            fresh
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.01),
+            "{fresh:?}"
+        );
+        assert_eq!(children[2 - index].1, Some(0.2));
+        assert!((children[1].1.expect("chart") * 1366. - 592.8).abs() < 0.01);
+    }
+}
+
+/// Growing past the first column's floor must not switch to a different split.
+#[test]
+fn spare_shares_are_continuous_at_the_floor() {
+    let children = [
+        (panel("Orders"), Some(0.1)),
+        (panel("Log"), Some(0.3)),
+        (panel("News"), Some(0.3)),
+    ];
+    let (before, _) = lengths(&children, 0, 1159., 6., false);
+    let (after, _) = lengths(&children, 0, 1160., 6., false);
+    for (a, b) in before.iter().zip(&after) {
+        assert!((-0.001..=2.).contains(&(b - a)), "{before:?} -> {after:?}");
+    }
+}
+
+/// A width-dependent choice of denominator or comfort can move a divider backwards.
+/// Sweep every adjacent pair, including minimum, comfort and proportional squeeze.
+#[test]
+fn random_splits_grow_monotonically() {
+    let mut seed = 1981_u32;
+    let mut next = |limit: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % limit
+    };
+    for sample in 0..24 {
+        let d = sample % 2;
+        let mut children = vec![
+            (panel("Orders"), Some(next(30) as f32 / 100.)),
+            (
+                panel("ChartTabs"),
+                (sample % 3 != 0).then(|| next(35) as f32 / 100.),
+            ),
+            (
+                panel(if next(2) == 0 {
+                    "ChartTabs~copy"
+                } else {
+                    "Log"
+                }),
+                Some(next(25) as f32 / 100.),
+            ),
+        ];
+        if d == 1 {
+            children.insert(next(4) as usize, (panel("DetectsStrip"), Some(0.)));
+        }
+        let mut previous = lengths(&children, d, 500., 6., false).0;
+        for width in 501..=3000 {
+            let (current, _) = lengths(&children, d, width as f32, 6., false);
+            for (a, b) in previous.iter().zip(&current) {
+                assert!(
+                    (-0.001..=2.).contains(&(b - a)),
+                    "{children:?} at {width}: {previous:?} -> {current:?}"
+                );
+            }
+            previous = current;
+        }
+    }
 }
 
 /// Charging the gaps and strip to ordinary rows would distort the requested ratio.
