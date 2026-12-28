@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://moonbot.pro">
+  <a href="https://moonbot.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonterminal_logo">
     <img src="assets/moonbot-logo-full.svg" alt="Moonbot" height="44">
   </a>
 </p>
@@ -33,11 +33,11 @@
 </p>
 
 <p align="center">
-  <a href="https://moonterminal.pro/"><b>moonterminal.pro</b></a> — downloads, the user guide and FAQ in eight languages ·
+  <a href="https://moonterminal.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonterminal_site"><b>moonterminal.pro</b></a> — downloads, the user guide and FAQ in eight languages ·
   <a href="https://moonbot-tech.github.io/MoonTerminal/">Interface tour</a>
 </p>
 
-MoonTerminal is a desktop shell for Windows, macOS and Linux for controlling **[Moonbot](https://moonbot.pro)** cores: charts, orders, reports and strategies in one window. The terminal does not trade by itself: it connects to a Moonbot core with a key. The source code is public on GitHub. It is not affiliated with moonterminal.io or with third-party Telegram trading bots under similar names.
+MoonTerminal is a desktop shell for Windows, macOS and Linux for controlling **[Moonbot](https://moonbot.pro/?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_readme)** cores: charts, orders, reports and strategies in one window. The terminal does not trade by itself: it connects to a Moonbot core with a key. The source code is public on GitHub. It is not affiliated with moonterminal.io or with third-party Telegram trading bots under similar names.
 
 MoonStation, the server component of MoonTerminal, includes a built-in MCP server. Connect Codex, Claude or ChatGPT to read reports and logs from your Moonbot trading cores. In **Settings → AI access**, choose which cores to share and whether the assistant can manage strategies, trade or change settings on each one. Without a Station, MoonTerminal itself lets AI applications on the same computer read your cores while it is open. [Connect an AI assistant to your Station](https://github.com/Moonbot-Tech/MoonDoc/blob/main/reference/station-mcp-guide.md#connection-and-permissions) · [Market diagnostics](docs/STATION_MARKET_READS.md)
 
@@ -200,7 +200,7 @@ Get-FileHash .\MoonTerminal.exe -Algorithm SHA256
 
 | Guide | What's inside |
 |---|---|
-| [User guide](https://moonterminal.pro/) | The website: downloads, the interface reference, the FAQ and the version history in eight languages |
+| [User guide](https://moonterminal.pro/?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_guide) | The website: downloads, the interface reference, the FAQ and the version history in eight languages |
 | [Interface tour](https://moonbot-tech.github.io/MoonTerminal/) | Interactive tour: the main-window map, first connection, panels, hotkeys |
 | [Architecture](docs/ARCHITECTURE.md) | Crates, per-platform GPU rendering, and the live data path |
 | [MoonTerminal decision map](docs/DECISIONS.md) | [Start from a change](docs/DECISIONS.md#start-from-a-change) and follow its effects across orders, charts, reports and other clients |
@@ -212,5 +212,5 @@ Get-FileHash .\MoonTerminal.exe -Algorithm SHA256
 ---
 
 <p align="center">
-  Moonbot · Advanced terminal for cryptocurrency trading · <a href="https://moonbot.pro">moonbot.pro</a>
+  Moonbot · Advanced terminal for cryptocurrency trading · <a href="https://moonbot.pro/?utm_source=github&amp;utm_medium=social&amp;utm_campaign=organic&amp;utm_content=moonterminal_footer">moonbot.pro</a>
 </p>

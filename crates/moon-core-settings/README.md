@@ -88,17 +88,17 @@ from a fresh base without counting the missing echo as a rejection.
 consumes an attempt and produces no `Submitted` event. `prepare_reconnect` resets
 the send budget for queued edits.
 
-[main]: https://moonbot.pro/documentation/settings-button/settings-main-tab
-[leverage]: https://moonbot.pro/documentation/show-markets-button-and-marketstable-window/markets-table-overview
-[window]: https://moonbot.pro/documentation/settings-user-interface-tab/main-window-settings-area
-[autostart]: https://moonbot.pro/documentation/settings-button/settings-autostart-tab
-[autobuy]: https://moonbot.pro/documentation/settings-autobuy-tab/signals-detection-rules-settings-zone
-[system]: https://moonbot.pro/documentation/settings-advanced-tab/system
-[engine]: https://moonbot.pro/documentation/settings-advanced-tab/engine-settings
-[remote]: https://moonbot.pro/documentation/settings-advanced-tab/remote
-[charts]: https://moonbot.pro/documentation/settings-user-interface-tab/markets-charts-settings-area
-[candles]: https://moonbot.pro/documentation/main-terminal-window-with-advanced-settings/order-books-buy-and-sell
-[hotkeys]: https://moonbot.pro/documentation/settings-hotkeys-tab/tabs-section
-[telegram]: https://moonbot.pro/documentation/setting-telegram-tab/setting-telegram-tab
-[favorites]: https://moonbot.pro/documentation/main-terminal-window-with-advanced-settings/buttons-at-the-right-side-of-the-main-toolbar-window-of-the-terminal
+[main]: https://moonbot.pro/documentation/settings-button/settings-main-tab?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[leverage]: https://moonbot.pro/documentation/show-markets-button-and-marketstable-window/markets-table-overview?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[window]: https://moonbot.pro/documentation/settings-user-interface-tab/main-window-settings-area?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[autostart]: https://moonbot.pro/documentation/settings-button/settings-autostart-tab?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[autobuy]: https://moonbot.pro/documentation/settings-autobuy-tab/signals-detection-rules-settings-zone?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[system]: https://moonbot.pro/documentation/settings-advanced-tab/system?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[engine]: https://moonbot.pro/documentation/settings-advanced-tab/engine-settings?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[remote]: https://moonbot.pro/documentation/settings-advanced-tab/remote?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[charts]: https://moonbot.pro/documentation/settings-user-interface-tab/markets-charts-settings-area?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[candles]: https://moonbot.pro/documentation/main-terminal-window-with-advanced-settings/order-books-buy-and-sell?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[hotkeys]: https://moonbot.pro/documentation/settings-hotkeys-tab/tabs-section?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[telegram]: https://moonbot.pro/documentation/setting-telegram-tab/setting-telegram-tab?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
+[favorites]: https://moonbot.pro/documentation/main-terminal-window-with-advanced-settings/buttons-at-the-right-side-of-the-main-toolbar-window-of-the-terminal?utm_source=github&utm_medium=social&utm_campaign=organic&utm_content=moonterminal_settings
 [fake-core]: https://github.com/Moonbot-Tech/MoonTerminal/blob/main/crates/moon-core-settings/tests/fake_core.rs
