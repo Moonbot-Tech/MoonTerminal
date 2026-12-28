@@ -81,14 +81,13 @@ pub fn clean_record(cleaner: &mut Cleaner, source: logs::Source, line: &str) -> 
     Some(result.text)
 }
 
-/// Reserve coverage, headings and two omission markers per requested source after the draft.
+/// Measure real gaps and the widest collector annotations before admitting any log bytes.
 pub fn budget(input: &ReportInput, cleaner: &mut Cleaner) -> usize {
-    let draft = assemble(input, cleaner, &[], "");
-    let sources = input.logs.cores.len() + usize::from(input.logs.terminal);
+    let blocks = coverage::draft(input);
+    let draft = assemble(input, cleaner, &blocks, "");
     LIMIT
         .saturating_sub(draft.text.len())
         .saturating_sub(header::WORD_BYTES)
-        .saturating_sub(sources.saturating_mul(2048))
 }
 
 /// The verdict selects both the incident and its interpretation.
@@ -98,25 +97,41 @@ struct Crash<'a> {
     kind: runs::Kind,
 }
 
-/// An automatic entry keeps its own incident even if the click comes a day later.
-fn recent(input: &ReportInput) -> Option<Crash<'_>> {
-    let facts = input.last_crash.as_ref()?;
+/// Never substitute a recovered incident for the fatal one.
+fn assess(facts: &CrashFacts) -> Option<Crash<'_>> {
     let assessment = runs::verdict(facts.own_run(), Some(&facts.crash));
-    let event = assessment.fatal?;
-    let attached = matches!(input.origin, Origin::Crash { at } if at == event.at);
-    (attached || (0..DAY_MS).contains(&input.pressed_at.saturating_sub(event.at))).then_some(
-        Crash {
-            facts,
-            event,
-            kind: assessment.kind?,
-        },
-    )
+    Some(Crash {
+        facts,
+        event: assessment.fatal?,
+        kind: assessment.kind?,
+    })
+}
+
+/// An automatic entry keeps its own incident even if the click comes a day later.
+fn attached(input: &ReportInput) -> Option<Crash<'_>> {
+    let (at, facts) = match &input.origin {
+        Origin::Crash { at } => (*at, input.last_crash.as_ref()?),
+        Origin::AttachedCrash { at, facts } => (*at, facts.as_ref()),
+        _ => return None,
+    };
+    assess(facts).filter(|c| c.event.at == at)
+}
+
+/// The current run's links cannot describe the incident that prompted a restart.
+fn failed_run<'a>(
+    input: &'a ReportInput,
+    crash: Option<&Crash<'a>>,
+) -> Option<&'a runs::RunRecord> {
+    match &input.origin {
+        Origin::Frozen { run, .. } => Some(run),
+        _ => crash.and_then(|c| c.facts.own_run()),
+    }
 }
 
 /// Only incidents from the selected run can explain an automatic report.
 fn failure(input: &ReportInput) -> Option<i64> {
     match input.origin {
-        Origin::Crash { at } => Some(at),
+        Origin::Crash { at } | Origin::AttachedCrash { at, .. } => Some(at),
         Origin::Frozen { since, .. } => Some(since),
         _ => None,
     }
@@ -127,6 +142,7 @@ fn field(cleaner: &mut Cleaner, field: Field) -> String {
     match field {
         Field::Literal(text) => text,
         Field::ForCleaner(text) => quote(cleaner, Some(&text)),
+        Field::Code(text) => cleaner.code(&text).replace(['\r', '\n', '\t'], " "),
     }
 }
 
@@ -143,18 +159,18 @@ fn assemble(
     blocks: &[LogBlock],
     words: &str,
 ) -> Report {
-    let crash = recent(input);
-    let attached = crash
+    let selected = attached(input);
+    let attached = selected.as_ref();
+    let latest = input
+        .last_crash
         .as_ref()
-        .filter(|c| matches!(input.origin, Origin::Crash { at } if at == c.event.at));
-    let previous = match &input.origin {
-        Origin::Frozen { run, .. } => Some(run.as_ref()),
-        Origin::Crash { .. } => attached.and_then(|c| c.facts.own_run()),
-        _ => None,
-    };
+        .and_then(assess)
+        .filter(|c| (0..DAY_MS).contains(&input.pressed_at.saturating_sub(c.event.at)));
+    let last_at = latest.as_ref().map(|c| c.event.at);
+    let previous = failed_run(input, attached);
     let mut parts = vec![
         header::render(input, words),
-        notes::render(input, attached, previous, cleaner),
+        notes::render(input, attached, previous, last_at, cleaner),
     ];
     let object = !matches!(input.origin, Origin::StatusBar | Origin::Hotkey { .. });
     if object {
@@ -170,20 +186,19 @@ fn assemble(
     if !object {
         parts.push(origin::render(input, attached, cleaner));
     }
-    parts.push(system::render(
-        &input.system,
-        crash
-            .as_ref()
-            .map(|c| c.event.at)
-            .filter(|at| (0..DAY_MS).contains(&input.pressed_at.saturating_sub(*at))),
-        cleaner,
-    ));
-    parts.push(coverage::summary(input, blocks));
+    parts.push(system::render(&input.system, last_at, cleaner));
+    parts.push(coverage::summary(input, blocks, previous));
     let mut report = Report::default();
     if !report.append("Отчёт", &parts.join("\n\n")) {
         return report;
     }
-    if let Some(lines) = crash.and_then(|c| crash_text::section(c.facts, &input.system)) {
+    let other = latest.as_ref().filter(|c| {
+        attached.is_none_or(|a| a.facts.crash.id != c.facts.crash.id || a.event.at != c.event.at)
+    });
+    for crash in attached.into_iter().chain(other) {
+        let Some(lines) = crash_text::section(crash.facts, &input.system) else {
+            continue;
+        };
         let body = lines
             .into_iter()
             .map(|line| {

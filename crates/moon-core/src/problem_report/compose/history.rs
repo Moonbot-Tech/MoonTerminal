@@ -8,16 +8,14 @@ const EVENTS: usize = 96;
 
 /// Do not round a partial observation up to a full half hour.
 pub(super) fn coverage(ms: Option<i64>, gaps: &[Unwatched], click: i64) -> String {
-    let Some(ms) = ms else {
-        return "время наблюдения неизвестно".into();
-    };
-    let mut span = if ms >= 60_000 && ms % 60_000 == 0 {
-        let n = (ms / 60_000) as u64;
-        format!("за {n} {}", plural(n, ["минуту", "минуты", "минут"]))
-    } else if ms >= 60_000 {
-        format!("за {} мин {} с", ms / 60_000, ms / 1000 % 60)
-    } else {
-        format!("за {} с", ms / 1000)
+    let mut span = match ms {
+        None => "время наблюдения неизвестно".into(),
+        Some(ms) if ms >= 60_000 && ms % 60_000 == 0 => {
+            let n = (ms / 60_000) as u64;
+            format!("за {n} {}", plural(n, ["минуту", "минуты", "минут"]))
+        }
+        Some(ms) if ms >= 60_000 => format!("за {} мин {} с", ms / 60_000, ms / 1000 % 60),
+        Some(ms) => format!("за {} с", ms / 1000),
     };
     for gap in gaps {
         span.push_str(&format!(
@@ -93,14 +91,25 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
         let h = &c.history;
         let row = orders::row(input, c.uid);
         let change = row.and_then(|r| r.changed_ms.zip(r.shown));
-        if h.events.is_empty() && change.is_none() && h.unwatched.is_empty() {
+        if h.events.is_empty()
+            && change.is_none()
+            && h.unwatched.is_empty()
+            && h.grace_intervals.is_empty()
+        {
             continue;
         }
-        let span = coverage(
+        let mut span = coverage(
             h.covered_ms(input.pressed_at),
             &h.unwatched,
             input.pressed_at,
         );
+        for grace in &h.grace_intervals {
+            span.push_str(&format!(
+                ", после подключения задержку ордеров не измеряли {} .. {}",
+                moment(grace.from_ms, input.pressed_at),
+                moment(grace.to_ms, input.pressed_at)
+            ));
+        }
         let mut lines = vec![format!("ОРДЕРА, Ядро {}, история {span}", c.uid)];
         let omitted = h.events.len().saturating_sub(EVENTS);
         if omitted != 0 {

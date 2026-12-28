@@ -1,5 +1,6 @@
 //! Full-file oracles and boundary cases for the preview and clipboard.
 
+mod evidence;
 mod fixtures;
 
 use super::*;
@@ -15,6 +16,19 @@ fn file(name: &str, input: &ReportInput) -> Report {
     let dir = tempfile::tempdir().unwrap();
     let mut r = run();
     let mut memory = Vec::new();
+    if name == "core_log" {
+        r.facts.entries.push(runs::Fact::LogFile {
+            uid: 3,
+            file: "CORE_A".into(),
+            from: r.start,
+            to: None,
+        });
+        std::fs::write(
+            dir.path().join("2026-12-27_CORE_A.log"),
+            "14:17:58.004\tINFO\t\t(48190) SOLUSDT position opened side=short\n",
+        )
+        .unwrap();
+    }
     if name == "no_disk" {
         r.disk_logging = false;
         memory.push(crate::applog::LogLine {
@@ -38,7 +52,7 @@ fn file(name: &str, input: &ReportInput) -> Report {
         crash: None,
     };
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let blocks = logs::collect_in(
+    let mut blocks = logs::collect_in(
         dir.path(),
         &input.logs,
         &[previous],
@@ -48,6 +62,10 @@ fn file(name: &str, input: &ReportInput) -> Report {
         |s, l| clean_record(&mut cleaner, s, l),
         |_, _| {},
     );
+    if name == "no_disk" {
+        // This fixture represents a confirmed tail. Prefix recovery has a separate oracle.
+        blocks[0].notes.memory_is_tail = true;
+    }
     compose(input, &mut cleaner, &blocks)
 }
 
@@ -75,7 +93,12 @@ fn compare(name: &str, expected: &str) {
         .map(|s| &report.text[s.range.clone()])
         .collect::<Vec<_>>();
     assert_eq!(slices.join("\n\n\n"), report.text);
-    assert_eq!(report.sections.last().unwrap().title, "Лог терминала");
+    let last = if name == "core_log" {
+        "Лог ядра 3"
+    } else {
+        "Лог терминала"
+    };
+    assert_eq!(report.sections.last().unwrap().title, last);
 }
 
 /// Each independently reviewed file is the entire export, including section separators.
@@ -91,7 +114,7 @@ macro_rules! golden {
 
 golden!(
     deal, badtime, windows, linux, panic, frozen, waiting, hidden, silent, feed_off, compact,
-    no_cores, no_disk, update, second, empty, order, trade, fault
+    no_cores, no_disk, update, second, empty, order, trade, fault, core_log
 );
 
 /// A build label or system default must never supply an unrelated measured value.
@@ -149,9 +172,9 @@ fn native_module_is_still_cleaned() {
     })
     .unwrap();
     let text = compose(&i, &mut cleaner, &[]).text;
-    assert!(text.contains("<адрес>+0x01234"));
-    assert!(text.contains("место        <адрес>+0xABCD, поток"));
-    assert!(text.contains("at instruction 0x00007FF6A1BA4F2C (<адрес>+0xABCD)"));
+    assert!(text.contains("<модуль>+0x01234"));
+    assert!(text.contains("место        <модуль>+0xABCD, поток"));
+    assert!(text.contains("at instruction 0x00007FF6A1BA4F2C (<модуль>+0xABCD)"));
     assert!(!text.contains("HiddenModule"));
     assert!(!text.contains("private"));
 }
@@ -214,15 +237,15 @@ fn notes_rank_observations_across_cores() {
         });
     }
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let notes = notes::render(&i, None, None, &mut cleaner);
+    let notes = notes::render(&i, None, None, None, &mut cleaner);
     let mut lines = notes.lines().skip(1);
     for expected in [
         "Ядро 4       идёт подключение",
         "Ядро 5       нет связи",
         "Ядро 6       подключение выключено",
         "поток ордеров выключен",
-        "связь рвалась 1 раз",
         "про остальные 4 неизвестно",
+        "связь рвалась 1 раз",
         "потери 3 %",
         "пинг 500 мс",
     ] {
@@ -241,7 +264,7 @@ fn notes_need_known_discrepancies() {
     for shown in [None, Some(7), Some(usize::MAX)] {
         i.table.as_mut().unwrap().rows[0].shown = shown;
         assert!(
-            notes::render(&i, None, None, &mut cleaner)
+            notes::render(&i, None, None, None, &mut cleaner)
                 .ends_with("явных отклонений не видно, таблицы ниже")
         );
     }
@@ -265,7 +288,11 @@ fn location_paths() {
         };
         assert_eq!(
             crash_text::location(&event),
-            Field::ForCleaner(expected.into())
+            if expected.starts_with("client/src/") {
+                Field::Code(expected.into())
+            } else {
+                Field::ForCleaner(expected.into())
+            }
         );
     }
 }
@@ -501,7 +528,11 @@ fn edited_words_keep_all_sources() {
         preview(&report);
         assert!(report.text.contains(&i.words));
         assert_eq!(report.sections.len(), 4);
-        assert_eq!(report.text.matches("полный").count(), 3);
+        assert_eq!(report.text.matches("полный").count(), 1);
+        assert_eq!(
+            report.text.matches("всё, что дошло до терминала").count(),
+            2
+        );
         for (block, section) in blocks.iter().zip(&report.sections[1..]) {
             let (_, rows) = report.text[section.range.clone()].split_once('\n').unwrap();
             assert!(
@@ -625,7 +656,8 @@ fn different_revision_and_foreign_frame() {
         .insert(0, "other +0x40".into());
     let text = file("linux", &i).text;
     assert!(text.contains("место        неизвестно, стек ниже, главный поток"));
-    assert!(text.contains("0: other+0x40"));
+    assert!(text.contains("0: <модуль>+0x40"));
+    assert!(!text.contains("other+0x40"));
     assert!(text.contains("отчёт мог сделать сам macOS"));
     assert!(text.contains("release_base=неизвестно moonui=неизвестно"));
 }
@@ -647,6 +679,7 @@ fn previous_run_with_core_log() {
             .contains("связь и ордера неизвестны")
     );
     block.state = logs::CoverageState::Whole;
+    block.notes.offset_secs = Some(0);
     block.records.push(logs::CleanRecord {
         at_ms: at(11, 17, 58),
         text: "started".into(),
@@ -829,7 +862,7 @@ fn log_times_cross_midnight() {
     }
 }
 
-/// Ring-only rows need no disk clock warning. Each independent loss must still be named.
+/// Ring-only rows still need a clock warning. Each independent loss must be named.
 #[test]
 fn coverage_explains_clock_and_owner_gaps() {
     let block = LogBlock {
@@ -853,7 +886,7 @@ fn coverage_explains_clock_and_owner_gaps() {
     };
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
     let text = compose(&input(), &mut cleaner, &[block]).text;
-    assert!(!text.contains("часы ядра не сверены"));
+    assert_eq!(text.matches("часы ядра не сверены").count(), 2);
     for expected in [
         "строк без известного источника: 1 234",
         "часы переведены назад",

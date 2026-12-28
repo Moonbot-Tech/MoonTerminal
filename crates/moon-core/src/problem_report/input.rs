@@ -26,6 +26,7 @@ pub struct ReportInput {
     pub freezes: Vec<Freeze>,
     pub memory: Vec<MemorySample>,
     pub survived_panics: Vec<Incident>,
+    /// Most recent crash, independent of which incident opened the report.
     pub last_crash: Option<CrashFacts>,
     pub logs: LogRequest,
 }
@@ -51,8 +52,14 @@ pub enum Origin {
         reason: Option<String>,
         last_line_ms: Option<i64>,
     },
+    /// The latest crash opened the report, or only the verdict survived.
     Crash {
         at: i64,
+    },
+    /// An unseen incident can have a newer, already acknowledged successor.
+    AttachedCrash {
+        at: i64,
+        facts: Box<CrashFacts>,
     },
     Frozen {
         since: i64,

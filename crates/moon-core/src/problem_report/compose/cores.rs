@@ -3,17 +3,25 @@
 use super::*;
 
 /// Only saved drops reach the notes. A terminal log alone says nothing about a core.
-fn evidence(previous: Option<&runs::RunRecord>, blocks: &[LogBlock]) -> &'static str {
-    if previous.is_some_and(|run| {
-        run.facts
-            .entries
-            .iter()
-            .any(|f| matches!(f, runs::Fact::LinkDrop { .. }))
-    }) {
-        "обрывы связи выше; ордера неизвестны"
-    } else if blocks
+fn evidence(previous: Option<&runs::RunRecord>, blocks: &[LogBlock], until: i64) -> &'static str {
+    let Some(run) = previous else {
+        return "связь и ордера неизвестны";
+    };
+    if run
+        .facts
+        .entries
         .iter()
-        .any(|b| matches!(b.source, logs::Source::Core(_)) && !b.records.is_empty())
+        .any(|f| matches!(f, runs::Fact::LinkDrop { .. }))
+    {
+        "обрывы связи выше; ордера неизвестны"
+    } else if !run.facts.omitted
+        && blocks.iter().any(|b| {
+            matches!(b.source, logs::Source::Core(_))
+                && b.notes.offset_secs.is_some()
+                && b.records
+                    .iter()
+                    .any(|r| (run.start..=until).contains(&r.at_ms))
+        })
     {
         "обрывов не записано, смотри лог ниже; ордера неизвестны"
     } else {
@@ -76,8 +84,8 @@ pub(super) fn render(
     }
     let table = grid([2, 9, 12, 6, 6, 14, 10, 6], &[3, 4, 5], rows);
     if failure(input).is_some() {
-        let evidence = evidence(previous, blocks);
-        format!("ЯДРА, новый запуск, сейчас\n{table}\n  Перед концом прошлого запуска: {evidence}")
+        let evidence = evidence(previous, blocks, input.logs.until_utc_ms);
+        format!("ЯДРА, новый запуск, сейчас\n{table}\n  Перед концом запуска со сбоем: {evidence}")
     } else {
         format!("ЯДРА\n{table}")
     }

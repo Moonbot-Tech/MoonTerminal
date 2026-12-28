@@ -13,14 +13,19 @@ const PING_MS: u64 = 500;
 /// Only repeated history observations compete for space, independently for each core.
 #[derive(Default)]
 struct Notes {
-    lines: Vec<String>,
+    lines: Vec<(u8, String)>,
 }
 
 impl Notes {
     /// Keep a multi-line observation together.
     fn push(&mut self, mark: &str, subject: &str, message: impl FnOnce() -> String) {
+        let rank = match mark {
+            "!!" => 0,
+            "!" => 1,
+            _ => 2,
+        };
         self.lines
-            .push(format!("  {mark:<4}{subject:<13}{}", message()));
+            .push((rank, format!("  {mark:<4}{subject:<13}{}", message())));
     }
 }
 
@@ -31,14 +36,15 @@ fn cause(at: i64, click: i64, attached: Option<&Crash<'_>>) -> String {
     };
     if *kind == runs::Kind::Panic {
         return format!(
-            "{}, паника, дальше ни штатного выхода, ни признака жизни окна",
-            moment(at, click)
+            "{}, паника, {}",
+            moment(at, click),
+            crash_text::panic_evidence(facts.own_run(), event).0
         );
     }
     let code = event.code.as_ref().and_then(|v| v.parse::<u64>().ok());
     let reason = match (facts.platform, code) {
-        (crash_text::Platform::Posix, Some(11)) => "сигнал SIGSEGV".into(),
-        (crash_text::Platform::Posix, Some(n)) => format!("сигнал {n}"),
+        (crash_text::Platform::Posix, Some(n)) => crash_text::signal(n)
+            .map_or_else(|| format!("сигнал {n}"), |name| format!("сигнал {name}")),
         (crash_text::Platform::Windows, Some(0xC0000005)) => "access violation".into(),
         (_, Some(n)) => format!("код 0x{n:08X}"),
         (_, None) => UNKNOWN.into(),
@@ -92,7 +98,11 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
         let (Some(open), Some(shown), Some(hidden)) = (c.open, row.shown, row.hidden) else {
             continue;
         };
-        let missing = open.saturating_sub(shown).saturating_sub(hidden);
+        let waiting = c.waiting.as_ref().map_or(0, Vec::len);
+        let missing = open
+            .saturating_sub(shown)
+            .saturating_sub(hidden)
+            .saturating_sub(waiting);
         if missing > 0 {
             out.push("!!", &format!("Ядро {}", c.uid), || {
                 let rest = if missing == 1 {
@@ -100,7 +110,14 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
                 } else {
                     format!("про остальные {missing}")
                 };
-                format!("открыто {open}, в таблице {shown}, скрыто {hidden}, {rest} неизвестно")
+                let queue = if waiting == 0 {
+                    String::new()
+                } else {
+                    format!(", ждут рынок: {waiting}")
+                };
+                format!(
+                    "открыто {open}, в таблице {shown}, скрыто {hidden}{queue}, {rest} неизвестно"
+                )
             });
         }
     }
@@ -303,7 +320,7 @@ fn previous_links(out: &mut Notes, run: &runs::RunRecord, click: i64) {
     }
     if run.facts.omitted {
         out.push("!", "Терминал", || {
-            "часть наблюдений прошлого запуска утрачена".into()
+            "часть наблюдений запуска со сбоем утрачена".into()
         });
     }
 }
@@ -313,11 +330,12 @@ pub(super) fn render(
     input: &ReportInput,
     attached: Option<&Crash<'_>>,
     previous: Option<&runs::RunRecord>,
+    last_at: Option<i64>,
     cleaner: &mut Cleaner,
 ) -> String {
     let mut out = Notes::default();
     let heading = if failure(input).is_some() {
-        "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ в прошлом запуске, худшее сверху"
+        "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ в запуске со сбоем, худшее сверху"
     } else if input.cores.is_empty() {
         "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ, ядер в настройках нет"
     } else {
@@ -325,6 +343,11 @@ pub(super) fn render(
     };
     let click = input.pressed_at;
     if failure(input).is_none() {
+        if let Some(at) = last_at {
+            out.push("!!", "Падение", || {
+                format!("{}, запись ниже", moment(at, click))
+            });
+        }
         connections(&mut out, input);
         missing_rows(&mut out, input);
         network(&mut out, input);
@@ -338,7 +361,9 @@ pub(super) fn render(
         Origin::CoreFault { uid, reason, .. } => out.push("!!", &format!("Ядро {uid}"), || {
             quote(cleaner, reason.as_deref())
         }),
-        Origin::Crash { at } => out.push("!!", "Падение", || cause(*at, click, attached)),
+        Origin::Crash { at } | Origin::AttachedCrash { at, .. } => {
+            out.push("!!", "Падение", || cause(*at, click, attached))
+        }
         Origin::Frozen { since, .. } => out.push("!!", "Зависание", || {
             format!(
                 "экран перестал отвечать в {} и до конца запуска не ответил",
@@ -367,7 +392,10 @@ pub(super) fn render(
         })
     {
         out.push("!", "Память", || {
-            let prefix = if matches!(input.origin, Origin::Crash { .. }) {
+            let prefix = if matches!(
+                input.origin,
+                Origin::Crash { .. } | Origin::AttachedCrash { .. }
+            ) {
                 "перед падением "
             } else {
                 ""
@@ -408,7 +436,16 @@ pub(super) fn render(
         });
     }
     if out.lines.is_empty() {
+        if input.cores.is_empty() {
+            return heading.into();
+        }
         return "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ\n  явных отклонений не видно, таблицы ниже".into();
     }
-    format!("{heading}\n{}", out.lines.join("\n"))
+    out.lines.sort_by_key(|(rank, _)| *rank);
+    let mut text = heading.to_owned();
+    for (_, line) in out.lines {
+        text.push('\n');
+        text.push_str(&line);
+    }
+    text
 }

@@ -69,11 +69,14 @@ fn crash(lines: &mut Vec<String>, selected: &Crash<'_>, cleaner: &mut Cleaner) {
         return;
     }
     let place = match crash_text::native_location(event) {
-        Some(parts) => parts
-            .into_iter()
-            .map(|f| field(cleaner, f))
-            .collect::<String>(),
-        None if facts.platform == Platform::Posix => format!("{UNKNOWN}, стек ниже"),
+        Some(place) => field(cleaner, place),
+        None if facts.platform == Platform::Posix => {
+            if event.frames.is_empty() {
+                UNKNOWN.into()
+            } else {
+                format!("{UNKNOWN}, стек ниже")
+            }
+        }
         None => event
             .address
             .as_ref()
@@ -220,8 +223,8 @@ pub(super) fn render(
                 }
             }
         }
-        Origin::Crash { .. } => {
-            lines.push("  первый запуск после падения".into());
+        Origin::Crash { .. } | Origin::AttachedCrash { .. } => {
+            lines.push("  запуск после падения".into());
             let run = attached.and_then(|c| c.facts.own_run());
             lines.push(key("сборка", build(input, run, cleaner)));
             if let Some(selected) = attached {
@@ -231,7 +234,7 @@ pub(super) fn render(
             }
         }
         Origin::Frozen { since, run } => {
-            lines.push("  первый запуск после зависания".into());
+            lines.push("  запуск после зависания".into());
             lines.push(key("сборка", build(input, Some(run), cleaner)));
             lines.push(key(
                 "началось",

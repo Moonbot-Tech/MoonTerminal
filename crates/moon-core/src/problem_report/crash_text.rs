@@ -19,6 +19,7 @@ pub enum Platform {
 pub enum Field {
     Literal(String),
     ForCleaner(String),
+    Code(String),
 }
 
 /// Line order is the order of the final section, including its heading.
@@ -54,36 +55,48 @@ pub(super) fn location(event: &Incident) -> Field {
     let relative = normalized.split_once("/src/").is_some_and(|(root, tail)| {
         !root.contains(['/', ':'])
             && !normalized.split('/').any(|p| matches!(p, "" | "." | ".."))
+            && normalized
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-./:".contains(c))
             && tail.rsplit_once(':').is_some_and(|(file, col)| {
                 col.parse::<u32>().is_ok()
                     && file.rsplit_once(':').is_some_and(|(path, line)| {
-                        !path.contains(':') && line.parse::<u32>().is_ok()
+                        path.ends_with(".rs") && !path.contains(':') && line.parse::<u32>().is_ok()
                     })
             })
     });
-    external(if relative {
-        Some(&normalized)
+    if relative {
+        Field::Code(normalized)
     } else {
-        normalized.rsplit('/').next()
-    })
+        external(normalized.rsplit('/').next())
+    }
 }
 
-/// Only the recorded instruction identifies a fault. Keep its module separate for cleaning.
-pub(super) fn native_location(event: &Incident) -> Option<[Field; 2]> {
-    let (path, hex) = event.location.as_deref()?.rsplit_once("+0x")?;
+/// Both writers can emit a space before the offset. Never export a private image name.
+fn image_offset(raw: &str, panic: bool) -> Option<String> {
+    let (path, hex) = raw.rsplit_once("+0x")?;
     let module = path.trim_end().rsplit(['/', '\\']).next()?;
-    if matches!(module, "" | "?" | "." | "..") || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if matches!(module, "" | "?" | "." | "..")
+        || !(1..=16).contains(&hex.len())
+        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return None;
     }
-    let offset = u64::from_str_radix(hex, 16).ok()?;
     let image = if module.eq_ignore_ascii_case("moonterminal")
         || module.eq_ignore_ascii_case("moonterminal.exe")
     {
-        lit("moonterminal")
+        "moonterminal"
+    } else if panic {
+        return None;
     } else {
-        external(Some(module))
+        "<модуль>"
     };
-    Some([image, lit(format!("+0x{offset:X}"))])
+    Some(format!("{image}+0x{hex}"))
+}
+
+/// Only the recorded instruction identifies a fault.
+pub(super) fn native_location(event: &Incident) -> Option<Field> {
+    image_offset(event.location.as_deref()?, false).map(lit)
 }
 
 /// Match the implementing crate, including qualified trait and borrowed receiver frames.
@@ -163,31 +176,17 @@ fn frame(raw: &str, panic: bool) -> Option<String> {
         let name = name.strip_prefix("mut ").unwrap_or(name);
         name.strip_prefix("dyn ").unwrap_or(name)
     }
-    let (module, symbol) = raw.rsplit_once(" +0x").map_or_else(
-        || {
-            let (prefix, _) = raw.split_once("::")?;
-            prefix.match_indices(' ').find_map(|(i, _)| {
-                let module = raw.get(..i)?.rsplit(['/', '\\']).next()?;
-                let root = prefix.get(i + 1..)?;
-                let symbol = raw.get(i + 1..)?;
-                let generic = root.starts_with('<') && root.ends_with('>') && root.contains(" as ");
-                let qualified = generic || root.starts_with("<impl ");
-                (bare(module) == bare(root) || (own(module) && qualified))
-                    .then_some((module, symbol))
-            })
-        },
-        |(m, _)| Some((m, raw.get(m.len() + 1..)?)),
-    )?;
-    let module = module.rsplit(['/', '\\']).next()?;
+    let (prefix, _) = raw.split_once("::")?;
+    let (module, symbol) = prefix.match_indices(' ').find_map(|(i, _)| {
+        let module = raw.get(..i)?.rsplit(['/', '\\']).next()?;
+        let root = prefix.get(i + 1..)?;
+        let symbol = raw.get(i + 1..)?;
+        let generic = root.starts_with('<') && root.ends_with('>') && root.contains(" as ");
+        let qualified = generic || root.starts_with("<impl ");
+        (bare(module) == bare(root) || (own(module) && qualified)).then_some((module, symbol))
+    })?;
     if module.is_empty() || symbol.contains(['/', '\\', '\r', '\n']) {
         return None;
-    }
-    if !panic
-        && symbol
-            .strip_prefix("+0x")
-            .is_some_and(|s| u64::from_str_radix(s, 16).is_ok())
-    {
-        return Some(format!("{module}{symbol}"));
     }
     symbol.split_once("::")?;
     let receiver = symbol
@@ -271,6 +270,48 @@ fn build(run: Option<&RunRecord>, event: &Incident, system: &SystemFacts) -> Vec
     ]
 }
 
+/// A verdict identifies the fatal incident. Only a matching checkpoint describes later UI activity.
+pub(super) fn panic_evidence(run: Option<&RunRecord>, event: &Incident) -> (String, String) {
+    let Some(run) = run else {
+        return (
+            "данных о выходе и работе окна нет".into(),
+            "exit and UI activity unknown".into(),
+        );
+    };
+    let (exit, exit_en) = if run.state == runs::State::Clean {
+        ("есть отметка штатного выхода", "clean exit recorded")
+    } else {
+        ("нет отметки штатного выхода", "no clean exit recorded")
+    };
+    let later = run.ui.is_some_and(|at| at > event.at)
+        || run
+            .recovered
+            .is_some_and(|seq| event.sequence > 0 && seq >= event.sequence);
+    let (ui, ui_en) = if later {
+        (
+            "после паники окно отвечало",
+            "UI activity recorded after panic",
+        )
+    } else {
+        (
+            "после паники отклик окна не записан",
+            "no UI activity recorded after panic",
+        )
+    };
+    (format!("{exit}, {ui}"), format!("{exit_en}, {ui_en}"))
+}
+
+/// Signal names are shared by the Russian summary and the native record.
+pub(super) fn signal(code: u64) -> Option<&'static str> {
+    match code {
+        11 => Some("SIGSEGV"),
+        4 => Some("SIGILL"),
+        8 => Some("SIGFPE"),
+        5 => Some("SIGTRAP"),
+        _ => None,
+    }
+}
+
 /// An earlier unresolved panic in the same launch need not have caused the fatal incident.
 pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
     let crash = &facts.crash;
@@ -309,7 +350,7 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
         lines.push(vec![
             lit(format!("  time: {stamp}, thread: ")),
             external(event.thread.as_deref()),
-            lit(", no clean exit and no sign of life after it"),
+            lit(format!(", {}", panic_evidence(run, event).1)),
         ]);
     } else {
         let address = number(&event.address, |n| format!("0x{n:016X}"));
@@ -321,18 +362,14 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
                 ))];
                 if let Some(place) = native_location(event) {
                     line.push(lit(" ("));
-                    line.extend(place);
+                    line.push(place);
                     line.push(lit(")"));
                 }
                 line
             }
             Platform::Posix => {
-                let signal = number(&event.code, |n| match n {
-                    11 => "SIGSEGV (11)".into(),
-                    4 => "SIGILL (4)".into(),
-                    8 => "SIGFPE (8)".into(),
-                    5 => "SIGTRAP (5)".into(),
-                    _ => format!("signal ({n})"),
+                let signal = number(&event.code, |n| {
+                    format!("{} ({n})", signal(n).unwrap_or("signal"))
                 });
                 vec![lit(format!(
                     "NATIVE CRASH: {signal} code={UNKNOWN} at address {address} (si_addr)"
@@ -368,21 +405,11 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
     })]);
     let before = lines.len();
     for (index, raw) in event.frames.iter().enumerate() {
-        if let Some(name) = frame(raw, panic) {
-            let mut line = vec![lit(format!("{index:4}: "))];
-            // A module joined to a hex offset resembles a credential. Clean the name alone.
-            if let Some((module, hex)) = name.rsplit_once("+0x").filter(|(_, hex)| {
-                !panic
-                    && !hex.is_empty()
-                    && hex.len() <= 16
-                    && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            }) {
-                line.push(external(Some(module)));
-                line.push(lit(format!("+0x{hex}")));
-            } else {
-                line.push(external(Some(&name)));
-            }
-            lines.push(line);
+        if let Some(name) = image_offset(raw, panic)
+            .map(lit)
+            .or_else(|| frame(raw, panic).map(Field::Code))
+        {
+            lines.push(vec![lit(format!("{index:4}: ")), name]);
         }
     }
     if before == lines.len() {

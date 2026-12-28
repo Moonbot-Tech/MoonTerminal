@@ -192,11 +192,25 @@ pub(super) fn case(name: &str) -> ReportInput {
     };
     let mut c = core(match name {
         "silent" | "fault" => 4,
-        "deal" | "badtime" | "waiting" | "hidden" | "compact" | "second" | "order" | "trade" => 3,
+        "deal" | "badtime" | "waiting" | "hidden" | "compact" | "second" | "order" | "trade"
+        | "core_log" => 3,
         _ => 1,
     });
     i.words = "на ядре стоят ордера, а в терминале половины нет".into();
     match name {
+        "core_log" => {
+            let mut source = crate::problem_report::tests::source(3, "CORE_A", &mut run());
+            source.clock.offset_secs = Some(10_800);
+            i.logs.cores.push(source);
+            c.drops.complete_from_ms = Some(CLICK - 1_800_000);
+            c.drops.count = 1;
+            c.drops.drops.push(LinkDrop {
+                lost_ms: at(11, 19, 40),
+                back_ms: Some(at(11, 19, 51)),
+                ended_ms: None,
+            });
+            c.since_ms = Some(at(11, 19, 51));
+        }
         "empty" => i.words = " \n ".into(),
         "deal" | "badtime" => {
             i.words = "сделка не открывается, пишет ошибку".into();

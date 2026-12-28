@@ -22,7 +22,7 @@ fn render(crash: &CrashRecord, platform: Platform) -> String {
         .map(|line| {
             line.into_iter()
                 .map(|f| match f {
-                    Field::Literal(s) | Field::ForCleaner(s) => s,
+                    Field::Literal(s) | Field::ForCleaner(s) | Field::Code(s) => s,
                 })
                 .collect::<String>()
         })
@@ -50,9 +50,9 @@ fn windows_fields_are_rebuilt() {
     assert!(text.contains("02.01 00:00:00 UTC"));
     assert!(text.contains("code=0xC0000005 at instruction 0x0000000000001000"));
     assert!(text.contains("working_set=12MiB (peak 13MiB)"));
-    assert!(text.contains("module.dll+0x18"));
+    assert!(text.contains("<модуль>+0x18"));
     assert!(text.contains("dump: written"));
-    for forbidden in ["private", "folder", "typed", "WM_CHAR"] {
+    for forbidden in ["private", "folder", "module.dll", "typed", "WM_CHAR"] {
         assert!(!text.contains(forbidden))
     }
 }
@@ -101,7 +101,7 @@ fn panic_marks_untrusted_fields() {
         .into_iter()
         .flatten()
         .filter_map(|field| match field {
-            Field::ForCleaner(s) => Some(s),
+            Field::ForCleaner(s) | Field::Code(s) => Some(s),
             Field::Literal(_) => None,
         })
         .collect();
@@ -114,6 +114,39 @@ fn panic_marks_untrusted_fields() {
             "moon_core::feed::sample"
         ]
     );
+}
+
+/// Stripped stacks keep both writers' offsets, but a panic includes only our image.
+#[test]
+fn stripped_frames_keep_own_offsets_on_both_platforms() {
+    let event = Incident {
+        at: 1000,
+        frames: vec![
+            r"private\MoonTerminal.exe+0x1f".into(),
+            "private/moonterminal +0x002A".into(),
+            "HiddenModule+0x42".into(),
+            "HiddenModule +0x43".into(),
+            "moonterminal+0x1x".into(),
+            "moonterminal+0x12345678901234567".into(),
+        ],
+        ..Default::default()
+    };
+    for platform in [Platform::Windows, Platform::Posix] {
+        for panic in [false, true] {
+            let crash = CrashRecord {
+                native: (!panic).then(|| event.clone()),
+                panics: if panic { vec![event.clone()] } else { vec![] },
+                ..Default::default()
+            };
+            let text = render(&crash, platform);
+            assert!(text.contains("0: moonterminal+0x1f\n   1: moonterminal+0x002A"));
+            assert_eq!(text.contains("2: <модуль>+0x42"), !panic);
+            assert_eq!(text.contains("3: <модуль>+0x43"), !panic);
+            for forbidden in ["private", "HiddenModule", "0x1x", "0x12345678901234567"] {
+                assert!(!text.contains(forbidden));
+            }
+        }
+    }
 }
 
 /// A trait name can be foreign even though the receiver belongs to the terminal.
