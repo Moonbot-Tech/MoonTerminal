@@ -281,6 +281,8 @@ impl Shell {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
                     this.sync_auto_dock_topology(None, window, cx);
                     this.auto_fit.remember_preset(&event.0);
+                    // The first pass had only the initiating window's pixels. Use this window's shares.
+                    this.refit_dock(window, cx);
                     this.save_auto_shares(cx);
                     this.dock.update(cx, |dock, app| {
                         super::presets::sections::manual_dock::activate_layout(
