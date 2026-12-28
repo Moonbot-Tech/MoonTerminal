@@ -1,0 +1,23 @@
+[
+  {
+    "group": "UNIT_01",
+    "num": 0,
+    "orderbook_enabled": false
+  },
+  {
+    "group": "UNIT_01",
+    "num": 7,
+    "show_zone": false
+  },
+  {
+    "group": "UNIT_01",
+    "num": 100000,
+    "custom_coins": [
+      [
+        1,
+        "XALPHAUSDT"
+      ]
+    ],
+    "custom_label": "Set A"
+  }
+]

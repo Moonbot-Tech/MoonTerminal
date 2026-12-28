@@ -656,6 +656,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
 
     // Register panel factories used to restore dock layouts (PanelRegistry is global).
     dock_persist::register_panels(cx, backend.clone(), epoch);
+    let names = dock_persist::instance_names(backend.read(cx));
+    dock_persist::register_instances(cx, &backend, epoch, names);
 
     // Tab over an order line cancels the order, matching Del. MoonRoot binds the "tab" key to
     // the root::Tab action (focus_next), and GPUI dispatches actions BEFORE on_key_down, ahead

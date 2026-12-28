@@ -23,6 +23,7 @@ mod bench;
 mod detached;
 mod golden;
 mod keep_choice;
+mod profile_golden;
 mod restart;
 mod strip;
 mod upgrade;

@@ -1,0 +1,22 @@
+auto_workspace_rail_width = 372.0
+
+[workspace_mode_by_group]
+UNIT_01 = "classic"
+
+[table_visible_columns]
+"orders-table:dock" = ["token", "size", "core"]
+
+[table_column_order]
+"report-table-v2:UNIT_01:dock" = ["coin", "buydate", "core_name"]
+
+[lite_by_group.UNIT_01]
+on = true
+size_buttons = 4
+sell_buttons = 2
+
+[lite_by_group.UNIT_01.controls]
+"header.clock" = true
+"chart.history" = false
+
+[lite_silence_by_group]
+UNIT_01 = true

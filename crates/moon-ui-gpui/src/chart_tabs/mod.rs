@@ -7,6 +7,7 @@
 //! The detached-tab OS-window subsystem, including detach, restore, repin, persistence, and
 //! `DetachedChartHost`, lives in [`windows`].
 
+pub(crate) mod active;
 mod add_stack;
 // `pub(crate)` because Backend queues a detached window's ⧉ press as `ApplyAllRequest`.
 pub(crate) mod apply_all;

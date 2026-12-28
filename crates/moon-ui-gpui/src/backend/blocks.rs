@@ -1,0 +1,66 @@
+//! Per-window live choices and the profile-wide AUTO fallback.
+
+use gpui::Context;
+use moon_core::config::WorkspaceMode;
+use moon_core::config::presets::ids::kind_of;
+use moon_core::config::presets::sections::blocks::{BlockEntry, effective};
+
+use crate::Backend;
+
+impl Backend {
+    /// Resolve a whole instance before a panel reads or edits it.
+    pub(crate) fn block(&self, group: &str, name: &str) -> Option<&BlockEntry> {
+        let local = self.presets.groups.get(group);
+        match self.workspace_mode(group) {
+            WorkspaceMode::Classic => effective(None, &local?.live_manual.blocks, name),
+            WorkspaceMode::AutoTrading => {
+                let shared = &self.presets.live_auto.blocks;
+                match local {
+                    Some(group) => effective(Some(shared), &group.live_auto.blocks, name),
+                    None => shared.entries.get(name),
+                }
+            }
+        }
+    }
+
+    /// The first local edit inherits all shared fields. Other windows keep the original.
+    pub(crate) fn edit_block(
+        &mut self,
+        group: &str,
+        name: &str,
+        edit: impl FnOnce(&mut BlockEntry),
+        cx: &mut Context<Self>,
+    ) {
+        if !self.presets_writable || kind_of(name).is_none() {
+            return;
+        }
+        let mut entry = self.block(group, name).cloned().unwrap_or_default();
+        edit(&mut entry);
+        let mode = self.workspace_mode(group);
+        // Clearing the last inherited field must mask the shared entry in this window.
+        let inherited = mode == WorkspaceMode::AutoTrading
+            && self.presets.live_auto.blocks.entries.contains_key(name);
+        let remove = entry == BlockEntry::default() && !inherited;
+        if !remove && self.block(group, name) == Some(&entry) {
+            return;
+        }
+        let local = self.presets.group_mut(group);
+        let live = match mode {
+            WorkspaceMode::Classic => &mut local.live_manual,
+            WorkspaceMode::AutoTrading => &mut local.live_auto,
+        };
+        if remove {
+            if live.blocks.entries.remove(name).is_none() {
+                return;
+            }
+        } else {
+            live.blocks.entries.insert(name.to_owned(), entry);
+        }
+        self.presets.invalidate_rows();
+        self.presets_dirty = true;
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests;

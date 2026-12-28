@@ -86,9 +86,11 @@ fn observe(fixture: &str, extent: [u32; 2]) -> Observed {
             "ChartTabs" => "ChartTabs",
             "Detects" => "Detects",
             "DetectsStrip" => "DetectsStrip",
-            other => crate::panels::registry::find(other)
-                .expect("registered panel")
-                .name,
+            other => {
+                crate::panels::registry::find(other)
+                    .expect("registered panel")
+                    .name
+            }
         })
         .collect();
 

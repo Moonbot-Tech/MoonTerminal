@@ -1,5 +1,7 @@
 //! Regression tests for dock-layout schema compatibility and save acknowledgement.
 
+mod instances;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 

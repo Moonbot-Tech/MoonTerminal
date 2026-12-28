@@ -15,7 +15,10 @@ use std::rc::Rc;
 use gpui::*;
 use moon_ui::{DockAreaState, PanelInfo, PanelState, register_panel};
 
+use crate::panels::instance::{BlockCx, InstancePanel};
 use moon_core::config::paths;
+use moon_core::config::presets::ids::{is_copy, kind_of};
+use moon_core::config::presets::{LiveWorkspace, PresetTopology, Sections};
 
 use crate::Backend;
 use crate::chart_tabs::ChartTabs;
@@ -251,6 +254,113 @@ pub fn register_panels(cx: &mut App, backend: Entity<Backend>, epoch: f64) {
             kind.build_docked(&backend, &group, Some(info), window, cx)
         });
     }
+}
+
+/// One registry per application, like MoonUI's panel factory map.
+#[derive(Default)]
+struct RegisteredInstances(HashSet<String>);
+
+impl Global for RegisteredInstances {}
+
+/// Register copies after the bare factories have captured the backend and epoch.
+/// Replaying a leaf under its bare name keeps the existing view-state decoders.
+pub(crate) fn register_instances(
+    cx: &mut App,
+    _backend: &Entity<Backend>,
+    _epoch: f64,
+    names: impl IntoIterator<Item = String>,
+) {
+    for name in names {
+        let Some(kind) = kind_of(&name) else { continue };
+        if name == kind.panel_name()
+            || !cx
+                .default_global::<RegisteredInstances>()
+                .0
+                .insert(name.clone())
+        {
+            continue;
+        }
+        register_panel(cx, &name, move |state, info, window, cx| {
+            let mut block = BlockCx::first(kind, &group_of(info));
+            let mut bare = panel_state_with_group(&block.name, &block.group);
+            if let PanelInfo::Panel(_) = info {
+                bare.info = info.clone();
+            }
+            let moon_ui::DockItem::Panel(inner) = bare.to_item(window, cx) else {
+                unreachable!("a PanelInfo::Panel leaf always builds a panel")
+            };
+            block.name.clone_from(&state.panel_name);
+            InstancePanel::wrap(block, inner)
+        });
+    }
+}
+
+/// Collect names from a single live layer, including parked chart requests.
+fn live_names(names: &mut HashSet<String>, live: &LiveWorkspace) {
+    names.extend(live.blocks.entries.keys().cloned());
+    names.extend(live.blocks.shown.iter().cloned());
+    names.extend(live.pending_add.iter().cloned());
+}
+
+/// Read identities only from sections that own panel names.
+fn section_names(names: &mut HashSet<String>, sections: &Sections) {
+    for key in ["manual_dock", "auto_dock"] {
+        if let Some(value) = sections.get(key)
+            && let Ok(tree) = serde_json::from_value::<PresetTopology>(value.clone())
+        {
+            names.extend(tree.panel_names());
+        }
+    }
+    for key in ["blocks", "auto_blocks"] {
+        if let Some(value) = sections.get(key) {
+            if let Some(entries) = value.get("entries").and_then(|v| v.as_object()) {
+                names.extend(entries.keys().cloned());
+            }
+            if let Some(shown) = value.get("shown").and_then(|v| v.as_array()) {
+                names.extend(shown.iter().filter_map(|v| v.as_str().map(str::to_owned)));
+            }
+        }
+    }
+}
+
+/// Gather all possible restore sources before any of the group windows are opened.
+pub(crate) fn instance_names(b: &Backend) -> HashSet<String> {
+    let mut names = HashSet::new();
+    names.extend(
+        docked_panels(&b.dock_states)
+            .into_iter()
+            .map(|(_, n)| n.to_owned()),
+    );
+    for stored in b.dock_states.values() {
+        names.extend(stored.hidden.keys().cloned());
+    }
+    names.extend(b.detached.iter().map(|spec| spec.panel.clone()));
+    if let Some(auto) = b.auto_dock_topology() {
+        names.extend(auto.panel_names());
+    }
+    let state = &b.presets;
+    live_names(&mut names, &state.live_auto);
+    for group in state.groups.values() {
+        live_names(&mut names, &group.live_manual);
+        live_names(&mut names, &group.live_auto);
+        if let Some((_, Some(memory))) = &group.deleted_manual {
+            section_names(&mut names, memory);
+        }
+    }
+    for sections in state
+        .groups
+        .values()
+        .flat_map(|g| g.memory.values())
+        .chain(state.baselines.values().flat_map(|m| m.values()))
+        .chain(state.auto_memory.values())
+        .chain(state.auto_baselines.values())
+        .chain(state.profile_memory.values())
+        .chain(state.users.iter().map(|p| &p.sections))
+    {
+        section_names(&mut names, sections);
+    }
+    names.retain(|name| is_copy(name));
+    names
 }
 
 #[cfg(test)]

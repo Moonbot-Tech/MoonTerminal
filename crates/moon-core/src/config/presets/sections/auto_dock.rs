@@ -31,6 +31,11 @@ impl SectionCodec for AutoDockSection {
         validate_dock(self, v, mode)
     }
 
+    /// Marked layouts require a reader that understands instance names.
+    fn format(&self, value: &Value) -> u32 {
+        super::dock_format(value)
+    }
+
     /// Captures expand the compact defaults in shipped files.
     fn equivalent(&self, base: &Value, captured: &Value) -> bool {
         super::equivalent_dock(base, captured)

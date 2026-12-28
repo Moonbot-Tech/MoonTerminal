@@ -350,9 +350,10 @@ fn p3_fix_partial_user_reset_is_clean() {
 /// A later schema may replace every field except its envelope version.
 #[test]
 fn p3_fix_version_precedes_schema() {
+    let future = super::super::PRESET_FORMAT_VERSION + 1;
     assert_eq!(
-        parse_preset(r#"{"format":2,"mode":"future"}"#),
-        Err(PresetError::UnsupportedFormat(2))
+        parse_preset(&json!({"format":future,"mode":"future"}).to_string()),
+        Err(PresetError::UnsupportedFormat(future))
     );
 }
 

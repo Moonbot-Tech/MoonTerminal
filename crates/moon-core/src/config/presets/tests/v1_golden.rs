@@ -37,14 +37,23 @@ fn resolved(state: &PresetState) -> Value {
         let mut views = std::collections::BTreeMap::new();
         for id in ids {
             views.entry(&id.0).or_insert_with(|| {
-                state.resolved(group, id, |id| {
+                let mut result = state.resolved(group, id, |id| {
                     builtins
                         .iter()
                         .find(|p| p.id == *id)
                         .expect("missing definition or personal baseline")
                         .sections
                         .clone()
-                })
+                });
+                for section in CODECS {
+                    if section
+                        .implicit(&result)
+                        .is_some_and(|empty| result.get(section.key()) == Some(&empty))
+                    {
+                        result.remove(section.key());
+                    }
+                }
+                result
             });
         }
         groups.insert(
@@ -122,5 +131,8 @@ fn absent_manual_basis_restores_legacy_geometry() {
         .and_then(|entry| entry.remove("manual_basis"))
         .expect("recorded window basis");
     let state = load(&old.to_string());
-    assert_eq!(state.groups["GROUP_A"].manual_basis, state::DockBasis::Legacy);
+    assert_eq!(
+        state.groups["GROUP_A"].manual_basis,
+        state::DockBasis::Legacy
+    );
 }

@@ -3,10 +3,17 @@
 use serde_json::Value;
 
 use super::sections::{
-    auto_dock::AUTO_DOCK, chart_tabs::CHART_TABS, chart_view::CHART_VIEW, columns::COLUMNS,
-    detects::DETECTS, lite::LITE, manual_dock::MANUAL_DOCK, mode::MODE,
+    auto_dock::AUTO_DOCK,
+    blocks::{AUTO_BLOCKS, BLOCKS},
+    chart_tabs::CHART_TABS,
+    chart_view::CHART_VIEW,
+    columns::COLUMNS,
+    detects::DETECTS,
+    lite::LITE,
+    manual_dock::MANUAL_DOCK,
+    mode::MODE,
 };
-use super::{PresetMode, SectionScope};
+use super::{PresetMode, SectionScope, Sections};
 
 /// The complete portable contract of a single view setting.
 pub trait SectionCodec: Sync {
@@ -21,6 +28,16 @@ pub trait SectionCodec: Sync {
     /// Most view settings belong to a single group window.
     fn scope(&self) -> SectionScope {
         SectionScope::Group
+    }
+
+    /// Supply a reset target only when another section implies this one.
+    fn implicit(&self, _definition: &Sections) -> Option<Value> {
+        None
+    }
+
+    /// Lowest wire version that can represent this payload.
+    fn format(&self, _v: &Value) -> u32 {
+        1
     }
 
     /// Extract profile-wide fields from an otherwise group-local payload.
@@ -52,6 +69,8 @@ pub static CODECS: &[&dyn SectionCodec] = &[
     &MODE,
     &MANUAL_DOCK,
     &AUTO_DOCK,
+    &BLOCKS,
+    &AUTO_BLOCKS,
     &DETECTS,
     &COLUMNS,
     &CHART_TABS,

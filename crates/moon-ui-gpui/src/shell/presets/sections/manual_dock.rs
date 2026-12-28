@@ -200,6 +200,7 @@ impl SectionGlue for ManualDock {
         let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone()) else {
             return ApplyReport::default();
         };
+        super::blocks::set_engine(cx, PresetMode::Manual, tree.engine);
         let report = available(&mut tree, &cx.detached(), false);
         let extent = cx.extent();
         let saved = cx

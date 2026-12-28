@@ -101,18 +101,32 @@ fn draw_window() {
     });
     visual.run_until_parked();
     app.update(|cx| {
-        let names = shell.read(cx).dock.read(cx).topology_by_name(cx).panel_names();
+        let names = shell
+            .read(cx)
+            .dock
+            .read(cx)
+            .topology_by_name(cx)
+            .panel_names();
         for name in ["ChartTabs", "Orders", "ExchangeBooks"] {
             assert!(names.iter().any(|n| n == name), "{name}");
         }
-        assert_eq!(backend.read(cx).main_chart_target_ref(GROUP), Some((1, MARKET)));
+        assert_eq!(
+            backend.read(cx).main_chart_target_ref(GROUP),
+            Some((1, MARKET))
+        );
     });
 
     source.set_provider_map(&[(1, 1)].into());
     let store = source.store();
     let mut book = OrderBook {
-        bids: vec![Level { price: 99., qty: 1. }],
-        asks: vec![Level { price: 101., qty: 1. }],
+        bids: vec![Level {
+            price: 99.,
+            qty: 1.,
+        }],
+        asks: vec![Level {
+            price: 101.,
+            qty: 1.,
+        }],
     };
     {
         let mut data = store.write().expect("market store");
@@ -143,7 +157,10 @@ fn draw_window() {
         }
         changes += 1;
         book.bids[0].price = 99. + (changes % 2) as f32 * 0.5;
-        store.write().expect("market store").apply_book(1, MARKET, &book);
+        store
+            .write()
+            .expect("market store")
+            .apply_book(1, MARKET, &book);
         revision.update(&mut app, |_, cx| cx.notify());
         draw();
     });

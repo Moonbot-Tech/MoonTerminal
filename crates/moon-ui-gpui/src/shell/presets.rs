@@ -68,6 +68,8 @@ pub(super) enum DockReset {
 
 /// A synchronous lease of the initiating Shell and its window.
 pub(crate) struct PresetCx<'a, 'app> {
+    /// The outgoing mode can differ from the backend's newly selected mode.
+    mode: PresetMode,
     shell: &'a mut Shell,
     group: String,
     window: &'a mut Window,
@@ -185,11 +187,16 @@ impl PresetCx<'_, '_> {
         {
             tree = slots::keep(tree, reference, detached, extent);
         }
+        tree.engine = match mode {
+            PresetMode::Manual => state.groups.get(group).and_then(|g| g.live_manual.engine),
+            PresetMode::Auto => state.live_auto.engine,
+        };
         serde_json::to_value(tree).ok()
     }
 
     /// Capture the departing mode before any layout changes.
     fn capture(&mut self, mode: PresetMode, with_dock: bool) -> Sections {
+        self.mode = mode;
         GLUES
             .iter()
             .filter(|g| included(g.key(), mode, with_dock))
@@ -199,6 +206,7 @@ impl PresetCx<'_, '_> {
 
     /// Apply known sections in registry order and aggregate unavailable names.
     fn apply(&mut self, mode: PresetMode, id: &PresetId, sections: &Sections, with_dock: bool) {
+        self.mode = mode;
         self.inherit_lite =
             sections::lite::inherits(&self.shell.backend.read(self.app).presets, &self.group, id);
         let users = &self.shell.backend.read(self.app).presets.users;
@@ -327,6 +335,14 @@ impl PresetCx<'_, '_> {
                 undo_open,
             );
             b.layout_dirty |= reset_filter;
+            // The plan predates the adapters' writes to the live journal records.
+            state.live_auto = std::mem::take(&mut b.presets.live_auto);
+            for (name, group) in &mut state.groups {
+                if let Some(live) = b.presets.groups.get_mut(name) {
+                    group.live_manual = std::mem::take(&mut live.live_manual);
+                    group.live_auto = std::mem::take(&mut live.live_auto);
+                }
+            }
             b.presets = state;
             if switched || reset_filter {
                 b.report_revision.update(app, |_, cx| cx.notify());
@@ -478,6 +494,7 @@ impl Shell {
             });
         }
         PresetCx {
+            mode,
             group: self.group.clone(),
             shell: self,
             window,
@@ -704,6 +721,7 @@ impl Shell {
         let group = self.group.clone();
         let mut state = backend.presets.clone();
         let mut ctx = PresetCx {
+            mode: previous,
             group: group.clone(),
             shell: self,
             window,

@@ -41,10 +41,19 @@ pub enum PresetNode {
     },
 }
 
+/// Editor layouts can deliberately park every panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockEngine {
+    Editor,
+}
+
 /// Each side consumes a fraction of the window's width or height. Additive display
 /// options may occur both on the layout and on individual nodes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PresetTopology {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<DockEngine>,
     /// Auto's shared cores rail sits outside the dock. An absent preference
     /// uses the same width as a fresh workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]

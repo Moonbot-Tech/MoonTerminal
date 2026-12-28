@@ -1,0 +1,66 @@
+{
+  "UNIT_01": {
+    "version": 8,
+    "center": {
+      "panel_name": "stack",
+      "children": [
+        {
+          "panel_name": "ChartTabs",
+          "info": {
+            "panel": {
+              "group": "UNIT_01"
+            }
+          }
+        },
+        {
+          "panel_name": "tabs",
+          "children": [
+            {
+              "panel_name": "Log",
+              "info": {
+                "panel": {
+                  "group": "UNIT_01"
+                }
+              }
+            },
+            {
+              "panel_name": "Report",
+              "info": {
+                "panel": {
+                  "group": "UNIT_01"
+                }
+              }
+            }
+          ],
+          "info": {
+            "tabs": {
+              "active_index": 0
+            }
+          }
+        }
+      ],
+      "info": {
+        "stack": {
+          "sizes": [
+            0,
+            202
+          ],
+          "axis": 1
+        }
+      }
+    },
+    "right_dock": {
+      "panel": {
+        "panel_name": "Detects",
+        "info": {
+          "panel": {
+            "group": "UNIT_01"
+          }
+        }
+      },
+      "placement": "Right",
+      "size": 282,
+      "open": false
+    }
+  }
+}

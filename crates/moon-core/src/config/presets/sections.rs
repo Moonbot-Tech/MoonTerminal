@@ -1,6 +1,7 @@
 //! Typed adapters for the individual settings carried by a preset.
 
 pub mod auto_dock;
+pub mod blocks;
 pub mod chart_tabs;
 pub mod chart_view;
 pub mod columns;
@@ -94,9 +95,32 @@ pub(super) fn valid_identifier(name: &str) -> bool {
         && !name.contains(['\u{2028}', '\u{2029}'])
 }
 
+/// Copies require the editor even when an older file forgot to mark the dock.
+fn dock_format(value: &Value) -> u32 {
+    if PresetTopology::deserialize(value).is_ok_and(|dock| {
+        dock.engine.is_some()
+            || dock
+                .panel_names()
+                .iter()
+                .any(|name| super::ids::is_copy(name))
+    }) {
+        2
+    } else {
+        1
+    }
+}
+
 /// Both docks share the same size units and differ only in mode.
 fn validate_dock(codec: &dyn SectionCodec, value: &Value, mode: PresetMode) -> Result<(), String> {
     let topology: PresetTopology = decode(codec, value, mode)?;
+    if topology.engine.is_none()
+        && topology
+            .panel_names()
+            .iter()
+            .any(|n| super::ids::is_copy(n))
+    {
+        return Err("dock copies require the editor engine".into());
+    }
     if topology.rail_width.is_some_and(|width| {
         mode != PresetMode::Auto || crate::config::clamp_auto_workspace_rail_width(width) != width
     }) {

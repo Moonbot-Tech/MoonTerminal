@@ -124,6 +124,7 @@ pub(super) fn raw_pixels(state: &DockAreaState) -> PresetTopology {
         node.children.iter().find_map(books)
     }
     PresetTopology {
+        engine: None,
         rail_width: None,
         exchange_books: books(&state.center).or_else(|| {
             [&state.left_dock, &state.right_dock, &state.bottom_dock]
@@ -360,6 +361,7 @@ pub(super) fn named_pixels(tree: &DockTopologyByName) -> PresetTopology {
     }
     let side = |s: &DockTopologySide| (node(&s.item), s.size);
     PresetTopology {
+        engine: None,
         rail_width: None,
         exchange_books: None,
         center: node(&tree.center),

@@ -53,6 +53,7 @@ impl SectionGlue for AutoDock {
         let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone()) else {
             return ApplyReport::default();
         };
+        super::blocks::set_engine(cx, PresetMode::Auto, tree.engine);
         let report = manual_dock::available(&mut tree, &cx.detached(), true);
         if !tree.panel_names().is_empty() {
             cx.auto_applied = true;
