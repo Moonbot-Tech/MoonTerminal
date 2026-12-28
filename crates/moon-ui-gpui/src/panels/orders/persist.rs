@@ -10,7 +10,6 @@ impl OrdersPanel {
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
                 if this.widths_id.ends_with(":win")
                     || this.block.entry(this.backend.read(cx)).is_some()
-                    || moon_core::config::presets::ids::is_copy(&this.block.name)
                 {
                     return;
                 }
@@ -20,7 +19,10 @@ impl OrdersPanel {
                     this.rebuild_cache(backend.read(cx));
                     cx.notify();
                 }
-                if this.group == event.group && !event.orders.is_empty() {
+                if this.group == event.group
+                    && !event.orders.is_empty()
+                    && !moon_core::config::presets::ids::is_copy(&this.block.name)
+                {
                     let known = OrdCol::ALL.map(OrdCol::key);
                     let order = crate::persistence::table_persist::merge_column_order(
                         &event.orders,
@@ -172,8 +174,13 @@ impl OrdersPanel {
             .iter()
             .map(|c| c.key().to_string())
             .collect();
-        self.block
-            .set_visible(&self.backend, &self.widths_id, keys, cx);
+        self.block.set_visible(
+            &self.backend,
+            Some(&self.sel_cores),
+            &self.widths_id,
+            keys,
+            cx,
+        );
     }
 
     /// Mutate the copyable view state and, only when it changes, rebuild, repaint, and persist it.
@@ -187,14 +194,11 @@ impl OrdersPanel {
             if next != this.view {
                 let cols_changed = next.columns != this.view.columns;
                 if next.kind != this.view.kind
-                    && !this.block.edit_table(&this.backend, cx, |table| {
-                        use moon_core::config::presets::sections::blocks::TableKind;
-                        table.real = Some(match next.kind {
-                            OrderKind::All => TableKind::All,
-                            OrderKind::Real => TableKind::Real,
-                            OrderKind::Emu => TableKind::Emu,
-                        });
-                    })
+                    && !this
+                        .block
+                        .edit_table(&this.backend, Some(&this.sel_cores), cx, |table| {
+                            table.real = Some(next.kind.into());
+                        })
                 {
                     this.dock_kind = next.kind;
                 }

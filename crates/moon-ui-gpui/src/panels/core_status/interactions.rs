@@ -615,7 +615,8 @@ impl CoreStatusView {
             .filter(|column| set.contains(*column))
             .map(str::to_string)
             .collect();
-        self.block.set_visible(&self.backend, &widths_id, keys, cx);
+        self.block
+            .set_visible(&self.backend, Some(&self.sel_cores), &widths_id, keys, cx);
         cx.notify();
     }
 

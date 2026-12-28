@@ -43,9 +43,11 @@ impl OrdersPanel {
         let workspace_owned = scope.is_workspace_owned();
         let effective_selection: HashSet<CoreId> = scope.ids().iter().copied().collect();
         let pinned_label = match scope.label() {
-            crate::workspace::EffectiveScopeLabel::Overview => {
-                Some(t!("workspace.overview").to_string())
-            }
+            crate::workspace::EffectiveScopeLabel::Overview => Some(self.block.overview_label(
+                b,
+                scope.ids(),
+                |n| t!("orders.cores_n", n = n).to_string(),
+            )),
             crate::workspace::EffectiveScopeLabel::Core(core) => cores
                 .iter()
                 .find(|(id, _)| *id == core)

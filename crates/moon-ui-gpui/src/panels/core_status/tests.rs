@@ -362,7 +362,34 @@ fn tablefix_whole_footer() {
                 })
             });
 
-            t.check_figures(panel, None);
+            t.check_figures(panel, None, 5);
+        },
+    );
+}
+
+/// A pinned pair in AUTO must be distinguishable from the unrestricted Overview.
+#[test]
+fn table_copy_pinned_pair_caption() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_copy_pinned_pair_caption"),
+        |t| {
+            t.rail(999);
+            let _locale = crate::test_locale::force("en");
+            t.publish(
+                "CoreStatus",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1,3]}}}),
+            );
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                })
+            });
+            panel.read_with(&t.app, |p, cx| {
+                let scope = p.frame_scope(p.backend.read(cx));
+                assert!(scope.workspace_owned);
+                assert_eq!(scope.owned_label.as_deref(), Some("Cores: 2"));
+            });
         },
     );
 }

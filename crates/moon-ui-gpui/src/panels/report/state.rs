@@ -817,10 +817,13 @@ impl ReportPanel {
         // The cache skips a resize or a click, so another open report on this id keeps its drag.
         cx.observe(&table_state, |this, state, cx| {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            if this
-                .block
-                .save_order(&this.backend, &state, &mut this.col_order_cache, cx)
-            {
+            if this.block.save_order(
+                &this.backend,
+                Some(&this.sel_cores),
+                &state,
+                &mut this.col_order_cache,
+                cx,
+            ) {
                 return;
             }
             let order_id = if this.detached {
@@ -841,10 +844,7 @@ impl ReportPanel {
         cx.subscribe(
             &backend,
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
-                if this.detached
-                    || this.block.entry(this.backend.read(cx)).is_some()
-                    || moon_core::config::presets::ids::is_copy(&this.block.name)
-                {
+                if this.detached || this.block.entry(this.backend.read(cx)).is_some() {
                     return;
                 }
                 if event.report_visibility {
@@ -853,7 +853,10 @@ impl ReportPanel {
                     this.apply_ctx_columns(cx);
                     cx.notify();
                 }
-                if event.report && event.group == this.group {
+                if event.report
+                    && event.group == this.group
+                    && !moon_core::config::presets::ids::is_copy(&this.block.name)
+                {
                     let order = crate::persistence::table_persist::report_order(
                         &this.backend.read(cx).layout,
                         &this.group,
@@ -1147,8 +1150,7 @@ impl ReportPanel {
             if period_bucket != this.last_period_bucket {
                 this.last_period_bucket = period_bucket;
                 // Keep tracking the bucket while manual dates take precedence over its preset.
-                if this.from_query.is_none()
-                    && this.to_query.is_none()
+                if !this.uses_typed_period()
                     && let Some(stored) = this
                         .block_filters(this.backend.read(cx), &filters_ctx_id(this.detached))
                         .as_ref()
@@ -1670,7 +1672,7 @@ impl ReportPanel {
             enabled_strategies_only: self.enabled_strategies_only,
         };
         let mut applied = applied_filters(&stored, period_bucket, current.clone());
-        if self.from_query.is_some() || self.to_query.is_some() {
+        if self.uses_typed_period() {
             applied.period = Period::All;
         }
         // Restored verbatim; a set that no longer intersects the Overview scope falls back to the
@@ -1798,6 +1800,11 @@ impl ReportPanel {
         true
     }
 
+    /// Only All delegates the period to typed bounds. A menu pick can leave dormant dates.
+    pub(super) fn uses_typed_period(&self) -> bool {
+        self.period == Period::All && (self.from_query.is_some() || self.to_query.is_some())
+    }
+
     /// Apply a saved per-context visible-column set for `widths_id`, when non-empty.
     ///
     /// Docked `:dock` and detached `:win` modes have distinct shared-storage entries. An empty set
@@ -1824,8 +1831,13 @@ impl ReportPanel {
             .map(|c| c.to_string())
             .collect();
         if !keys.is_empty() {
-            self.block
-                .set_visible(&self.backend, &self.widths_id, keys, cx);
+            self.block.set_visible(
+                &self.backend,
+                Some(&self.sel_cores),
+                &self.widths_id,
+                keys,
+                cx,
+            );
         }
     }
 

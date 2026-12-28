@@ -2306,7 +2306,7 @@ fn retained_report(
 }
 
 /// Publish an identifiable row so a lost query result cannot pass as a valid empty result.
-fn publish_row(p: &mut super::ReportPanel, cx: &gpui::App) {
+pub(super) fn publish_row(p: &mut super::ReportPanel, cx: &gpui::App) {
     let key = super::selection::ReportRowKey::Replicated {
         core_uid: 1,
         rec_id: 11,
@@ -2464,7 +2464,151 @@ fn tablefix_whole_footer() {
                 p.selection.clear();
                 p.query_inflight = true;
             });
-            t.check_figures(panel, Some("report-total-count"));
+            t.check_figures(panel, Some("report-total-count"), 2);
+        },
+    );
+}
+
+/// A dormant monitor pick must never become an AUTO copy's permanent scope.
+#[test]
+fn table_copy_auto_first_edit_ignores_monitor() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_auto_first_edit_ignores_monitor"
+        ),
+        |t| {
+            t.rail(1);
+            t.backend
+                .update(&mut t.app, |b, cx| b.set_core_filter([2].into(), cx));
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Report~ab12"), cx);
+                p.set_kind(ReportKind::Emu, cx);
+            });
+            t.rail(999);
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.query_core_uids(p.backend.read(cx)), [1, 2, 3])
+            });
+        },
+    );
+}
+
+/// Recomputing a Classic pick from live cores silently discards archived Report sources.
+#[test]
+fn table_copy_classic_first_edit_keeps_database_pick() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_classic_first_edit_keeps_database_pick"
+        ),
+        |t| {
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Report~ab12"), cx);
+                p.set_stored_cores(vec![(77, "CORE_ARCHIVE".into())]);
+            });
+            t.backend
+                .update(&mut t.app, |b, cx| b.set_core_filter([2, 77].into(), cx));
+            panel.update(&mut t.app, |p, cx| {
+                assert_eq!(p.sel_cores, [2, 77].into());
+                p.set_kind(ReportKind::Emu, cx);
+                p.set_block(instance("Report~ab12"), cx);
+                assert_eq!(p.sel_cores, [2, 77].into());
+            });
+        },
+    );
+}
+
+/// A preset subset is never a full Summary, even before a local Overview narrowing.
+#[test]
+fn table_copy_overview_subset_keeps_average() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_copy_overview_subset_keeps_average"),
+        |t| {
+            t.rail(999);
+            t.publish(
+                "Report",
+                serde_json::json!({"settings":{"kind":"report","table":{"cores":{"uids":[1,3]}}}}),
+            );
+            let panel = retained_report(t);
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.query_core_uids(p.backend.read(cx)), [1, 3]);
+                assert!(!p.omits_average_order(p.backend.read(cx)));
+            });
+        },
+    );
+}
+
+/// An ordinary picker change keeps the published snapshot and selection until the next result.
+#[test]
+fn table_copy_ordinary_requery_keeps_selection() {
+    crate::panels::common::tests::with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_ordinary_requery_keeps_selection"
+        ),
+        |t| {
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                publish_row(p, cx);
+                p.toggle_core(Some(2), cx);
+                assert!(p.needs_query);
+                assert_eq!(p.selection.len(), 1);
+                assert_eq!(p.data.data().expect("previous snapshot").core_uids, [1]);
+            });
+        },
+    );
+}
+
+/// A typed lower bound is dormant once a menu period supplies its own dates.
+#[test]
+fn table_copy_period_after_typed_date() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_copy_period_after_typed_date"),
+        |t| {
+            t.rail(1);
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.apply_bound_change(
+                    super::Bound::From,
+                    Some("2025-01-03T08:30:00".parse().expect("date")),
+                    p.from.clone(),
+                    cx,
+                );
+                p.set_period(Period::Yesterday, cx);
+                let range = p.filter(cx);
+                p.restore_persisted_filters(cx);
+                assert!(p.period == Period::Yesterday);
+                assert_eq!(p.filter(cx).date_from, range.date_from);
+                assert_eq!(p.filter(cx).date_to, range.date_to);
+            });
+        },
+    );
+}
+
+/// Unconfigured copies track shared visibility on a preset event without acquiring settings.
+#[test]
+fn table_copy_report_visibility_follows_preset() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_report_visibility_follows_preset"
+        ),
+        |t| {
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Report~ab12"), cx);
+                p.visible = ["coin".to_string()].into();
+            });
+            t.publish_visibility();
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.visible, ["buydate".to_string()].into());
+                assert!(p.block.entry(p.backend.read(cx)).is_none());
+            });
         },
     );
 }

@@ -143,9 +143,9 @@ impl Element for Figure {
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(test)]
+        super::tests::record_figure(_bounds, window.content_mask().bounds, *visible);
         if *visible {
-            #[cfg(test)]
-            super::tests::record_figure(_bounds, window.content_mask().bounds);
             self.0.paint(window, cx);
         }
     }

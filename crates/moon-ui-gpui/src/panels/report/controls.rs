@@ -685,11 +685,14 @@ impl ReportPanel {
                         (*core, name)
                     })
                     .collect();
+                let summary = self.block.overview_label(backend, universe, |n| {
+                    t!("report.cores_n", n = n).to_string()
+                });
                 let label = super::overview_narrow::trigger_label(
                     universe,
                     &self.overview_cores,
                     &backend.config.core_groups,
-                    t!("workspace.overview").as_ref(),
+                    &summary,
                     &|n| t!("report.cores_n", n = n).to_string(),
                 );
                 (CoreOrder::new(&backend.config).from_db(named), Some(label))

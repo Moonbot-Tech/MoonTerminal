@@ -512,7 +512,40 @@ fn tablefix_whole_footer() {
                 p.order = std::rc::Rc::new(vec![0]);
                 p.loaded_for = Some(1);
             });
-            t.check_figures(panel, Some("coins-total-count"));
+            t.check_figures(panel, Some("coins-total-count"), 1);
+        },
+    );
+}
+
+/// Dragging a column must not turn a dormant monitor filter into a fixed chart core.
+#[test]
+fn table_copy_coins_ignores_monitor() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_copy_coins_ignores_monitor"),
+        |t| {
+            t.backend
+                .update(&mut t.app, |b, cx| b.set_core_filter([2].into(), cx));
+            let panel = t.step(|b, _, cx| {
+                cx.new(|cx| {
+                    let mut p = super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx);
+                    p.set_block(instance("Coins~ab12"), cx);
+                    p
+                })
+            });
+            let state = panel.read_with(&t.app, |p, _| p.table_state.clone());
+            t.drag(
+                "Coins~ab12",
+                state,
+                moon_core::config::presets::sections::columns::COIN_KEYS,
+            );
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(
+                    p.block.table(p.backend.read(cx)).expect("settings").cores,
+                    moon_core::config::presets::sections::blocks::TableCores::All
+                );
+            });
         },
     );
 }

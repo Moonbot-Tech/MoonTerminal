@@ -613,7 +613,39 @@ fn tablefix_whole_footer() {
                 cx.new(|cx| super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx))
             });
 
-            t.check_figures(panel, None);
+            t.check_figures(panel, None, 7);
+        },
+    );
+}
+
+/// A stopped member stays in the saved pick when another core is added from the live list.
+#[test]
+fn table_copy_assets_preserves_stopped_core() {
+    use crate::panels::common::tests::with_panel;
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_copy_assets_preserves_stopped_core"),
+        |t| {
+            t.publish(
+                "Assets",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1,77]}}}),
+            );
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            panel.update(&mut t.app, |p, cx| {
+                p.gate.set_active(true);
+                p.rebuild_cache(p.backend.read(cx));
+                assert_eq!(
+                    p.cached_cores.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                    [1]
+                );
+                p.toggle_core(Some(2), cx);
+                assert_eq!(
+                    p.block.table(p.backend.read(cx)).expect("settings").cores,
+                    moon_core::config::presets::sections::blocks::TableCores::Uids(vec![1, 2, 77])
+                );
+            });
         },
     );
 }

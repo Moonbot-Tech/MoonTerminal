@@ -554,10 +554,13 @@ impl OrdersPanel {
         cx.observe(&table_state, |this, state, cx| {
             // A column resize mutates `table_state`; persist widths through the shared storage.
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            if this
-                .block
-                .save_order(&this.backend, &state, &mut this.col_order_cache, cx)
-            {
+            if this.block.save_order(
+                &this.backend,
+                Some(&this.sel_cores),
+                &state,
+                &mut this.col_order_cache,
+                cx,
+            ) {
                 return;
             }
             if this.widths_id.ends_with(":win") {

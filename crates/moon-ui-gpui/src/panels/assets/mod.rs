@@ -347,10 +347,13 @@ impl AssetsView {
         // resize or a click so another open table on this id keeps the drag it just saved.
         cx.observe(&table_state, |this, state, cx| {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            if this
-                .block
-                .save_order(&this.backend, &state, &mut this.col_order_cache, cx)
-            {
+            if this.block.save_order(
+                &this.backend,
+                Some(&this.sel_cores),
+                &state,
+                &mut this.col_order_cache,
+                cx,
+            ) {
                 return;
             }
             crate::persistence::table_persist::persist_order(
@@ -892,6 +895,15 @@ fn reconcile_retained_assets_state(
     // Auto's one-core `effective` slice is not evidence that any retained Classic selection was
     // removed from the configured/live universe.
     selected_filter.retain(|core| valid.contains(core));
+    reconcile_wallet(valid, effective, selected_wallet)
+}
+
+/// Keep wallet details on a valid core independently of the portable filter.
+fn reconcile_wallet(
+    valid: &[CoreId],
+    effective: &[CoreId],
+    selected_wallet: &mut Option<CoreId>,
+) -> bool {
     if selected_wallet.is_some_and(|core| valid.contains(&core)) {
         return false;
     }

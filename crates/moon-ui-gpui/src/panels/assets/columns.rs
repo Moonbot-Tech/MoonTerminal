@@ -412,8 +412,13 @@ impl AssetsView {
             .into_iter()
             .map(|c| c.key().to_string())
             .collect();
-        self.block
-            .set_visible(&self.backend, &self.widths_id, keys, cx);
+        self.block.set_visible(
+            &self.backend,
+            Some(&self.sel_cores),
+            &self.widths_id,
+            keys,
+            cx,
+        );
     }
 
     /// Toggle one field, refusing to hide the last visible one so the table cannot go blank.

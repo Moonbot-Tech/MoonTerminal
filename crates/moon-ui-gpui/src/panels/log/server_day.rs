@@ -150,11 +150,10 @@ fn megabytes(bytes: u64) -> String {
 impl LogPanel {
     /// The configured core behind the effective source, when its address can carry server commands.
     ///
-    /// `None` under an Auto workspace: Auto pins the panel to Live, so a pulled day could be
-    /// fetched there and never opened.
+    /// Live-only panels cannot open a pulled day.
     fn server_core(&self, b: &Backend) -> Option<ServerCore> {
         let (source, _, workspace_owned) = self.effective_selection(b);
-        if workspace_owned {
+        if workspace_owned || self.block.table(b).is_some() {
             return None;
         }
         let LogSource::Core(id) = source else {

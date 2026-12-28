@@ -34,14 +34,22 @@ impl LogPanel {
         sources: &[LogSourceItem],
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let owned = self.block.entry(self.backend.read(cx)).is_some();
+        let b = self.backend.read(cx);
+        let owned = self.block.entry(b).is_some();
         let (effective_source, _, workspace_owned) =
             self.effective_selection(self.backend.read(cx));
         let venues = self.backend.read(cx).session.core_venues();
-        let cur = sources
-            .iter()
-            .find(|s| s.source == effective_source)
-            .map(|s| s.display.clone())
+        let count = (owned && effective_source == LogSource::Aggregate)
+            .then(|| self.block.scope(b, RetainedCoreScope::All))
+            .and_then(|scope| self.block.overview_count(b, scope.ids()));
+        let cur = count
+            .map(|n| t!("common.core_pick.group_cores_n", n = n).to_string())
+            .or_else(|| {
+                sources
+                    .iter()
+                    .find(|s| s.source == effective_source)
+                    .map(|s| s.display.clone())
+            })
             .unwrap_or_else(|| match &effective_source {
                 LogSource::Core(core) => format!("#{core}"),
                 // A live member captions the full venue — its DEX suffix included, and its own
@@ -95,7 +103,7 @@ impl LogPanel {
             .enumerate()
         {
             let source = item.source.clone();
-            let selected = source == effective_source;
+            let selected = source == effective_source && count.is_none();
             let item_view = view.clone();
             items.push(
                 MoonMenuItem::with_key(format!("ls-pseudo-{index}"), item.display.clone())
@@ -178,7 +186,7 @@ impl LogPanel {
             LogFile::Live => live.clone(),
             LogFile::Named(n) => n.clone(),
         };
-        if workspace_owned || self.block.entry(self.backend.read(cx)).is_some() {
+        if workspace_owned {
             let p = MoonPalette::active(cx);
             let width = px(crate::controls::pinned_scope_width(
                 cx,

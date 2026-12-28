@@ -344,6 +344,19 @@ pub(in crate::panels) fn with_panel(test: &str, check: fn(&mut PanelTest)) {
 }
 
 impl PanelTest {
+    /// Keep a full dock visible while an existing tab receives new settings.
+    pub(in crate::panels) fn mount(&mut self, dock: gpui::Entity<moon_ui::DockArea>) {
+        self.host.update(&mut self.app, |host, cx| {
+            host.width = 800.;
+            host.panel = Some(dock.into());
+            cx.notify();
+        });
+        let mut visual = gpui::VisualTestContext::from_window(self.window.into(), &self.app);
+        visual.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    }
+
     /// Each step returns to GPUI before the next assertion.
     pub(in crate::panels) fn step<R>(
         &mut self,
@@ -451,14 +464,14 @@ impl gpui::Render for FooterDock {
 type FigureBounds = gpui::Bounds<gpui::Pixels>;
 
 thread_local! {
-    static PAINTED: std::cell::RefCell<Option<Vec<(FigureBounds, FigureBounds)>>> = const { std::cell::RefCell::new(None) };
+    static FIGURES: std::cell::RefCell<Option<Vec<(FigureBounds, FigureBounds, bool)>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Observe actual paint calls, including a figure a broken clipping decision might reveal.
-pub(super) fn record_figure(bounds: FigureBounds, clip: FigureBounds) {
-    PAINTED.with_borrow_mut(|probe| {
+/// Include suppressed figures so a broken clip cannot hide the evidence.
+pub(super) fn record_figure(bounds: FigureBounds, clip: FigureBounds, painted: bool) {
+    FIGURES.with_borrow_mut(|probe| {
         if let Some(figures) = probe {
-            figures.push((bounds, clip));
+            figures.push((bounds, clip, painted));
         }
     });
 }
@@ -469,6 +482,7 @@ impl PanelTest {
         &mut self,
         panel: gpui::Entity<P>,
         count: Option<&'static str>,
+        wide_figures: usize,
     ) {
         use gpui::px;
         let mut visual = gpui::VisualTestContext::from_window(self.window.into(), &self.app);
@@ -478,13 +492,12 @@ impl PanelTest {
             let _locale = crate::test_locale::force(code);
             for scale in [1., 2.] {
                 visual.update(|w, cx| w.set_content_zoom(scale / 2., cx));
-                let mut saw_figure = false;
                 for width in [220., 260., 320., 400., 480., 540., 600.] {
                     self.host.update(&mut visual, |host, cx| {
                         host.width = width;
                         cx.notify();
                     });
-                    PAINTED.set(Some(Vec::new()));
+                    FIGURES.set(Some(Vec::new()));
                     visual.update(|w, cx| {
                         w.refresh();
                         let _ = w.draw(cx);
@@ -499,20 +512,49 @@ impl PanelTest {
                             "{selector} replaced by a connection warning"
                         );
                     }
-                    let figures = PAINTED.take().expect("frame");
-                    saw_figure |= !figures.is_empty();
-                    for (bounds, clip) in figures {
-                        assert!(
-                            bounds.left() >= slot.left()
-                                && bounds.right() <= slot.right()
-                                && bounds.left() >= clip.left()
-                                && bounds.right() <= clip.right(),
-                            "{code} {width} {scale}: {bounds:?} outside {slot:?} or {clip:?}"
+                    let figures = FIGURES.take().expect("frame");
+                    assert!(
+                        !figures.is_empty(),
+                        "missing footer at {code} {width} {scale}"
+                    );
+                    if width == 600. {
+                        assert_eq!(figures.len(), wide_figures, "{code} {scale} {figures:?}");
+                        assert!(figures.iter().any(|(_, _, painted)| *painted));
+                    }
+                    for (bounds, clip, painted) in figures {
+                        let left = slot.left().max(clip.left());
+                        let right = slot.right().min(clip.right());
+                        assert_eq!(
+                            painted,
+                            left <= bounds.left() && bounds.right() <= right,
+                            "{code} {width} {scale}: {bounds:?} in {slot:?} with {clip:?}"
                         );
                     }
                 }
-                assert!(saw_figure, "no figure was drawn for {code} at {scale}");
             }
         }
+    }
+}
+
+impl PanelTest {
+    /// Apply shared dock visibility through the same event a preset sends to retained panels.
+    pub(in crate::panels) fn publish_visibility(&mut self) {
+        self.backend.update(&mut self.app, |b, cx| {
+            for (id, key) in [
+                ("orders-table:dock", "side"),
+                ("report-table-v2:dock", "buydate"),
+            ] {
+                b.layout
+                    .table_visible_columns
+                    .insert(id.into(), vec![key.into()]);
+            }
+            cx.emit(crate::persistence::table_persist::PresetColumns {
+                group: "UNIT_01".into(),
+                orders: Vec::new(),
+                report: false,
+                orders_visibility: true,
+                report_visibility: true,
+            });
+        });
     }
 }

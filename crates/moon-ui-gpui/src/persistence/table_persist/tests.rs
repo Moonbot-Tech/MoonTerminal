@@ -247,7 +247,7 @@ fn independent_columns_in_each_table_context() {
                 assert_ne!(copy.element_id("menu"), first.element_id("menu"));
                 assert_ne!(copy.table_id(base, true), first.table_id(base, true));
                 backend.update(cx, |b, _| b.presets_dirty = false);
-                first.set_visible(&backend, &id, vec!["core".into()], cx);
+                first.set_visible(&backend, None, &id, vec!["core".into()], cx);
                 assert!(!backend.read(cx).presets_dirty);
                 assert_eq!(backend.read(cx).layout.table_visible_columns[&id], ["core"]);
                 backend.update(cx, |b, _| {
@@ -268,8 +268,8 @@ fn independent_columns_in_each_table_context() {
                     );
                 });
                 let copy_id = copy.table_id(base, false);
-                copy.set_visible(&backend, &copy_id, vec![key.into()], cx);
-                first.set_visible(&backend, &id, vec!["core".into(), key.into()], cx);
+                copy.set_visible(&backend, None, &copy_id, vec![key.into()], cx);
+                first.set_visible(&backend, None, &id, vec!["core".into(), key.into()], cx);
                 let b = backend.read(cx);
                 assert_eq!(copy.visible(b, &copy_id).expect("copy"), [key]);
                 assert_eq!(first.visible(b, &id).expect("first"), ["core", key]);

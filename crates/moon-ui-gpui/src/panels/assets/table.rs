@@ -258,9 +258,11 @@ impl AssetsView {
             .map(|scope| scope.ids().iter().copied().collect())
             .unwrap_or_default();
         let pinned_label = scope.as_ref().and_then(|scope| match scope.label() {
-            crate::workspace::EffectiveScopeLabel::Overview => {
-                Some(t!("workspace.overview").to_string())
-            }
+            crate::workspace::EffectiveScopeLabel::Overview => Some(self.block.overview_label(
+                b,
+                scope.ids(),
+                |n| t!("assets.cores_n", n = n).to_string(),
+            )),
             crate::workspace::EffectiveScopeLabel::Core(core) => cores
                 .iter()
                 .find(|(id, _)| *id == core)
@@ -268,11 +270,12 @@ impl AssetsView {
             crate::workspace::EffectiveScopeLabel::All
             | crate::workspace::EffectiveScopeLabel::Selection(_) => None,
         });
-        let selection = if workspace_owned {
-            &effective_selection
-        } else {
-            &self.sel_cores
-        };
+        let selection =
+            if workspace_owned || self.block.owns_display() && !self.sel_cores.is_empty() {
+                &effective_selection
+            } else {
+                &self.sel_cores
+            };
         if workspace_owned {
             let p = MoonPalette::active(cx);
             let label = pinned_label.unwrap_or_else(|| {

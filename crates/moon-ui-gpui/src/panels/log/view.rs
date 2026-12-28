@@ -54,7 +54,7 @@ impl Render for LogPanel {
             .px_2()
             .py_1();
         controls = controls.child(self.source_combo(&sources, cx));
-        if !is_agg {
+        if !is_agg && self.block.table(self.backend.read(cx)).is_none() {
             controls = controls
                 .child(
                     div()

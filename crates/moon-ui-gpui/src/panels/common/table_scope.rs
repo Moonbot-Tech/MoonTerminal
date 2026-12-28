@@ -13,6 +13,29 @@ use crate::persistence::table_persist::TableBinding;
 use crate::workspace::{EffectiveCoreScope, RetainedCoreScope, resolve_group_scope};
 
 impl BlockCx {
+    /// An explicit AUTO subset is still rail-owned, but is never the full summary.
+    pub(crate) fn overview_count(&self, b: &Backend, ids: &[u64]) -> Option<usize> {
+        let picked = match &self.table(b)?.cores {
+            TableCores::All => false,
+            TableCores::Active => b
+                .active_trade_core(&self.group)
+                .is_some_and(|id| ids.contains(&id)),
+            TableCores::Uids(pick) => ids.iter().any(|id| pick.contains(id)),
+        };
+        picked.then_some(ids.len())
+    }
+
+    /// Use the table's own count wording when the overview is limited by its settings.
+    pub(crate) fn overview_label(
+        &self,
+        b: &Backend,
+        ids: &[u64],
+        count: impl FnOnce(usize) -> String,
+    ) -> String {
+        self.overview_count(b, ids)
+            .map_or_else(|| rust_i18n::t!("workspace.overview").to_string(), count)
+    }
+
     /// Resolve the entry inside the workspace boundary, including the AUTO rail.
     pub(crate) fn scope(&self, b: &Backend, retained: RetainedCoreScope<'_>) -> EffectiveCoreScope {
         if self.table(b).is_none() {
@@ -136,6 +159,37 @@ impl BlockCx {
     }
 }
 
+/// Keep both directions exhaustive for each panel's legacy filter.
+macro_rules! table_kind_conversions {
+    ($kind:ident) => {
+        use moon_core::config::presets::sections::blocks::TableKind;
+
+        impl From<TableKind> for $kind {
+            /// Restore the preset choice without changing the panel's default.
+            fn from(kind: TableKind) -> Self {
+                match kind {
+                    TableKind::All => Self::All,
+                    TableKind::Real => Self::Real,
+                    TableKind::Emu => Self::Emu,
+                }
+            }
+        }
+
+        impl From<$kind> for TableKind {
+            /// An explicit All is distinct from an absent setting.
+            fn from(kind: $kind) -> Self {
+                match kind {
+                    $kind::All => Self::All,
+                    $kind::Real => Self::Real,
+                    $kind::Emu => Self::Emu,
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use table_kind_conversions;
+
 impl TableBinding {
     /// Persist the complete pick, including an exchange toggled as a unit.
     pub(crate) fn save_selection(
@@ -151,6 +205,6 @@ impl TableBinding {
             self.restore_selection(backend.read(cx), selection);
             return;
         };
-        self.edit_table(backend, cx, |table| table.cores = next);
+        self.edit_table(backend, None, cx, |table| table.cores = next);
     }
 }

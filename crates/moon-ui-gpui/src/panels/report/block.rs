@@ -2,6 +2,8 @@
 
 use super::*;
 
+crate::panels::common::table_scope::table_kind_conversions!(ReportKind);
+
 impl ReportPanel {
     /// Retained dock views also need to follow edits applied after the dock was built.
     pub(super) fn observe_block(&self, cx: &mut Context<Self>) {
@@ -20,7 +22,14 @@ impl ReportPanel {
     /// Keep the machine's width and sort keys separate from portable display choices.
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
+        // Leaving an owned display can also change the scope before the picker is restored.
+        let was_owned = self.block.owns_display();
         self.block = crate::persistence::table_persist::TableBinding::new(block, backend.read(cx));
+        if was_owned && !self.block.owns_display() {
+            self.data = LoadState::default();
+            self.selection.clear();
+            self.last_strategy_scope = None;
+        }
         self.load_block_order(cx);
         if !self.block.owns_display() {
             self.adopt_broadcast_core_filter(cx);
@@ -36,7 +45,7 @@ impl ReportPanel {
         self.deleted_only = false;
         self.show_open = true;
         self.period_basis = db::PeriodBasis::CloseDate;
-        self.period = if self.from_query.is_some() || self.to_query.is_some() {
+        self.period = if self.uses_typed_period() {
             Period::All
         } else {
             Period::Today
@@ -79,16 +88,7 @@ impl ReportPanel {
         };
         let mut prefs = report.filters.clone().unwrap_or_default();
         if let Some(real) = report.table.real {
-            use moon_core::config::presets::sections::blocks::TableKind;
-            prefs.kind = Some(
-                match real {
-                    TableKind::All => ReportKind::All,
-                    TableKind::Real => ReportKind::Real,
-                    TableKind::Emu => ReportKind::Emu,
-                }
-                .id()
-                .into(),
-            );
+            prefs.kind = Some(ReportKind::from(real).id().into());
         }
         if let Some(old) = fallback {
             prefs.kind = prefs.kind.or_else(|| old.kind.clone());
@@ -117,17 +117,14 @@ impl ReportPanel {
         prefs: moon_core::config::ReportFilterPrefs,
         cx: &mut App,
     ) {
-        use moon_core::config::presets::sections::blocks::{BlockSettings, TableKind};
-        self.block.edit_settings(&self.backend, cx, |settings| {
-            if let BlockSettings::Report(report) = settings {
-                report.table.real = Some(match self.kind {
-                    ReportKind::All => TableKind::All,
-                    ReportKind::Real => TableKind::Real,
-                    ReportKind::Emu => TableKind::Emu,
-                });
-                report.filters = Some(prefs);
-            }
-        });
+        use moon_core::config::presets::sections::blocks::BlockSettings;
+        self.block
+            .edit_settings(&self.backend, Some(&self.sel_cores), cx, |settings| {
+                if let BlockSettings::Report(report) = settings {
+                    report.table.real = Some(self.kind.into());
+                    report.filters = Some(prefs);
+                }
+            });
     }
 
     /// Restore the complete column catalogue until the database supplies this host's schema.

@@ -1334,8 +1334,14 @@ impl ReportPanel {
     /// Returns:
     ///     `true` when [`omits_average_order_fact`] says this scope is the full summary.
     pub(super) fn omits_average_order(&self, b: &Backend) -> bool {
+        let scope = self.report_scope(b);
+        if scope.as_ref().is_some_and(|s| {
+            s.is_workspace_owned() && self.block.overview_count(b, s.ids()).is_some()
+        }) {
+            return false;
+        }
         omits_average_order_fact(
-            self.report_scope(b).as_ref(),
+            scope.as_ref(),
             &self.overview_cores,
             self.sel_cores.is_empty(),
         )

@@ -2,6 +2,8 @@
 
 use super::*;
 
+crate::panels::common::table_scope::table_kind_conversions!(OrderKind);
+
 impl OrdersPanel {
     /// Retained dock views also need to follow edits applied after the dock was built.
     pub(super) fn observe_block(&self, cx: &mut Context<Self>) {
@@ -32,13 +34,12 @@ impl OrdersPanel {
         }
 
         self.view.columns = self.dock_columns;
-        use moon_core::config::presets::sections::blocks::TableKind;
-        self.view.kind = match self.block.table(backend.read(cx)).and_then(|t| t.real) {
-            Some(TableKind::Real) => OrderKind::Real,
-            Some(TableKind::Emu) => OrderKind::Emu,
-            Some(TableKind::All) => OrderKind::All,
-            None => self.dock_kind,
-        };
+        self.view.kind = self
+            .block
+            .table(backend.read(cx))
+            .and_then(|t| t.real)
+            .map(OrderKind::from)
+            .unwrap_or(self.dock_kind);
         self.apply_ctx_columns(cx);
         self.apply_ctx_sort(cx);
         self.rebuild_cache(backend.read(cx));

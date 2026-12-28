@@ -692,6 +692,7 @@ impl TableBinding {
     pub(crate) fn edit_settings(
         &self,
         backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
         cx: &mut App,
         edit: impl FnOnce(&mut BlockSettings),
     ) -> bool {
@@ -699,18 +700,12 @@ impl TableBinding {
             return false;
         }
         backend.update(cx, |b, cx| {
-            // The first column edit must not widen a pick inherited from the Profit Monitor.
-            let initial = if self.table(b).is_none() && !b.core_filter().is_empty() {
-                let mut selected = HashSet::new();
-                crate::controls::apply_core_broadcast(
-                    &mut selected,
-                    b.core_filter(),
-                    b.group_cores(&self.group)
-                        .into_iter()
-                        .map(|(id, _)| id)
-                        .filter(|id| b.core_displayed_in_group(&self.group, *id)),
-                );
-                let Some(cores) = TableCores::from_selection(&selected) else {
+            // Only a Classic picker owns its selection. The AUTO rail and chart stay live.
+            let initial = if self.table(b).is_none()
+                && b.workspace_mode(&self.group) == moon_core::config::WorkspaceMode::Classic
+                && let Some(picker) = picker
+            {
+                let Some(cores) = TableCores::from_selection(picker) else {
                     return;
                 };
                 cores
@@ -751,10 +746,11 @@ impl TableBinding {
     pub(crate) fn edit_table(
         &self,
         backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
         cx: &mut App,
         edit: impl FnOnce(&mut TableBlock),
     ) -> bool {
-        self.edit_settings(backend, cx, |settings| match settings {
+        self.edit_settings(backend, picker, cx, |settings| match settings {
             BlockSettings::Table(table) => edit(table),
             BlockSettings::Report(report) => edit(&mut report.table),
             _ => {}
@@ -765,12 +761,13 @@ impl TableBinding {
     pub(crate) fn set_visible(
         &self,
         backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
         id: &str,
         keys: Vec<String>,
         cx: &mut App,
     ) {
         if self.writes_block(backend.read(cx)) {
-            self.edit_table(backend, cx, |t| {
+            self.edit_table(backend, picker, cx, |t| {
                 t.columns.get_or_insert_with(TableColumns::default).visible = keys;
             });
         } else {
@@ -782,6 +779,7 @@ impl TableBinding {
     pub(crate) fn save_order(
         &self,
         backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
         state: &Entity<MoonDataTableState>,
         seen: &mut Vec<SharedString>,
         cx: &mut App,
@@ -790,7 +788,7 @@ impl TableBinding {
             return false;
         }
         if remember_column_order(seen, &state.read(cx).column_order) {
-            self.edit_table(backend, cx, |t| {
+            self.edit_table(backend, picker, cx, |t| {
                 t.columns.get_or_insert_with(TableColumns::default).order =
                     seen.iter().map(ToString::to_string).collect();
             });

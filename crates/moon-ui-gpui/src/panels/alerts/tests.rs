@@ -181,7 +181,7 @@ fn tablefix_whole_footer() {
                 cx.new(|cx| super::AlertsPanel::new(b.clone(), "UNIT_01".into(), w, cx))
             });
 
-            t.check_figures(panel, None);
+            t.check_figures(panel, None, 3);
         },
     );
 }

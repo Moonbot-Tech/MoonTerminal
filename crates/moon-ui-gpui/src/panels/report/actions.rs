@@ -517,13 +517,16 @@ impl ReportPanel {
         self.preference_revisions.comment = self.preference_revisions.comment.wrapping_add(1);
         let detached = self.detached;
         let show_comment = self.show_comment;
-        if self.block.edit_settings(&self.backend, cx, |settings| {
-            if let moon_core::config::presets::sections::blocks::BlockSettings::Report(report) =
-                settings
-            {
-                report.show_comment = Some(show_comment);
-            }
-        }) {
+        if self
+            .block
+            .edit_settings(&self.backend, Some(&self.sel_cores), cx, |settings| {
+                if let moon_core::config::presets::sections::blocks::BlockSettings::Report(report) =
+                    settings
+                {
+                    report.show_comment = Some(show_comment);
+                }
+            })
+        {
             cx.notify();
             return;
         }

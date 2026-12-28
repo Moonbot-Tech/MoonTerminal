@@ -1215,7 +1215,7 @@ fn tablefix_whole_footer() {
                 cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
             });
 
-            t.check_figures(panel, None);
+            t.check_figures(panel, None, 1);
         },
     );
 }
@@ -1231,9 +1231,13 @@ fn tablefix_orders_picker_and_recipients() {
             let panel = t.step(|b, w, cx| {
                 cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
             });
+            let row = crate::test_support::fixtures::order_row(0, &[]);
+            let recipients = |p: &super::OrdersPanel, cx: &gpui::App| {
+                super::table::row_coin_menu(p, p.backend.read(cx), 1, &row).selected_cores
+            };
             panel.update(&mut t.app, |p, cx| {
                 p.toggle_core(Some(2), cx);
-                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [2]);
+                assert_eq!(recipients(p, cx), [2]);
             });
             t.publish(
                 "Orders",
@@ -1243,34 +1247,18 @@ fn tablefix_orders_picker_and_recipients() {
                 p.toggle_exchange_cores(vec![1, 3], cx);
                 p.set_block(instance("Orders"), cx);
                 p.coin_query = "NO_MATCH".into();
-                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [1, 3]);
+                assert_eq!(recipients(p, cx), [1, 3]);
                 p.toggle_core(Some(3), cx);
-                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [1]);
+                assert_eq!(recipients(p, cx), [1]);
             });
             t.rail(2);
             t.publish(
                 "Orders",
                 serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
             );
-            panel.read_with(&t.app, |p, cx| {
-                assert!(p.effective_scope(p.backend.read(cx)).ids().is_empty())
-            });
+            panel.read_with(&t.app, |p, cx| assert!(recipients(p, cx).is_empty()));
             t.rail(1);
-            panel.read_with(&t.app, |p, cx| {
-                assert_eq!(p.effective_scope(p.backend.read(cx)).ids(), [1])
-            });
-            let table = include_str!("table.rs");
-            let recipients = table
-                .split_once("let selected =")
-                .expect("menu recipients")
-                .1
-                .split_once(';')
-                .expect("scope expression")
-                .0;
-            assert!(
-                recipients.contains("panel.effective_scope(b)")
-                    && !recipients.contains("effective_workspace_scope")
-            );
+            panel.read_with(&t.app, |p, cx| assert_eq!(recipients(p, cx), [1]));
         },
     );
 }
@@ -1296,6 +1284,114 @@ fn tablefix_pinned_header_in_overview() {
                     crate::workspace::EffectiveScopeLabel::Core(1)
                 );
             });
+        },
+    );
+}
+
+/// A retained copy must show the same columns that a restart would restore.
+#[test]
+fn table_copy_orders_visibility_follows_preset() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_orders_visibility_follows_preset"
+        ),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                let info = moon_ui::PanelInfo::panel(serde_json::json!({}));
+                cx.new(|cx| {
+                    super::OrdersPanel::for_block(b.clone(), instance("Orders~ab12"), &info, w, cx)
+                })
+            });
+            t.publish_visibility();
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(
+                    p.view
+                        .visible_columns()
+                        .iter()
+                        .map(|col| col.key())
+                        .collect::<Vec<_>>(),
+                    ["side"]
+                );
+                assert!(p.block.entry(p.backend.read(cx)).is_none());
+            });
+        },
+    );
+}
+
+/// Recreate the copy from its own journal with an independent order on each core.
+#[test]
+fn table_copy_orders_ban_and_restarted_totals() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    use moon_core::config::presets::{LoadResult, PresetState};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_orders_ban_and_restarted_totals"
+        ),
+        |t| {
+            let open = |t: &mut crate::panels::common::tests::PanelTest| {
+                t.step(|b, w, cx| {
+                    let info = moon_ui::PanelInfo::panel(serde_json::json!({"kind":1}));
+                    cx.new(|cx| {
+                        super::OrdersPanel::for_block(
+                            b.clone(),
+                            instance("Orders~ab12"),
+                            &info,
+                            w,
+                            cx,
+                        )
+                    })
+                })
+            };
+            t.backend.update(&mut t.app, |b, _| {
+                *b.session.store_mut() = crate::test_support::fixtures::core_store(3, 0, 6, 0, 0);
+            });
+            let panel = open(t);
+            panel.update(&mut t.app, |p, cx| {
+                let recipients = |p: &super::OrdersPanel, cx: &gpui::App| {
+                    let clicked = p
+                        .cached_entries
+                        .iter()
+                        .find(|e| e.core == 1)
+                        .expect("real order");
+                    let menu = super::table::row_coin_menu(p, p.backend.read(cx), 1, &clicked.row);
+                    assert!(!menu.coin.is_empty());
+                    menu.selected_cores
+                };
+                p.toggle_core(Some(1), cx);
+                assert_eq!(recipients(p, cx), [1]);
+                p.toggle_core(None, cx);
+                assert_eq!(recipients(p, cx), [1, 2, 3]);
+                p.toggle_core(Some(1), cx);
+                p.toggle_core(Some(3), cx);
+            });
+            drop(panel);
+            for exchange in [false, true] {
+                if exchange {
+                    open(t).update(&mut t.app, |p, cx| {
+                        p.toggle_core(None, cx);
+                        p.toggle_exchange_cores(vec![1, 3], cx);
+                    });
+                }
+                t.backend.update(&mut t.app, |b, _| {
+                    assert!(b.presets.save());
+                    let LoadResult::Loaded(saved) = PresetState::load() else {
+                        panic!("journal missing")
+                    };
+                    b.presets = *saved;
+                });
+                open(t).read_with(&t.app, |p, _| {
+                    let mut cores = p.cached_entries.iter().map(|e| e.core).collect::<Vec<_>>();
+                    cores.sort_unstable();
+                    assert_eq!(cores, [1, 3]);
+                    assert_eq!(p.count_real, 2);
+                    assert_eq!(p.sel_cores, [1, 3].into());
+                });
+            }
         },
     );
 }

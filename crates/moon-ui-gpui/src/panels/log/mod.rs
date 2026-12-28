@@ -34,6 +34,7 @@ mod view;
 
 use crate::panels::instance::BlockCx;
 use crate::panels::line_list::{self, RowSelection};
+use crate::persistence::table_persist::TableBinding;
 use gpui::*;
 use moon_core::config::presets::ids::BlockKind;
 use moon_ui::{
@@ -144,7 +145,7 @@ pub(super) struct LogSourceItem {
 
 /// Stateful dock, detached-window, or group-window Log panel.
 pub struct LogPanel {
-    block: BlockCx,
+    block: TableBinding,
     pub(super) backend: Entity<Backend>,
     /// A named-file job can finish after the tab or window it served has closed.
     weak_self: WeakEntity<Self>,
@@ -252,6 +253,8 @@ impl LogPanel {
             }
         })
         .detach();
+        let block = TableBinding::new(BlockCx::first(BlockKind::Log, &group), backend.read(cx));
+        block.observe_table(&backend, cx, |panel| &panel.block, Self::set_block);
         // Reload only while visible and only when the effective live source's revision changes.
         cx.observe(&backend, |this, backend, cx| {
             let (source, file, _) = this.effective_selection(backend.read(cx));
@@ -308,7 +311,7 @@ impl LogPanel {
         })
         .detach();
         Self {
-            block: BlockCx::first(BlockKind::Log, &group),
+            block,
             backend,
             weak_self: cx.weak_entity(),
             group,
@@ -413,7 +416,7 @@ impl LogPanel {
 
     /// A new source starts with a fresh cursor so old rows cannot leak between copies.
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
-        self.block = block;
+        self.block = TableBinding::new(block, self.backend.read(cx));
         self.reset_to_live();
         let backend = self.backend.clone();
         self.reload_rows(backend.read(cx), cx);
@@ -1155,32 +1158,24 @@ impl LogPanel {
         if workspace_owned {
             return;
         }
-        if self.block.table(backend.read(cx)).is_some() {
+        if self.block.writes_block(backend.read(cx)) {
             use moon_core::config::presets::sections::blocks::TableCores;
-            let core = match s {
-                LogSource::Aggregate => TableCores::All,
-                LogSource::Core(id) => TableCores::Uids(vec![id]),
-                LogSource::Local | LogSource::Exchange(_) => return,
+            let cores = match s {
+                LogSource::Aggregate => Some(TableCores::All),
+                LogSource::Core(id) => Some(TableCores::Uids(vec![id])),
+                LogSource::Local | LogSource::Exchange(_) => None,
             };
-            backend.update(cx, |b, cx| {
-                b.edit_block(
-                    &self.group,
-                    &self.block.name,
-                    |entry| {
-                        if let Some(
-                            moon_core::config::presets::sections::blocks::BlockSettings::Table(
-                                table,
-                            ),
-                        ) = &mut entry.settings
-                        {
-                            table.cores = core;
-                        }
-                    },
-                    cx,
-                );
-            });
-            self.set_block(self.block.clone(), cx);
-            return;
+            if let Some(cores) = cores {
+                self.block
+                    .edit_table(&backend, None, cx, |table| table.cores = cores);
+                self.reset_to_live();
+                self.reload_rows(backend.read(cx), cx);
+                cx.notify();
+                return;
+            }
+            if self.block.owns_display() {
+                return;
+            }
         }
         if self.source != s {
             self.source = s;
@@ -1193,7 +1188,7 @@ impl LogPanel {
             cx.notify();
         }
     }
-    /// Select a retained Classic file while keeping Auto permanently pinned to Live.
+    /// Ignore stale file clicks while the AUTO rail or a table entry pins Live.
     ///
     /// Args:
     ///     f: Requested live or named file selection.
@@ -1203,7 +1198,9 @@ impl LogPanel {
     ///     Nothing; Auto requests are ignored without mutating the retained file.
     pub(super) fn set_file(&mut self, f: LogFile, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        if self.effective_selection(backend.read(cx)).2 {
+        if self.block.table(backend.read(cx)).is_some()
+            || self.effective_selection(backend.read(cx)).2
+        {
             return;
         }
         if self.file != f {

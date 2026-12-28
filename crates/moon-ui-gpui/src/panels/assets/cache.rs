@@ -222,12 +222,17 @@ impl AssetsView {
         let valid: Vec<CoreId> = cores.iter().map(|(core, _)| *core).collect();
         let query_cores = self.query_cores(b);
         let effective: Vec<CoreId> = query_cores.iter().map(|(core, _)| *core).collect();
-        super::reconcile_retained_assets_state(
-            &valid,
-            &effective,
-            &mut self.sel_cores,
-            &mut self.selected_core,
-        );
+        if self.block.owns_display() {
+            // A stopped core drops out of the query, never out of the next picker edit.
+            super::reconcile_wallet(&valid, &effective, &mut self.selected_core);
+        } else {
+            super::reconcile_retained_assets_state(
+                &valid,
+                &effective,
+                &mut self.sel_cores,
+                &mut self.selected_core,
+            );
+        }
         self.cached_cores = query_cores;
         let store = b.session.store();
         self.cached_compact_cores = self

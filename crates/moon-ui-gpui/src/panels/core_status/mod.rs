@@ -387,6 +387,7 @@ impl CoreStatusView {
             let id = this.widths_id.clone();
             if this.block.save_order(
                 &this.backend,
+                Some(&this.sel_cores),
                 &state,
                 this.order_seen.entry(id.clone()).or_default(),
                 cx,

@@ -104,7 +104,7 @@ impl CoinsPanel {
             if this.block.writes_block(this.backend.read(cx)) {
                 table_persist::persist(&this.backend, &this.table_id, &state, cx);
                 this.block
-                    .save_order(&this.backend, &state, &mut this.col_order_cache, cx);
+                    .save_order(&this.backend, None, &state, &mut this.col_order_cache, cx);
             }
         })
         .detach();
@@ -307,7 +307,7 @@ impl CoinsPanel {
         facts::choose_columns(&mut self.visible, choice);
         let keys = self.columns().map(|c| c.0.to_string()).collect();
         self.block
-            .set_visible(&self.backend, &self.table_id, keys, cx);
+            .set_visible(&self.backend, None, &self.table_id, keys, cx);
         if matches!(choice, ColumnChoice::Default) || !self.visible.contains(self.sort.key) {
             self.apply_sort(Sort::restore(None, &self.visible), cx);
         }

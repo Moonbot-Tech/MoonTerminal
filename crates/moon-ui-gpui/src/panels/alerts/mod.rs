@@ -266,10 +266,13 @@ impl AlertsPanel {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
             // Compared against the borrow; the clone happens only when it really moved, and this
             // fires on every frame of a width drag.
-            if this
-                .block
-                .save_order(&this.backend, &state, &mut this.col_order_cache, cx)
-            {
+            if this.block.save_order(
+                &this.backend,
+                Some(&this.sel_cores),
+                &state,
+                &mut this.col_order_cache,
+                cx,
+            ) {
                 return;
             }
             if this.widths_id.ends_with(":win") {
@@ -555,11 +558,12 @@ impl AlertsPanel {
                 this.col_order_cache.clear();
                 this.table_state.update(cx, |s, _| s.column_order.clear());
                 if this.block.writes_block(this.backend.read(cx)) {
-                    this.block.edit_table(&this.backend, cx, |table| {
-                        if let Some(columns) = &mut table.columns {
-                            columns.order.clear();
-                        }
-                    });
+                    this.block
+                        .edit_table(&this.backend, Some(&this.sel_cores), cx, |table| {
+                            if let Some(columns) = &mut table.columns {
+                                columns.order.clear();
+                            }
+                        });
                 } else if this.widths_id.ends_with(":win") {
                     crate::persistence::table_persist::set_order(
                         &this.backend,
@@ -633,8 +637,13 @@ impl AlertsPanel {
             .iter()
             .map(|c| c.key().to_string())
             .collect();
-        self.block
-            .set_visible(&self.backend, &self.widths_id, keys, cx);
+        self.block.set_visible(
+            &self.backend,
+            Some(&self.sel_cores),
+            &self.widths_id,
+            keys,
+            cx,
+        );
     }
 
     /// Dumps the dock layout so the view state survives a reopen. View changes emit no `DockEvent`,
