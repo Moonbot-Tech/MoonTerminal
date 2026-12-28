@@ -18,6 +18,8 @@ This requires the **same engine** with no intervening market selection or overri
 |---|---|
 | Window preset, Lite, visible buttons | [Hiding a slot](decisions/workspace.md#when-hiding-a-button-changes-the-next-order) can change the selected size and take. Restoring the layout can leave the [next order](decisions/orders.md#target) different. |
 | Active core, chart tabs, window focus | [Commands and books](decisions/workspace.md#one-pointer-three-decisions) can follow different charts. Carry the selected account through [sizing](decisions/orders.md#price-and-size) and [exit commands](decisions/exits.md#scope). |
+| Adding a chart to a preset | [Which panel receives the change?](decisions/workspace.md#how-many-main-charts-can-take-a-command) A button, a key and a close request can have different recipients. |
+| Coin menu or blacklist | [Where the menu opened](decisions/workspace.md#which-cores-does-the-coin-menu-reach) determines which cores can receive the edit and [what Undo can restore](decisions/strategies.md#what-undo-can-remove). |
 | Filtering the list of cores | [An empty set](decisions/workspace.md#when-removing-one-core-adds-another) can mean no matches or All. It affects [wallets](decisions/exits.md#wallets-and-transfers), [fleet Start](decisions/cores.md#what-did-start-start) and [writes from Analytics](decisions/research.md#which-change-reaches-each-target) differently. |
 | Restoring a saved layout or settings | [Which state was durable?](decisions/workspace.md#restore) A dock can be restored while a [connection](decisions/cores.md#save) has different settings. Check the next command after [shutdown](decisions/runtime.md#shutdown). |
 | A new sort, cache or redraw condition | [Which change wakes the reader?](decisions/runtime.md#wake-and-fan-out) A first fill, a changed caption or a closed neighbour can require [a new frame](decisions/market.md#layers) with no new market tick. |
@@ -70,6 +72,8 @@ This requires the **same engine** with no intervening market selection or overri
 | What the trader sees | What would distinguish the explanations? |
 |---|---|
 | Right coin, wrong account | Separate [quote provider](decisions/market.md#provider), [recipient of the action](decisions/workspace.md#scope) and [owner of the line](decisions/exits.md#a-command-in-flight). |
+| Panic Sell affected another chart | Was it a [button or a binding](decisions/exits.md#panic)? Did the [target change](decisions/workspace.md#one-pointer-three-decisions) between presses? |
+| Another core banned the same coin | Trace [the menu's target set](decisions/workspace.md#which-cores-does-the-coin-menu-reach) from the control that opened it. |
 | The same position shows two profits | Separate the [valuation price](decisions/market.md#which-price-values-the-position) from the [quantity](decisions/exits.md#phase) used by each reader. |
 | A BUY is 30% filled but profit uses the whole amount | Compare [worker phase and quantity basis](decisions/exits.md#phase) with [what the phone received](decisions/channels.md#whose-line-and-whose-money). |
 | The phone opened a trade for my cancelled bid | A [buy leg's closing timestamp](decisions/channels.md#when-the-order-disappears) can survive cancellation without an execution. |
@@ -115,13 +119,15 @@ For a complex change extend the affected part in **four successive passes**. A s
 
 1. **Start from the trader.** What should still be possible at the next price change? Trace what the application already does. Which part of the request would go unmet if you changed nothing?
 2. **Follow the first difference.** Track the value, owner, units, ordering, frequency and lifetime through each reader until a decision changes or the paths become equivalent. Find two similar cases that should diverge, and one that must stay unchanged. Predict each outcome from the trader’s intent before checking the implementation.
-3. **Have a fresh reader work backwards.** Start at the open order, the balance or the restored display. Which other path could produce it? What evidence would tell them apart?
+3. **Have a fresh reader work backwards.** Start at the open order, the balance or the restored display. Find its producers through the application's own registrations and callers, independently of the first trace. Which other path could produce it? What evidence would tell them apart?
 4. **Resolve differences in code.** Follow each path through the actual callers in the application. Check what work disappears and what it costs at idle. Separate unrelated defects. Write the deciding condition beside its consequence. Link to it both where someone would start making the change and where the trader would notice it.
 
 ### Before changing a shared mechanism
 
 * **Same first result, different next action.** A bare remote entry can work with the core's Manual switch on or off. Before removing the Manual switch write, check [SL before the first fill](decisions/exits.md#before-the-first-fill) and [which strategy inherits the next Join](decisions/exits.md#joining-exits).
 * **Same query, different answers.** Removing the last selected core can expand a filter during [one Assets rebuild](decisions/workspace.md#when-removing-one-core-adds-another). Reusing the earlier result for balances could hide the remaining account. Hiding a core and removing it are different operations.
+* **Same action, another way in.** Open the [same menu](decisions/workspace.md#which-cores-does-the-coin-menu-reach) from two controls. Keep the coin fixed and change cores between opening and clicking. Which targets were captured and which permissions are checked again?
+* **One more instance.** Put a [second chart in Main](decisions/workspace.md#how-many-main-charts-can-take-a-command), then consider a second Main stack in the same group. Who can overwrite a shared value? Which request can both stacks consume?
 * **No reader, no work.** With [SellLevel](decisions/research.md#where-a-gap-matters) off, replay can skip sorting its private list of bars. EMA may still need the source bars. A negative delay can still schedule an adjustment.
 
 ### Where an existing check stops

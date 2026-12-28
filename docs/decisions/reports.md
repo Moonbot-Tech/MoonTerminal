@@ -105,6 +105,8 @@ A [folder copy](strategies.md#copy-or-move) can create a new unchecked ID, then 
 
 A row still shows A’s short while a new query for longs is running. `report_chart_history` takes the **published** filter, the row’s coin spelling and its stable focus key. The click still needs a resolvable market on A and current workspace authority. A second press can land on another row after the comment pane opens, so only the first ordinary click navigates.
 
+The [coin menu](workspace.md#which-cores-does-the-coin-menu-reach) takes the current core selection for a ban, even on that older row.
+
 * `query_chart_trade_history_for_cores` keeps date, side, emulator, hidden-row and strategy predicates but replaces the core list and coin search. Only **closed** trades on exact market aliases qualify. Clicking an open position can open its market yet produce no historical arrow for it.
 * By default the chart queries A. In Auto Overview with all-core history enabled, `admitted_history_cores` can add B from the same workspace and identified venue section, even if Report was narrowed to A. An exact strategy key for A can still exclude B. The chart collects aliases from admitted catalogues and the clicked spelling. An empty chart core set must match nothing because an empty Report list means All.
 * The chart’s real and emulator switches filter **after** the history cap. A Report emulator predicate acts **before** it. A hidden simulated trade can occupy a place in one read and release it in the other. Compare [the live target, archived line and mark](market.md#layers) separately.

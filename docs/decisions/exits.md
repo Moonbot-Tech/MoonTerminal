@@ -185,7 +185,13 @@ An acknowledgement or identical chart cannot establish which position kept its t
 
 ### Panic
 
-The desktop button toggles by core and market. The hotkey suppresses held repeats. A second press at 499 ms is absorbed and moves the debounce origin. Another at least 500 ms after the most recent one can toggle again. The host can show a local override until the snapshot agrees or three seconds pass.
+**The chart button** carries the core and market it was drawn for. After Auto switches to B, `dispatch_market_action` refuses a stale button for A. Once redrawn for B, the same spot can toggle B. Two clicks straddling the switch and redraw can reach two cores. The button has no debounce.
+
+**A key** uses [hover or window fallback](workspace.md#one-pointer-three-decisions). A mouse binding in the group window takes that route at dispatch. In a detached window it carries the pane captured at the click. Click ETH beside a BTC anchor and the binding acts on ETH.
+
+Keys and mouse bindings share `panic_sell_hotkey`. Held key repeats are suppressed. A new press less than 500 ms later is absorbed only for the **same core and market**. Accepted and absorbed presses restart that interval. A refused command leaves an immediate retry possible.
+
+**Leave a detached numbered chart on A and select B in Auto.** The button rechecks the group and refuses A. A Panic key over the chart or a bound click can still address A. All three controls toggle by core and market. The host can show a local override until the snapshot agrees or three seconds pass.
 
 One automatic panic and another quiet take can turn a market toggle into **Off for the whole market**. For an automatically triggered worker the SDK can also request disabling SL, trailing and VStop.
 

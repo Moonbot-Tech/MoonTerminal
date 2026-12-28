@@ -8,6 +8,8 @@ A trader hides three buttons, switches from A to B and presses Long. Which instr
 |---|---|
 | The header moved to B. BTC is still on A. | [Scope](#scope) → [contract selection](#when-the-same-coin-changes-contract) → [keys and pointer](#one-pointer-three-decisions) |
 | One chart on screen, several markets in Orders | [Stack and tab](#what-belongs-to-a-tab) · [price provider](market.md#provider) |
+| Several Main charts, one trading key | [Panel, strip and group](#how-many-main-charts-can-take-a-command) · [Panic Sell](exits.md#panic) |
+| The same coin offers different bans | [Where the menu opened](#which-cores-does-the-coin-menu-reach) → [who can undo the write](strategies.md#what-undo-can-remove) |
 | A preset changed the next trade or the open positions in Report | [Lite](#when-hiding-a-button-changes-the-next-order) · [Auto and Classic](#who-else-gets-a-preset) |
 | A wallet is visible without its sell badge | [When All changes](#when-removing-one-core-adds-another) → [transfer authority](exits.md#wallets-and-transfers) |
 | A value came back after Save, Cancel or restart | [Import](#follow-an-imported-value-into-the-order) · [live edits](#where-a-draft-stops-being-private) · [restore](#restore) · [tray](#closing) |
@@ -31,7 +33,9 @@ In Classic a Main transition from A to B remembers B. Changing only BTC to ETH o
 On an Auto switch, `sync_auto_workspace_chart` searches the target core for the current market identity. A compatible exact market name wins first. If that fails, `pick_market_for_identity` keeps matching identities, prefers instruments without expiry if any exist, then tries the previous quote, a USD stable quote and finally the first name in sorted order.
 
 * Keep BTC's identity. Offer a dated BTC/USDT and an undated BTC/USDC on B, with neither raw name equal to A's. The undated USDC market can win **despite** the old USDT quote. Restore a compatible exact name and the choice can reverse. Follow the selected raw market into [prices and sizing](orders.md#price-and-size). On spot, [the account currency](orders.md#target) can still rule it out.
-* Remove every match. A can remain visible while B owns the controls. Repeated frames skip the same failed attempt. A catalogue change permits another try. Overview by itself makes no instrument choice. During the gap check a Main entry, a single-line cancel and a detached market key separately.
+* Remove every match. A can remain visible while B owns the controls. Repeated frames skip the same failed attempt. Overview by itself makes no instrument choice. During the gap compare an [entry](#one-pointer-three-decisions) with a [Panic Sell button](exits.md#panic) still showing A.
+
+**What retries without another click?** `market_catalog_revision` can fire when the catalogue arrives or its provider changes. Each strip subscribes in `ChartTabs::new`. That notification clears the failed attempt and retries the switch even if the trader never touches the rail again.
 
 An ordinary request to open Main already carries the producer's core and market. A group-owned request loses authority if that core leaves the group or scope before consumption. An unscoped request can follow the core into a new group. An incoming detect card can **change the selection first**. Detects still admits group events while Auto shows a single core. Opening a card from B can therefore succeed where a restricted go-to on the same market refuses. Compare [what else sees the detect](market.md#one-detect-several-decisions).
 
@@ -48,11 +52,46 @@ In the second case `AssetsView::rebuild_cache` keeps the first list as `cached_c
 
 Elsewhere an explicitly restricted empty query must stay empty. `query_core_ids` can supply a no-match ID to a reader that interprets an empty list as unrestricted. Membership captions count eligible members before and after display rules. Distinguish a zero balance, a futures-only group and a preset showing zero of three.
 
+### Which cores does the coin menu reach?
+
+In Classic, A and B both list ETH. Only A has an order. Its line and the padlock on the same chart both open a `ChartLine` menu. The line offers A alone. The padlock can offer **both cores**. Follow `CoinMenuCtx.selected_cores` back to the control that opened the menu.
+
+| Opened from | Candidates for a group ban |
+|---|---|
+| Order line | The order's core alone. |
+| Chart padlock | The chart's effective group scope. After switching to Auto B, a stale lock on A cannot open the menu. A lock held by a temporary ban alone lifts it directly on its core. |
+| Orders | The table's effective core filter, even if B has no matching order. |
+| Assets | The cores the panel queries, which can include other groups in global Assets. |
+| Report | Current effective core IDs even if the row came from an [older query](reports.md#from-a-report-row-to-main). An empty standalone selection reads across all cores but supplies no group targets. |
+| Screener | Displayed sessions admitted by the source filter. A grouped row further limits these to its members. |
+
+**What stays on A?** [Cancel](exits.md#phase) addresses the captured order. Orders omits order actions unless the stored UID and phase still match the row. [Join](exits.md#joining-exits) addresses the market and side. [Reset Session](strategies.md#session-limits) addresses the market. A strategy blacklist edits one strategy. None expands with the core filter.
+
+**Which cores can take the ban?** A permanent ban uses each core's spelling of the coin. A temporary ban needs a market. Each group option for a single coin needs at least two resolved targets. A Report ticker can survive delisting without a market or a blacklist action.
+
+**Lift a temporary ban from A's row.** Orders includes A and B. Only B has banned ETH. `held_ban` captures the cores with bans when the menu opens. The menu shows a countdown only for the clicked core. Here it shows none, yet Lift addresses B alone.
+
+**Several Report rows.** Permanent additions can expand to selected cores. Temporary bans stay on the rows' own markets.
+
+**Change cores with the menu open.** Open a ban for A+B in Orders. Narrowing the Classic table filter to B leaves both targets eligible. Selecting B in Auto blocks the **whole** A+B action. `workspace_action_allows_cores` checks each captured core against live group membership, display and Auto scope. It never rebuilds the set from the table filter.
+
+Global Assets, standalone Report and Screener supply no group for this check. Once admitted, the writes can succeed or fail independently.
+
+The single-coin permanent toggle reads the lists again at the click. If every target lists the coin, it requests removal from all. A mixed set requests addition across the set. See [pending edits and Undo](strategies.md#what-undo-can-remove).
+
+**Where listed** searches across sessions independently of that selection. Even from A's order line the trader can find a ban on B. The dialog checks B's own current group before opening its settings or removing the ban.
+
+**Compare** starts from the clicked market. A new tab adds matching markets from displayed cores in its group, once per [tape provider](market.md#provider). Reopening a matching comparison can reuse the old set.
+
+**Load History** appears on the chart when its provider's automatic download is off. At the click `request_server_chart` resolves the provider again. A's history can come through B while Reset Session still goes to A.
+
 ### One pointer, three decisions
 
 **A has keyboard focus. The pointer is over B in another group.** New Long tries Exchange Books first, even in another window. The panel can claim the key over its picker or an empty band and report no row. On a chart the price row can claim the limit. A refusal there ends this route. Falling through would turn a rejected limit into an immediate [entry](orders.md#target). Outside that zone the chart can supply B's market **and its workspace**. A historical trade viewer handles scale and SuperZoom but declines trading.
 
-For Cancel Buy, Panic and Join, `aimed_target` uses a hovered market only within the receiving group. Otherwise it tries the receiving window's target. A same-group hover over Main carries Main's scope. If the rail has made Main ineligible, refusal ends the action. A numbered chart's hover and a detached fallback can pass no Main scope here. Do not generalise this to entry or [cancel by UID](exits.md#phase). A chart disappearing under the mouse can also suppress the shell's unique fallback until fresh motion. `ChartPointerGuard` distinguishes the window and switch generation.
+For Cancel Buy, [Panic](exits.md#panic) and Join keys, `aimed_target` uses a hovered market if its core belongs to the receiving group, even across windows. Otherwise it tries the [receiving window's target](#how-many-main-charts-can-take-a-command).
+
+A same-group hover over Main carries Main's scope. If the rail has made Main ineligible, refusal ends the action. A numbered chart's hover and a detached fallback can pass no Main scope here. Do not generalise this to entry or [cancel by UID](exits.md#phase). A chart disappearing under the mouse can also suppress the shell's unique fallback until fresh motion. `ChartPointerGuard` distinguishes the window and switch generation.
 
 **Rest over ETH, cross BTC briefly, leave the stack.** In a numbered stack with two charts and no anchor, Cancel Buy can target BTC while the pointer crosses it. Exchange Books can still follow ETH. Off both charts there is no unique key target. `TabCharts` carries separate answers for keys and books. Closing ETH and reopening it loses the old rest. With a comparison anchor the fallback has a target again.
 
@@ -61,6 +100,27 @@ For Cancel Buy, Panic and Join, `aimed_target` uses a hovered market only within
 ## What belongs to a tab
 
 **Five opens, five markets, one visible.** `MainChartStack::open_or_focus` reuses a (core, market) pair or appends it. Fullscreen can hide four while [Orders](runtime.md#rows) still needs the full set. The Auto rail's `replace_or_focus` can instead replace the active slot on a miss. The outer stack decides which charts survive. Each chart owns one market, its [input and drawing](market.md#canvas). An open can carry report history, timeframe and a request to raise the native window. Revealing a dock tab, switching history and gaining focus have separate effects.
+
+### How many Main charts can take a command?
+
+Put BTC and ETH side by side in Main. Leave ETH active and move the pointer off both. A [market key](#one-pointer-three-decisions) can still act on ETH. BTC's Panic button acts on BTC. `ChartTabs::screen_target` picks the strip's fallback.
+
+| Tab on screen | Key target away from the charts | Effect on the header |
+|---|---|---|
+| Main | Its active chart, even with several markets on screen. | The active chart can change the [remembered core](#when-the-same-coin-changes-contract). |
+| Attached numbered or custom tab with a comparison anchor | The anchor. | The anchor can lead the header too. |
+| Ordinary numbered or custom tab | Its only live chart. With several there is no fallback to Main. | The previous leader can remain. |
+
+**Report covers the entire Charts panel.** `host_visible` goes false. Close Active skips that Main. The group can still have a published key target, so [Panic](exits.md#panic) can reach it if the pointer and workspace checks pass.
+
+**What if a layout adds a second strip?** A standard preset can name Charts once. [Dock restoration](#restore) starts one Main stack per saved Charts panel without reopening its markets. If a layout creates two independent `ChartTabs` in one group, the same request can reach one strip or both.
+
+| Action or reader | How many strips participate? |
+|---|---|
+| Open Main | The first eligible strip to take the pending request consumes it for the group. |
+| Close Active | Each visible strip showing Main in that group can observe the same revision once and close its own active chart. |
+| Apply chart tabs from a preset | `preset_charts` holds the last strip registered. The group key target can come from a different strip that published later. |
+| [Orders](runtime.md#rows) and Auto navigation | Each stack replaces the group's `main_open_markets` for highlighting and sorting. Close Active can empty this list and request Report in Auto while the other stack still has charts. |
 
 ### Can the next signal evict my chart?
 
@@ -72,7 +132,9 @@ Set a limit of one, enable Main detects and open BTC by hand. Let an eligible ET
 * **Numbered tab** counts every live slot. A manually added BTC can occupy the one slot without being a victim, so ETH is dropped. A repeat detect for BTC itself is admitted before checking the limit. `AddChartStack::open_coin` updates ownership and lifetime even on a match. Once unpinned and idle, BTC can become a victim for the next ETH. A personal list does not acquire a detect cap from Apply to All.
 * A zero cap means unlimited. An absent override resolves to eight. At capacity, eviction needs permission and an eligible oldest detect. Pinned or in-use charts have no eviction rank. The independent expiry timer also waits through pointer presence and recent input. `UseTrack` rechecks hover after five seconds and can protect the chart for two minutes after interaction. A repeat refreshes the deadline. On expiry the chart releases market references and clears unused history. Check [other subscribers](market.md#who-still-wants-the-market) before expecting an unsubscribe.
 
-In a horizontal comparison the anchor supplies the Y window and reference price to followers, which can show just a book. It also leads the header and can become the key target away from the charts. Closing a follower keeps that relationship. Removing the anchor ends it. A held, vacant slot can outlive its market. Count live charts, then check scale, the armed sell zone, [key target](#one-pointer-three-decisions) and subscriptions after expiry or eviction. When a neighbour closes, follow the active pair through reindexing. When the active chart closes, look for the successor.
+In a horizontal comparison the anchor supplies the Y window and reference price to followers, which can show just a book. The [tab type](#how-many-main-charts-can-take-a-command) decides whether that anchor also leads the header and keys. Closing a follower keeps that relationship. Removing the anchor ends it.
+
+A held, vacant slot can outlive its market. Count live charts, then check scale, the armed sell zone, [key target](#one-pointer-three-decisions) and subscriptions after expiry or eviction. When a neighbour closes, follow the active pair through reindexing. When the active chart closes, look for the successor.
 
 ### Who else gets a preset?
 
@@ -129,7 +191,7 @@ A strategy editor has independent selection, keyboard focus and draft ownership.
 A saved chart, a detached panel and a connection are recovered by different mechanisms. A correct dock layout can coexist with a missing chart list or a different account.
 
 * **Panel ownership.** A Classic detached panel has one owner per (group, panel). Before reopening, `should_reopen` requires a live Classic group, no open copy, pending repin or restored dock owner. Recheck after yielding and on quit. Auto can temporarily close Classic panels while retaining their geometry and reusing the group's own dock instances. An existing detached **chart** can stay on another monitor. Auto disallows creating a new one. Check the tab spec separately.
-* **Markets and dimensions.** A preset carries arrangement and chart settings. `charts.json` carries saved markets including personal lists. Neither reconstructs the past stream of detects. A preset's untouched split can keep a share of the parent while a divider drag stores pixels. A temporary fit in a narrow window should not replace the shared width. On a new display, convert first-placement design dimensions once. A measured rectangle already has a scale.
+* **Markets and dimensions.** A preset carries arrangement and chart settings. `charts.json` carries saved markets including personal lists. [Main](#how-many-main-charts-can-take-a-command) gets its display settings back without its open markets. Neither file reconstructs the past stream of detects. A preset's untouched split can keep a share of the parent while a divider drag stores pixels. A temporary fit in a narrow window should not replace the shared width. On a new display, convert first-placement design dimensions once. A measured rectangle already has a scale.
 * **Saving a switch.** `persist_snapshot` tries the preset first. If that write fails in a live snapshot marked as a switch, it defers the Classic and Auto dock writes. Layout, charts and config can still succeed. On shutdown the coordinator clears the switch flag and retries failed classes separately. A readable dock with the previous preset can therefore require different evidence from a half-written Classic pair. An unreadable Auto layout can show safe defaults in memory while automatic overwrite is withheld.
 
 ### Replay the interruption

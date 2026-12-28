@@ -217,7 +217,7 @@ The compact settings queue composes additions and removals up to the next order.
 
 ### What Undo can remove
 
-The permanent core blacklist has both text and an enable switch. A strategy exclusion edits `CoinsBlackList` on one ID. A temporary ban expires. Undo can restore only the remaining duration. None of these actions recalls an accepted order.
+First identify [which cores the coin menu addressed](workspace.md#which-cores-does-the-coin-menu-reach). The permanent core blacklist has both text and an enable switch. A strategy exclusion edits `CoinsBlackList` on one ID. A temporary ban expires. Undo can restore only the remaining duration. None of these actions recalls an accepted order.
 
 1. Add BTC, then ETH before the BTC echo. `SentBlacklist` recognises earlier states during the 15-second wait and composes ETH with the pending list. A different published edit can replace the basis. [Tuner list writes](research.md#which-change-reaches-each-target) need to see this pending state too.
 2. Undo the first addition. `BlacklistAdd::revert` can remove BTC while preserving ETH. If BTC was removed and added again by a later action, the first Undo no longer owns it. A later explicit enable choice also prevents restoring a stale disabled flag. After the wait expires the old action cannot undo newer work.
