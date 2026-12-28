@@ -1,7 +1,7 @@
 //! Read attributable daily files, matching the live tail on the writer's original clock.
 
 use super::clock::{self, Period};
-use super::limit::{self, Pending, Priority};
+use super::limit::{self, Candidate, Pending, Priority, Timing};
 use super::span::{DAY, Evidence, Span};
 use super::{CoreSource, CoverageState, LogBlock, LogRequest, Notes, Reason, Source, read};
 use crate::applog::{self, LogLine};
@@ -20,20 +20,27 @@ struct CopyLine {
 }
 
 /// Inputs shared by every file of one source.
-struct Selection<'a> {
+struct Selection<'a, F> {
+    clean: &'a mut F,
+    cores: &'a [CoreSource],
     source: Source,
     evidence: &'a Evidence<'a>,
     marker: Option<&'a str>,
-    attached: bool,
+    attached: Option<u64>,
     budget: usize,
+    last_position: Option<i64>,
     periods: Vec<Period>,
     memory: Vec<CopyLine>,
 }
 
-impl Selection<'_> {
-    /// Select only this launch's ring. Without a clock measurement, receipt proves freshness
-    /// but the original wall stamp is still the only clock that can be printed.
-    fn memory(&mut self, core: Option<&CoreSource>, terminal: &[LogLine], notes: &mut Notes) {
+impl<F: FnMut(Source, &str) -> Option<String>> Selection<'_, F> {
+    /// Unmeasured clocks use UTC receipts, retaining the wall stamp only for disk matching.
+    fn memory(
+        &mut self,
+        core: Option<&CoreSource>,
+        terminal: (&[LogLine], u64),
+        notes: &mut Notes,
+    ) {
         let Some(live) = self.evidence.live else {
             return;
         };
@@ -49,7 +56,7 @@ impl Selection<'_> {
                 }
                 let stamp = row.time_ms;
                 let at = if self.periods.is_empty() {
-                    stamp
+                    row.recv_ms
                 } else {
                     let Some(at) = clock::received(&self.periods, stamp, row.recv_ms, live) else {
                         notes.unresolved_near_window += 1;
@@ -66,6 +73,8 @@ impl Selection<'_> {
                 });
             }
         } else {
+            let (terminal, pushed) = terminal;
+            let truncated = pushed > terminal.len().min(super::TERMINAL_TAIL) as u64;
             for (index, line) in terminal
                 .iter()
                 .skip(terminal.len().saturating_sub(super::TERMINAL_TAIL))
@@ -80,7 +89,7 @@ impl Selection<'_> {
                         stamp: at,
                         at,
                         fields: applog::clock::fields(line),
-                        truncated_start: index == 0 && terminal.len() >= super::TERMINAL_TAIL,
+                        truncated_start: index == 0 && truncated,
                     });
                 }
             }
@@ -90,11 +99,11 @@ impl Selection<'_> {
     /// Reject command fields before retaining text for cleaning or cuts.
     fn admit(
         &mut self,
-        at: i64,
+        time: Timing,
         fields: &str,
         writer: Option<i64>,
         notes: &mut Notes,
-        rows: &mut Pending<String>,
+        rows: &mut Pending<Candidate>,
     ) {
         let mut parts = fields.splitn(3, '\t').skip(1);
         let (Some(target), Some(message)) = (parts.next(), parts.next()) else {
@@ -105,23 +114,28 @@ impl Selection<'_> {
             notes.commands += 1;
             return;
         }
-        let end = self.periods.last().map_or(self.evidence.window.to, |p| {
-            if notes.offset_secs.is_none() {
-                p.utc.to.saturating_add(p.shift)
-            } else {
-                self.evidence.window.to
-            }
-        });
-        let priority = if self.marker.is_some_and(|m| fields.contains(m)) {
+        let attached = self
+            .attached
+            .is_some_and(|uid| self.source == Source::Core(uid));
+        let marker = self.marker.is_some_and(|m| message.contains(m))
+            && (attached
+                || (self.source == Source::Terminal
+                    && self.attached.is_some_and(|uid| names_core(message, uid))));
+        let priority = if marker {
             Priority::Marker
-        } else if self.attached && at >= end.saturating_sub(300_000) {
+        } else if attached && time.position >= self.evidence.window.to.saturating_sub(300_000) {
             Priority::Recent
         } else {
             Priority::Ordinary
         };
-        notes.last_ms = Some(notes.last_ms.map_or(at, |last| last.max(at)));
-        let line = format!("{}\t{fields}", applog::split_unix_ms(at).1);
-        rows.retain(at, priority, writer, line, self.budget, notes);
+        let line = format!("{}\t{fields}", applog::split_unix_ms(time.display).1);
+        if self.last_position.is_none_or(|last| time.position >= last) {
+            self.last_position = Some(time.position);
+            notes.last_ms = Some(time.display);
+        }
+        rows.retain(time, priority, writer, line, self.budget, notes, |line| {
+            (self.clean)(self.source, line)
+        });
     }
 
     /// Search only the dated days a real core clock can reach. The newest complete stamp
@@ -144,6 +158,11 @@ impl Selection<'_> {
             let Some(start) = self.evidence.launch_start(run.to) else {
                 continue;
             };
+            if self.evidence.later_launch(start, self.source) {
+                block.notes.ownership_unproven = true;
+                block.notes.skipped_days.push(Reason::UnknownWriter);
+                return None;
+            }
             let first = run
                 .from
                 .saturating_add(i64::from(MIN_OFFSET_SECS) * 1000)
@@ -181,7 +200,13 @@ impl Selection<'_> {
     }
 
     /// Resolve owners before opening any candidate. Labels from a request alone prove nothing.
-    fn disk(&mut self, dir: &Path, label: &str, block: &mut LogBlock, rows: &mut Pending<String>) {
+    fn disk(
+        &mut self,
+        dir: &Path,
+        label: &str,
+        block: &mut LogBlock,
+        rows: &mut Pending<Candidate>,
+    ) {
         let mut files = Vec::new();
         for name in self.evidence.labels(self.source, label) {
             match self.evidence.allowed(self.source, &name, &mut block.notes) {
@@ -194,24 +219,11 @@ impl Selection<'_> {
         } else {
             None
         };
-        for (name, mut allowed) in files {
-            // A new launch or a different writer can end the allowance inside a day.
-            let mut periods = self.periods.clone();
-            let mut cutoff = None;
-            if let (Source::Core(uid), Some(last)) = (self.source, periods.last_mut()) {
-                if last.utc.to > self.evidence.window.to {
-                    let end = self.evidence.tail_end(uid, &name, last.utc.to);
-                    cutoff = Some(end);
-                    last.utc.to = end;
-                    for writer in &mut allowed {
-                        if writer.to == self.evidence.window.to {
-                            writer.to = end;
-                        }
-                    }
-                }
-            }
+        for (name, allowed) in files {
+            let conflicts = self.evidence.conflicts(self.source, &name, self.cores);
             let mut high = None;
-            for day in clock::days(&periods) {
+            let window = self.evidence.window;
+            for day in clock::days(&self.periods) {
                 if !day.periods.iter().any(|period| {
                     allowed
                         .iter()
@@ -220,51 +232,93 @@ impl Selection<'_> {
                     continue;
                 }
                 let file = path(dir, day.midnight, &name);
+                let mut order = clock::Order::default();
+                let mut index = 0;
+                if day.repeats() {
+                    let result = read::visit(
+                        &file,
+                        day.since(),
+                        launch,
+                        &mut Notes::default(),
+                        |time, _, _| {
+                            index += 1;
+                            order.observe(index, day.midnight.saturating_add(time), &day.periods);
+                        },
+                    );
+                    if let Err(e) = result {
+                        read_error(e, block);
+                        continue;
+                    }
+                    index = 0;
+                }
                 let result = read::visit(
                     &file,
                     day.since(),
                     launch,
                     &mut block.notes,
                     |time, line, notes| {
+                        index += 1;
                         let stamp = day.midnight.saturating_add(time);
-                        let Some(fields) = line.get(13..) else { return };
-                        // Only repeated wall times need a ring lookup before window filtering.
+                        let fields = line.and_then(|line| line.get(13..));
                         let copy = || {
                             self.memory
                                 .iter()
-                                .position(|m| m.stamp == stamp && m.fields == fields)
+                                .position(|m| m.stamp == stamp && Some(m.fields.as_str()) == fields)
                         };
-                        let matched = (day.periods.len() > 1).then(copy);
-                        let joined = matched.flatten().map(|index| self.memory[index].at);
-                        let (at, in_period) = clock::disk_time(
-                            &day.periods,
-                            stamp,
-                            self.evidence.live,
-                            &allowed,
-                            joined,
-                        );
-                        if cutoff.is_some_and(|end| at > end) {
+                        let matched = (launch.is_some() || day.periods.len() > 1).then(copy);
+                        let joined = matched.flatten().map(|i| self.memory[i].at);
+                        let Some((at, in_period)) =
+                            clock::disk_time(&day.periods, stamp, joined, &order, index, window)
+                        else {
+                            if fields.is_some() {
+                                notes.unresolved_near_window += 1;
+                            }
                             return;
-                        }
-                        clock::observe(&mut high, at, self.evidence.window, notes);
+                        };
+                        let Some(fields) = fields else {
+                            if in_period || launch.is_some() {
+                                notes.incomplete += 1;
+                            }
+                            return;
+                        };
+                        clock::observe(&mut high, at, window, notes);
                         if !in_period {
                             return;
                         }
                         let Some(writer) = allowed.iter().find(|span| span.contains(at)) else {
                             if self.source == Source::Terminal {
-                                notes.unlabelled += 1;
-                                notes.labelled_from = self.evidence.first_labelled();
+                                self.evidence.uncovered(at, notes);
                             } else {
                                 notes.outside_writer += 1;
                             }
                             return;
                         };
-                        notes.ownership_unproven |= launch.is_some();
-                        if let Some(index) = matched.unwrap_or_else(copy) {
-                            self.memory.remove(index);
+                        if conflicts.iter().any(|span| span.contains(stamp)) {
+                            let reason = if self.source == Source::Terminal {
+                                Reason::TerminalCollision
+                            } else {
+                                Reason::Shared
+                            };
+                            if !notes.skipped_days.contains(&reason) {
+                                notes.skipped_days.push(reason);
+                            }
+                            notes.outside_writer += 1;
+                            return;
                         }
+                        let matched = matched
+                            .unwrap_or_else(copy)
+                            .filter(|&i| self.memory[i].at == at);
+                        if let Some(i) = matched {
+                            self.memory.remove(i);
+                        }
+                        let relative = launch.is_some() && matched.is_none();
+                        notes.ownership_unproven |= relative;
                         self.admit(
-                            if launch.is_some() { stamp } else { at },
+                            Timing {
+                                display: if relative { stamp } else { at },
+                                position: at,
+                                receipt: launch.is_some() && matched.is_some(),
+                            },
                             fields,
                             Some(writer.from),
                             notes,
@@ -273,19 +327,36 @@ impl Selection<'_> {
                     },
                 );
                 if let Err(e) = result {
-                    // A speculative fast-clock tail alone does not require tomorrow's file.
-                    if e.kind() == io::ErrorKind::NotFound
-                        && day
-                            .periods
-                            .iter()
-                            .all(|p| p.utc.from > self.evidence.window.to)
-                    {
-                        continue;
-                    }
                     read_error(e, block);
                 }
             }
         }
+    }
+}
+
+/// Match the feed's numeric core label as a separate token, outside quoted private names.
+fn names_core(message: &str, uid: u64) -> bool {
+    let mut text = message;
+    loop {
+        let (part, rest) = text.split_once('«').unwrap_or((text, ""));
+        for (index, _) in part.match_indices("core") {
+            if part[..index].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let Some(number) = part[index + 4..].strip_prefix([' ', '=']) else {
+                continue;
+            };
+            let digits = number.trim_start_matches(|c: char| c.is_ascii_digit());
+            if !digits.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                && number[..number.len() - digits.len()].parse::<u64>() == Ok(uid)
+            {
+                return true;
+            }
+        }
+        let Some((_, tail)) = rest.split_once('»') else {
+            return false;
+        };
+        text = tail;
     }
 }
 
@@ -311,7 +382,7 @@ fn read_error(error: io::Error, block: &mut LogBlock) {
 
 /// A matched ring prefix connects recovered rows to disk. A full, unmatched
 /// prefix cannot rule out eviction between the two sources.
-fn state(block: &LogBlock, live: bool, disk_off: bool, memory_gap: bool) -> CoverageState {
+fn state(block: &LogBlock, live: bool, disk_off: bool) -> CoverageState {
     if block.state != CoverageState::Whole {
         return block.state;
     }
@@ -332,7 +403,8 @@ fn state(block: &LogBlock, live: bool, disk_off: bool, memory_gap: bool) -> Cove
         return CoverageState::NoLines;
     }
     if n.incomplete + n.unlabelled + n.malformed + n.outside_writer + n.unresolved_near_window != 0
-        || memory_gap
+        || n.join_unproven
+        || n.between_launches.is_some()
         || n.ownership_unproven
         || n.read_limit
         || n.clock_ran_back
@@ -352,7 +424,7 @@ pub(in crate::problem_report) fn collect_in(
     request: &LogRequest,
     runs: &[PreviousRun],
     live: Option<&str>,
-    terminal_memory: &[LogLine],
+    terminal_memory: (&[LogLine], u64),
     budget: usize,
     mut clean: impl FnMut(Source, &str) -> Option<String>,
     mut progress: impl FnMut(usize, usize),
@@ -369,7 +441,7 @@ pub(in crate::problem_report) fn collect_in(
     {
         let source = core.map_or(Source::Terminal, |c| Source::Core(c.uid));
         let label = core.map_or("app", |c| c.label.as_str());
-        let mut periods = clock::periods(core, evidence.window);
+        let mut periods = clock::for_window(core, evidence.window, evidence.history_start(source));
         let offset_secs = periods.last().map(|p| (p.shift / 1000) as i32);
         if let Some(core) = core {
             clock::align(&mut periods, core, evidence.live);
@@ -380,9 +452,10 @@ pub(in crate::problem_report) fn collect_in(
             periods,
             memory: Vec::new(),
             marker: marker.as_deref(),
-            attached: request
-                .attached
-                .is_some_and(|a| source == Source::Core(a.uid)),
+            attached: request.attached.map(|a| a.uid),
+            cores: &request.cores,
+            clean: &mut clean,
+            last_position: None,
             budget,
         };
         let mut block = LogBlock {
@@ -390,31 +463,54 @@ pub(in crate::problem_report) fn collect_in(
             state: CoverageState::Whole,
             notes: Notes {
                 offset_secs,
+                clock_shifted: selection
+                    .periods
+                    .iter()
+                    .filter(|p| p.utc.intersect(evidence.window).is_some())
+                    .any(|p| {
+                        selection
+                            .periods
+                            .last()
+                            .is_some_and(|last| last.shift != p.shift)
+                    }),
                 ..Default::default()
             },
             records: Vec::new(),
         };
         let mut rows = Pending::default();
         let all_off = evidence.logging(&mut block.notes);
-        let mut disk_off = false;
-        let mut memory_gap = false;
+        selection.memory(core, terminal_memory, &mut block.notes);
+        selection.disk(dir, label, &mut block, &mut rows);
+        // Only a missing prefix can hide evictions before the first recovered occurrence.
+        block.notes.join_unproven = selection
+            .memory
+            .first()
+            .is_some_and(|row| row.truncated_start);
+        let disk_off = block.notes.last_ms.is_none() && all_off;
+        for line in std::mem::take(&mut selection.memory) {
+            selection.admit(
+                Timing {
+                    display: line.at,
+                    position: line.at,
+                    receipt: offset_secs.is_none(),
+                },
+                &line.fields,
+                None,
+                &mut block.notes,
+                &mut rows,
+            );
+        }
+        block.state = state(&block, evidence.live.is_some(), disk_off);
         if core.is_some_and(|c| !c.stream_on) {
-            block.state = CoverageState::StreamOff;
-        } else {
-            selection.memory(core, terminal_memory, &mut block.notes);
-            selection.disk(dir, label, &mut block, &mut rows);
-            // Disk matching removes individual occurrences without reordering the rest.
-            memory_gap = selection
-                .memory
-                .first()
-                .is_some_and(|row| row.truncated_start);
-            disk_off =
-                block.notes.last_ms.is_none() && (all_off || block.notes.disk_off_from.is_some());
-            for line in std::mem::take(&mut selection.memory) {
-                selection.admit(line.at, &line.fields, None, &mut block.notes, &mut rows);
+            if block.state == CoverageState::Whole {
+                block.state = CoverageState::Cut;
+            } else if evidence.never_opened(source)
+                && block.notes.last_ms.is_none()
+                && block.notes.skipped_days == [Reason::UnknownWriter]
+            {
+                block.state = CoverageState::StreamOff;
             }
         }
-        block.state = state(&block, evidence.live.is_some(), disk_off, memory_gap);
         raw.push((block, rows));
         // Share the reserve too, so selecting many noisy cores does not multiply cleaner work.
         limit::fit(&mut raw, budget.saturating_mul(2));

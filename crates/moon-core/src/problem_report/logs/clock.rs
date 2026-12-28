@@ -38,39 +38,84 @@ pub(super) fn received(periods: &[Period], stamp: i64, receipt: i64, live: Span)
         .min_by_key(|at| at.abs_diff(receipt))
 }
 
-/// Return UTC and whether the row falls in a period. Break ties with a matching
-/// receipt, then live ownership. The nearest shift lets rejected rows expose a rollback.
+/// A backward change can repeat a wall stamp even outside the clipped report interval.
+#[derive(Default)]
+pub(super) struct Order {
+    previous: Option<i64>,
+    turns: Vec<(usize, i64, i64)>,
+}
+
+impl Order {
+    /// A drop larger than a scheduling inversion can separate the two occurrences.
+    pub fn observe(&mut self, index: usize, stamp: i64, periods: &[Period]) {
+        let Some(prev) = self.previous.replace(stamp) else {
+            return;
+        };
+        if prev.saturating_sub(stamp) <= REORDER_MS {
+            return;
+        }
+        for pair in periods.windows(2) {
+            let [a, b] = pair else { continue };
+            if a.shift > b.shift
+                && a.utc.contains(prev.saturating_sub(a.shift))
+                && b.utc.contains(stamp.saturating_sub(b.shift))
+                && prev.saturating_sub(a.shift) <= stamp.saturating_sub(b.shift)
+            {
+                self.turns.push((index, a.utc.to, b.utc.from));
+            }
+        }
+    }
+
+    /// Reject a candidate on the wrong side of an observed clock change.
+    fn permits(&self, index: usize, at: i64) -> bool {
+        self.turns.iter().all(|&(turn, before, after)| {
+            if index < turn {
+                at <= before
+            } else {
+                at >= after
+            }
+        })
+    }
+}
+
+/// A receipt decides a repeated minute. Without one, require a unique occurrence in file order.
 pub(super) fn disk_time(
     periods: &[Period],
     stamp: i64,
-    live: Option<Span>,
-    allowed: &[Span],
     joined: Option<i64>,
-) -> (i64, bool) {
+    order: &Order,
+    index: usize,
+    window: Span,
+) -> Option<(i64, bool)> {
+    if let Some(at) = joined.filter(|at| order.permits(index, *at)) {
+        return Some((at, true));
+    }
     if let [period] = periods {
         let at = stamp.saturating_sub(period.shift);
-        return (at, period.utc.contains(at));
+        return Some((at, period.utc.contains(at) && window.contains(at)));
     }
-    periods
+    let mut valid = periods.iter().filter_map(|p| {
+        let at = stamp.saturating_sub(p.shift);
+        p.utc.contains(at).then_some(at)
+    });
+    let mut candidates = valid.clone().filter(|&at| order.permits(index, at));
+    if let Some(at) = candidates.next() {
+        if candidates.next().is_none() {
+            return Some((at, window.contains(at)));
+        }
+    }
+    if valid.any(|at| window.contains(at)) {
+        return None;
+    }
+    let at = periods
         .iter()
-        .rev()
         .map(|p| {
             let at = stamp.saturating_sub(p.shift);
-            let distance = at.abs_diff(at.clamp(p.utc.from, p.utc.to));
-            let priority = if distance != 0 || !allowed.iter().any(|span| span.contains(at)) {
-                3
-            } else if Some(at) == joined {
-                0
-            } else if live.is_some_and(|span| span.contains(at)) {
-                1
-            } else {
-                2
-            };
-            (at, distance, priority)
+            (at.abs_diff(at.clamp(p.utc.from, p.utc.to)), at)
         })
-        .min_by_key(|&(_, distance, priority)| (distance, priority))
-        .map(|(at, distance, _)| (at, distance == 0))
-        .expect("day has a period")
+        .min()?
+        .1;
+    Some((at, false))
 }
 
 /// Split the measured live tail at clock corrections. Within a stable interval the
@@ -91,15 +136,24 @@ pub(super) fn align(periods: &mut Vec<Period>, core: &CoreSource, live: Option<S
             (delta.unsigned_abs() <= REMAINDER_MS as u64).then_some((row.recv_ms, delta))
         })
         .collect();
-    let Some(utc) = active.filter(|_| !samples.is_empty()) else {
-        last.utc.to = last.utc.to.saturating_add(REMAINDER_MS);
-        return;
-    };
+    let Some(utc) = active else { return };
     samples.sort_by_key(|&(recv, _)| recv);
-    for (i, part) in samples
+    let groups: Vec<_> = samples
         .chunk_by(|a, b| a.1.abs_diff(b.1) <= REORDER_MS as u64)
-        .enumerate()
-    {
+        .collect();
+    for (i, part) in groups.iter().enumerate() {
+        if part.len() < 2 {
+            continue;
+        }
+        // A temporary decrease in wall-minus-receipt is queued transport, even across a batch.
+        let prior = if i == 0 { 0 } else { groups[i - 1][0].1 };
+        if prior > part[0].1
+            && groups[i + 1..]
+                .iter()
+                .any(|g| g[0].1.abs_diff(prior) <= REORDER_MS as u64)
+        {
+            continue;
+        }
         let delta = part
             .iter()
             .map(|&(_, d)| d)
@@ -138,6 +192,11 @@ pub(super) struct Day {
 }
 
 impl Day {
+    /// Only a repeated wall interval needs a preliminary read for file order.
+    pub fn repeats(&self) -> bool {
+        self.periods.windows(2).any(|p| p[0].shift > p[1].shift)
+    }
+
     /// The backward scan must pass the earliest local bound of every segment.
     pub fn since(&self) -> i64 {
         self.periods
@@ -216,6 +275,32 @@ pub(super) fn periods(core: Option<&CoreSource>, window: Span) -> Vec<Period> {
         to = from - 1;
     }
     parts.reverse();
+    parts
+}
+
+/// Only widen the file scan when a past period can repeat a requested wall stamp.
+pub(super) fn for_window(core: Option<&CoreSource>, window: Span, history: i64) -> Vec<Period> {
+    let mut parts = periods(
+        core,
+        Span {
+            from: history,
+            to: window.to,
+        },
+    );
+    let Some(earliest) = parts
+        .iter()
+        .filter_map(|p| Some(p.utc.intersect(window)?.from.saturating_add(p.shift)))
+        .min()
+    else {
+        return parts;
+    };
+    parts.retain_mut(|p| {
+        p.utc.from = p
+            .utc
+            .from
+            .max(earliest.saturating_sub(p.shift).min(window.from));
+        p.utc.from <= p.utc.to
+    });
     parts
 }
 

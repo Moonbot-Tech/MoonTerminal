@@ -1,7 +1,8 @@
-//! Discard whole raw rows under pressure, then apply exact byte cuts only to cleaned text.
+//! Bound cleaner work on short rows and charge long messages only after cleaning and shortening.
 
 use super::{CoverageState, LogBlock, Notes};
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
 const MESSAGE_BYTES: usize = 2048;
 
@@ -16,6 +17,18 @@ impl CleanRecord {
     /// Count the separator as well as the UTF-8 bytes.
     pub(super) fn bytes(&self) -> usize {
         self.text.len() + 1
+    }
+
+    /// Never expose a raw fragment to the cleaner.
+    fn cleaned(at_ms: i64, mut text: String) -> Self {
+        text.shrink_to_fit();
+        let mut record = Self {
+            at_ms,
+            text,
+            dropped_bytes: 0,
+        };
+        record.shorten();
+        record
     }
 
     /// Keep both ends of a long message, including the TSV prefix outside the message cap.
@@ -47,6 +60,20 @@ pub struct Omission {
     pub to_ms: i64,
 }
 
+impl Omission {
+    /// Accumulate bounds even when daily files are visited out of time order.
+    pub(super) fn count(gap: &mut Option<Self>, at: i64) {
+        let lost = gap.get_or_insert(Self {
+            lines: 0,
+            from_ms: at,
+            to_ms: at,
+        });
+        lost.lines += 1;
+        lost.from_ms = lost.from_ms.min(at);
+        lost.to_ms = lost.to_ms.max(at);
+    }
+}
+
 /// Recent context yields to the attached order's own evidence under either byte cap.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Priority {
@@ -55,9 +82,23 @@ pub(super) enum Priority {
     Marker,
 }
 
+/// Long records are cleaned immediately so the reserve never holds an oversized raw row.
+pub(super) enum Candidate {
+    Raw(String),
+    Ready(CleanRecord),
+}
+
+/// A wall stamp may have a relative position but no measured UTC equivalent.
+#[derive(Clone, Copy)]
+pub(super) struct Timing {
+    pub display: i64,
+    pub position: i64,
+    pub receipt: bool,
+}
+
 /// Metadata stays attached across both passes, including a merge with older ring rows.
 struct Row<T> {
-    at_ms: i64,
+    time: Timing,
     writer_start: i64,
     priority: Priority,
     memory: bool,
@@ -70,8 +111,8 @@ struct Row<T> {
 pub(super) struct Pending<T = CleanRecord> {
     head: Vec<Row<T>>,
     tail: VecDeque<Row<T>>,
-    recent: VecDeque<Row<T>>,
-    markers: VecDeque<Row<T>>,
+    recent: BTreeMap<(i64, usize), Row<T>>,
+    markers: BTreeMap<(i64, usize), Row<T>>,
     head_bytes: usize,
     tail_bytes: usize,
     bytes: usize,
@@ -85,8 +126,8 @@ impl<T> Default for Pending<T> {
         Self {
             head: Vec::new(),
             tail: VecDeque::new(),
-            recent: VecDeque::new(),
-            markers: VecDeque::new(),
+            recent: BTreeMap::new(),
+            markers: BTreeMap::new(),
             head_bytes: 0,
             tail_bytes: 0,
             bytes: 0,
@@ -103,9 +144,9 @@ impl<T> Pending<T> {
         self.order += 1;
         self.bytes += row.bytes;
         if row.priority == Priority::Marker {
-            self.markers.push_back(row);
+            self.markers.insert((row.time.position, row.order), row);
         } else if row.priority == Priority::Recent {
-            self.recent.push_back(row);
+            self.recent.insert((row.time.position, row.order), row);
         } else {
             self.tail_bytes += row.bytes;
             self.tail.push_back(row);
@@ -137,7 +178,10 @@ impl<T> Pending<T> {
                 .pop_front()
                 .inspect(|r| self.tail_bytes -= r.bytes)
         } else {
-            self.recent.pop_front().or_else(|| self.markers.pop_front())
+            self.recent
+                .pop_first()
+                .or_else(|| self.markers.pop_first())
+                .map(|(_, row)| row)
         };
         if let Some(row) = row {
             self.bytes -= row.bytes;
@@ -147,47 +191,68 @@ impl<T> Pending<T> {
             } else {
                 &mut notes.protected
             };
-            let lost = gap.get_or_insert(Omission {
-                lines: 0,
-                from_ms: row.at_ms,
-                to_ms: row.at_ms,
-            });
-            lost.lines += 1;
-            lost.from_ms = lost.from_ms.min(row.at_ms);
-            lost.to_ms = lost.to_ms.max(row.at_ms);
+            Omission::count(gap, row.time.display);
         }
+    }
+
+    /// Select the largest ordinary block, then the oldest remaining protected row.
+    fn rank(&self) -> (bool, usize, bool, Reverse<Option<i64>>) {
+        let ordinary = self.head_bytes + self.tail_bytes != 0;
+        let oldest = self
+            .recent
+            .first_key_value()
+            .or_else(|| self.markers.first_key_value());
+        (
+            ordinary,
+            if ordinary { self.bytes } else { 0 },
+            !self.recent.is_empty(),
+            Reverse(oldest.map(|(key, _)| key.0)),
+        )
     }
 
     /// Restore writer order after keeping protected rows separately.
     fn ordered(mut self) -> Vec<Row<T>> {
         self.head.extend(self.tail);
-        self.head.extend(self.recent);
-        self.head.extend(self.markers);
+        self.head.extend(self.recent.into_values());
+        self.head.extend(self.markers.into_values());
         self.head
             .sort_unstable_by_key(|r| (r.writer_start, r.order));
         self.head
     }
 }
 
-impl Pending<String> {
-    /// Raw text is never shortened or exposed, only discarded as a whole counted row.
+impl Pending<Candidate> {
+    /// Defer small rows to the shared pass. Shortening a raw message could split a secret.
     pub fn retain(
         &mut self,
-        at_ms: i64,
+        time: Timing,
         priority: Priority,
         writer: Option<i64>,
         line: String,
         budget: usize,
         notes: &mut Notes,
+        clean: impl FnOnce(&str) -> Option<String>,
     ) {
+        let (payload, bytes) = if line.len() > MESSAGE_BYTES {
+            let Some(text) = clean(&line) else {
+                notes.cleaner_drops += 1;
+                return;
+            };
+            let record = CleanRecord::cleaned(time.display, text);
+            let bytes = record.bytes();
+            (Candidate::Ready(record), bytes)
+        } else {
+            let bytes = line.len() + 1;
+            (Candidate::Raw(line), bytes)
+        };
         self.push(
             Row {
-                at_ms,
+                time,
                 priority,
                 writer_start: writer.unwrap_or_default(),
                 memory: writer.is_none(),
-                bytes: line.len() + 1,
-                payload: line,
+                bytes,
+                payload,
                 order: 0,
             },
             budget.saturating_mul(2),
@@ -209,7 +274,7 @@ impl Pending<String> {
             for row in memory {
                 let index = disk
                     .iter()
-                    .rposition(|r| r.at_ms <= row.at_ms)
+                    .rposition(|r| r.time.position <= row.time.position)
                     .map_or(0, |i| i + 1);
                 disk.insert(index, row);
             }
@@ -217,19 +282,19 @@ impl Pending<String> {
         }
         let mut result = Pending::default();
         for row in rows {
-            let Some(text) = clean(block.source, &row.payload) else {
-                block.notes.cleaner_drops += 1;
-                continue;
+            let record = match row.payload {
+                Candidate::Ready(record) => record,
+                Candidate::Raw(line) => {
+                    let Some(text) = clean(block.source, &line) else {
+                        block.notes.cleaner_drops += 1;
+                        continue;
+                    };
+                    CleanRecord::cleaned(row.time.display, text)
+                }
             };
-            let mut record = CleanRecord {
-                at_ms: row.at_ms,
-                text,
-                dropped_bytes: 0,
-            };
-            record.shorten();
             result.push(
                 Row {
-                    at_ms: row.at_ms,
+                    time: row.time,
                     writer_start: 0,
                     priority: row.priority,
                     memory: row.memory,
@@ -250,6 +315,11 @@ impl Pending {
     fn finish(self, mut block: LogBlock) -> LogBlock {
         let rows = self.ordered();
         block.notes.memory_lines = rows.iter().filter(|r| r.memory).count();
+        block.notes.receipt_rows = rows.iter().filter(|r| r.time.receipt).count();
+        block.notes.memory_is_tail = block.notes.memory_lines > 0
+            && rows[rows.len() - block.notes.memory_lines..]
+                .iter()
+                .all(|r| r.memory);
         block.records = rows.into_iter().map(|r| r.payload).collect();
         block.notes.shortened = block
             .records
@@ -271,31 +341,28 @@ impl Pending {
 /// ordinary block first keeps a noisy source from evicting every quiet source.
 pub(super) fn fit<T>(blocks: &mut [(LogBlock, Pending<T>)], cap: usize) {
     let mut total: usize = blocks.iter().map(|(_, rows)| rows.bytes).sum();
+    if total <= cap {
+        return;
+    }
+    let mut ranked: BinaryHeap<_> = blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, rows))| rows.bytes > 0)
+        .map(|(i, (_, rows))| (rows.rank(), i))
+        .collect();
     while total > cap {
-        let Some((block, rows)) =
-            blocks
-                .iter_mut()
-                .filter(|(_, r)| r.bytes > 0)
-                .max_by_key(|(_, r)| {
-                    let ordinary = r.head_bytes + r.tail_bytes > 0;
-                    (
-                        ordinary,
-                        if ordinary { r.bytes } else { 0 },
-                        !r.recent.is_empty(),
-                        std::cmp::Reverse(
-                            r.recent
-                                .front()
-                                .or_else(|| r.markers.front())
-                                .map(|line| line.at_ms),
-                        ),
-                    )
-                })
-        else {
+        let Some(mut largest) = ranked.peek_mut() else {
             break;
         };
+        let (block, rows) = &mut blocks[largest.1];
         let before = rows.bytes;
         rows.remove(&mut block.notes);
         total -= before - rows.bytes;
+        if rows.bytes == 0 {
+            std::collections::binary_heap::PeekMut::pop(largest);
+        } else {
+            largest.0 = rows.rank();
+        }
     }
     // A long list of noisy sources must not retain one full allocation per source.
     for (_, rows) in blocks {
@@ -304,11 +371,6 @@ pub(super) fn fit<T>(blocks: &mut [(LogBlock, Pending<T>)], cap: usize) {
         }
         if rows.tail.capacity() > 2 * rows.tail.len() {
             rows.tail.shrink_to_fit();
-        }
-        for queue in [&mut rows.recent, &mut rows.markers] {
-            if queue.capacity() > 2 * queue.len() {
-                queue.shrink_to_fit();
-            }
         }
     }
 }

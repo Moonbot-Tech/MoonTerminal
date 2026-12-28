@@ -130,7 +130,7 @@ pub(super) fn visit(
     since: i64,
     launch: Option<i64>,
     notes: &mut Notes,
-    mut take: impl FnMut(i64, &str, &mut Notes),
+    mut take: impl FnMut(i64, Option<&str>, &mut Notes),
 ) -> io::Result<()> {
     let mut file = open(path, launch)?;
     let end = file.metadata()?.len();
@@ -154,7 +154,14 @@ pub(super) fn visit(
                 input.skip_until(b'\n')?;
                 continue;
             }
-            notes.incomplete += 1;
+            if line.len() == 12 {
+                line.push(b'\t');
+            }
+            if let Some(time) = millis(&line) {
+                take(time, None, notes);
+            } else {
+                notes.incomplete += 1;
+            }
             break;
         };
         let Some(at) = millis(raw) else {
@@ -162,7 +169,7 @@ pub(super) fn visit(
             continue;
         };
         let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-        take(at, &String::from_utf8_lossy(raw), notes);
+        take(at, Some(&String::from_utf8_lossy(raw)), notes);
     }
     if input.get_ref().limit() != 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());

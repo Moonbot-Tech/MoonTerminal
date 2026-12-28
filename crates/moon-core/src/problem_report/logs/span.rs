@@ -1,7 +1,8 @@
 //! Intersect the requested interval with independent run and writer evidence.
 
-use super::{LogRequest, Notes, Reason, Source, WINDOW_MS};
+use super::{CoreSource, LogRequest, Notes, Omission, Reason, Source, WINDOW_MS, clock};
 use crate::applog::sanitize_label;
+use crate::db::{MAX_OFFSET_SECS, MIN_OFFSET_SECS};
 use crate::problem_report::runs::{self, Fact, PreviousRun, RunRecord, Verdict, WriterHistory};
 
 pub(super) const DAY: i64 = 86_400_000;
@@ -41,6 +42,7 @@ pub(super) struct Evidence<'a> {
     pub window: Span,
     pub live: Option<Span>,
     next_launch: Option<i64>,
+    history: Vec<(&'a RunRecord, i64)>,
     runs: Vec<(Span, &'a RunRecord)>,
 }
 
@@ -50,6 +52,7 @@ impl<'a> Evidence<'a> {
         let mut live = None;
         let mut spans = Vec::new();
         let mut next_launch = None;
+        let mut history = Vec::new();
         for pair in runs {
             let start = pair
                 .run
@@ -70,6 +73,7 @@ impl<'a> Evidence<'a> {
                     Verdict::None => run.last_alive,
                 }
             };
+            history.push((run, to.max(run.last_alive)));
             if let Some(span) = window.intersect(Span {
                 from: run.start,
                 to,
@@ -85,6 +89,7 @@ impl<'a> Evidence<'a> {
             window,
             live,
             next_launch,
+            history,
             runs: spans,
         }
     }
@@ -100,6 +105,9 @@ impl<'a> Evidence<'a> {
                 .first()
                 .map_or(run.disk_logging, |(_, value)| !value);
             let mut since = run.start;
+            if enabled && off && run.start >= span.from {
+                notes.disk_on_from = Some(run.start);
+            }
             for &(at, value) in changes {
                 if at > span.to {
                     break;
@@ -167,13 +175,56 @@ impl<'a> Evidence<'a> {
         labels
     }
 
-    /// The start named when older records had to be excluded.
-    pub fn first_labelled(&self) -> Option<i64> {
-        self.runs
+    /// Only a complete live writer history can rule out earlier stream activity.
+    pub fn never_opened(&self, source: Source) -> bool {
+        self.live.is_some_and(|s| s.from == self.window.from)
+            && self.runs.iter().all(|(_, r)| {
+                (!r.facts.omitted || r.facts.writers == Some(WriterHistory::Complete))
+                    && !r.facts.entries.iter().any(|f| {
+                        matches!(f, Fact::LogFile { uid, from, to, .. }
+                        if source == Source::Core(*uid) && *from <= self.window.to
+                            && to.is_none_or(|end| end >= self.window.from))
+                    })
+            })
+    }
+
+    /// An uncovered stamp proves a downgrade only inside a known unlabelled launch.
+    pub fn uncovered(&self, at: i64, notes: &mut Notes) {
+        if self
+            .runs
             .iter()
-            .filter(|(_, r)| r.labels == 1)
-            .map(|(s, _)| s.from)
+            .any(|(s, r)| r.labels == 0 && s.contains(at))
+        {
+            notes.unlabelled += 1;
+            notes.labelled_from = self
+                .runs
+                .iter()
+                .find_map(|(_, r)| (r.labels == 1 && r.start > at).then_some(r.start));
+        } else if self.history.iter().any(|(_, end)| *end < at)
+            && (self.history.iter().any(|(run, _)| run.start > at) || self.next_launch.is_some())
+        {
+            Omission::count(&mut notes.between_launches, at);
+        } else {
+            notes.outside_writer += 1;
+        }
+    }
+
+    /// Keep a repeated hour before the window, but never invent a period before a core opened.
+    pub fn history_start(&self, source: Source) -> i64 {
+        let earliest = self
+            .window
+            .from
+            .saturating_sub(i64::from(MAX_OFFSET_SECS - MIN_OFFSET_SECS) * 1000);
+        self.history
+            .iter()
+            .flat_map(|(r, _)| &r.facts.entries)
+            .filter_map(|fact| match fact {
+                Fact::LogFile { uid, from, .. } if source == Source::Core(*uid) => Some(*from),
+                _ => None,
+            })
             .min()
+            .unwrap_or(self.window.from)
+            .clamp(earliest, self.window.to)
     }
 
     /// Relative wall-clock history cannot establish a second launch's UTC boundaries.
@@ -184,26 +235,55 @@ impl<'a> Evidence<'a> {
             .find_map(|(span, run)| (run.labels == 1 && span.contains(end)).then_some(run.start))
     }
 
-    /// Only the final writer can claim a fast clock's tail. Even an unlabelled later
-    /// launch or a different core taking the file ends that allowance.
-    pub fn tail_end(&self, uid: u64, label: &str, until: i64) -> i64 {
-        let label = key(label);
-        let next = self
-            .runs
-            .iter()
-            .flat_map(|(_, run)| &run.facts.entries)
-            .filter_map(|fact| match fact {
-                Fact::LogFile {
-                    uid: other,
+    /// A later launch can refresh the very file whose newest stamp would anchor the old run.
+    pub fn later_launch(&self, start: i64, source: Source) -> bool {
+        self.next_launch.is_some() || self.history.iter().any(|(run, _)| {
+            run.start > start || run.facts.entries.iter().any(|f| matches!(f,
+                Fact::LogFile { uid, from, .. } if source == Source::Core(*uid) && *from > self.window.to))
+        })
+    }
+
+    /// Compare competing writers in the dated file's clock, including facts outside the UTC window.
+    pub fn conflicts(&self, source: Source, name: &str, cores: &[CoreSource]) -> Vec<Span> {
+        let name = key(name);
+        let mut conflicts = Vec::new();
+        for &(run, end) in &self.history {
+            for fact in &run.facts.entries {
+                let Fact::LogFile {
+                    uid,
                     file,
                     from,
-                    ..
-                } if *from > self.window.to && (*other == uid || key(file) == label) => Some(*from),
-                _ => None,
-            })
-            .chain(self.next_launch)
-            .min();
-        next.map_or(until, |start| until.min(start - 1))
+                    to,
+                } = fact
+                else {
+                    continue;
+                };
+                if source == Source::Core(*uid) || key(file) != name {
+                    continue;
+                }
+                let span = Span {
+                    from: *from,
+                    to: to.unwrap_or(end.max(*from)),
+                };
+                let periods = cores
+                    .iter()
+                    .find(|c| c.uid == *uid)
+                    .map(|c| clock::periods(Some(c), span))
+                    .unwrap_or_default();
+                if periods.is_empty() {
+                    conflicts.push(Span {
+                        from: span.from.saturating_add(i64::from(MIN_OFFSET_SECS) * 1000),
+                        to: span.to.saturating_add(i64::from(MAX_OFFSET_SECS) * 1000),
+                    });
+                } else {
+                    conflicts.extend(periods.iter().map(|p| Span {
+                        from: p.utc.from.saturating_add(p.shift),
+                        to: p.utc.to.saturating_add(p.shift),
+                    }));
+                }
+            }
+        }
+        conflicts
     }
 
     /// Check every owner, including unrequested cores. Only the proven suffix of a
@@ -253,37 +333,32 @@ impl<'a> Evidence<'a> {
                 if key(file) != label || *from > span.to || to.is_some_and(|t| t < span.from) {
                     continue;
                 }
-                match source {
-                    Source::Terminal => return Err(Reason::TerminalCollision),
-                    Source::Core(id) if id != *uid => return Err(Reason::Shared),
-                    Source::Core(_) if run.labels == 1 => {
-                        // Buffered lines may land after close, but never borrow the next
-                        // writer's interval or cross the boundary of this launch.
-                        let next = run
-                            .facts
-                            .entries
-                            .iter()
-                            .filter_map(|f| match f {
-                                Fact::LogFile {
-                                    uid: other,
-                                    from: start,
-                                    ..
-                                } if other == uid && start > from => Some(*start),
-                                _ => None,
-                            })
-                            .min();
-                        let end = match (to, next) {
-                            (Some(end), Some(next)) => (*end).max(next.saturating_sub(1)),
-                            _ => span.to,
-                        };
-                        if let Some(writer) = span.intersect(Span {
-                            from: *from,
-                            to: end,
-                        }) {
-                            allowed.push(writer);
-                        }
+                if source == Source::Core(*uid) && run.labels == 1 {
+                    // Buffered lines may land after close, but never borrow the next
+                    // writer's interval or cross the boundary of this launch.
+                    let next = run
+                        .facts
+                        .entries
+                        .iter()
+                        .filter_map(|f| match f {
+                            Fact::LogFile {
+                                uid: other,
+                                from: start,
+                                ..
+                            } if other == uid && start > from => Some(*start),
+                            _ => None,
+                        })
+                        .min();
+                    let end = match (to, next) {
+                        (Some(end), Some(next)) => (*end).max(next.saturating_sub(1)),
+                        _ => span.to,
+                    };
+                    if let Some(writer) = span.intersect(Span {
+                        from: *from,
+                        to: end,
+                    }) {
+                        allowed.push(writer);
                     }
-                    Source::Core(_) => {}
                 }
             }
         }

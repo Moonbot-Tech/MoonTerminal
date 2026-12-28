@@ -682,13 +682,14 @@ fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
             CoverageState::NotTaken(crate::problem_report::logs::Reason::UnknownWriter)
         );
     };
-    for pressure in [false, true] {
-        if pressure {
-            let snapshots = (1..=60)
+    for feeds in [0, 1, 60] {
+        if feeds > 0 {
+            let snapshots = (1..=feeds)
                 .map(|uid| {
                     (
                         uid,
                         DropSnapshot {
+                            count: 65,
                             drops: (0..64)
                                 .map(|i| LinkDrop {
                                     lost_ms: t + i * 10,
@@ -703,6 +704,7 @@ fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
                 .collect();
             set_link_drops(&mut facts, snapshots);
             assert!(facts.omitted);
+            assert_eq!(facts.writers, Some(WriterHistory::Complete));
         }
         run.facts = facts.clone();
         verify(run.clone(), Some(&run.id));

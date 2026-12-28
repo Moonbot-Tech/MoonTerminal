@@ -24,7 +24,7 @@ fn vanished_child_does_not_stop_reservation_or_describe_a_report() -> io::Result
 #[test]
 fn marker_removal_retries_only_briefly() -> io::Result<()> {
     let mut attempts = 0;
-    finish_mark(
+    retry(
         || {
             attempts += 1;
             if attempts < 3 {
@@ -37,7 +37,7 @@ fn marker_removal_retries_only_briefly() -> io::Result<()> {
     )?;
     assert_eq!(attempts, 3);
     let mut attempts = 0;
-    let result = finish_mark(
+    let result = retry(
         || {
             attempts += 1;
             Err(io::ErrorKind::WouldBlock.into())
@@ -158,7 +158,7 @@ fn abandoned_saves_do_not_evict_reports_or_touch_foreign_folders() -> io::Result
     let pending = root.join("99");
     fs::create_dir(&pending)?;
     fs::write(pending.join(UNFINISHED), "")?;
-    prune_in(root, None)?;
+    prune_in(root, None, None)?;
     assert!(!pending.exists() && !root.join("32").exists());
     assert_eq!(folders(root)?.len(), 5);
     for name in [
@@ -168,5 +168,94 @@ fn abandoned_saves_do_not_evict_reports_or_touch_foreign_folders() -> io::Result
     ] {
         assert_eq!(fs::read_to_string(root.join(name))?, "keep");
     }
+    Ok(())
+}
+
+/// User notes, impossible report dates and unrelated PNGs survive both cleanup paths.
+#[test]
+fn retire_only_matching_generated_siblings() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let foreign = [
+        "notes.txt",
+        "MoonTerminal-31-02-1111.txt",
+        "MoonTerminal-01-01-2400.txt",
+        "MoonTerminal-01-01-0000-01.png",
+        "MoonTerminal-01-01-0000.txt.tmp.me",
+        "MoonTerminal-02-01-0000-1.png",
+        "source.png",
+    ];
+    let put = |folder: &Path| -> io::Result<()> {
+        for name in foreign {
+            fs::write(folder.join(name), "keep")?;
+        }
+        fs::create_dir(folder.join("originals"))?;
+        fs::write(folder.join("originals/a.png"), "keep")?;
+        fs::write(folder.join("MoonTerminal-01-01-0000-2.png.tmp.125"), "temp")?;
+        fs::write(folder.join("MoonTerminal-01-01-0000.txt.tmp.7"), "temp")
+    };
+    let saved = save_in(root, 1000, "body", &[b"png"], None, write_file_atomic).unwrap();
+    put(saved.text.parent().unwrap())?;
+    for _ in 0..5 {
+        let saved = save_in(root, 1000, "body", &[], None, write_file_atomic).unwrap();
+        assert_eq!(saved.prune_error, None);
+    }
+    let failure = save_in(root, 1000, "new", &[b"png"], None, |path, data, label| {
+        if data == b"png" {
+            put(path.parent().unwrap())?;
+            return Err(io::Error::other("image failed").into());
+        }
+        write_file_atomic(path, data, label)
+    });
+    assert_eq!(failure.unwrap_err(), SaveError::Other);
+    for folder in [root.join("1"), root.join("7")] {
+        for name in foreign {
+            assert_eq!(fs::read_to_string(folder.join(name))?, "keep");
+        }
+        assert_eq!(fs::read_to_string(folder.join("originals/a.png"))?, "keep");
+        assert_eq!(fs::read_dir(folder)?.count(), foreign.len() + 1);
+    }
+    Ok(())
+}
+
+/// Unclassified children keep their numbers and late discoveries cannot evict this save.
+#[test]
+fn invisible_reports_and_late_numbers() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("10"))?;
+    let saved = save_in(root, 1000, "body", &[], None, |path, data, label| {
+        for n in 12..=17 {
+            let folder = root.join(n.to_string());
+            fs::create_dir(&folder)?;
+            fs::write(folder.join("MoonTerminal-01-01-0000.txt"), "older")?;
+        }
+        write_file_atomic(path, data, label)
+    })
+    .unwrap();
+    assert_eq!(saved.number, 11);
+    assert_eq!(fs::read_to_string(saved.text)?, "body");
+    assert_eq!(folders(root)?.len(), 5);
+    Ok(())
+}
+
+/// A sharing violation inside the atomic rename gets the marker's bounded retries.
+#[test]
+fn retry_atomic_publication() -> io::Result<()> {
+    let mut attempts = 0;
+    publish_file(
+        || {
+            attempts += 1;
+            if attempts < 4 {
+                return Err(
+                    anyhow::Error::from(io::Error::from(io::ErrorKind::PermissionDenied))
+                        .context("rename"),
+                );
+            }
+            Ok(())
+        },
+        |_| {},
+    )?;
+    assert_eq!(attempts, 4);
     Ok(())
 }

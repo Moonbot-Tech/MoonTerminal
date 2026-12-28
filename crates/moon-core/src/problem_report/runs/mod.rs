@@ -251,7 +251,10 @@ fn set_link_drops(facts: &mut Facts, snapshots: Vec<(u64, super::link_drops::Dro
         .entries
         .retain(|f| !matches!(f, Fact::LinkDrop { .. }));
     for (uid, snapshot) in snapshots {
-        facts.omitted |= snapshot.count > snapshot.drops.len() as u64;
+        if snapshot.count > snapshot.drops.len() as u64 && !facts.omitted {
+            facts.writers = Some(WriterHistory::Complete);
+            facts.omitted = true;
+        }
         for drop in snapshot.drops {
             facts.push(Fact::LinkDrop {
                 uid,

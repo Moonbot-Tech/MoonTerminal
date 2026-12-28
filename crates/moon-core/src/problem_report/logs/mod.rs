@@ -14,12 +14,12 @@ use crate::feed::CoreTimeOffsetStatus;
 
 pub use limit::{CleanRecord, Omission};
 #[cfg(test)]
-pub(super) use source::collect_in;
+pub(super) use tests::collect_in;
 
 /// Maximum lookback for a report, including both endpoints.
 pub const WINDOW_MS: i64 = 30 * 60 * 1000;
 
-/// A full snapshot may have evicted the line connecting its oldest row to disk.
+/// Bound the snapshot even when the configured ring is larger.
 const TERMINAL_TAIL: usize = 400;
 const CORE_TAIL: usize = 200;
 
@@ -166,16 +166,16 @@ pub fn collect(
         Some(id)
     });
     let memory = if request.terminal && live.is_some() {
-        applog::snapshot(TERMINAL_TAIL)
+        applog::snapshot_with_cursor(TERMINAL_TAIL)
     } else {
-        Vec::new()
+        (Vec::new(), 0)
     };
     Ok(source::collect_in(
         &paths::logs_dir_no_create(),
         request,
         &runs,
         live,
-        &memory,
+        (&memory.0, memory.1),
         budget,
         clean,
         progress,
