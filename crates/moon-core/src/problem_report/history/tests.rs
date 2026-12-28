@@ -12,6 +12,7 @@ fn turn(now_ms: i64) -> Turn {
         now_ms,
         at: *START.get_or_init(Instant::now) + Duration::from_millis(now_ms as u64),
         busy: Duration::ZERO,
+        excess: Duration::ZERO,
         skew_ms: None,
     }
 }
@@ -148,33 +149,52 @@ fn stall_suppresses_only_its_turn_and_the_known_uid() {
     ));
 }
 
-/// A five-second idle wake is normal. Six seconds of work or oversleep hides that turn's delay.
+/// A wait must preserve pre-wait work and distinguish scheduler delay from a slow drain.
 #[test]
 fn sleep_is_free_but_busy_time_and_oversleep_count() {
     let registry = feed_record::Registry::default();
     let feed = feed_record::register(&registry, 1, ("", "A"), CREATED).unwrap();
     let mut clock = feed.begin_client();
     let mut history = warm();
-    let end = turn(RECEIVED).at;
+    let start = turn(RECEIVED).at;
     let wait = Duration::from_secs(5);
-    clock.waited(end - Duration::from_millis(5010), end, wait);
-    history.observe(clock.drain(end, RECEIVED, None), [created(1)], None);
-    let busy = end + Duration::from_secs(6);
-    history.observe(clock.drain(busy, RECEIVED + 6000, None), [created(2)], None);
-    let overslept = busy + Duration::from_secs(11);
-    clock.waited(busy, overslept, wait);
+    clock.drain(start, RECEIVED, None);
+    let first = start + Duration::from_millis(5020);
+    clock.waited(start + Duration::from_millis(10), first, wait);
     history.observe(
-        clock.drain(overslept, RECEIVED + 17_000, None),
-        [created(3)],
+        clock.drain(first, RECEIVED + 5020, None),
+        [created(1)],
         None,
     );
-    assert_eq!(history.events.len(), 3);
+    let busy = first + Duration::from_secs(6);
+    let second = busy + wait;
+    clock.waited(busy, second, wait);
+    history.observe(
+        clock.drain(second, RECEIVED + 16_020, None),
+        [created(2)],
+        None,
+    );
+    assert_eq!(history.events.len(), 2);
     assert!(matches!(
         history.events[0].kind,
         EventKind::FirstSeen { uid: 1, .. }
     ));
     assert_eq!(history.events[1].kind, EventKind::FeedStalled { ms: 6000 });
-    assert_eq!(history.events[2].kind, EventKind::FeedStalled { ms: 6000 });
+
+    let wake = second + Duration::from_secs(8 * 3600);
+    clock.waited(second, wake, wait);
+    let now = RECEIVED + 16_020 + 28_800_000;
+    history.observe(clock.drain(wake, now, None), [created(3)], None);
+    assert_eq!(history.events.len(), 1);
+    assert_eq!(
+        history.events[0].kind,
+        EventKind::Overslept { ms: 28_795_000 }
+    );
+    history.observe(clock.drain(wake, now, None), [created(4)], None);
+    assert!(matches!(
+        history.events[1].kind,
+        EventKind::FirstSeen { uid: 4, .. }
+    ));
 }
 
 /// Removal churn must evict old events, free identities and disclose the cut.

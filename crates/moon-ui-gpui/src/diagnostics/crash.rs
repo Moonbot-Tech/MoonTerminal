@@ -36,30 +36,72 @@ pub(crate) fn record_panic(location: &str, payload: &str) -> Option<(&'static Cr
         .panic(
             at,
             &format!("{:?} {}", thread.id(), thread.name().unwrap_or_default()),
-            location,
+            &source_location(location),
             payload,
         )
         .ok()?;
-    super::watchdog::panicked(at);
+    if !moon_core::problem_report::runs::catching() {
+        super::watchdog::panicked(count);
+    }
     Some((log, count))
 }
 
-/// Keep symbol lines only. Source paths and raw instruction addresses belong in panic.log.
-fn frames(bt: &std::backtrace::Backtrace) -> Vec<String> {
-    bt.to_string()
-        .lines()
-        .filter_map(|line| {
-            let (index, symbol) = line.trim().split_once(": ")?;
-            index.parse::<usize>().ok()?;
-            let symbol = symbol.split_once(" - ").map_or(symbol, |(_, name)| name);
-            let (module, _) = symbol.split_once("::")?;
-            if module.is_empty() || symbol.contains(['/', '\\']) {
-                return None;
-            }
-            Some(format!("{module} {symbol}"))
-        })
-        .take(40)
-        .collect()
+/// Keep the crate-relative source and coordinates, never a build host's directories.
+fn source_location(location: &str) -> String {
+    let path = location.replace('\\', "/");
+    let file = path.rsplit('/').next().unwrap_or("?");
+    let Some((parent, source)) = path.rsplit_once("/src/") else {
+        return file.to_owned();
+    };
+    let name = parent.rsplit('/').next().unwrap_or_default();
+    let crate_path = parent.starts_with("crates/")
+        || parent.contains("/crates/")
+        || parent.contains("/registry/src/")
+        || !parent.contains('/');
+    if !crate_path
+        || name.is_empty()
+        || name.contains(':')
+        || matches!(name, "." | "..")
+        || source.split('/').any(|p| matches!(p, "." | ".."))
+    {
+        return file.to_owned();
+    }
+    format!("{name}/src/{source}")
+}
+
+/// A stripped build still has module offsets. Ignore source lines and bare addresses.
+fn frames(backtrace: &str, stack: &str) -> Vec<String> {
+    let mut offsets = stack.lines().filter_map(|line| {
+        let (_, frame) = line.trim().split_once(": ")?;
+        let frame = frame.rsplit(['/', '\\']).next()?;
+        let (module, offset) = frame.rsplit_once("+0x")?;
+        usize::from_str_radix(offset, 16).ok()?;
+        (!module.is_empty()).then_some(frame)
+    });
+    let mut frames = Vec::new();
+    for line in backtrace.lines() {
+        let Some((index, symbol)) = line.trim().split_once(": ") else {
+            continue;
+        };
+        if index.parse::<usize>().is_err() {
+            continue;
+        }
+        let fallback = offsets.next();
+        let symbol = symbol.split_once(" - ").map_or(symbol, |(_, name)| name);
+        if let Some((module, _)) = symbol.split_once("::")
+            && !module.is_empty()
+            && !symbol.contains(['/', '\\'])
+        {
+            frames.push(format!("{module} {symbol}"));
+        } else if let Some(frame) = fallback {
+            frames.push(frame.to_owned());
+        }
+        if frames.len() == 40 {
+            return frames;
+        }
+    }
+    frames.extend(offsets.take(40 - frames.len()).map(str::to_owned));
+    frames
 }
 
 /// Complete the reserved sample without affecting a concurrent hook's newer record.
@@ -68,7 +110,11 @@ pub(crate) fn panic_details(log: &CrashLog, count: u64, bt: &std::backtrace::Bac
     let process = Some(context::process_state());
     #[cfg(not(windows))]
     let process = moon_core::metrics::last_rss_mb().map(|rss| format!("rss_mb={rss}"));
-    log.panic_details(count, process.as_deref(), &frames(bt));
+    #[cfg(windows)]
+    let stack = context::stack();
+    #[cfg(not(windows))]
+    let stack = "";
+    log.panic_details(count, process.as_deref(), &frames(&bt.to_string(), &stack));
 }
 
 /// Signal-safe decimal conversion, with room for all twenty digits of a u64.
@@ -308,7 +354,18 @@ unsafe extern "system" fn native_exception_filter(
     // cheapest and most telling first.
     panic_log(&format!("  {}", context::header()));
     if let Some(rip) = rip {
-        panic_log(&format!("  {}", context::location(rip)));
+        let location = context::location(rip);
+        if let Some(log) = log
+            && let Some((offset, _)) = location
+                .strip_prefix("at ")
+                .and_then(|s| s.rsplit_once(" (base "))
+        {
+            log.native_field(
+                "location",
+                offset.rsplit(['/', '\\']).next().unwrap_or(offset),
+            );
+        }
+        panic_log(&format!("  {location}"));
     }
     if let Some(ctx) = ctx {
         panic_log(&format!("  {}", context::registers(ctx)));
@@ -319,9 +376,10 @@ unsafe extern "system" fn native_exception_filter(
     }
     panic_log(&format!("  {process}"));
     panic_log(&format!("  {}", context::foreign_modules()));
+    let stack = context::stack();
     panic_log(&format!(
         "--- stack (module+rva, handler frames first) ---\n{}--- end ---",
-        context::stack()
+        stack
     ));
     panic_log(&format!(
         "--- last window messages (newest first) ---\n{}--- end ---",
@@ -334,7 +392,7 @@ unsafe extern "system" fn native_exception_filter(
     // `<unknown>`.
     let bt = std::backtrace::Backtrace::force_capture();
     if let Some(log) = log {
-        for frame in frames(&bt) {
+        for frame in frames(&bt.to_string(), &stack) {
             log.native_field("frame", &frame);
         }
     }

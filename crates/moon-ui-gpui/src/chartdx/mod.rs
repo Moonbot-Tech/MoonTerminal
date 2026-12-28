@@ -173,10 +173,12 @@ impl GpuCanvasDriver for ChartCanvasDriver {
         }
     }
 
+    /// Skip a failed GPU preparation without ending the run.
     fn prepare_gpu(&mut self, ctx: &mut gpui::GpuCanvasPrepareContext<'_>) -> anyhow::Result<()> {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.state.borrow_mut().prepare_gpu(&ctx.gpu)
-        }));
+        let result =
+            moon_core::problem_report::runs::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.state.borrow_mut().prepare_gpu(&ctx.gpu)
+            }));
         match result {
             Ok(result) => result,
             Err(e) => {
@@ -194,9 +196,10 @@ impl GpuCanvasDriver for ChartCanvasDriver {
 
     /// Publish measured axis geometry only after the RenderState borrow and text pass complete.
     fn prepare_text(&mut self, ctx: &mut GpuCanvasTextContext<'_>) -> anyhow::Result<()> {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.state.borrow_mut().prepare_text(ctx)
-        }));
+        let result =
+            moon_core::problem_report::runs::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.state.borrow_mut().prepare_text(ctx)
+            }));
         match result {
             Ok(result) => {
                 if let Some(width) = result?
@@ -219,10 +222,12 @@ impl GpuCanvasDriver for ChartCanvasDriver {
         }
     }
 
+    /// Contain a failed draw within its frame.
     fn draw(&mut self, ctx: &mut gpui::GpuCanvasDrawContext<'_>) -> anyhow::Result<()> {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.state.borrow_mut().draw_gpu(&ctx.gpu)
-        }));
+        let result =
+            moon_core::problem_report::runs::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.state.borrow_mut().draw_gpu(&ctx.gpu)
+            }));
         match result {
             Ok(result) => result,
             Err(e) => {

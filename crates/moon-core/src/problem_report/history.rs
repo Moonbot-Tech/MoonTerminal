@@ -23,6 +23,7 @@ pub(crate) struct Turn {
     pub(crate) now_ms: i64,
     pub(super) at: Instant,
     pub(super) busy: Duration,
+    pub(super) excess: Duration,
     pub(super) skew_ms: Option<i64>,
 }
 
@@ -60,6 +61,9 @@ pub enum EventKind {
     // MoonProto emits neither reconciliation mark yet, so their absence proves nothing.
     ReconcileStarted,
     ReconcileFinished,
+    Overslept {
+        ms: i64,
+    },
     FeedStalled {
         ms: i64,
     },
@@ -72,13 +76,39 @@ pub struct GraceInterval {
     pub to_ms: i64,
 }
 
+/// Time when the endpoint was disabled, excluded from both histories' coverage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unwatched {
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+/// Count only monitored milliseconds after the last history truncation.
+pub(super) fn coverage(start: Option<i64>, now: i64, gaps: &[Unwatched]) -> Option<i64> {
+    let mut cursor = start?;
+    let mut total = 0;
+    for gap in gaps {
+        total += gap.from_ms.min(now).saturating_sub(cursor).max(0);
+        cursor = cursor.max(gap.to_ms);
+    }
+    Some(total + now.saturating_sub(cursor).max(0))
+}
+
 /// Owned facts for a background reader. Missing coverage means the core was never observed.
 #[derive(Clone, Debug, Default)]
 pub struct HistorySnapshot {
     pub complete_from_ms: Option<i64>,
+    pub unwatched: Vec<Unwatched>,
     pub last_order_set_ms: Option<i64>,
     pub grace_intervals: Vec<GraceInterval>,
     pub events: Vec<HistoryEvent>,
+}
+
+impl HistorySnapshot {
+    /// Return coverage at snapshot time, excluding disabled intervals.
+    pub fn covered_ms(&self, now_ms: i64) -> Option<i64> {
+        coverage(self.complete_from_ms, now_ms, &self.unwatched)
+    }
 }
 
 /// Borrow just the event fields needed before the feed releases the drain.
@@ -281,12 +311,20 @@ impl OrderHistory {
             now_ms,
             at,
             busy,
+            excess,
             skew_ms,
         } = turn;
         self.last_removals = None;
         self.complete_from_ms.get_or_insert(now_ms);
         self.prune(now_ms);
-        if busy > STALL {
+        if excess > STALL {
+            self.push(
+                now_ms,
+                EventKind::Overslept {
+                    ms: excess.as_millis() as i64,
+                },
+            );
+        } else if busy > STALL {
             self.push(
                 now_ms,
                 EventKind::FeedStalled {
@@ -315,6 +353,7 @@ impl OrderHistory {
                     }
                     let corrected = created_ms.saturating_sub(skew_ms.unwrap_or_default());
                     if !warmed
+                        || excess > STALL
                         || busy > STALL
                         || closed
                         || created_ms <= 0
@@ -438,6 +477,7 @@ impl OrderHistory {
             complete_from_ms: self
                 .complete_from_ms
                 .map(|at| at.clamp(now_ms.saturating_sub(WINDOW_MS), now_ms)),
+            unwatched: Vec::new(),
             grace_intervals: self
                 .grace
                 .iter()

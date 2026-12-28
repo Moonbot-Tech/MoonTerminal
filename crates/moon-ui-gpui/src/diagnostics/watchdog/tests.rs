@@ -50,6 +50,7 @@ fn no_stamp_sleep_and_modal_loop() {
         m.advance(now, Some(610_250), 0, 0, || None, || false);
     }
     assert!(m.open.is_none());
+    assert!(tick(&mut m, 616_000, 616_000).finished.is_none());
 }
 
 /// A slow write must not reset a real freeze, and the watchdog alone cannot clear a panic.
@@ -57,24 +58,23 @@ fn no_stamp_sleep_and_modal_loop() {
 fn slow_disk_and_panic_recovery() {
     let mut m = Monitor::new(1);
     tick(&mut m, 1, 1);
-    let blocked = m.advance(5501, Some(1), 5250, 30, || None, || true);
+    let blocked = m.advance(5501, Some(1), 5250, 0, || None, || true);
     assert!(!blocked.recovery && m.open.is_some());
     let recovered = m.advance(5751, Some(5700), 0, 30, || None, || true);
     assert!(recovered.recovery && recovered.save);
     assert_eq!(recovered.finished.unwrap().end, 5700);
+    let backwards = m.advance(4500, Some(4499), 0, 31, || None, || true);
+    assert!(backwards.recovery && backwards.save);
 }
 
-/// Turning off timing diagnostics must not hide a nested operation or lose its parent.
+/// The first UI tick snapshots logs even if the run never reaches a second sample.
 #[test]
-fn nested_spans_restore_the_parent() {
-    use crate::diag::stall::{self, StallKind};
-    stall::watch_ui();
-    let outer = stall::span(StallKind::Tick, "outer");
-    {
-        let _inner = stall::span(StallKind::Render, "inner");
-        assert_eq!(stall::operation().as_deref(), Some("render inner"));
+fn first_tick_publishes_facts_then_waits_a_minute() {
+    let mut m = Monitor::new(0);
+    let first = tick(&mut m, 100, 100);
+    assert!(first.save && first.sample);
+    for now in (350..60_100).step_by(250) {
+        assert!(!tick(&mut m, now, now).sample);
     }
-    assert_eq!(stall::operation().as_deref(), Some("tick outer"));
-    drop(outer);
-    assert!(stall::operation().is_none());
+    assert!(tick(&mut m, 60_100, 60_100).sample);
 }

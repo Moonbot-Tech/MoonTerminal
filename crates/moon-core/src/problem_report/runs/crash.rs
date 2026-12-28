@@ -1,17 +1,48 @@
 //! Independent, incremental crash evidence. Native writes never wait on a panic hook.
 
+use std::cell::Cell;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Mutex;
 
 const PANIC_BYTES: usize = 8192;
-const FIRST: u64 = 8;
+const FIRST: usize = 8;
+const SLOTS: usize = FIRST + 2;
+
+thread_local! {
+    static CATCHING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Restore the enclosing catch scope even on unwind.
+struct CatchScope(bool);
+
+impl Drop for CatchScope {
+    /// Nested recovery must leave the outer guard active.
+    fn drop(&mut self) {
+        CATCHING.set(self.0);
+    }
+}
+
+/// Mark only boundaries which consume the panic and continue running.
+pub fn catch_unwind<T>(
+    work: impl FnOnce() -> T + std::panic::UnwindSafe,
+) -> std::thread::Result<T> {
+    let _scope = CatchScope(CATCHING.replace(true));
+    std::panic::catch_unwind(work)
+}
+
+/// The hook runs before the catch scope unwinds.
+pub fn catching() -> bool {
+    CATCHING.try_with(Cell::get).unwrap_or(false)
+}
 
 /// Only fields reached before termination are present.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Incident {
     pub at: i64,
+    pub caught: bool,
+    pub sequence: u64,
     pub thread: Option<String>,
     pub code: Option<String>,
     pub address: Option<String>,
@@ -38,11 +69,11 @@ pub struct CrashLog {
     panics: Mutex<PanicWriter>,
 }
 
-/// Only panic hooks use this lock. The fixed final region replaces a panic flood in place.
+/// Only panic hooks use this lock. Separate trailing slots keep the last uncaught panic through a flood.
 struct PanicWriter {
     file: File,
     count: u64,
-    used: [usize; 9],
+    slots: [(u64, usize); SLOTS],
 }
 
 /// The header is self-contained even if symbolization never finishes.
@@ -61,6 +92,7 @@ impl CrashLog {
     /// Open both descriptors at launch, before any handler can run.
     pub(super) fn create(path: &Path, id: &str) -> io::Result<Self> {
         let file = File::create_new(path)?;
+        file.set_len((SLOTS * PANIC_BYTES) as u64)?;
         let native = OpenOptions::new().append(true).open(path)?;
         Ok(Self {
             id: id.to_owned(),
@@ -68,7 +100,7 @@ impl CrashLog {
             panics: Mutex::new(PanicWriter {
                 file,
                 count: 0,
-                used: [0; 9],
+                slots: [(0, 0); SLOTS],
             }),
         })
     }
@@ -103,8 +135,17 @@ impl CrashLog {
         let mut writer = self.panics.lock().unwrap_or_else(|e| e.into_inner());
         writer.count = writer.count.saturating_add(1);
         let count = writer.count;
-        let index = (count - 1).min(FIRST) as usize;
-        let mut line = heading(&self.id, at, "panic", count);
+        let caught = catching();
+        let index = if count <= FIRST as u64 {
+            (count - 1) as usize
+        } else {
+            FIRST + usize::from(caught)
+        };
+        let mut line = format!(
+            "\nrun={} utc={at} kind=panic count={count} caught={}\n",
+            self.id,
+            u8::from(caught)
+        );
         line.push_str(&field("thread", thread, 256));
         line.push_str(&field("location", location, 1024));
         line.push_str(&field(
@@ -112,7 +153,7 @@ impl CrashLog {
             &crate::applog::redact::addresses(text),
             2048,
         ));
-        writer.used[index] = line.len();
+        writer.slots[index] = (count, line.len());
         let mut bytes = line.into_bytes();
         bytes.resize(PANIC_BYTES, b'\n');
         writer
@@ -125,11 +166,14 @@ impl CrashLog {
     /// A slow symbolizer may finish after a later panic replaced its slot.
     pub fn panic_details(&self, count: u64, process: Option<&str>, frames: &[String]) {
         let mut writer = self.panics.lock().unwrap_or_else(|e| e.into_inner());
-        if count == 0 || count > FIRST && writer.count != count {
+        let Some(index) = writer
+            .slots
+            .iter()
+            .position(|&(id, _)| id == count && id != 0)
+        else {
             return;
-        }
-        let index = (count - 1).min(FIRST) as usize;
-        let used = writer.used[index];
+        };
+        let used = writer.slots[index].1;
         let mut details = process
             .map(|s| field("process", s, 512))
             .unwrap_or_default();
@@ -153,7 +197,9 @@ impl CrashLog {
 /// Read complete lines only. A torn last field cannot consume the earlier evidence.
 pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
     let mut bytes = Vec::new();
-    file.take(128 * 1024).read_to_end(&mut bytes).ok()?;
+    file.take((SLOTS * PANIC_BYTES + 128 * 1024) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
     let mut record = CrashRecord {
         id: id.to_owned(),
         ..Default::default()
@@ -191,7 +237,7 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
                 Some("kind=native") if record.native.is_none() => {
                     current = Some(record.native.insert(event))
                 }
-                Some("kind=panic") if record.panics.len() <= FIRST as usize => {
+                Some("kind=panic") if record.panics.len() < SLOTS => {
                     let Some(count) = parts
                         .next()
                         .and_then(|s| s.strip_prefix("count="))
@@ -201,7 +247,11 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
                         continue;
                     };
                     record.count = count;
-                    record.panics.push(event);
+                    record.panics.push(Incident {
+                        caught: parts.next() == Some("caught=1"),
+                        sequence: count,
+                        ..event
+                    });
                     current = record.panics.last_mut();
                 }
                 _ => {}

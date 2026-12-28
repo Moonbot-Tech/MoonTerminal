@@ -9,6 +9,7 @@ pub(super) struct Monitor {
     sampled: i64,
     stamp: Option<i64>,
     baseline: i64,
+    responsive: bool,
     measuring: Option<OpenFreeze>,
     pub open: Option<OpenFreeze>,
 }
@@ -31,6 +32,7 @@ impl Monitor {
             sampled: now,
             stamp: None,
             baseline: now,
+            responsive: false,
             measuring: None,
             open: None,
         }
@@ -42,20 +44,22 @@ impl Monitor {
         now: i64,
         stamp: Option<i64>,
         writing: i64,
-        panic: i64,
+        recovered: u64,
         operation: impl FnOnce() -> Option<String>,
         hung: impl FnOnce() -> bool,
     ) -> Update {
         let elapsed = now.saturating_sub(self.tick);
         self.tick = now;
         let mut update = Update {
-            sample: now.saturating_sub(self.sampled) >= 60_000,
-            recovery: panic > 0 && stamp.is_some_and(|s| s > panic),
+            sample: stamp.is_some()
+                && (self.stamp.is_none() || now.saturating_sub(self.sampled) >= 60_000),
+            recovery: recovered != 0,
             ..Default::default()
         };
         let slept = elapsed < 0 || elapsed.saturating_sub(writing) > 2000;
         if slept {
             self.baseline = now;
+            self.responsive = false;
             self.measuring = None;
             update.save = self.open.take().is_some();
             if elapsed < 0 {
@@ -65,7 +69,11 @@ impl Monitor {
         }
         if let Some(ui) = stamp {
             if self.stamp != stamp {
-                if self.stamp.is_some() && !slept && ui.saturating_sub(self.baseline) >= 1000 {
+                if self.stamp.is_some()
+                    && !self.responsive
+                    && !slept
+                    && ui.saturating_sub(self.baseline) >= 1000
+                {
                     update.finished = Some(Freeze {
                         since: self.baseline,
                         end: ui,
@@ -74,6 +82,7 @@ impl Monitor {
                 }
                 update.save |= self.stamp.is_none() || self.open.take().is_some();
                 self.measuring = None;
+                self.responsive = false;
                 self.stamp = stamp;
                 self.baseline = if slept { now } else { ui };
             }
@@ -84,9 +93,16 @@ impl Monitor {
                     operation: operation(),
                 });
             }
-            if age >= 5000 && self.open.is_none() && hung() {
-                self.open = self.measuring.clone();
-                update.save = true;
+            if age >= 5000 && self.open.is_none() {
+                if hung() {
+                    self.open = self.measuring.clone();
+                    self.responsive = false;
+                    update.save = true;
+                } else {
+                    self.responsive = true;
+                    self.measuring = None;
+                    self.baseline = now;
+                }
             }
         }
         update.save |= update.sample || update.recovery || now.saturating_sub(self.saved) >= 10_000;

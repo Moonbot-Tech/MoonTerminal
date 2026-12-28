@@ -12,7 +12,58 @@ fn turn(now_ms: i64) -> Turn {
         now_ms,
         at: Instant::now(),
         busy: Duration::ZERO,
+        excess: Duration::ZERO,
         skew_ms: None,
+    }
+}
+
+/// A disabled feed is neither losing its link nor proving uninterrupted coverage.
+#[test]
+fn disabled_endpoint_excludes_unwatched_time_with_or_without_a_loss() {
+    const MIN: i64 = 60_000;
+    for lost in [false, true] {
+        let registry = Registry::default();
+        let feed = register(&registry, 1, ("A", "A"), 0).unwrap();
+        feed.status(0, true);
+        if lost {
+            feed.status(MIN, false);
+        }
+        feed.retire_at(2 * MIN);
+        feed.status(3 * MIN, true);
+        let early = feed.read_drops(4 * MIN).unwrap();
+        assert_eq!(early.count, u64::from(lost));
+        assert_eq!(early.longest_ms, lost.then_some(MIN));
+        assert_eq!(early.covered_ms(4 * MIN), Some(2 * MIN));
+        assert_eq!(
+            early.unwatched,
+            [Unwatched {
+                from_ms: 2 * MIN,
+                to_ms: 4 * MIN
+            }]
+        );
+        let resume = 181 * MIN;
+        assert_eq!(
+            feed.read_orders(resume).unwrap().covered_ms(resume),
+            Some(0)
+        );
+        let next = register(&registry, 1, ("A", "A"), resume).unwrap();
+        next.status(resume, true);
+        let now = resume + MIN;
+        let orders = next.read_orders(now).unwrap();
+        let links = next.read_drops(now).unwrap();
+        assert_eq!(links.count, 0);
+        assert_eq!(
+            links.unwatched,
+            [Unwatched {
+                from_ms: now - WINDOW_MS,
+                to_ms: resume
+            }]
+        );
+        assert_eq!(orders.unwatched, links.unwatched);
+        assert_eq!(orders.covered_ms(now), Some(MIN));
+        assert_eq!(links.covered_ms(now), Some(MIN));
+        let other = register(&registry, 1, ("B", "A"), now).unwrap();
+        assert!(other.read_orders(now).unwrap().unwatched.is_empty());
     }
 }
 

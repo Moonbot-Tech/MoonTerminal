@@ -5,6 +5,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use serde::{Deserialize, Serialize};
 
+use super::super::history::WINDOW_MS;
+use super::DAY;
+
 const HEADER: u64 = 2048;
 const LIMIT: usize = 32 * 1024;
 
@@ -51,6 +54,15 @@ pub enum Fact {
 }
 
 impl Fact {
+    /// Open intervals remain evidence regardless of when they began.
+    fn end(&self) -> Option<i64> {
+        match self {
+            Self::Memory { at, .. } => Some(*at),
+            Self::Freeze { end, .. } => Some(*end),
+            Self::LogFile { to, .. } | Self::LinkDrop { to, .. } => *to,
+        }
+    }
+
     /// Keep the most recent observations even when feeds publish out of order.
     fn time(&self) -> i64 {
         match self {
@@ -69,30 +81,93 @@ pub struct Facts {
 }
 
 impl Facts {
-    /// Bound memory between flushes as well as serialized bytes at flush time.
+    /// Trim by completion time, including on an otherwise idle run.
+    pub(super) fn expire(&mut self, now: i64) {
+        self.entries.retain(|fact| {
+            let Some(end) = fact.end() else { return true };
+            let age = now.saturating_sub(end);
+            match fact {
+                Fact::LogFile { .. } => age <= DAY,
+                _ => age < WINDOW_MS,
+            }
+        });
+    }
+
+    /// Keep observations in display order, evicting only the earliest completion.
     pub(super) fn push(&mut self, fact: Fact) {
-        if let Fact::Memory { at, .. } = &fact {
-            self.entries.retain(|f| !matches!(f, Fact::Memory { at: old, .. } if at.saturating_sub(*old) >= 1_800_000));
-        }
+        self.expire(fact.time());
         let index = self
             .entries
             .partition_point(|old| old.time() <= fact.time());
         self.entries.insert(index, fact);
         if self.entries.len() > 1024 {
-            self.entries.remove(0);
-            self.omitted = true;
+            if let Some((index, _)) = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| Some((i, f.end()?)))
+                .min_by_key(|&(_, end)| end)
+            {
+                self.entries.remove(index);
+                self.omitted = true;
+            }
         }
     }
 
-    /// Discard just enough of the oldest entries to fit, accounting for JSON escaping.
+    /// A retry can bridge an idle gap only while it belongs to a single core.
+    pub(super) fn open_log(&mut self, uid: u64, file: String, now: i64) -> i64 {
+        self.expire(now);
+        let last = self.entries.iter().rposition(|f| {
+            matches!(f, Fact::LogFile { uid: id, file: name, .. } if *id == uid && *name == file)
+        });
+        let reusable = last.filter(|&index| {
+            let Fact::LogFile { to: Some(end), .. } = self.entries[index] else {
+                return false;
+            };
+            end <= now
+                && !self.entries.iter().any(|f| {
+                    matches!(f,
+                Fact::LogFile { uid: other, file: name, from, to }
+                if *other != uid && *name == file && *from <= now && to.is_none_or(|t| t >= end))
+                })
+        });
+        if let Some(Fact::LogFile { from, to, .. }) = reusable.and_then(|i| self.entries.get_mut(i))
+        {
+            *to = None;
+            return *from;
+        }
+        self.push(Fact::LogFile {
+            uid,
+            file,
+            from: now,
+            to: None,
+        });
+        now
+    }
+
+    /// A replaced feed may still be dropping its own writer.
+    pub(super) fn close_log(&mut self, uid: u64, from: i64, now: i64) {
+        if let Some(Fact::LogFile { to, .. }) = self.entries.iter_mut().find(|f|
+            matches!(f, Fact::LogFile { uid: id, from: start, to: None, .. } if *id == uid && *start == from))
+        {
+            *to = Some(now);
+        }
+    }
+
+    /// Fit escaped bytes by completion, then restore chronological display order.
     fn encode(&mut self) -> io::Result<Vec<u8>> {
         let bytes = serde_json::to_vec(self)?;
         if bytes.len() <= LIMIT {
             return Ok(bytes);
         }
+        self.entries
+            .sort_by_key(|fact| (fact.end().is_none(), fact.end()));
         let mut size = bytes.len();
         let mut count = 0;
         for fact in &self.entries {
+            if fact.end().is_none() {
+                return Err(io::Error::other("open run intervals exceed the fact page"));
+            }
             size -= serde_json::to_vec(fact)?.len() + 1;
             count += 1;
             if size <= LIMIT {
@@ -100,6 +175,7 @@ impl Facts {
             }
         }
         self.entries.drain(..count);
+        self.entries.sort_by_key(Fact::time);
         self.omitted = true;
         Ok(serde_json::to_vec(self)?)
     }
@@ -116,6 +192,9 @@ pub struct RunRecord {
     pub start: i64,
     pub state: State,
     pub ui: Option<i64>,
+    /// Last panic sequence observed by a later UI tick, independent of UTC corrections.
+    #[serde(default)]
+    pub recovered: Option<u64>,
     pub last_alive: i64,
     pub quitting_at: Option<i64>,
     pub freeze: Option<OpenFreeze>,
@@ -139,6 +218,7 @@ impl RunRecord {
             start,
             state: State::Starting,
             ui: None,
+            recovered: Some(0),
             last_alive: start,
             quitting_at: None,
             freeze: None,

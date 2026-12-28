@@ -18,19 +18,22 @@ pub enum Verdict {
 
 /// Evidence retained for a manual report, including incidents in the report window itself.
 #[derive(Debug)]
-pub struct Assessment<'a> {
+pub struct Assessment {
     pub verdict: Verdict,
-    pub survived: &'a [Incident],
+    pub survived: Vec<Incident>,
     pub opening_report: bool,
 }
 
 /// Only UI activity proves recovery. The watchdog can keep running after a fatal UI panic.
-pub fn verdict<'a>(run: Option<&RunRecord>, crash: Option<&'a CrashRecord>) -> Assessment<'a> {
+pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessment {
     let panics = crash.map_or(&[][..], |c| c.panics.as_slice());
-    let fatal = panics.last().filter(|p| {
+    let fatal = panics.iter().rfind(|p| !p.caught).filter(|p| {
         !run.is_some_and(|r| {
             r.state == State::Clean
-                || (r.ui.is_some_and(|ui| ui > p.at) && r.quitting_at.is_none_or(|q| p.at < q))
+                || match r.recovered {
+                    Some(count) if p.sequence != 0 => count >= p.sequence,
+                    _ => r.ui.is_some_and(|ui| ui > p.at) && r.quitting_at.is_none_or(|q| p.at < q),
+                }
         })
     });
     let outcome = if let Some(event) = crash.and_then(|c| c.native.as_ref()).or(fatal) {
@@ -49,11 +52,11 @@ pub fn verdict<'a>(run: Option<&RunRecord>, crash: Option<&'a CrashRecord>) -> A
     };
     Assessment {
         verdict: outcome,
-        survived: if fatal.is_some() {
-            panics.split_last().map_or(&[], |(_, earlier)| earlier)
-        } else {
-            panics
-        },
+        survived: panics
+            .iter()
+            .filter(|p| !fatal.is_some_and(|f| std::ptr::eq(*p, f)))
+            .cloned()
+            .collect(),
         opening_report: run.is_some_and(|r| r.opening_report),
     }
 }
@@ -64,7 +67,7 @@ fn recent(when: i64, now: i64, window: i64) -> bool {
 }
 
 /// Search all launches, skipping incidents that would re-open a crashing report.
-pub fn newest_unseen(runs: &[PreviousRun], now: i64) -> Option<(&PreviousRun, Assessment<'_>)> {
+pub fn newest_unseen(runs: &[PreviousRun], now: i64) -> Option<(&PreviousRun, Assessment)> {
     runs.iter()
         .filter(|r| !r.run.as_ref().is_some_and(|r| r.seen))
         .filter_map(|pair| {
@@ -72,7 +75,7 @@ pub fn newest_unseen(runs: &[PreviousRun], now: i64) -> Option<(&PreviousRun, As
             let at = match result.verdict {
                 Verdict::None => return None,
                 Verdict::Crash { at } => at,
-                Verdict::Frozen { since, .. } => since,
+                Verdict::Frozen { last_alive, .. } => last_alive,
             };
             (!result.opening_report && recent(at, now, DAY)).then_some((at, pair, result))
         })
@@ -100,7 +103,9 @@ pub(super) fn expired(runs: &[PreviousRun], now: i64) -> Vec<&str> {
             if pair
                 .run
                 .as_ref()
-                .is_some_and(|r| recent(r.last_alive, now, HOUR))
+                .map(|r| r.last_alive)
+                .or_else(|| pair.id.split_once('-')?.0.parse().ok())
+                .is_some_and(|at| recent(at, now, HOUR))
             {
                 return None;
             }

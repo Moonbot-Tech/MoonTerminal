@@ -25,6 +25,10 @@ fn primary_run_owns_the_watchdog_before_boot() {
     assert!(quit.find("watchdog::shutdown(false)").unwrap() < quit.find("async move").unwrap());
     assert!(quit.contains("instance::FinishRun"));
     let guard = code_only(&read_src("startup/instance.rs"));
+    assert!(guard.contains("use crate::diagnostics::watchdog::FinishRun"));
+    let watchdog = code_only(&read_src("diagnostics/watchdog.rs"));
+    let finish = braced_body(&watchdog, "impl Drop for FinishRun");
+    assert!(finish.contains("!std::thread::panicking()") && finish.contains("shutdown(true)"));
     let release = braced_body(&guard, "impl Drop for InstanceGuard");
     assert!(release.find("drop(FinishRun)").unwrap() < release.find("close_handle").unwrap());
 }

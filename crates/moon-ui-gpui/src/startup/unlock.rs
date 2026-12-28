@@ -39,7 +39,6 @@ pub(super) fn start(uid_floor: Option<u64>, input: BootInput, cx: &mut App) {
             // headless process on a prompt that will never be answered.
             _ if input.firetest.is_some() => {
                 log::error!("FireTest: servers.enc требует ввода — прогон невозможен: {error:#}");
-                drop(input.instance);
                 std::process::exit(2);
             }
             Some(AccessError::NeedsPassword) => ask_for_file_password(uid_floor, input, cx),

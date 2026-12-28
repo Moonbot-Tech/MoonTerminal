@@ -3,7 +3,7 @@
 mod state;
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -17,7 +17,8 @@ use moon_core::util::now_unix_ms_i64;
 use crate::diag::stall;
 
 static STAMP: AtomicI64 = AtomicI64::new(0);
-static PANIC: AtomicI64 = AtomicI64::new(0);
+static PANIC: AtomicU64 = AtomicU64::new(0);
+static RECOVERED: AtomicU64 = AtomicU64::new(0);
 static SERVICE: OnceLock<Service> = OnceLock::new();
 
 /// Shutdown must have a durable acknowledgement before the instance lock goes away.
@@ -34,17 +35,19 @@ struct Service {
 
 /// Record one UTC stamp, waking the watchdog early only for a pending panic.
 pub(crate) fn stamp() {
+    let pending = PANIC.swap(0, Ordering::Acquire);
     STAMP.store(now_unix_ms_i64(), Ordering::Release);
-    if PANIC.load(Ordering::Acquire) != 0
-        && let Some(service) = SERVICE.get()
-    {
-        service.thread.unpark();
+    if pending != 0 {
+        RECOVERED.fetch_max(pending, Ordering::Release);
+        if let Some(service) = SERVICE.get() {
+            service.thread.unpark();
+        }
     }
 }
 
 /// A later UI tick must acknowledge the newest panic, even with concurrent hooks.
-pub(crate) fn panicked(at: i64) {
-    PANIC.fetch_max(at, Ordering::Release);
+pub(crate) fn panicked(count: u64) {
+    PANIC.fetch_max(count, Ordering::Release);
 }
 
 /// Called once, with the install lock held, before native crash handlers are armed.
@@ -89,20 +92,34 @@ pub(crate) fn start() {
     }
 }
 
+/// The quit future owns the finalizer even if GPUI times out before polling it.
+pub(crate) struct FinishRun;
+
+impl Drop for FinishRun {
+    /// Never label fatal unwinding as an orderly exit.
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            shutdown(true);
+        }
+    }
+}
+
 /// The synchronous quit observer and the lock owner send distinct, ordered marks.
 pub(crate) fn shutdown(clean: bool) {
     let Some(service) = SERVICE.get() else { return };
     let (done, ack) = mpsc::channel();
     if service.shutdown.send(Shutdown { clean, done }).is_ok() {
         service.thread.unpark();
-        let _ = ack.recv();
+        let _ = ack.recv_timeout(Duration::from_secs(2));
     }
 }
 
 /// Check the native UI thread only after five seconds without a coordination tick.
 #[cfg(windows)]
 fn hung(ui: u32) -> bool {
-    use windows::Win32::Foundation::{ERROR_TIMEOUT, GetLastError, HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{
+        ERROR_SUCCESS, ERROR_TIMEOUT, GetLastError, HWND, LPARAM, SetLastError, WPARAM,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_NULL,
     };
@@ -111,6 +128,7 @@ fn hung(ui: u32) -> bool {
     unsafe extern "system" fn probe(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
         // SAFETY: EnumThreadWindows calls synchronously with a pointer to our local result.
         unsafe {
+            SetLastError(ERROR_SUCCESS);
             let sent = SendMessageTimeoutW(
                 hwnd,
                 WM_NULL,
@@ -120,7 +138,8 @@ fn hung(ui: u32) -> bool {
                 200,
                 None,
             );
-            *(data.0 as *mut bool) = sent.0 == 0 && GetLastError() == ERROR_TIMEOUT;
+            *(data.0 as *mut bool) =
+                sent.0 == 0 && matches!(GetLastError(), ERROR_SUCCESS | ERROR_TIMEOUT);
         }
         false.into()
     }
@@ -146,6 +165,7 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
     let mut monitor = state::Monitor::new(start);
     let mut writing = 0;
     let mut retry = false;
+    let mut synced = 0;
     loop {
         thread::park_timeout(Duration::from_millis(250));
         if let Ok(request) = rx.try_recv() {
@@ -158,11 +178,12 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
             }
             continue;
         }
-        let panic = PANIC.load(Ordering::Acquire);
+        let recovered = RECOVERED.load(Ordering::Acquire);
+        let pending = if recovered > synced { recovered } else { 0 };
         let stamp = STAMP.load(Ordering::Acquire);
         let stamp = (stamp > 0).then_some(stamp);
         let now = now_unix_ms_i64();
-        let update = monitor.advance(now, stamp, writing, panic, stall::operation, || hung(ui));
+        let update = monitor.advance(now, stamp, writing, pending, stall::operation, || hung(ui));
         writing = 0;
         if let Some(freeze) = update.finished {
             freezes::finish(freeze);
@@ -179,7 +200,7 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
                 stamp,
                 monitor.open.clone(),
                 update.sample || retry,
-                update.recovery,
+                pending,
             );
             writing = started.elapsed().as_millis() as i64;
             if let Err(e) = saved {
@@ -190,7 +211,7 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
             } else {
                 retry = false;
                 if update.recovery {
-                    let _ = PANIC.compare_exchange(panic, 0, Ordering::AcqRel, Ordering::Acquire);
+                    synced = recovered;
                 }
             }
         }

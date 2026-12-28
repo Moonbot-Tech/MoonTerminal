@@ -180,17 +180,7 @@ impl WakeWatch {
     }
 }
 
-/// The quit future owns the finalizer even if GPUI times out before polling it.
-pub(super) struct FinishRun;
-
-impl Drop for FinishRun {
-    /// Never label fatal unwinding as an orderly exit.
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            crate::diagnostics::watchdog::shutdown(true);
-        }
-    }
-}
+pub(super) use crate::diagnostics::watchdog::FinishRun;
 
 impl Drop for InstanceGuard {
     /// Also cover startup failures and abandoned password prompts before releasing the lock.

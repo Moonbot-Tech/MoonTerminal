@@ -8,28 +8,34 @@ use std::time::{Duration, Instant};
 
 use moonproto::{Event, LifecycleEvent};
 
-use super::history::{HistorySnapshot, OrderHistory, Turn};
+use super::history::{HistorySnapshot, OrderHistory, Turn, Unwatched, WINDOW_MS};
 use super::link_drops::{DropSnapshot, LinkDrops};
 use crate::feed::live::parked::ParkedOrder;
 use crate::session::CoreId;
 use crate::util::now_unix_ms_i64;
 
-/// Start of the busy part of this turn, including any oversleep.
-pub(crate) struct TurnClock(Instant);
+/// Previous drain advanced only by time legitimately spent waiting.
+pub(crate) struct TurnClock {
+    since: Instant,
+    excess: Duration,
+}
 
 impl TurnClock {
-    /// An early wake only spends the actual wait. Excess time counts against the feed.
+    /// An early wake only spends the actual wait. Preserve work before the wait.
     pub(crate) fn waited(&mut self, start: Instant, end: Instant, asked: Duration) {
-        self.0 = start + asked.min(end.saturating_duration_since(start));
+        let slept = end.saturating_duration_since(start);
+        self.since += slept.min(asked);
+        self.excess = slept.saturating_sub(asked);
     }
 
-    /// Without a wait, charge work since the last drain to this turn.
+    /// Start the next interval with no inherited scheduler delay.
     pub(crate) fn drain(&mut self, at: Instant, now_ms: i64, skew_ms: Option<i64>) -> Turn {
-        let since = std::mem::replace(&mut self.0, at);
+        let since = std::mem::replace(&mut self.since, at);
         Turn {
             now_ms,
             at,
             busy: at.saturating_duration_since(since),
+            excess: std::mem::take(&mut self.excess),
             skew_ms,
         }
     }
@@ -48,10 +54,32 @@ pub fn enable() {
 #[derive(Default)]
 struct CoreHistory {
     epoch: u64,
-    retired: bool,
+    retired: Option<i64>,
+    unwatched: Vec<Unwatched>,
     ready: bool,
     orders: OrderHistory,
     drops: LinkDrops,
+}
+
+impl CoreHistory {
+    /// Clip completed and ongoing gaps to the report window even during a long retirement.
+    fn gaps(&mut self, now_ms: i64) -> Vec<Unwatched> {
+        let cutoff = now_ms.saturating_sub(WINDOW_MS);
+        self.unwatched.retain(|gap| gap.to_ms > cutoff);
+        self.unwatched
+            .iter()
+            .copied()
+            .chain(self.retired.map(|from_ms| Unwatched {
+                from_ms,
+                to_ms: now_ms,
+            }))
+            .filter_map(|gap| {
+                let from_ms = gap.from_ms.max(cutoff);
+                let to_ms = gap.to_ms.min(now_ms);
+                (from_ms < to_ms).then_some(Unwatched { from_ms, to_ms })
+            })
+            .collect()
+    }
 }
 
 /// A feed owns one epoch across all its retries.
@@ -83,15 +111,25 @@ pub(super) fn register(
     let mut state = inner.lock().ok()?;
     let prices_ms =
         if let Some(previous) = cores.get(&core).filter(|h| h.fingerprint == fingerprint) {
+            if let Some(from_ms) = state.retired.take().filter(|&start| start < now_ms) {
+                state
+                    .unwatched
+                    .retain(|gap| gap.to_ms > now_ms.saturating_sub(WINDOW_MS));
+                state.unwatched.push(Unwatched {
+                    from_ms,
+                    to_ms: now_ms,
+                });
+            }
             previous.prices_ms.load(Ordering::Relaxed)
         } else {
+            state.unwatched.clear();
             state.orders = OrderHistory::new(now_ms);
             state.drops = LinkDrops::default();
             0
         };
     state.epoch = state.epoch.wrapping_add(1);
     state.ready = false;
-    state.retired = false;
+    state.retired = None;
     let epoch = state.epoch;
     drop(state);
     let handle = Arc::new(HistoryHandle {
@@ -118,6 +156,30 @@ fn retain_configured(registry: &Registry, configured: &[CoreId]) {
     }
 }
 
+/// Copy handles first so a busy feed never blocks registry lookups during a snapshot.
+pub(super) fn all_drops(registry: &Registry, now_ms: i64) -> Vec<(CoreId, DropSnapshot)> {
+    let Ok(cores) = registry.lock() else {
+        return Vec::new();
+    };
+    let handles: Vec<_> = cores
+        .iter()
+        .map(|(&id, handle)| (id, handle.clone()))
+        .collect();
+    drop(cores);
+    handles
+        .into_iter()
+        .filter_map(|(id, handle)| Some((id, handle.read_drops(now_ms)?)))
+        .collect()
+}
+
+/// Only a terminal with recording enabled has feed evidence to publish.
+pub(super) fn registered_drops(now_ms: i64) -> Vec<(CoreId, DropSnapshot)> {
+    CORES
+        .get()
+        .map(|registry| all_drops(registry, now_ms))
+        .unwrap_or_default()
+}
+
 /// Take a cheap reference and release the registry before copying any events.
 pub(super) fn current(core: CoreId) -> Option<Arc<HistoryHandle>> {
     CORES.get()?.lock().ok()?.get(&core).cloned()
@@ -127,7 +189,7 @@ impl HistoryHandle {
     /// Only the active feed can mutate the retained ring.
     fn write(&self, apply: impl FnOnce(&mut CoreHistory)) {
         if let Ok(mut state) = self.inner.lock() {
-            if self.epoch == state.epoch && !state.retired {
+            if self.epoch == state.epoch && state.retired.is_none() {
                 apply(&mut state);
             }
         }
@@ -135,13 +197,24 @@ impl HistoryHandle {
 
     /// Keep a disabled core readable while shutting out late writes from its feed.
     pub(crate) fn retire(&self) {
-        self.write(|state| state.retired = true);
+        self.retire_at(now_unix_ms_i64());
+    }
+
+    /// Stop timing an outage exactly when observation stops.
+    fn retire_at(&self, now_ms: i64) {
+        self.write(|state| {
+            state.drops.close(now_ms);
+            state.retired = Some(now_ms);
+        });
     }
 
     /// Each retry creates another client, even if the feed handle survives.
     pub(crate) fn begin_client(&self) -> TurnClock {
         self.write(|state| state.orders.fresh_client());
-        TurnClock(Instant::now())
+        TurnClock {
+            since: Instant::now(),
+            excess: Duration::ZERO,
+        }
     }
 
     /// A transport resume keeps the order map. Only a new world needs another grace period.
@@ -180,7 +253,11 @@ impl HistoryHandle {
     /// Copy the connection ring only while this handle still represents the requested core.
     pub(super) fn read_drops(&self, now_ms: i64) -> Option<DropSnapshot> {
         let mut state = self.inner.lock().ok()?;
-        (self.epoch == state.epoch).then(|| state.drops.snapshot(now_ms))
+        (self.epoch == state.epoch).then(|| {
+            let mut snapshot = state.drops.snapshot(now_ms);
+            snapshot.unwatched = state.gaps(now_ms);
+            snapshot
+        })
     }
 
     /// Read each protocol event once, before publication gates or filtering.
@@ -191,7 +268,11 @@ impl HistoryHandle {
     /// A concurrent respawn must not return another endpoint's history to an old reader.
     pub(super) fn read_orders(&self, now_ms: i64) -> Option<HistorySnapshot> {
         let mut state = self.inner.lock().ok()?;
-        (self.epoch == state.epoch).then(|| state.orders.snapshot(now_ms))
+        (self.epoch == state.epoch).then(|| {
+            let mut snapshot = state.orders.snapshot(now_ms);
+            snapshot.unwatched = state.gaps(now_ms);
+            snapshot
+        })
     }
 }
 

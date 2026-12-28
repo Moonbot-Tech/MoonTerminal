@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use super::feed_record;
-use super::history::WINDOW_MS;
+use super::history::{Unwatched, WINDOW_MS, coverage};
 use crate::session::CoreId;
 
 const MAX_DROPS: usize = 64;
@@ -32,9 +32,17 @@ impl LinkDrop {
 #[derive(Clone, Debug, Default)]
 pub struct DropSnapshot {
     pub complete_from_ms: Option<i64>,
+    pub unwatched: Vec<Unwatched>,
     pub drops: Vec<LinkDrop>,
     pub count: u64,
     pub longest_ms: Option<i64>,
+}
+
+impl DropSnapshot {
+    /// Do not count disabled time as evidence of connectivity.
+    pub fn covered_ms(&self, now_ms: i64) -> Option<i64> {
+        coverage(self.complete_from_ms, now_ms, &self.unwatched)
+    }
 }
 
 /// Only evicted details need aggregation. Keep recent losses exact at the window boundary.
@@ -62,14 +70,19 @@ impl LinkDrops {
             .retain(|d| d.back_ms.is_none_or(|back| back >= cutoff));
     }
 
+    /// End an observed loss on recovery or retirement, without inventing a first Ready.
+    pub(super) fn close(&mut self, now_ms: i64) {
+        if let Some(last) = self.recent.back_mut() {
+            last.back_ms.get_or_insert(now_ms);
+        }
+    }
+
     /// Repeated failure statuses during backoff describe the same lost link.
     pub(super) fn status(&mut self, now_ms: i64, was_ready: bool, ready: bool) {
         self.prune(now_ms);
         if ready {
             self.watching_since_ms.get_or_insert(now_ms);
-            if let Some(last) = self.recent.back_mut() {
-                last.back_ms.get_or_insert(now_ms);
-            }
+            self.close(now_ms);
         } else if was_ready {
             if self.recent.len() == MAX_DROPS {
                 if let Some(old) = self.recent.pop_front() {
@@ -129,6 +142,7 @@ impl LinkDrops {
             complete_from_ms: self
                 .watching_since_ms
                 .map(|since| since.max(from).min(now_ms)),
+            unwatched: Vec::new(),
             drops: self.recent.iter().copied().collect(),
             count,
             longest_ms,

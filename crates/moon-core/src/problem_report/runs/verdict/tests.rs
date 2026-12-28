@@ -11,6 +11,52 @@ fn event(at: i64) -> Incident {
     }
 }
 
+/// A weekend hang is newer than a Saturday crash if the watchdog was alive on Sunday.
+#[test]
+fn long_freeze_is_dated_by_last_life() {
+    let now = 3 * DAY;
+    let mut run = RunRecord::new(1, "test");
+    run.state = State::Running;
+    run.freeze = Some(OpenFreeze {
+        since: DAY,
+        operation: None,
+    });
+    run.last_alive = now - 60_000;
+    let pairs = [
+        PreviousRun {
+            id: run.id.clone(),
+            run: Some(run),
+            crash: None,
+        },
+        PreviousRun {
+            id: "2-1".into(),
+            run: None,
+            crash: Some(CrashRecord {
+                native: Some(event(now - HOUR)),
+                ..Default::default()
+            }),
+        },
+    ];
+    assert!(matches!(
+        newest_unseen(&pairs, now).unwrap().1.verdict,
+        Verdict::Frozen { since: DAY, .. }
+    ));
+}
+
+/// Corruption must neither leak files forever nor lose a recent run before its first hour.
+#[test]
+fn unreadable_files_age_by_name() {
+    let runs = (1..=21)
+        .map(|start| PreviousRun {
+            id: format!("{start}-1"),
+            run: None,
+            crash: None,
+        })
+        .collect::<Vec<_>>();
+    assert!(expired(&runs, HOUR).is_empty());
+    assert_eq!(expired(&runs, HOUR + 1), ["1-1"]);
+}
+
 /// Every row of the startup decision table, with both UI and watchdog times.
 #[test]
 fn decision_table() {

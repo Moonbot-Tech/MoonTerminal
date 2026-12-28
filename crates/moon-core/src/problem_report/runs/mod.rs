@@ -11,7 +11,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-pub use crash::{CrashLog, CrashRecord, Incident};
+pub use crash::{CrashLog, CrashRecord, Incident, catch_unwind, catching};
 pub use record::{Fact, Facts, OpenFreeze, RunRecord, State};
 
 use crate::config::paths;
@@ -61,7 +61,7 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
     }
     Ok(ids
         .into_iter()
-        .filter_map(|id| {
+        .map(|id| {
             let open = |ext| {
                 let path = dir.join(&id).with_extension(ext);
                 path.symlink_metadata()
@@ -71,7 +71,7 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
             };
             let run = open("run").and_then(|file| record::read(file, &id));
             let crash = open("crash").and_then(|file| crash::read(file, &id));
-            (run.is_some() || crash.is_some()).then_some(PreviousRun { id, run, crash })
+            PreviousRun { id, run, crash }
         })
         .collect())
 }
@@ -125,7 +125,7 @@ impl RunOwner {
         ui: Option<i64>,
         freeze: Option<OpenFreeze>,
         facts: bool,
-        recovered: bool,
+        recovered: u64,
     ) -> io::Result<()> {
         let run = self.writer.run();
         if run.state >= State::Quitting {
@@ -135,12 +135,13 @@ impl RunOwner {
             run.state = State::Running;
             run.ui = ui;
         }
+        run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
         run.last_alive = now;
         run.freeze = freeze;
         run.disk_logging = crate::applog::file_logging_enabled();
         self.writer
-            .save(facts.then(snapshot).flatten(), recovered)?;
-        if let Some(log) = crash_log().filter(|_| recovered) {
+            .save(facts.then(|| snapshot(now)).flatten(), recovered != 0)?;
+        if let Some(log) = crash_log().filter(|_| recovered != 0) {
             log.sync()?;
         }
         Ok(())
@@ -157,7 +158,7 @@ impl RunOwner {
         run.last_alive = now;
         run.quitting_at.get_or_insert(now);
         run.freeze = None;
-        self.writer.save(snapshot(), true)
+        self.writer.save(snapshot(now), true)
     }
 }
 
@@ -167,8 +168,11 @@ pub fn crash_log() -> Option<&'static CrashLog> {
 }
 
 /// Make a short-lived copy before touching the filesystem.
-fn snapshot() -> Option<Facts> {
-    Some(CURRENT.get()?.facts.lock().ok()?.clone())
+fn snapshot(now: i64) -> Option<Facts> {
+    let mut facts = CURRENT.get()?.facts.lock().ok()?.clone();
+    set_link_drops(&mut facts, super::feed_record::registered_drops(now));
+    facts.expire(now);
+    Some(facts)
 }
 
 /// Append one observation without holding a lock across I/O.
@@ -178,14 +182,18 @@ pub fn note(fact: Fact) {
     }
 }
 
-/// Replace the feed's independent snapshot, preserving all other kinds of observations.
-pub fn set_link_drops(uid: u64, drops: &[(i64, Option<i64>)]) {
-    if let Some(mut facts) = CURRENT.get().and_then(|c| c.facts.lock().ok()) {
-        facts
-            .entries
-            .retain(|f| !matches!(f, Fact::LinkDrop { uid: old, .. } if *old == uid));
-        for &(from, to) in drops {
-            facts.push(Fact::LinkDrop { uid, from, to });
+/// Merge all registered feeds on the watchdog's private copy, outside the facts lock.
+fn set_link_drops(facts: &mut Facts, snapshots: Vec<(u64, super::link_drops::DropSnapshot)>) {
+    facts
+        .entries
+        .retain(|f| !matches!(f, Fact::LinkDrop { .. }));
+    for (uid, snapshot) in snapshots {
+        for drop in snapshot.drops {
+            facts.push(Fact::LinkDrop {
+                uid,
+                from: drop.lost_ms,
+                to: drop.back_ms,
+            });
         }
     }
 }
@@ -198,14 +206,13 @@ pub struct LogInterval {
 
 /// Store the sanitized filename label. The daily prefix is chosen by the rotating writer.
 pub fn note_log_file(uid: u64, label: &str) -> Option<LogInterval> {
-    CURRENT.get()?;
-    let from = now_unix_ms_i64();
-    note(Fact::LogFile {
-        uid,
-        file: crate::applog::sanitize_label(label),
-        from,
-        to: None,
-    });
+    let current = CURRENT.get()?;
+    let file = crate::applog::sanitize_label(label);
+    let from = current
+        .facts
+        .lock()
+        .ok()?
+        .open_log(uid, file, now_unix_ms_i64());
     Some(LogInterval { uid, from })
 }
 
@@ -215,11 +222,7 @@ impl Drop for LogInterval {
         let Some(mut facts) = CURRENT.get().and_then(|c| c.facts.lock().ok()) else {
             return;
         };
-        if let Some(Fact::LogFile { to, .. }) = facts.entries.iter_mut().find(|f|
-                matches!(f, Fact::LogFile { uid, from, to: None, .. } if *uid == self.uid && *from == self.from))
-        {
-            *to = Some(now_unix_ms_i64());
-        }
+        facts.close_log(self.uid, self.from, now_unix_ms_i64());
     }
 }
 
