@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::record::Record;
+use super::vocabulary::{COUNTERS, EXTENSIONS};
 use super::{fixed, word};
 
 /// Cover URL and path tails before looking for domains, tokens or monetary values inside them.
@@ -21,20 +22,25 @@ pub(super) fn hide(record: &mut Record, coins: &HashSet<String>) {
 /// Paths may contain spaces. Keep diagnostics after a clearly terminated file name.
 fn paths(record: &mut Record) {
     static START: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(r"(?i)<home>|<data>|[a-z][a-z0-9+.-]*://|[a-z]:[\\/]|\\\\|~/|/[\p{L}\p{N}_.-]+/")
+        fixed(
+            r"(?i)<home>|<data>|[a-z][a-z0-9+.-]*://|[a-z]:[\\/]|\\\\|~/|\.\.[\\/]|//[^\s/]|/[\p{L}\p{N}_.-]+/",
+        )
     });
-    static END: LazyLock<Regex> =
-        LazyLock::new(|| fixed(r#"\.[a-zA-Z0-9]{1,5}(?:["'»\s,;)]|$)|[\r\n]"#));
+    static END: LazyLock<Regex> = LazyLock::new(|| fixed(r#"\.[a-zA-Z0-9]{1,5}(?:["'»\s,;)]|$)"#));
     record.edit(|text, out| {
-        for m in START.find_iter(text) {
+        let mut starts = START
+            .find_iter(text)
+            .filter(|m| {
+                let before = text[..m.start()].chars().next_back();
+                !m.as_str().starts_with(['/', '.'])
+                    || !before.is_some_and(|c| word(c) || ":/.<>%".contains(c))
+            })
+            .peekable();
+        while let Some(m) = starts.next() {
             if m.start() < out.at {
                 continue;
             }
             let prefix = m.as_str();
-            let before = text[..m.start()].chars().next_back();
-            if prefix.starts_with('/') && before.is_some_and(|c| word(c) || "/.<>%".contains(c)) {
-                continue;
-            }
             if prefix.ends_with("://") && !prefix.eq_ignore_ascii_case("file://") {
                 let tail = &text[m.end()..];
                 let end = tail
@@ -43,17 +49,22 @@ fn paths(record: &mut Record) {
                 out.hide(m.start()..m.end() + end, "<адрес>");
                 continue;
             }
-            let tail = &text[m.end()..];
+            let limit = starts.peek().map_or(text.len(), |next| next.start());
+            let tail = text[m.end()..limit]
+                .split(['\r', '\n'])
+                .next()
+                .unwrap_or_default();
+            let file = tail.rfind(['/', '\\']).map_or(0, |i| i + 1);
             let end = if prefix.starts_with('<') && !tail.starts_with(['/', '\\']) {
                 0
-            } else if let Some(ext) = END.find(tail) {
-                ext.start()
+            } else if let Some(ext) = END.find(&tail[file..]) {
+                file + ext.start()
                     + ext
                         .as_str()
                         .trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
                         .len()
             } else {
-                tail.len()
+                tail.trim_end().len()
             };
             out.hide(m.start()..m.end() + end, "<путь>");
         }
@@ -63,7 +74,7 @@ fn paths(record: &mut Record) {
 /// Keep file names, Rust module paths, version strings and clocks out of the host grammar.
 fn hosts(record: &mut Record) {
     static HOST: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(r"(?i-u)<addr>|(?:[a-z0-9-]+\.)+[a-z]{2,}(?::[0-9]+)?|[a-z][a-z0-9_-]*:[0-9]{2,5}")
+        fixed(r"(?i-u)<addr>|(?:[a-z0-9-]+\.)+[a-z]{2,}(?::[0-9]+)?|[a-z][a-z0-9_-]*:[0-9]{1,5}")
     });
     record.edit(|text, out| {
         for m in HOST.find_iter(text) {
@@ -77,14 +88,19 @@ fn hosts(record: &mut Record) {
                 {
                     continue;
                 }
-                if let Some((_, ext)) = host.rsplit_once('.') {
-                    if matches!(
-                        ext.to_ascii_lowercase().as_str(),
-                        "txt" | "log" | "dll" | "exe" | "toml" | "png" | "dmp" | "rs" | "sqlite"
-                    ) {
+                let name = host.split(':').next().unwrap_or(host);
+                if let Some((_, ext)) = name.rsplit_once('.') {
+                    if EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+                        || (super::fields::classify(name).is_some()
+                            && text[m.end()..]
+                                .trim_start_matches(['"', '\'', ' ', '\t'])
+                                .starts_with([':', '=']))
+                    {
                         continue;
                     }
-                } else if text[m.end()..].starts_with([':', '.']) {
+                } else if text[m.end()..].starts_with([':', '.'])
+                    || COUNTERS.contains(&name.to_ascii_lowercase().as_str())
+                {
                     continue;
                 }
             }
@@ -100,6 +116,13 @@ fn people(record: &mut Record) {
     });
     record.edit(|text, out| {
         for m in USER.find_iter(text) {
+            if let Some((local, domain)) = m.as_str().split_once('@') {
+                if !local.is_empty()
+                    && (!domain.contains('.') || !domain.chars().any(char::is_alphabetic))
+                {
+                    continue;
+                }
+            }
             if text[..m.start()].chars().next_back().is_some_and(word) {
                 continue;
             }
@@ -112,29 +135,65 @@ fn people(record: &mut Record) {
     });
 }
 
-/// A hexadecimal build revision or instruction address is useful diagnostic context.
-pub(super) fn diagnostic(token: &str) -> bool {
-    let value = token.rsplit('=').next().unwrap_or(token);
-    let hex = value.strip_prefix("0x").unwrap_or(value);
-    (value.starts_with("0x") || matches!(value.len(), 40 | 64))
-        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+/// Ignore field names when testing token contents, keeping Base64 padding out of the split.
+pub(super) fn token_value(token: regex::Match<'_>) -> (usize, &str) {
+    let raw = token.as_str().trim_end_matches('=');
+    let value = raw.split_once('=').map_or(raw, |(_, value)| value);
+    (token.start() + raw.len() - value.len(), value)
+}
+
+/// Only a named build field can vouch for a 64-digit revision.
+pub(super) fn diagnostic(value: &str, before: &str) -> bool {
+    if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        return hex.len() <= 16 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let Some(field) = before
+            .trim_end_matches([' ', '\t', '"', '\''])
+            .strip_suffix(['=', ':'])
+        else {
+            return false;
+        };
+        let name = field
+            .trim_end_matches([' ', '\t', '"', '\''])
+            .rsplit(|c| !word(c))
+            .next()
+            .unwrap_or_default();
+        return matches!(
+            name.to_ascii_lowercase().as_str(),
+            "commit" | "build" | "rev" | "sha" | "sha256" | "hash"
+        );
+    }
+    value.bytes().all(|b| b.is_ascii_digit())
+        || (value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+        || (value.len() == 36 && uuid::Uuid::parse_str(value).is_ok())
 }
 
 /// A long mixed token can be followed by more space-separated Base64 blocks.
 fn keys(record: &mut Record) {
-    static KEY: LazyLock<Regex> = LazyLock::new(|| fixed(r"[A-Za-z0-9+/=_-]{24,}"));
+    static KEY: LazyLock<Regex> = LazyLock::new(|| fixed(r"[A-Za-z0-9+/=_-]{19,}"));
     record.edit(|text, out| {
         for m in KEY.find_iter(text) {
-            let token = m.as_str();
+            let (start, token) = token_value(m);
+            let hex = (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+                || ((token.starts_with("0x") || token.starts_with("0X")) && token.len() > 18);
             if m.start() < out.at
-                || diagnostic(token)
-                || !token.bytes().any(|b| b.is_ascii_digit())
-                || !token.bytes().any(|b| b.is_ascii_alphabetic())
+                || diagnostic(token, &text[..start])
+                || (!hex
+                    && (token.len() < 24
+                        || !token.bytes().any(|b| b.is_ascii_digit())
+                        || !token.bytes().any(|b| b.is_ascii_alphabetic())))
             {
                 continue;
             }
             let mut end = m.end();
             loop {
+                if hex {
+                    break;
+                }
                 let tail = &text[end..];
                 let part = tail.trim_start_matches([' ', '\t']);
                 if part.len() == tail.len() {
@@ -149,7 +208,7 @@ fn keys(record: &mut Record) {
                 }
                 end += tail.len() - part.len() + block.len();
             }
-            out.hide(m.start()..end, "<ключ>");
+            out.hide(start..end, "<ключ>");
         }
     });
 }
@@ -160,7 +219,7 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
     static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
         fixed(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?|[+−-]?[0-9](?:[0-9 .,\x{a0}]*[0-9])?")
     });
-    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽]|[A-Z]+)"));
+    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥]|\p{L}+)"));
     record.edit(|text, out| {
         for m in AMOUNT.find_iter(text) {
             if m.as_str().contains(':') {
@@ -170,20 +229,23 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
             let after = &text[m.end()..];
             let left = before.trim_end_matches([' ', '\u{a0}', '\t']);
             let start = left
-                .trim_end_matches(|c: char| c.is_ascii_uppercase() || "$€₽".contains(c))
+                .trim_end_matches(|c: char| c.is_alphabetic() || "$€₽£¥".contains(c))
                 .len();
             let prefix = &left[start..];
-            if currency(prefix, coins)
+            let scaled_end = after
+                .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
+                .unwrap_or(after);
+            if currency(prefix)
                 && !left[..start]
                     .chars()
                     .next_back()
                     .is_some_and(|c| word(c) || "/-".contains(c))
-                && !after.starts_with(|c| word(c) || c == ':')
+                && !scaled_end.starts_with(|c| word(c) || c == ':')
             {
-                out.hide(start..m.end(), "<сумма>");
+                out.hide(start..text.len() - scaled_end.len(), "<сумма>");
                 continue;
             }
-            if before
+            let rejected = before
                 .chars()
                 .next_back()
                 .is_some_and(|c| word(c) || ".,:".contains(c))
@@ -196,9 +258,18 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
                     "core ",
                 ]
                 .iter()
-                .any(|p| before.ends_with(p))
-            {
-                continue;
+                .any(|p| before.ends_with(p));
+            // A clock, version or id may have absorbed the next number as a thousands group.
+            let mut amount = m.start();
+            if rejected {
+                let Some(space) = m.as_str().find([' ', '\u{a0}']) else {
+                    continue;
+                };
+                let remaining = m.as_str()[space..].trim_start();
+                if !remaining.starts_with(|c: char| c.is_ascii_digit()) {
+                    continue;
+                }
+                amount = m.end() - remaining.len();
             }
             let suffix = after.trim_start_matches([' ', '\u{a0}', '\t']);
             let scaled = suffix
@@ -208,11 +279,10 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
                 let Some(unit) = UNIT.find(candidate) else {
                     continue;
                 };
-                if currency(unit.as_str(), coins) && !candidate[unit.end()..].starts_with(word) {
-                    out.hide(
-                        m.start()..text.len() - candidate.len() + unit.end(),
-                        "<сумма>",
-                    );
+                if (currency(unit.as_str()) || coins.contains(unit.as_str()))
+                    && !candidate[unit.end()..].starts_with(word)
+                {
+                    out.hide(amount..text.len() - candidate.len() + unit.end(), "<сумма>");
                     break;
                 }
             }
@@ -220,7 +290,22 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
     });
 }
 
-/// Include the caller's traded coins in addition to the report's fixed currencies.
-fn currency(unit: &str, coins: &HashSet<String>) -> bool {
-    matches!(unit, "$" | "€" | "₽" | "USD" | "USDT" | "USDC" | "EUR") || coins.contains(unit)
+/// Only fiat and stable currencies can precede an amount without looking like a market price.
+fn currency(unit: &str) -> bool {
+    matches!(
+        unit.to_uppercase().as_str(),
+        "$" | "€"
+            | "₽"
+            | "£"
+            | "¥"
+            | "USD"
+            | "USDT"
+            | "USDC"
+            | "EUR"
+            | "RUB"
+            | "РУБ"
+            | "GBP"
+            | "JPY"
+            | "CNY"
+    )
 }

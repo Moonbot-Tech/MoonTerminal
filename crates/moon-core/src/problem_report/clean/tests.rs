@@ -5,6 +5,8 @@ use std::time::Instant;
 use super::*;
 use crate::feed::{core_snapshot_label, strat_label};
 
+mod regression;
+
 /// Use the same inventory for prose, quotes and log expectations.
 fn values() -> KnownValues {
     KnownValues {
@@ -401,7 +403,7 @@ fn builds() {
     assert_eq!(Cleaner::new(values()).unwrap().words(line), line);
 }
 
-/// Exercise one report-sized scan with enough identities to expose a per-name text pass.
+/// Compare identical mixtures of ordinary records and hostile long lines at two report sizes.
 #[test]
 #[ignore = "timing on a full synthetic report"]
 fn three_mb() {
@@ -412,12 +414,36 @@ fn three_mb() {
     };
     let line =
         "11:22:16.418\tINFO\tmoon_core::feed\tCORE_60 UNIT_500 (48190) size=1.37, order sent\n";
-    let count = (3 * 1024 * 1024usize).div_ceil(line.len());
-    let log = line.repeat(count);
-    let start = Instant::now();
+    let mut block = String::new();
+    for (prefix, noise) in [
+        ("", "XCORE_60 CORE_60X XUNIT_500 "),
+        ("", "x"),
+        ("password: ", "(\"«["),
+        ("", "«««\"[[("),
+    ] {
+        block.push_str("11:22:16.418 ");
+        block.push_str(prefix);
+        block.push_str(&noise.repeat((200 * 1024usize).div_ceil(noise.len())));
+        block.push('\n');
+    }
+    let count = (1024 * 1024 - block.len()).div_ceil(line.len());
+    block.push_str(&line.repeat(count));
     let mut cleaner = Cleaner::new(known).unwrap();
-    let clean = cleaner.log(&log, Source::Own);
-    eprintln!("{} bytes in {:?}", log.len(), start.elapsed());
-    assert_eq!(clean.dropped, 0);
-    assert_eq!(clean.text, "11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>, order sent\n".repeat(count));
+    let mut measure = |copies| {
+        let log = block.repeat(copies);
+        let start = Instant::now();
+        let clean = cleaner.log(&log, Source::Own);
+        let elapsed = start.elapsed();
+        eprintln!("{} bytes in {elapsed:?}", log.len());
+        assert_eq!(clean.dropped, 0);
+        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>, order sent\n").count(), count * copies);
+        assert_eq!(clean.text.matches("password: <ключ>\n").count(), copies);
+        elapsed
+    };
+    let small = measure(1);
+    let large = measure(3);
+    assert!(
+        large < small * 5,
+        "nonlinear growth: {small:?} -> {large:?}"
+    );
 }

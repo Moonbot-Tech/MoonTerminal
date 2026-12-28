@@ -6,7 +6,7 @@ use std::fmt;
 use regex::Regex;
 
 use super::record::Record;
-use super::word;
+use super::vocabulary::{Kind, kind};
 
 /// Plain data collected for one report. Never serialize or log the contents.
 #[derive(Default)]
@@ -52,23 +52,30 @@ pub(super) struct Known {
     pattern: Option<Regex>,
 }
 
-/// Compile literal alternatives without reflecting a private pattern into an error.
-pub(super) fn literals<'a>(
-    values: impl Iterator<Item = &'a str>,
-) -> Result<Option<Regex>, &'static str> {
-    let mut keys: Vec<_> = values.filter(|s| !s.is_empty()).collect();
-    if keys.is_empty() {
+/// Compile the alternatives without reflecting a private pattern into an error.
+pub(super) fn compile(pattern: String) -> Result<Option<Regex>, &'static str> {
+    if pattern.is_empty() {
         return Ok(None);
     }
-    keys.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
-    let pattern = keys
-        .into_iter()
-        .map(regex::escape)
-        .collect::<Vec<_>>()
-        .join("|");
     Regex::new(&pattern)
         .map(Some)
         .map_err(|_| "report vocabulary exceeds regex limits")
+}
+
+/// A custom heading followed by a colon introduces prose unless it names credentials.
+fn header_kind(name: &str, key: &str, tail: &str) -> Option<Kind> {
+    let class = super::fields::classify(name);
+    if tail.starts_with('=') {
+        return class.or(Some(Kind::Name));
+    }
+    class.filter(|&class| class == Kind::Key || kind(key).is_some())
+}
+
+/// Normalize the caller's spelling in the same way as the record being searched.
+fn normalized(value: &str) -> String {
+    let mut value = value.to_lowercase();
+    value.retain(|c| !crate::venue::is_invisible_format(c));
+    value
 }
 
 impl Known {
@@ -80,25 +87,33 @@ impl Known {
             .iter()
             .chain(&input.exchanges)
             .chain(&input.strategy_kinds)
-            .map(|s| s.to_lowercase())
+            .map(|s| normalized(s))
             .collect();
         ordinary.insert("default".into());
-        known.coins.extend(input.coins);
-        known.shipped.extend(input.shipped_presets);
+        known
+            .coins
+            .extend(input.coins.iter().map(|s| s.to_uppercase()));
+        known
+            .shipped
+            .extend(input.shipped_presets.iter().map(|s| normalized(s)));
         let mut add = |value: String, alias: String| {
             let weak = value.chars().count() < 3
-                || value.chars().all(char::is_numeric)
-                || ordinary.contains(&value.to_lowercase());
+                || !value.chars().any(char::is_alphabetic)
+                || ordinary.contains(&value);
             known.names.entry(value).or_insert(Name { alias, weak });
         };
         for (uid, name) in input.cores {
+            let name = normalized(&name);
             known.cores.insert(uid);
             known.core_names.insert(name.clone(), uid);
             add(name, format!("Ядро {uid}"));
         }
         for (uid, id, name) in input.strategies {
             let identity = Some((uid, id));
-            let entry = known.strategies.entry(name).or_insert(identity);
+            let entry = known
+                .strategies
+                .entry(normalized(&name))
+                .or_insert(identity);
             if *entry != identity {
                 *entry = None;
             }
@@ -115,48 +130,80 @@ impl Known {
             (input.logins, "<имя>"),
         ] {
             for name in names {
-                add(name, alias.into());
+                add(normalized(&name), alias.into());
             }
         }
-        known.pattern = literals(known.names.keys().map(String::as_str))?;
+        // Boundaries belong inside the search so rejected names cannot shadow shorter matches.
+        let mut keys: Vec<_> = known.names.keys().filter(|s| !s.is_empty()).collect();
+        keys.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
+        if !keys.is_empty() {
+            let alternatives = keys
+                .into_iter()
+                .map(|k| regex::escape(k))
+                .collect::<Vec<_>>()
+                .join("|");
+            known.pattern = compile(format!(
+                r"(?i)\b{{start-half}}(?:{alternatives})\b{{end-half}}"
+            ))?;
+        }
         Ok(known)
     }
 
     /// Resolve even weak names when the field identifies the class.
     pub fn core(&self, value: &str) -> String {
         self.core_names
-            .get(value)
+            .get(&value.to_lowercase())
             .map_or_else(|| "Ядро ?".into(), |uid| format!("Ядро {uid}"))
     }
 
     /// Unknown and ambiguous names must not implicate a specific strategy.
     pub fn strategy(&self, value: &str) -> String {
-        strategy(self.strategies.get(value).copied().flatten())
+        strategy(
+            self.strategies
+                .get(&value.to_lowercase())
+                .copied()
+                .flatten(),
+        )
     }
 
-    /// Protect whole names while leaving ordinary words in free text alone.
-    pub fn hide(&self, record: &mut Record) {
-        let Some(pattern) = &self.pattern else { return };
+    /// Keep a private header's class available without exposing its spelling to later rules.
+    pub fn hide(&self, record: &mut Record) -> HashMap<usize, Kind> {
+        let mut headers = HashMap::new();
+        let Some(pattern) = &self.pattern else {
+            return headers;
+        };
         record.edit(|text, out| {
             for m in pattern.find_iter(text) {
-                let Some(name) = self.names.get(m.as_str()) else {
-                    continue;
-                };
+                let key = m.as_str().to_lowercase();
+                let name = self.names.get(&key);
                 let before = text[..m.start()].chars().next_back();
                 let after = text[m.end()..].chars().next();
-                if before.is_some_and(word) || after.is_some_and(word) {
-                    continue;
-                }
-                // A coincidentally named field must still consume its private value.
                 let tail = text[m.end()..].trim_start_matches(['"', '\'', ' ', '\t']);
-                if tail.starts_with(['=', ':']) && super::fields::classify(m.as_str()).is_some() {
+                let header = tail.starts_with(['=', ':']) && !tail.starts_with("::");
+                let quoted = before == Some('«') && after == Some('»');
+                if name.is_some_and(|n| n.weak)
+                    && !(quoted || (header && key.chars().any(char::is_alphabetic)))
+                {
                     continue;
                 }
-                if !name.weak || (before == Some('«') && after == Some('»')) {
-                    out.hide(m.range(), &name.alias);
+                // Unicode simple folding can match a spelling outside the lowercase map.
+                let alias = name.map_or("<скрыто>", |n| n.alias.as_str());
+                let class = header
+                    .then(|| header_kind(m.as_str(), &key, tail))
+                    .flatten();
+                // A free heading must not become a Russian field on the next export.
+                if header && class.is_none() && matches!(alias, "группа" | "свой пресет")
+                {
+                    out.hide(m.range(), &format!("<{alias}>"));
+                } else {
+                    out.hide(m.range(), alias);
+                }
+                if let Some(class) = class {
+                    headers.insert(out.last_slot(), class);
                 }
             }
         });
+        headers
     }
 }
 

@@ -48,9 +48,14 @@ fn fixed(pattern: &str) -> Regex {
     Regex::new(pattern).expect("invalid static report pattern")
 }
 
-/// The identifier boundary shared by fields, labels and standalone names.
+/// Match the Unicode word boundaries used in the name pattern, including combining marks.
 fn word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    static WORD: LazyLock<Regex> = LazyLock::new(|| fixed(r"\w"));
+    if c.is_ascii() {
+        c.is_ascii_alphanumeric() || c == '_'
+    } else {
+        WORD.is_match(c.encode_utf8(&mut [0; 4]))
+    }
 }
 
 impl Cleaner {
@@ -113,8 +118,8 @@ impl Cleaner {
         let mut record = Record::new(text);
         secrets::hide(&mut record, self.secrets.as_ref());
         self.labels(&mut record);
-        self.known.hide(&mut record);
-        self.fields(&mut record, source == Some(Source::Own));
+        let headers = self.known.hide(&mut record);
+        self.fields(&mut record, source == Some(Source::Own), &headers);
         shapes::hide(&mut record, &self.known.coins);
         let suspect = leftovers::hide(&mut record);
         (!suspect || source.is_none()).then(|| record.finish())

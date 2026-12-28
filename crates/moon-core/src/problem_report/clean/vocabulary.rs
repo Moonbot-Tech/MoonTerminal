@@ -19,7 +19,13 @@ pub(super) fn kind(part: &str) -> Option<Kind> {
     Some(match part {
         "key" | "token" | "secret" | "password" | "passwd" | "pass" | "pwd" | "auth"
         | "authorization" | "bearer" | "seed" | "cookie" | "пароль" | "ключ" | "токен"
-        | "секрет" => Kind::Key,
+        | "секрет" | "apikey" | "apisecret" | "passphrase" | "mnemonic" | "credential"
+        | "credentials" | "privatekey" | "signature" | "sign" | "jwt" | "session" | "пасс"
+        | "пассворд" | "пароля" | "паролем" | "паролю" | "пароли" | "паролей" | "ключа"
+        | "ключом" | "ключу" | "ключи" | "ключей" | "секрета" | "секретом" | "секреты"
+        | "секретов" | "токена" | "токеном" | "токены" | "токенов" => {
+            Kind::Key
+        }
         "core" | "server" | "srv" | "ядро" | "сервер" => Kind::Core,
         "strat" | "strategy" | "стратегия" => Kind::Strategy,
         "group" | "workspace" | "группа" => Kind::Group,
@@ -42,4 +48,16 @@ pub(super) fn kind(part: &str) -> Option<Kind> {
 
 pub(super) const SUFFIXES: &[&str] = &[
     "id", "name", "label", "title", "value", "total", "base", "str",
+];
+
+/// File suffixes that would otherwise look like top-level domains.
+pub(super) const EXTENSIONS: &[&str] = &[
+    "txt", "log", "dll", "exe", "toml", "png", "dmp", "rs", "sqlite", "json", "enc", "db", "yml",
+    "yaml", "zip", "html",
+];
+
+/// Diagnostic counters that use the same colon separator as a port.
+pub(super) const COUNTERS: &[&str] = &[
+    "code", "line", "column", "col", "status", "error", "errno", "http", "pid", "tid", "order",
+    "id",
 ];

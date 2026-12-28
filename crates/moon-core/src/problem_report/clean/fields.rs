@@ -1,5 +1,6 @@
 //! Classify by field name, then consume the whole value even when it contains spaces or quotes.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -13,10 +14,13 @@ struct Header {
     start: usize,
     from: usize,
     kind: Option<Kind>,
+    colon: bool,
+    spaced: bool,
 }
 
-/// Split snake, kebab and camel case. A credential component wins even inside a longer name.
+/// Classify the last dotted component, recognizing credential parts even within compound names.
 pub(super) fn classify(name: &str) -> Option<Kind> {
+    let name = name.rsplit('.').next()?;
     let mut parts = String::new();
     let mut lower = false;
     for c in name.chars() {
@@ -25,6 +29,9 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
         }
         parts.extend(c.to_lowercase());
         lower = c.is_lowercase();
+    }
+    if matches!(parts.as_str(), "market_name" | "coin_name") {
+        return None;
     }
     let mut result = None;
     for part in parts.split(['-', '_']).filter(|p| !p.is_empty()) {
@@ -40,10 +47,13 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
 }
 
 /// Avoid clocks, drive letters, URLs and module paths. Include a JSON key's closing quote.
-fn headers(text: &str) -> impl Iterator<Item = Header> + '_ {
+fn headers<'a>(
+    text: &'a str,
+    hidden: &'a HashMap<usize, Kind>,
+) -> impl Iterator<Item = Header> + 'a {
     static HEADER: LazyLock<Regex> =
-        LazyLock::new(|| fixed(r#"[\p{L}_][\p{L}\p{N}_-]*["']?[ \t]*[=:][ \t]*"#));
-    HEADER.find_iter(text).filter_map(|m| {
+        LazyLock::new(|| fixed(r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|\x00)["']?[ \t]*[=:][ \t]*"#));
+    HEADER.find_iter(text).filter_map(move |m| {
         let before = text[..m.start()].chars().next_back();
         if before.is_some_and(|c| word(c) || matches!(c, ':' | '.' | '/' | '\\'))
             || (m.as_str().ends_with(':') && text[m.end()..].starts_with([':', '/', '\\']))
@@ -54,10 +64,20 @@ fn headers(text: &str) -> impl Iterator<Item = Header> + '_ {
             .as_str()
             .trim_end_matches(['"', '\'', ' ', '\t', '=', ':']);
         let quoted = before.is_some_and(|c| matches!(c, '"' | '\''));
+        let colon = m.as_str().trim_end().ends_with(':');
+        let spaced = colon && !m.as_str().ends_with(':') && !quoted;
         Some(Header {
             start: m.start() - usize::from(quoted),
             from: m.end(),
-            kind: classify(name),
+            kind: if name.starts_with(MASK) {
+                hidden.get(&m.start()).copied()
+            } else if spaced && name.eq_ignore_ascii_case("srv") {
+                None
+            } else {
+                classify(name)
+            },
+            colon,
+            spaced,
         })
     })
 }
@@ -81,19 +101,34 @@ fn quoted_end(value: &str) -> Option<usize> {
     Some(value.len())
 }
 
-/// A credential consumes the rest of the physical line, even past apparent fields and labels.
+/// Continue through quoted and nested Debug values, stopping at the first unprotected newline.
+fn credential_end(value: &str) -> usize {
+    let mut depth = 0usize;
+    let mut at = value.len() - value.trim_start().len();
+    while let Some(c) = value[at..].chars().next() {
+        if let Some(len) = quoted_end(&value[at..]) {
+            at += len;
+            continue;
+        }
+        match c {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth = depth.saturating_sub(1),
+            '\r' | '\n' if depth == 0 => break,
+            _ => {}
+        }
+        at += c.len_utf8();
+    }
+    at
+}
+
+/// A credential consumes the rest of its line, even past apparent fields and labels.
 pub(super) fn keys(record: &mut Record) {
     record.edit(|text, out| {
-        for h in headers(text) {
+        for h in headers(text, &HashMap::new()) {
             if h.start < out.at || h.kind != Some(Kind::Key) {
                 continue;
             }
-            let value = &text[h.from..];
-            let after = value.len() - value.trim_start().len();
-            let end = h.from + after + quoted_end(&value[after..]).unwrap_or_default();
-            let to = text[end..]
-                .find(['\r', '\n'])
-                .map_or(text.len(), |i| end + i);
+            let to = h.from + credential_end(&text[h.from..]);
             out.hide(h.from..to, "<ключ>");
         }
     });
@@ -124,32 +159,64 @@ fn uid_prefix(value: &str) -> Option<&str> {
     .then(|| &value[..len])
 }
 
+/// A spaced path heading can introduce an OS diagnostic instead of a file.
+fn looks_like_path(value: &str) -> bool {
+    value.contains(['/', '\\', MASK])
+        || value.starts_with('<')
+        || value.split_whitespace().any(|token| {
+            token
+                .trim_end_matches([',', ';', ':', ')'])
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| !ext.is_empty() && ext.chars().all(char::is_alphanumeric))
+        })
+}
+
+/// A previously exported label is complete even when a diagnostic follows the number.
+fn resolved_label(value: &str) -> bool {
+    ["Ядро ", "Стратегия ", "стратегия "].iter().any(|prefix| {
+        value.strip_prefix(prefix).is_some_and(|id| {
+            let rest = id.strip_prefix('?').unwrap_or(id);
+            uid_prefix(rest).is_some() || (rest != id && !rest.starts_with(word))
+        })
+    })
+}
+
 impl Cleaner {
     /// Walk headers once, skipping field-like text inside a quoted value.
-    pub(super) fn fields(&mut self, record: &mut Record, own: bool) {
+    pub(super) fn fields(&mut self, record: &mut Record, own: bool, hidden: &HashMap<usize, Kind>) {
         record.edit(|text, out| {
-            let mut fields = headers(text).peekable();
+            let mut fields = headers(text, hidden).peekable();
             while let Some(h) = fields.next() {
                 let Some(kind) = h.kind else { continue };
                 if h.start < out.at || kind == Kind::Key {
                     continue;
                 }
                 let tail = &text[h.from..];
-                if kind == Kind::Core {
-                    if tail
-                        .strip_prefix("Ядро ")
-                        .and_then(|v| uid_prefix(v.trim_start_matches('?')))
-                        .is_some()
-                    {
+                if matches!(
+                    kind,
+                    Kind::Core | Kind::Strategy | Kind::Group | Kind::Preset
+                ) {
+                    if tail.starts_with(LABEL) || resolved_label(tail) {
                         continue;
                     }
-                    if let Some(id) = uid_prefix(tail) {
-                        out.hide(h.from..h.from + id.len(), &self.core_number(id));
+                    if let Some(id) =
+                        uid_prefix(tail).filter(|_| matches!(kind, Kind::Core | Kind::Strategy))
+                    {
+                        let alias = if kind == Kind::Core {
+                            self.core_number(id)
+                        } else {
+                            format!("стратегия {id}")
+                        };
+                        out.hide(h.from..h.from + id.len(), &alias);
                         continue;
                     }
                 }
                 let after = h.from + quoted_end(tail).unwrap_or_default();
-                while fields.peek().is_some_and(|f| f.start < after) {
+                // In login=value: message the apparent second header is the private value.
+                while fields
+                    .peek()
+                    .is_some_and(|f| f.start < after || (f.start == h.from && f.colon))
+                {
                     fields.next();
                 }
                 let limit = fields.peek().map_or(text.len(), |f| f.start);
@@ -165,7 +232,20 @@ impl Cleaner {
                     .trim_end_matches(['}', ']', ',', ' ', '\t'])
                     .trim_matches(['"', '\'', '«', '»', ',', '.', ';', '!'])
                     .trim();
-                if value.is_empty() {
+                if value.is_empty()
+                    || (kind == Kind::Path && h.spaced && !looks_like_path(value))
+                    || matches!(
+                        value,
+                        "<ключ>" | "<имя>" | "<адрес>" | "<путь>" | "<id>" | "<сумма>" | "<скрыто>"
+                    )
+                    || (matches!(
+                        kind,
+                        Kind::Core | Kind::Strategy | Kind::Group | Kind::Preset
+                    ) && matches!(
+                        value.to_ascii_lowercase().as_str(),
+                        "none" | "true" | "false" | "?"
+                    ))
+                {
                     continue;
                 }
                 let alias = match kind {
@@ -182,19 +262,11 @@ impl Cleaner {
                         continue;
                     }
                     Kind::Core => self.known.core(value),
-                    Kind::Strategy
-                        if value
-                            .strip_prefix("Стратегия ")
-                            .or_else(|| value.strip_prefix("стратегия "))
-                            .is_some_and(|id| {
-                                id == "?" || id.chars().all(|c| c.is_ascii_digit())
-                            }) =>
-                    {
-                        continue;
-                    }
                     Kind::Strategy => self.known.strategy(value),
                     Kind::Group => "группа".into(),
-                    Kind::Preset if self.known.shipped.contains(value) => value.into(),
+                    Kind::Preset if self.known.shipped.contains(&value.to_lowercase()) => {
+                        value.into()
+                    }
                     Kind::Preset => "свой пресет".into(),
                     Kind::Name => "<имя>".into(),
                     Kind::Address => "<адрес>".into(),

@@ -10,10 +10,10 @@ use super::{fixed, record::Record, shapes::diagnostic, word};
 pub(super) fn hide(record: &mut Record) -> bool {
     static HINT: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r"(?i)(?:password|passwd|пароль|secret|seed|token|токен|key|ключ)\s+(?:(?:is|это|[-—])\s+)?[^\s<\x00\x01]+",
+            r"(?i)\b{start-half}(?:(?:password|passwd|пароль|secret|секрет|seed|token|токен|key|ключ)\s+)+(?:(?:is|это|[-—])\s+)?[^\s<\x00\x01]+",
         )
     });
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| fixed(r"[A-Za-z0-9+/=]{16,}"));
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| fixed(r"[A-Za-z0-9+/=_-]{16,}"));
     let mut suspect = false;
     record.edit(|text, out| {
         for m in HINT.find_iter(text) {
@@ -35,13 +35,14 @@ pub(super) fn hide(record: &mut Record) -> bool {
     });
     record.edit(|text, out| {
         for m in TOKEN.find_iter(text) {
-            let value = m.as_str();
-            if !diagnostic(value)
+            let (start, value) = super::shapes::token_value(m);
+            if value.len() >= 16
+                && !diagnostic(value, &text[..start])
                 && value.bytes().any(|b| b.is_ascii_lowercase())
                 && value.bytes().any(|b| b.is_ascii_uppercase())
                 && value.bytes().any(|b| b.is_ascii_digit())
             {
-                out.hide(m.range(), "<скрыто>");
+                out.hide(start..m.end(), "<скрыто>");
                 suspect = true;
             }
         }

@@ -21,10 +21,12 @@ impl Record {
         }
     }
 
-    /// Reserve the two control characters so that untrusted input cannot forge a slot.
+    /// Remove invisible formatting and reserve the slot characters before any search.
     pub fn new(input: &str) -> Self {
+        let mut text = input.replace([MASK, LABEL], "�");
+        text.retain(|c| !crate::venue::is_invisible_format(c));
         Self {
-            text: input.replace([MASK, LABEL], "�"),
+            text,
             saved: Vec::new(),
         }
     }
@@ -69,6 +71,11 @@ pub(super) struct Edits<'a> {
 }
 
 impl Edits<'_> {
+    /// Locate the most recent slot for field classification in the next pass.
+    pub fn last_slot(&self) -> usize {
+        self.next.text.len() - 1
+    }
+
     /// Copy the gap before the next change, including any earlier slots.
     fn copy_to(&mut self, end: usize) {
         let gap = &self.text[self.at..end];

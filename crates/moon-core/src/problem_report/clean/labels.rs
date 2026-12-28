@@ -48,7 +48,9 @@ impl Cleaner {
                 let alias = match head {
                     s if s.contains(MASK) => "<скрыто>".into(),
                     "group" => "группа".into(),
-                    "preset" if self.known.shipped.contains(name) => format!("пресет «{name}»"),
+                    "preset" if self.known.shipped.contains(&name.to_lowercase()) => {
+                        format!("пресет «{name}»")
+                    }
                     "preset" => "свой пресет".into(),
                     s if s.starts_with("strat ") => format!("стратегия {}", &s["strat ".len()..]),
                     s => self.core_number(s.strip_prefix("core ").unwrap_or(s)),
