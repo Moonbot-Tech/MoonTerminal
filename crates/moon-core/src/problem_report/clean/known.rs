@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 
 use super::record::Record;
-use super::vocabulary::{Kind, kind};
+use super::vocabulary::{Kind, diagnostic_word, kind};
 
 /// Plain data collected for one report. Never serialize or log the contents.
 #[derive(Default)]
@@ -49,15 +49,18 @@ pub(super) struct Known {
     core_names: HashMap<String, u64>,
     strategies: HashMap<String, Option<(u64, u64)>>,
     names: HashMap<String, Name>,
+    exact_words: HashSet<String>,
     pattern: Option<Regex>,
 }
 
-/// Compile the alternatives without reflecting a private pattern into an error.
+/// Bound the expanded Unicode and escape alternatives without rejecting large inventories.
 pub(super) fn compile(pattern: String) -> Result<Option<Regex>, &'static str> {
     if pattern.is_empty() {
         return Ok(None);
     }
-    Regex::new(&pattern)
+    RegexBuilder::new(&pattern)
+        .size_limit(64 * 1024 * 1024)
+        .build()
         .map(Some)
         .map_err(|_| "report vocabulary exceeds regex limits")
 }
@@ -78,8 +81,29 @@ fn normalized(value: &str) -> String {
     value
 }
 
+/// Share prefixes so the Unicode boundary search does not retry thousands of similar names.
+/// Reverse lexical order puts every extension before its prefix, including at the nesting cap.
+fn alternatives(keys: &[&str], offset: usize, depth: usize) -> String {
+    let next = |key: &&str| key[offset..].chars().next();
+    keys.chunk_by(|a, b| depth > 0 && next(a) == next(b))
+        .map(|group| {
+            if let [key] = group {
+                return regex::escape(&key[offset..]);
+            }
+            // Distinct keys sharing a prefix cannot both end here.
+            let Some(c) = group.first().and_then(next) else {
+                return String::new();
+            };
+            let prefix = regex::escape(&c.to_string());
+            let rest = alternatives(group, offset + c.len_utf8(), depth - 1);
+            format!("{prefix}(?:{rest})")
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 impl Known {
-    /// Resolve duplicate strategy names before issuing aliases, including equal ids on different cores.
+    /// Keep original spellings of common words while resolving duplicates by folded name.
     pub fn new(input: KnownValues) -> Result<Self, &'static str> {
         let mut known = Self::default();
         let mut ordinary: HashSet<_> = input
@@ -90,6 +114,21 @@ impl Known {
             .map(|s| normalized(s))
             .collect();
         ordinary.insert("default".into());
+        known.exact_words.extend(
+            input
+                .cores
+                .iter()
+                .map(|(_, name)| name)
+                .chain(input.strategies.iter().map(|(_, _, name)| name))
+                .chain(&input.groups)
+                .chain(&input.own_presets)
+                .chain(&input.workspaces)
+                .chain(&input.servers)
+                .chain(&input.hosts)
+                .chain(&input.logins)
+                .filter(|name| diagnostic_word(&normalized(name)))
+                .cloned(),
+        );
         known
             .coins
             .extend(input.coins.iter().map(|s| s.to_uppercase()));
@@ -134,14 +173,15 @@ impl Known {
             }
         }
         // Boundaries belong inside the search so rejected names cannot shadow shorter matches.
-        let mut keys: Vec<_> = known.names.keys().filter(|s| !s.is_empty()).collect();
-        keys.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
+        let mut keys: Vec<_> = known
+            .names
+            .keys()
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .collect();
+        keys.sort_unstable_by(|a, b| b.cmp(a));
         if !keys.is_empty() {
-            let alternatives = keys
-                .into_iter()
-                .map(|k| regex::escape(k))
-                .collect::<Vec<_>>()
-                .join("|");
+            let alternatives = alternatives(&keys, 0, 32);
             known.pattern = compile(format!(
                 r"(?i)\b{{start-half}}(?:{alternatives})\b{{end-half}}"
             ))?;
@@ -166,7 +206,7 @@ impl Known {
         )
     }
 
-    /// Keep a private header's class available without exposing its spelling to later rules.
+    /// Keep module paths and case-distinct log words while retaining private header classes.
     pub fn hide(&self, record: &mut Record) -> HashMap<usize, Kind> {
         let mut headers = HashMap::new();
         let Some(pattern) = &self.pattern else {
@@ -174,6 +214,9 @@ impl Known {
         };
         record.edit(|text, out| {
             for m in pattern.find_iter(text) {
+                if text[..m.start()].ends_with("::") || text[m.end()..].starts_with("::") {
+                    continue;
+                }
                 let key = m.as_str().to_lowercase();
                 let name = self.names.get(&key);
                 let before = text[..m.start()].chars().next_back();
@@ -181,6 +224,9 @@ impl Known {
                 let tail = text[m.end()..].trim_start_matches(['"', '\'', ' ', '\t']);
                 let header = tail.starts_with(['=', ':']) && !tail.starts_with("::");
                 let quoted = before == Some('«') && after == Some('»');
+                if !quoted && diagnostic_word(&key) && !self.exact_words.contains(m.as_str()) {
+                    continue;
+                }
                 if name.is_some_and(|n| n.weak)
                     && !(quoted || (header && key.chars().any(char::is_alphabetic)))
                 {

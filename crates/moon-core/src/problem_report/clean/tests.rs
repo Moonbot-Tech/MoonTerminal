@@ -6,6 +6,7 @@ use super::*;
 use crate::feed::{core_snapshot_label, strat_label};
 
 mod regression;
+mod surroundings;
 
 /// Use the same inventory for prose, quotes and log expectations.
 fn values() -> KnownValues {
@@ -403,17 +404,18 @@ fn builds() {
     assert_eq!(Cleaner::new(values()).unwrap().words(line), line);
 }
 
-/// Compare identical mixtures of ordinary records and hostile long lines at two report sizes.
+/// Time Unicode and secret searches, including a chain of fields with no intervening space.
 #[test]
 #[ignore = "timing on a full synthetic report"]
 fn three_mb() {
     let known = KnownValues {
         cores: (1..=60).map(|id| (id, format!("CORE_{id}"))).collect(),
-        strategies: (1..=500).map(|id| (1, id, format!("UNIT_{id}"))).collect(),
+        strategies: (1..=2000).map(|id| (1, id, format!("UNIT_{id}"))).collect(),
+        secrets: sample_secrets(),
         ..Default::default()
     };
-    let line =
-        "11:22:16.418\tINFO\tmoon_core::feed\tCORE_60 UNIT_500 (48190) size=1.37, order sent\n";
+    let line = "11:22:16.418\tINFO\tmoon_core::feed\tCORE_60 UNIT_500 (48190) size=1.37, order sent\n\
+         11:22:16.418\tWARN\tсвязь прервана UNIT_2000 SamplePrivate0007\n";
     let mut block = String::new();
     for (prefix, noise) in [
         ("", "XCORE_60 CORE_60X XUNIT_500 "),
@@ -426,6 +428,9 @@ fn three_mb() {
         block.push_str(&noise.repeat((200 * 1024usize).div_ceil(noise.len())));
         block.push('\n');
     }
+    block.push_str("11:22:16.418 ");
+    block.push_str(&"core=".repeat(8192));
+    block.push_str("XALPHA\n");
     let count = (1024 * 1024 - block.len()).div_ceil(line.len());
     block.push_str(&line.repeat(count));
     let mut cleaner = Cleaner::new(known).unwrap();
@@ -438,12 +443,56 @@ fn three_mb() {
         assert_eq!(clean.dropped, 0);
         assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>, order sent\n").count(), count * copies);
         assert_eq!(clean.text.matches("password: <ключ>\n").count(), copies);
+        assert_eq!(clean.text.matches("core=Ядро ?\n").count(), copies);
+        assert!(!clean.text.contains("XALPHA"));
+        assert_eq!(
+            clean
+                .text
+                .matches("связь прервана Стратегия 2000 <ключ>\n")
+                .count(),
+            count * copies
+        );
         elapsed
     };
     let small = measure(1);
     let large = measure(3);
+    assert!(large.as_secs_f64() <= 3.0, "3 MB took {large:?}");
     assert!(
         large < small * 5,
         "nonlinear growth: {small:?} -> {large:?}"
     );
+}
+
+/// Keep the same credential inventory in the capacity and timing tests.
+fn sample_secrets() -> Vec<String> {
+    (1..=200).map(|i| format!("SamplePrivate{i:04}")).collect()
+}
+
+/// Exercise both ends of a full dictionary of 40-letter names and escaped secret patterns.
+#[test]
+fn large_dictionary() {
+    let names = (0..2000)
+        .map(|id| {
+            let letter = |i: u32| char::from_u32('а' as u32 + i % 32).unwrap();
+            let name = format!(
+                "{}{}{}{}",
+                letter(id / 1024),
+                letter(id / 32),
+                letter(id),
+                "я".repeat(37)
+            );
+            (u64::from(id), name)
+        })
+        .collect::<Vec<_>>();
+    let input = format!(
+        "{} SamplePrivate0001 {} SamplePrivate0200",
+        names[0].1, names[1999].1
+    );
+    let mut cleaner = Cleaner::new(KnownValues {
+        cores: names,
+        secrets: sample_secrets(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(cleaner.words(&input), "Ядро 0 <ключ> Ядро 1999 <ключ>");
 }

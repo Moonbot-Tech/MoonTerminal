@@ -134,6 +134,7 @@ moon-core/src/moonbot_windows.rs | "create {}",dir.display() | Installer window 
 moon-core/src/moonbot_windows.rs | "read {}",dir.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
 moon-core/src/moonbot_windows.rs | "the archive entry {name:?} points outside its folder" | Installer archive entry or extraction error for the setup dialog.
 moon-core/src/moonbot_windows.rs | "write {}",path.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
+moon-core/src/problem_report/clean/labels.rs | "пресет «{name}»" | Shipped preset name in the finished report.
 moon-core/src/session/commands.rs | "the core already trades on deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.
 moon-core/src/session/commands.rs | "the core does not list deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.
 moon-core/src/strat_db/backup.rs | "strategy database source is not a file: {}",path.display() | Application database or recovery file under the masked data root.

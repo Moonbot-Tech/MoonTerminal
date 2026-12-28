@@ -15,7 +15,7 @@ struct Header {
     from: usize,
     kind: Option<Kind>,
     colon: bool,
-    spaced: bool,
+    spaced_file: bool,
 }
 
 /// Classify the last dotted component, recognizing credential parts even within compound names.
@@ -46,7 +46,7 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
     result
 }
 
-/// Avoid clocks, drive letters, URLs and module paths. Include a JSON key's closing quote.
+/// A dotted colon heading can be a host in an error. Credential headers take priority.
 fn headers<'a>(
     text: &'a str,
     hidden: &'a HashMap<usize, Kind>,
@@ -66,18 +66,22 @@ fn headers<'a>(
         let quoted = before.is_some_and(|c| matches!(c, '"' | '\''));
         let colon = m.as_str().trim_end().ends_with(':');
         let spaced = colon && !m.as_str().ends_with(':') && !quoted;
+        let kind = if name.starts_with(MASK) {
+            hidden.get(&m.start()).copied()
+        } else if spaced && name.eq_ignore_ascii_case("srv") {
+            None
+        } else {
+            classify(name)
+        };
+        if colon && !quoted && name.contains('.') && kind != Some(Kind::Key) {
+            return None;
+        }
         Some(Header {
             start: m.start() - usize::from(quoted),
             from: m.end(),
-            kind: if name.starts_with(MASK) {
-                hidden.get(&m.start()).copied()
-            } else if spaced && name.eq_ignore_ascii_case("srv") {
-                None
-            } else {
-                classify(name)
-            },
+            kind,
             colon,
-            spaced,
+            spaced_file: spaced && matches!(name.to_lowercase().as_str(), "file" | "файл"),
         })
     })
 }
@@ -101,15 +105,18 @@ fn quoted_end(value: &str) -> Option<usize> {
     Some(value.len())
 }
 
-/// Continue through quoted and nested Debug values, stopping at the first unprotected newline.
+/// Only a quote at a value boundary can protect a newline. Contractions are ordinary text.
 fn credential_end(value: &str) -> usize {
     let mut depth = 0usize;
     let mut at = value.len() - value.trim_start().len();
+    let mut boundary = true;
     while let Some(c) = value[at..].chars().next() {
-        if let Some(len) = quoted_end(&value[at..]) {
+        if let Some(len) = boundary.then(|| quoted_end(&value[at..])).flatten() {
             at += len;
+            boundary = false;
             continue;
         }
+        boundary = c.is_whitespace() || "([{,:=".contains(c);
         match c {
             '(' | '{' | '[' => depth += 1,
             ')' | '}' | ']' => depth = depth.saturating_sub(1),
@@ -150,12 +157,17 @@ fn terminal_end(value: &str) -> usize {
     value.len()
 }
 
-/// Only a standalone run of digits is a uid. A numeric prefix of a name is private.
-fn uid_prefix(value: &str) -> Option<&str> {
+/// A numeric prefix in untrusted text is a name unless the field or a clause ends here.
+fn uid_prefix(value: &str, own: bool) -> Option<&str> {
     let rest = value.trim_start_matches(|c: char| c.is_ascii_digit());
     let len = value.len() - rest.len();
     (len > 0
-        && (rest.is_empty() || rest.starts_with([' ', '\t', ',', ';', ':', '!', '?', '\r', '\n'])))
+        && (rest.is_empty()
+            || (own && diagnostic_tail(rest))
+            || rest.starts_with([')', ']', '}', '"', '\'', '»'])
+            || rest
+                .strip_prefix([',', ';', ':', '!', '?', '.'])
+                .is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace))))
     .then(|| &value[..len])
 }
 
@@ -171,18 +183,58 @@ fn looks_like_path(value: &str) -> bool {
         })
 }
 
-/// A previously exported label is complete even when a diagnostic follows the number.
+/// A removed name can itself begin with a printed alias. Trust only a diagnostic continuation.
 fn resolved_label(value: &str) -> bool {
     ["Ядро ", "Стратегия ", "стратегия "].iter().any(|prefix| {
         value.strip_prefix(prefix).is_some_and(|id| {
             let rest = id.strip_prefix('?').unwrap_or(id);
-            uid_prefix(rest).is_some() || (rest != id && !rest.starts_with(word))
+            uid_prefix(rest, true).is_some() || (rest != id && !rest.starts_with(word))
         })
     })
 }
 
+/// Recognize a diagnostic after a resolved number without trusting arbitrary name suffixes.
+fn diagnostic_tail(tail: &str) -> bool {
+    tail.starts_with(char::is_whitespace)
+        && tail.split_whitespace().next().is_some_and(|s| {
+            super::vocabulary::diagnostic_word(&s.trim_end_matches(':').to_lowercase())
+        })
+}
+
+/// Stop the sentinel lookup at the first delimiter, even in a long chain of empty fields.
+fn complete_identity(tail: &str) -> bool {
+    tail.starts_with(LABEL)
+        || resolved_label(tail)
+        || tail.strip_prefix(MASK).is_some_and(diagnostic_tail)
+        || tail
+            .split_once(|c: char| !c.is_ascii_alphabetic() && c != '?')
+            .is_some_and(|(first, _)| {
+                matches!(
+                    first.to_ascii_lowercase().as_str(),
+                    "none" | "false" | "true" | "?"
+                ) && diagnostic_tail(&tail[first.len()..])
+            })
+}
+
+/// A replacement already includes the comma or closing quote that ended the original field.
+fn masked(value: &str) -> bool {
+    matches!(
+        value,
+        "<ключ>" | "<имя>" | "<адрес>" | "<путь>" | "<id>" | "<сумма>" | "<скрыто>"
+    )
+}
+
+/// A colon in an unquoted name belongs to its value until an explicit separator intervenes.
+fn continues_value(text: &str, from: usize, next: &Header) -> bool {
+    let before = text[from..next.start].trim_end_matches([' ', '\t']);
+    next.colon
+        && !before.ends_with([',', ';', '"', '\'', '»'])
+        && !masked(before)
+        && !matches!(before, "группа" | "свой пресет" | "Ядро ?" | "стратегия ?")
+}
+
 impl Cleaner {
-    /// Walk headers once, skipping field-like text inside a quoted value.
+    /// Bound a private field before interpreting numeric ids, resolved slots or sentinels.
     pub(super) fn fields(&mut self, record: &mut Record, own: bool, hidden: &HashMap<usize, Kind>) {
         record.edit(|text, out| {
             let mut fields = headers(text, hidden).peekable();
@@ -192,31 +244,23 @@ impl Cleaner {
                     continue;
                 }
                 let tail = &text[h.from..];
-                if matches!(
-                    kind,
-                    Kind::Core | Kind::Strategy | Kind::Group | Kind::Preset
-                ) {
-                    if tail.starts_with(LABEL) || resolved_label(tail) {
-                        continue;
-                    }
-                    if let Some(id) =
-                        uid_prefix(tail).filter(|_| matches!(kind, Kind::Core | Kind::Strategy))
-                    {
-                        let alias = if kind == Kind::Core {
-                            self.core_number(id)
-                        } else {
-                            format!("стратегия {id}")
-                        };
-                        out.hide(h.from..h.from + id.len(), &alias);
-                        continue;
-                    }
+                let identity = matches!(kind, Kind::Core | Kind::Strategy);
+                if (identity || matches!(kind, Kind::Group | Kind::Preset))
+                    && complete_identity(tail)
+                {
+                    continue;
                 }
                 let after = h.from + quoted_end(tail).unwrap_or_default();
-                // In login=value: message the apparent second header is the private value.
-                while fields
-                    .peek()
-                    .is_some_and(|f| f.start < after || (f.start == h.from && f.colon))
-                {
+                let mut scanned = after;
+                while let Some(next) = fields.peek() {
+                    if next.start >= after {
+                        if !continues_value(text, h.from, next)
+                            || text[scanned..next.start].contains(['\r', '\n'])
+                        {
+                            break;
+                        }
+                        scanned = next.start;
+                    }
                     fields.next();
                 }
                 let limit = fields.peek().map_or(text.len(), |f| f.start);
@@ -228,16 +272,35 @@ impl Cleaner {
                     line.len()
                 };
                 let raw = text[h.from..after + end].trim_end();
+                if identity {
+                    if resolved_label(raw) {
+                        continue;
+                    }
+                    if raw
+                        .strip_prefix(MASK)
+                        .is_some_and(|s| s.starts_with(char::is_whitespace))
+                    {
+                        // Keep the number even if the remaining words could be part of a name.
+                        out.hide(h.from + MASK.len_utf8()..h.from + raw.len(), "");
+                        continue;
+                    }
+                    if let Some(id) = uid_prefix(raw, own) {
+                        let alias = if kind == Kind::Core {
+                            self.core_number(id)
+                        } else {
+                            format!("стратегия {id}")
+                        };
+                        out.hide(h.from..h.from + id.len(), &alias);
+                        continue;
+                    }
+                }
                 let value = raw
                     .trim_end_matches(['}', ']', ',', ' ', '\t'])
                     .trim_matches(['"', '\'', '«', '»', ',', '.', ';', '!'])
                     .trim();
                 if value.is_empty()
-                    || (kind == Kind::Path && h.spaced && !looks_like_path(value))
-                    || matches!(
-                        value,
-                        "<ключ>" | "<имя>" | "<адрес>" | "<путь>" | "<id>" | "<сумма>" | "<скрыто>"
-                    )
+                    || (h.spaced_file && !looks_like_path(value))
+                    || masked(value)
                     || (matches!(
                         kind,
                         Kind::Core | Kind::Strategy | Kind::Group | Kind::Preset

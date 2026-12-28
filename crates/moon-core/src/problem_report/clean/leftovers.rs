@@ -6,7 +6,7 @@ use regex::Regex;
 
 use super::{fixed, record::Record, shapes::diagnostic, word};
 
-/// Mark leftovers in prose and signal the caller to omit the entire record in a log.
+/// Omit a log record if any part of an equals-separated run still resembles a secret.
 pub(super) fn hide(record: &mut Record) -> bool {
     static HINT: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
@@ -35,13 +35,13 @@ pub(super) fn hide(record: &mut Record) -> bool {
     });
     record.edit(|text, out| {
         for m in TOKEN.find_iter(text) {
-            let (start, value) = super::shapes::token_value(m);
-            if value.len() >= 16
-                && !diagnostic(value, &text[..start])
-                && value.bytes().any(|b| b.is_ascii_lowercase())
-                && value.bytes().any(|b| b.is_ascii_uppercase())
-                && value.bytes().any(|b| b.is_ascii_digit())
-            {
+            if let Some((start, _)) = super::shapes::token_parts(m).find(|&(start, value)| {
+                value.len() >= 16
+                    && !diagnostic(value, &text[..start])
+                    && value.bytes().any(|b| b.is_ascii_lowercase())
+                    && value.bytes().any(|b| b.is_ascii_uppercase())
+                    && value.bytes().any(|b| b.is_ascii_digit())
+            }) {
                 out.hide(start..m.end(), "<скрыто>");
                 suspect = true;
             }

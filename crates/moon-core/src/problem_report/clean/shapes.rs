@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::record::Record;
-use super::vocabulary::{COUNTERS, EXTENSIONS};
+use super::vocabulary::{COUNTERS, EXTENSIONS, Kind};
 use super::{fixed, word};
 
 /// Cover URL and path tails before looking for domains, tokens or monetary values inside them.
@@ -19,19 +19,40 @@ pub(super) fn hide(record: &mut Record, coins: &HashSet<String>) {
     sums(record, coins);
 }
 
-/// Paths may contain spaces. Keep diagnostics after a clearly terminated file name.
+/// A space can separate words in a dotted folder. Only a known file suffix may end there.
+fn path_end(tail: &str) -> usize {
+    static END: LazyLock<Regex> = LazyLock::new(|| fixed(r#"\.[a-zA-Z0-9]+(?:["'»\s,;:)]|$)"#));
+    let file = tail.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    for m in END.find_iter(tail) {
+        let ext = m
+            .as_str()
+            .trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        if m.as_str().ends_with([':', ',', ';'])
+            || (m.start() >= file
+                && (!m.as_str().ends_with(char::is_whitespace)
+                    || EXTENSIONS.contains(&ext[1..].to_ascii_lowercase().as_str())))
+        {
+            return m.start() + ext.len();
+        }
+    }
+    tail.trim_end().len()
+}
+
+/// Paths may contain spaces and doubled JSON separators. A UNC root starts at a boundary.
 fn paths(record: &mut Record) {
     static START: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
             r"(?i)<home>|<data>|[a-z][a-z0-9+.-]*://|[a-z]:[\\/]|\\\\|~/|\.\.[\\/]|//[^\s/]|/[\p{L}\p{N}_.-]+/",
         )
     });
-    static END: LazyLock<Regex> = LazyLock::new(|| fixed(r#"\.[a-zA-Z0-9]{1,5}(?:["'»\s,;)]|$)"#));
     record.edit(|text, out| {
         let mut starts = START
             .find_iter(text)
             .filter(|m| {
                 let before = text[..m.start()].chars().next_back();
+                if m.as_str() == r"\\" {
+                    return before.is_none_or(|c| c.is_whitespace() || "\"'«=([{,;".contains(c));
+                }
                 !m.as_str().starts_with(['/', '.'])
                     || !before.is_some_and(|c| word(c) || ":/.<>%".contains(c))
             })
@@ -54,24 +75,17 @@ fn paths(record: &mut Record) {
                 .split(['\r', '\n'])
                 .next()
                 .unwrap_or_default();
-            let file = tail.rfind(['/', '\\']).map_or(0, |i| i + 1);
             let end = if prefix.starts_with('<') && !tail.starts_with(['/', '\\']) {
                 0
-            } else if let Some(ext) = END.find(&tail[file..]) {
-                file + ext.start()
-                    + ext
-                        .as_str()
-                        .trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
-                        .len()
             } else {
-                tail.trim_end().len()
+                path_end(tail)
             };
             out.hide(m.start()..m.end() + end, "<путь>");
         }
     });
 }
 
-/// Keep file names, Rust module paths, version strings and clocks out of the host grammar.
+/// A field-like domain suffix still names a host before a colon unless it names credentials.
 fn hosts(record: &mut Record) {
     static HOST: LazyLock<Regex> = LazyLock::new(|| {
         fixed(r"(?i-u)<addr>|(?:[a-z0-9-]+\.)+[a-z]{2,}(?::[0-9]+)?|[a-z][a-z0-9_-]*:[0-9]{1,5}")
@@ -90,15 +104,17 @@ fn hosts(record: &mut Record) {
                 }
                 let name = host.split(':').next().unwrap_or(host);
                 if let Some((_, ext)) = name.rsplit_once('.') {
+                    let tail = text[m.end()..].trim_start_matches(['"', '\'', ' ', '\t']);
                     if EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
-                        || (super::fields::classify(name).is_some()
-                            && text[m.end()..]
-                                .trim_start_matches(['"', '\'', ' ', '\t'])
-                                .starts_with([':', '=']))
+                        || tail.starts_with('=')
+                        || (tail.starts_with(':')
+                            && super::fields::classify(name) == Some(Kind::Key))
                     {
                         continue;
                     }
-                } else if text[m.end()..].starts_with([':', '.'])
+                } else if text[m.end()..]
+                    .strip_prefix([':', '.'])
+                    .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_digit()))
                     || COUNTERS.contains(&name.to_ascii_lowercase().as_str())
                 {
                     continue;
@@ -109,17 +125,17 @@ fn hosts(record: &mut Record) {
     });
 }
 
-/// Handle chat numbers without a field separator, handles and email addresses.
+/// An SSH login is private even after the sink or a previous pass masked its host.
 fn people(record: &mut Record) {
     static USER: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(r"(?i)[\w.+-]+@[\w.-]+|@\w{4,}|(?:chat|user|чат)(?:[ _-]?id)?[ \t]+-?[0-9]{5,}")
+        fixed(
+            r"(?i)[\w.+-]+@(?:[\w.-]+|<addr>|<адрес>|\x00)(?::[0-9]+)?|@\w{4,}|(?:chat|user|чат)(?:[ _-]?id)?[ \t]+-?[0-9]{5,}",
+        )
     });
     record.edit(|text, out| {
         for m in USER.find_iter(text) {
             if let Some((local, domain)) = m.as_str().split_once('@') {
-                if !local.is_empty()
-                    && (!domain.contains('.') || !domain.chars().any(char::is_alphabetic))
-                {
+                if !local.is_empty() && domain.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
                     continue;
                 }
             }
@@ -135,11 +151,14 @@ fn people(record: &mut Record) {
     });
 }
 
-/// Ignore field names when testing token contents, keeping Base64 padding out of the split.
-pub(super) fn token_value(token: regex::Match<'_>) -> (usize, &str) {
-    let raw = token.as_str().trim_end_matches('=');
-    let value = raw.split_once('=').map_or(raw, |(_, value)| value);
-    (token.start() + raw.len() - value.len(), value)
+/// Check both sides of each equals sign, including a padded key glued to another token.
+pub(super) fn token_parts<'a>(token: regex::Match<'a>) -> impl Iterator<Item = (usize, &'a str)> {
+    let mut start = token.start();
+    token.as_str().split('=').map(move |part| {
+        let at = start;
+        start += part.len() + 1;
+        (at, part)
+    })
 }
 
 /// Only a named build field can vouch for a 64-digit revision.
@@ -172,23 +191,24 @@ pub(super) fn diagnostic(value: &str, before: &str) -> bool {
         || (value.len() == 36 && uuid::Uuid::parse_str(value).is_ok())
 }
 
-/// A long mixed token can be followed by more space-separated Base64 blocks.
+/// Mask from the first suspicious part through any space-separated Base64 blocks.
 fn keys(record: &mut Record) {
     static KEY: LazyLock<Regex> = LazyLock::new(|| fixed(r"[A-Za-z0-9+/=_-]{19,}"));
     record.edit(|text, out| {
         for m in KEY.find_iter(text) {
-            let (start, token) = token_value(m);
-            let hex = (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
-                || ((token.starts_with("0x") || token.starts_with("0X")) && token.len() > 18);
-            if m.start() < out.at
-                || diagnostic(token, &text[..start])
-                || (!hex
-                    && (token.len() < 24
-                        || !token.bytes().any(|b| b.is_ascii_digit())
-                        || !token.bytes().any(|b| b.is_ascii_alphabetic())))
-            {
+            if m.start() < out.at {
                 continue;
             }
+            let Some((start, hex)) = token_parts(m).find_map(|(start, token)| {
+                let hex = (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+                    || ((token.starts_with("0x") || token.starts_with("0X")) && token.len() > 18);
+                let mixed = token.len() >= 24
+                    && token.bytes().any(|b| b.is_ascii_digit())
+                    && token.bytes().any(|b| b.is_ascii_alphabetic());
+                ((hex || mixed) && !diagnostic(token, &text[..start])).then_some((start, hex))
+            }) else {
+                continue;
+            };
             let mut end = m.end();
             loop {
                 if hex {
@@ -213,7 +233,7 @@ fn keys(record: &mut Record) {
     });
 }
 
-/// Hide numeric quantities on either side of a currency, without shortening market pairs.
+/// Hide monetary quantities while retaining market pairs and minute candle intervals.
 fn sums(record: &mut Record, coins: &HashSet<String>) {
     // Consume a clock as a whole so its seconds cannot absorb an adjacent amount.
     static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
@@ -236,6 +256,13 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
                 .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
                 .unwrap_or(after);
             if currency(prefix)
+                && !(after.starts_with('m')
+                    && scaled_end.split_whitespace().next().is_some_and(|s| {
+                        matches!(
+                            s.to_ascii_lowercase().as_str(),
+                            "candle" | "candles" | "bar" | "bars" | "interval" | "timeframe"
+                        )
+                    }))
                 && !left[..start]
                     .chars()
                     .next_back()

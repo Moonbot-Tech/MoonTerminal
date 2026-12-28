@@ -76,10 +76,10 @@ pub(super) fn hide(record: &mut Record, pattern: Option<&Regex>) {
     });
 }
 
-/// Join continuations and preserve a byte map to the original, including indentation.
+/// Join actual continuations or labels only, preserving byte positions through indentation.
 fn wrapped(record: &mut Record, pattern: &Regex) {
     record.edit(|text, out| {
-        if !text.contains(['\r', '\n', '«']) {
+        if !(text.contains(['\r', '\n']) || text.contains('«') && LABELS.is_match(text)) {
             return;
         }
         let mut compact = String::new();
@@ -111,6 +111,9 @@ fn wrapped(record: &mut Record, pattern: &Regex) {
             at = label.end() + name.len() + '»'.len_utf8();
         }
         append(at, &text[at..]);
+        if compact.len() == text.len() {
+            return;
+        }
         for m in pattern.find_iter(&compact) {
             let Some((&start, &last)) = positions.get(m.start()).zip(positions.get(m.end() - 1))
             else {
