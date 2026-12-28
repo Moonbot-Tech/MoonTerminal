@@ -452,6 +452,52 @@ fn classify_binance_status(status: u16, value: &Value) -> Result<(), FetchFailur
     }
 }
 
+/// Whether a candle opens exactly on one of the requested minutes.
+///
+/// Args:
+///     open_ms: Candle open time in Unix milliseconds.
+///     start_minute_utc: First requested UTC minute start in Unix seconds.
+///     end_minute_utc: Last requested UTC minute start in Unix seconds.
+///
+/// Returns:
+///     True for a minute-aligned open inside the inclusive range.
+fn opens_on_requested_minute(open_ms: i64, start_minute_utc: i64, end_minute_utc: i64) -> bool {
+    open_ms >= start_minute_utc.saturating_mul(1_000)
+        && open_ms <= end_minute_utc.saturating_mul(1_000)
+        && open_ms.rem_euclid(60_000) == 0
+}
+
+/// Read one candle price, which every provider sends as decimal text.
+///
+/// Args:
+///     price: Price value of the candle, if the row has one.
+///     provider: Provider name for the failure text.
+///     field: Price field name for the failure text.
+///
+/// Returns:
+///     Parsed price, or a transient failure naming the provider and the field.
+fn candle_price(price: Option<&Value>, provider: &str, field: &str) -> Result<f64, FetchFailure> {
+    price
+        .and_then(Value::as_str)
+        .and_then(|price| price.parse::<f64>().ok())
+        .ok_or_else(|| FetchFailure::Transient(format!("{provider} candle has no numeric {field}")))
+}
+
+/// Report an answer that kept no candle as the absence of the range.
+///
+/// Args:
+///     candles: Candles kept from one provider answer.
+///
+/// Returns:
+///     The same candles, or `Missing` when there are none.
+fn present_candles(candles: Vec<SpotCandle>) -> Result<Vec<SpotCandle>, FetchFailure> {
+    if candles.is_empty() {
+        Err(FetchFailure::Missing)
+    } else {
+        Ok(candles)
+    }
+}
+
 /// Parse Binance kline rows and retain exact one-minute candles inside the requested range.
 ///
 /// Args:
@@ -473,8 +519,6 @@ fn parse_binance(
     if rows.is_empty() {
         return Err(FetchFailure::Missing);
     }
-    let start_ms = start_minute_utc.saturating_mul(1_000);
-    let end_ms = end_minute_utc.saturating_mul(1_000);
     let mut candles = Vec::new();
     for value in rows {
         let row = value
@@ -483,23 +527,11 @@ fn parse_binance(
         let open_ms = row.first().and_then(Value::as_i64).ok_or_else(|| {
             FetchFailure::Transient("binance candle has no integer open time".to_string())
         })?;
-        if open_ms < start_ms || open_ms > end_ms || open_ms.rem_euclid(60_000) != 0 {
+        if !opens_on_requested_minute(open_ms, start_minute_utc, end_minute_utc) {
             continue;
         }
-        let open = row
-            .get(1)
-            .and_then(Value::as_str)
-            .and_then(|value| value.parse::<f64>().ok())
-            .ok_or_else(|| {
-                FetchFailure::Transient("binance candle has no numeric open".to_string())
-            })?;
-        let close = row
-            .get(4)
-            .and_then(Value::as_str)
-            .and_then(|value| value.parse::<f64>().ok())
-            .ok_or_else(|| {
-                FetchFailure::Transient("binance candle has no numeric close".to_string())
-            })?;
+        let open = candle_price(row.get(1), "binance", "open")?;
+        let close = candle_price(row.get(4), "binance", "close")?;
         let close_ms = row.get(6).and_then(Value::as_i64).ok_or_else(|| {
             FetchFailure::Transient("binance candle has no integer close time".to_string())
         })?;
@@ -515,11 +547,7 @@ fn parse_binance(
             close,
         });
     }
-    if candles.is_empty() {
-        Err(FetchFailure::Missing)
-    } else {
-        Ok(candles)
-    }
+    present_candles(candles)
 }
 
 /// Parse Bybit kline rows and retain exact minutes inside the requested range.
@@ -566,8 +594,6 @@ fn parse_bybit(
     if rows.is_empty() {
         return Err(FetchFailure::Missing);
     }
-    let start_ms = start_minute_utc.saturating_mul(1_000);
-    let end_ms = end_minute_utc.saturating_mul(1_000);
     let mut candles = Vec::new();
     for value in rows {
         let row = value
@@ -580,23 +606,11 @@ fn parse_bybit(
             .ok_or_else(|| {
                 FetchFailure::Transient("bybit candle has no integer open time".to_string())
             })?;
-        if open_ms < start_ms || open_ms > end_ms || open_ms.rem_euclid(60_000) != 0 {
+        if !opens_on_requested_minute(open_ms, start_minute_utc, end_minute_utc) {
             continue;
         }
-        let open = row
-            .get(1)
-            .and_then(Value::as_str)
-            .and_then(|value| value.parse::<f64>().ok())
-            .ok_or_else(|| {
-                FetchFailure::Transient("bybit candle has no numeric open".to_string())
-            })?;
-        let close = row
-            .get(4)
-            .and_then(Value::as_str)
-            .and_then(|value| value.parse::<f64>().ok())
-            .ok_or_else(|| {
-                FetchFailure::Transient("bybit candle has no numeric close".to_string())
-            })?;
+        let open = candle_price(row.get(1), "bybit", "open")?;
+        let close = candle_price(row.get(4), "bybit", "close")?;
         candles.push(SpotCandle {
             open_ms,
             close_ms: open_ms.saturating_add(59_999),
@@ -604,11 +618,7 @@ fn parse_bybit(
             close,
         });
     }
-    if candles.is_empty() {
-        Err(FetchFailure::Missing)
-    } else {
-        Ok(candles)
-    }
+    present_candles(candles)
 }
 
 /// Parse Hyperliquid spot metadata into neutral pair identifiers.
@@ -687,14 +697,12 @@ fn parse_hyperliquid(
     let rows = value.as_array().ok_or_else(|| {
         FetchFailure::Transient("hyperliquid candle response is not an array".to_string())
     })?;
-    let start_ms = start_minute_utc.saturating_mul(1_000);
-    let end_ms = end_minute_utc.saturating_mul(1_000);
     let mut candles = Vec::new();
     for row in rows {
         let open_ms = row.get("t").and_then(Value::as_i64).ok_or_else(|| {
             FetchFailure::Transient("hyperliquid candle has no integer open time".to_string())
         })?;
-        if open_ms < start_ms || open_ms > end_ms || open_ms.rem_euclid(60_000) != 0 {
+        if !opens_on_requested_minute(open_ms, start_minute_utc, end_minute_utc) {
             continue;
         }
         let close_ms = row.get("T").and_then(Value::as_i64).ok_or_else(|| {
@@ -703,24 +711,12 @@ fn parse_hyperliquid(
         if close_ms != open_ms.saturating_add(59_999) {
             continue;
         }
-        let parse_price = |field: &str| {
-            row.get(field)
-                .and_then(Value::as_str)
-                .and_then(|price| price.parse::<f64>().ok())
-                .ok_or_else(|| {
-                    FetchFailure::Transient(format!("hyperliquid candle has no numeric {field}"))
-                })
-        };
         candles.push(SpotCandle {
             open_ms,
             close_ms,
-            open: parse_price("o")?,
-            close: parse_price("c")?,
+            open: candle_price(row.get("o"), "hyperliquid", "o")?,
+            close: candle_price(row.get("c"), "hyperliquid", "c")?,
         });
     }
-    if candles.is_empty() {
-        Err(FetchFailure::Missing)
-    } else {
-        Ok(candles)
-    }
+    present_candles(candles)
 }
