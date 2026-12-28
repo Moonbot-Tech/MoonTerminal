@@ -71,6 +71,37 @@ fn separated_book_replaces_a_covered_rest() {
     );
 }
 
+/// A different coin borrows only the adjacent chart's Bars style, never its scale or account.
+#[test]
+fn fixed_book_keeps_its_neighbours_style() {
+    run(
+        concat!(module_path!(), "::fixed_book_keeps_its_neighbours_style"),
+        |t| {
+            let mode = PresetMode::Manual;
+            let mut blocks = charts(mode);
+            blocks.entries.insert(
+                BOOK2.into(),
+                BlockEntry {
+                    settings: Some(BlockSettings::Books(BooksBlock {
+                        style: None,
+                        coin: CoinRef::Fixed(B.into()),
+                        venues: None,
+                    })),
+                    ..Default::default()
+                },
+            );
+            choose(t, mode, &row(&[FIRST, BOOK2]), blocks);
+            t.backend
+                .update(&mut t.cx, |b, _| b.set_active_trade_core(GROUP, 3));
+            let book = books(t).remove(0);
+            let (target, _, aligned) = book.update(&mut t.cx, |p, c| p.probe_book(c));
+            assert_eq!(target, Some((3, B.into())));
+            assert!(!aligned);
+            assert!(book.read_with(&t.cx, |p, _| p.projected_book().0));
+        },
+    );
+}
+
 /// Resting on the same token across a table must not substitute that chart's account.
 #[test]
 fn fixed_book_only_borrows_a_matching_neighbours_core() {

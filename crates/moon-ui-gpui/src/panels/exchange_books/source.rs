@@ -65,8 +65,8 @@ impl ExchangeBooksPanel {
                 .is_some_and(|i| i.host != source.id())
     }
 
-    /// Prefer the longest shared edge on the left, then the right. A lone strip keeps its
-    /// legacy target unless a fixed book needs to establish actual adjacency.
+    /// Prefer the longest shared edge on the left, then the right. A fixed book
+    /// keeps the host for style even when its own coin needs an independent axis.
     pub(super) fn source(&self, cx: &App) -> Source {
         let Some(backend) = self.backend.upgrade() else {
             return Source::default();
@@ -122,6 +122,7 @@ impl ExchangeBooksPanel {
             && (!adjacent || target.as_ref().is_none_or(|p| p.1 != *market))
         {
             return Source {
+                host,
                 target: b
                     .active_trade_core(&self.group)
                     .map(|core| (core, market.clone())),

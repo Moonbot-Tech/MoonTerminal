@@ -642,7 +642,7 @@ impl ChartTabs {
         cx.subscribe(&backend, |this, _, step: &ScaleStep, cx| {
             if step.window == this.window_handle
                 && step.host == this.host
-                && this.host_visible
+                && (this.host_visible || !this.multiple_hosts(cx))
                 && this.docked(cx)
             {
                 let scale = crate::controls::step_scale(this.active_scale_value(cx), step.up);

@@ -97,6 +97,55 @@ fn flexible_chart_saves_a_release_below_comfort() {
     }
 }
 
+/// A flexible chart pays for the drag without making an untouched table repay a hidden slot.
+#[test]
+fn detached_slot_keeps_the_chart_implicit() {
+    let mut seed = 907_u32;
+    for trial in 0..80 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let width = if trial == 0 {
+            1920.
+        } else {
+            1800. + (seed % 400) as f32
+        };
+        let chart = if trial == 0 {
+            624.
+        } else {
+            width * 0.2 + 180. + ((seed >> 12) % 20) as f32
+        };
+        let host = [width, 900.];
+        let full = row(
+            &["Orders", "ChartTabs", "Log", "Assets"],
+            &[Some(0.2), None, Some(0.2), Some(0.2)],
+        );
+        let mut visible = full.clone();
+        visible.retain_panels(|n| n != "Assets");
+        let mut local = bridge::Projection::new(visible, host);
+        let before = drawn(&local.layout.center, width);
+        let moved = if trial % 2 == 0 { 0 } else { 2 };
+        let untouched = 2 - moved;
+        let changed = release(&mut local, moved, before[1] - chart, width);
+        let held = drawn(&local.layout.center, width);
+        assert!((held[1] - chart).abs() < 0.01);
+        let kept = round_trip(&super::super::slots::keep(
+            changed,
+            full.clone(),
+            &["Assets".into()],
+            host,
+        ));
+        let stored = shares(&kept);
+        assert_eq!(stored[untouched], shares(&full)[untouched]);
+        assert_eq!(stored[1], None);
+        assert_eq!(stored[3], Some(0.2));
+        assert!((stored[moved].unwrap() * width - held[moved]).abs() < 0.01);
+        // Give the chart room for comfort even after the fourth panel returns.
+        let peer = [8000., 900.];
+        let restored = drawn(&bridge::project(&kept, peer).center, peer[0]);
+        let original = drawn(&bridge::project(&full, peer).center, peer[0]);
+        assert!((restored[untouched] - original[untouched]).abs() < 0.01);
+    }
+}
+
 /// Exercise both axes and every handle with closed and temporarily absent panels.
 /// A fresh projection must match the held release for every slot whose wishes fit.
 #[test]
@@ -178,7 +227,22 @@ fn random_releases_refit_at_every_width() {
             before[i] <= floor + 0.001
         });
         let fresh = drawn(&bridge::project(&saved, host).center, extent);
-        if !compressed && !full_strip_drag && !capped {
+        // A hidden slot keeps the chart flexible, so a refit may restore its comfort.
+        let hidden_concession = detached
+            && d == 0
+            && sizes.iter().all(Option::is_some)
+            && names.iter().enumerate().any(|(i, name)| {
+                name.starts_with("ChartTabs") && released[i] < 640. && fractions[i].is_none()
+            });
+        if hidden_concession {
+            let stored = shares(&saved);
+            for i in 0..3 {
+                if (released[i] - before[i]).abs() <= 0.5 {
+                    assert_eq!(stored[i], fractions[i]);
+                }
+            }
+        }
+        if !compressed && !full_strip_drag && !capped && !hidden_concession {
             refits[d] += 1;
             assert!(
                 fresh

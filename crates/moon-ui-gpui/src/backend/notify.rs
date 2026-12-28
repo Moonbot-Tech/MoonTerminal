@@ -100,7 +100,7 @@ impl Backend {
         self.queue_open_on_main(target, ChartHistoryScope::Default, tf, None, false);
     }
 
-    /// Keep a retained MANUAL strip navigable while its docked book shows the selection.
+    /// Opening a coin updates the legacy book even when the originating table covers it.
     pub(super) fn queue_open_on_main(
         &mut self,
         target: (CoreId, String),
@@ -118,7 +118,7 @@ impl Backend {
         else {
             return;
         };
-        if self.hidden_without_book(&group)
+        if self.hidden_without_book(&group, true)
             || self
                 .preset_charts
                 .get(&group)

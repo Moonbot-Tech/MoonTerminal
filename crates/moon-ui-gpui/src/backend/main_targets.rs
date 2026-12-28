@@ -53,11 +53,17 @@ impl Backend {
             .map(|(name, _)| name)
     }
 
-    /// Navigation may choose Main when ambiguous. A close never makes that guess.
+    /// View keys still reach a sole strip behind a dock tab or a visible legacy book.
+    /// Only navigation may choose Main when several strips are ambiguous.
     pub(crate) fn chart_key_host(&self, group: &str, close: bool) -> Option<String> {
         let hosts = self.preset_charts.get(group)?;
-        if hosts.legacy_hidden {
+        if self.hidden_without_book(group, false) {
             return None;
+        }
+        let mut live = hosts.live();
+        let (name, _) = live.next()?;
+        if live.next().is_none() {
+            return Some(name.to_owned());
         }
         if let Some(active) = hosts.active() {
             return Some(active.host.clone());
@@ -346,22 +352,36 @@ impl Backend {
             .map(|(core, market)| (core, market.to_owned()))
     }
 
-    /// A legacy strip left out of the dock can still drive the book on screen.
-    pub(super) fn hidden_without_book(&self, group: &str) -> bool {
-        self.preset_charts.get(group).is_some_and(|h| {
-            h.legacy_hidden
-                && (self.workspace_mode(group) != WorkspaceMode::Classic
-                    || h.visible_book
-                        .as_ref()
-                        .and_then(|book| book.upgrade())
-                        .is_none()
-                    || !crate::panels::ExchangeBooksPanel::follows_legacy_strip(self, group))
-        })
+    /// Only opening a coin may reach a covered reader. Keys require an active
+    /// dock tab or a live detached window, even while a detached spec survives.
+    pub(super) fn hidden_without_book(&self, group: &str, include_covered: bool) -> bool {
+        let Some(hosts) = self.preset_charts.get(group).filter(|h| h.legacy_hidden) else {
+            return false;
+        };
+        if self.workspace_mode(group) != WorkspaceMode::Classic
+            || !crate::panels::ExchangeBooksPanel::follows_legacy_strip(self, group)
+        {
+            return true;
+        }
+        let name = moon_core::config::presets::ids::BlockKind::Books.panel_name();
+        let visible = hosts
+            .visible_book
+            .as_ref()
+            .and_then(|book| book.upgrade())
+            .is_some()
+            || self
+                .detached_panel_windows
+                .keys()
+                .any(|(owner, panel)| owner == group && panel == name);
+        !(visible
+            || include_covered
+                && crate::persistence::dock_persist::docked_panels(&self.dock_states)
+                    .contains(&(group, name)))
     }
 
     /// Borrow the visible target only while its live core remains in the owning group.
     pub(crate) fn main_chart_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
-        if self.hidden_without_book(group) {
+        if self.hidden_without_book(group, false) {
             return None;
         }
         let shown = match self.tab_charts.get(group) {
@@ -412,7 +432,7 @@ impl Backend {
     /// Borrow the coin the Exchange books panel shows: the window's own target, or on a tab of
     /// several charts the one the pointer last rested on.
     pub(crate) fn books_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
-        if self.hidden_without_book(group) {
+        if self.hidden_without_book(group, false) {
             return None;
         }
         let followed = self
@@ -458,7 +478,7 @@ impl Backend {
     /// Resolve scope and target from the same publication, including the last editor strip.
     pub(crate) fn window_aim(&self, group: &str) -> (WindowTarget, ExitScope) {
         let none = (WindowTarget::NoChart, ExitScope::Workspace);
-        if self.hidden_without_book(group) {
+        if self.hidden_without_book(group, false) {
             return none;
         }
         let (target, scope) = if let Some(hosts) = self.preset_charts.get(group)

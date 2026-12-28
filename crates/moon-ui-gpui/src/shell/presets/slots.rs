@@ -252,10 +252,12 @@ pub(super) fn keep(
     live
 }
 
-/// Copy a release through temporarily collapsed parents. Return the equal
-/// share of hidden space before charging any remaining excess to reservations.
+/// Copy a release through temporarily collapsed parents. Only a previously
+/// fully sized split borrowed hidden space equally from all its visible slots.
 fn merge_sizes(original: &mut Node, live: &Node, pixels: &Node, missing: &[String], area: Extent) {
-    use moon_core::config::presets::allocate::{minimum, native_lengths, reservation_share};
+    use moon_core::config::presets::allocate::{
+        minimum, native_lengths, required, reservation_share,
+    };
     let Node::Split { axis, children, .. } = original else {
         return;
     };
@@ -290,13 +292,34 @@ fn merge_sizes(original: &mut Node, live: &Node, pixels: &Node, missing: &[Strin
         .filter(|(i, _)| !visible.contains(i))
         .filter_map(|(_, (_, f))| *f)
         .sum::<f32>();
-    let offset = reservation_share(next, *axis, reserved);
+    // A chart below comfort can fill the last share on release. With a hidden
+    // sibling it must still take the remainder when that sibling returns.
+    let implicit = if d == 0
+        && visible.len() < children.len()
+        && next
+            .iter()
+            .all(|(node, f)| f.is_some() || fixed_px(node).is_some())
+    {
+        visible.iter().zip(next).find_map(|(&i, (node, f))| {
+            (children[i].1.is_none()
+                && f.is_some()
+                && required(node, gap)[d] > minimum(node, gap)[d])
+                .then_some(i)
+        })
+    } else {
+        None
+    };
+    let offset = if implicit.is_some() {
+        0.
+    } else {
+        reservation_share(next, *axis, reserved)
+    };
     let mut increases = Vec::new();
     for ((&i, (child, f)), ((px, _), length)) in
         visible.iter().zip(next).zip(bases.iter().zip(lengths))
     {
         let (node, size) = &mut children[i];
-        let mut adjusted = *f;
+        let mut adjusted = if implicit == Some(i) { None } else { *f };
         if offset > 0.
             && let Some(value) = &mut adjusted
             && *value > 0.

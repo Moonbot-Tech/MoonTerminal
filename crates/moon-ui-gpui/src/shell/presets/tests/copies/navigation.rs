@@ -210,27 +210,248 @@ fn finish_navigation() {
     );
 }
 
+/// Leave a running Main behind an unmarked layout containing just a book and Orders.
+fn legacy_book(t: &mut Terminal) -> Entity<ExchangeBooksPanel> {
+    let mode = PresetMode::Manual;
+    let mut tree = row(&[FIRST, BOOK]);
+    tree.engine = None;
+    choose(t, mode, &tree, BlocksSection::default());
+    t.backend.update(&mut t.cx, |b, c| {
+        b.open_on_main((1, A.into()), false);
+        c.notify();
+    });
+    t.settle();
+    tree.center = PresetNode::Tabs {
+        panels: vec![BOOK.into(), "Orders".into()],
+        active: Some(BOOK.into()),
+    };
+    choose(t, mode, &tree, BlocksSection::default());
+    books(t).remove(0)
+}
+
+/// Dispatch through the group so both the key host and the strip observer participate.
+fn chart_key(t: &mut Terminal, action: crate::hotkeys::HotkeyAction) {
+    assert!(t.act(|s, w, c| s.dispatch_hotkey(action, crate::hotkeys::HotkeyPress::POINTER, w, c)));
+}
+
+/// A retained strip can cycle its markets, but Escape cannot close an inactive Main.
+#[test]
+fn legacy_book_switches_but_escape_keeps_inactive_main() {
+    run(
+        concat!(
+            module_path!(),
+            "::legacy_book_switches_but_escape_keeps_inactive_main"
+        ),
+        |t| {
+            use crate::hotkeys::HotkeyAction;
+            let book = legacy_book(t);
+            t.backend.update(&mut t.cx, |b, c| {
+                assert!(ExchangeBooksPanel::route_coin(b, GROUP, (3, B.into()), c));
+            });
+            t.settle();
+            assert_eq!(roster(t, &[FIRST]), [(1, A.into()), (3, B.into())]);
+            let market = |t: &mut Terminal| book.update(&mut t.cx, |p, c| p.probe_book(c)).0;
+            assert_eq!(market(t), Some((3, B.into())));
+            chart_key(t, HotkeyAction::SwitchCharts);
+            assert_eq!(market(t), Some((1, A.into())));
+            assert!(
+                !t.backend
+                    .read_with(&t.cx, |b, _| b.preset_charts[GROUP].by_name[FIRST].visible)
+            );
+            chart_key(t, HotkeyAction::CloseActiveChart);
+            assert_eq!(roster(t, &[FIRST]), [(1, A.into()), (3, B.into())]);
+            assert_eq!(market(t), Some((1, A.into())));
+        },
+    );
+}
+
+/// Detaching the reader must preserve its market, row address and group navigation.
+#[test]
+fn detached_legacy_book_follows_main() {
+    run(
+        concat!(module_path!(), "::detached_legacy_book_follows_main"),
+        |t| {
+            let docked = legacy_book(t);
+            t.act(|s, _, c| s.defer_detach_panel(BOOK.into(), false, c));
+            let book = t.backend.read_with(&t.cx, |b, _| {
+                assert!(
+                    b.detached_panel_windows
+                        .contains_key(&(GROUP.into(), BOOK.into()))
+                );
+                b.book_panels
+                    .iter()
+                    .filter_map(|p| p.upgrade())
+                    .find(|p| p != &docked)
+                    .expect("detached reader")
+            });
+            assert_eq!(
+                book.update(&mut t.cx, |p, c| p.probe_book(c)).0,
+                Some((1, A.into()))
+            );
+            let press = book.read_with(&t.cx, |p, _| p.painted_buy(3));
+            take_sent_core_commands();
+            assert!(book.update(&mut t.cx, &press));
+            accepted(A);
+            t.backend.update(&mut t.cx, |b, c| {
+                assert!(ExchangeBooksPanel::route_coin(b, GROUP, (3, B.into()), c));
+            });
+            t.settle();
+            finish_navigation();
+            assert!(!book.update(&mut t.cx, press));
+            assert!(take_sent_core_commands().is_empty());
+            assert_eq!(
+                book.update(&mut t.cx, |p, c| p.probe_book(c)).0,
+                Some((3, B.into()))
+            );
+            chart_key(t, crate::hotkeys::HotkeyAction::CloseActiveChart);
+            assert_eq!(roster(t, &[FIRST]), [(1, A.into()), (3, B.into())]);
+            assert_eq!(
+                book.update(&mut t.cx, |p, c| p.probe_book(c)).0,
+                Some((3, B.into()))
+            );
+        },
+    );
+}
+
+/// Exercise the only chart strip under Report, then read the actual pane after revealing it.
+fn covered_view_keys(t: &mut Terminal, engine: Option<DockEngine>) {
+    use crate::hotkeys::HotkeyAction;
+    let tree = PresetTopology {
+        engine,
+        center: PresetNode::Tabs {
+            panels: vec![FIRST.into(), "Report".into()],
+            active: Some(FIRST.into()),
+        },
+        ..Default::default()
+    };
+    choose(t, PresetMode::Manual, &tree, BlocksSection::default());
+    let strip = t
+        .backend
+        .read_with(&t.cx, |b, _| b.preset_charts[GROUP].upgrade().unwrap());
+    strip.update(&mut t.cx, |s, c| s.pick_active_scale(Some(0.10), c));
+    let open = |t: &mut Terminal, core, market: &str| {
+        t.backend.update(&mut t.cx, |b, c| {
+            b.open_on_main((core, market.into()), false);
+            c.notify();
+        });
+        t.settle();
+    };
+    let activate = |t: &mut Terminal, name: &str| {
+        assert!(t.act(|s, w, c| {
+            s.dock
+                .update(c, |d, c| d.activate_panel_by_name(name, w, c))
+        }));
+    };
+    open(t, 1, A);
+    let pane = t.backend.read_with(&t.cx, |b, _| {
+        b.preset_charts[GROUP]
+            .active()
+            .unwrap()
+            .pane
+            .upgrade()
+            .unwrap()
+    });
+    let span = |t: &Terminal| {
+        pane.read_with(&t.cx, |p, _| {
+            let (from, to) = p.shown_time_range().expect("drawn time axis");
+            to - from
+        })
+    };
+    let before = span(t);
+    open(t, 3, B);
+    assert_eq!(roster(t, &[FIRST]), [(1, A.into()), (3, B.into())]);
+    activate(t, "Report");
+    t.backend.read_with(&t.cx, |b, _| {
+        let host = &b.preset_charts[GROUP].by_name[FIRST];
+        assert!(!host.visible);
+        assert_eq!(host.target, Some((3, B.into())));
+    });
+    chart_key(t, HotkeyAction::SwitchCharts);
+    chart_key(t, HotkeyAction::ScalePlus);
+    chart_key(t, HotkeyAction::SuperZoomIn);
+    activate(t, FIRST);
+    t.backend.read_with(&t.cx, |b, c| {
+        let active = b.preset_charts[GROUP].active().unwrap();
+        assert_eq!(active.market, (1, A.into()));
+        assert_eq!(active.pane.entity_id(), pane.entity_id());
+        assert_eq!(pane.read(c).scale(), Some(0.20));
+    });
+    let after = span(t);
+    assert!((after / before - 0.5).abs() < 0.01, "{before} -> {after}");
+}
+
+/// View keys must survive a dock tab covering the only strip in an ordinary layout.
+#[test]
+fn covered_plain_strip_keeps_view_keys() {
+    run(
+        concat!(module_path!(), "::covered_plain_strip_keeps_view_keys"),
+        |t| covered_view_keys(t, None),
+    );
+}
+
+/// A marked single strip keeps the same view controls while Report is in front.
+#[test]
+fn covered_editor_strip_keeps_view_keys() {
+    run(
+        concat!(module_path!(), "::covered_editor_strip_keeps_view_keys"),
+        |t| covered_view_keys(t, Some(DockEngine::Editor)),
+    );
+}
+
+/// A covered book can receive a new coin, but cannot authorize a key until it is visible.
+#[test]
+fn covered_legacy_book_accepts_navigation_only() {
+    run(
+        concat!(
+            module_path!(),
+            "::covered_legacy_book_accepts_navigation_only"
+        ),
+        |t| {
+            let book = legacy_book(t);
+            let activate = |t: &mut Terminal, name: &str| {
+                assert!(t.act(|s, w, c| {
+                    s.dock
+                        .update(c, |d, c| d.activate_panel_by_name(name, w, c))
+                }));
+            };
+            activate(t, "Orders");
+            t.backend.update(&mut t.cx, |b, c| {
+                b.open_on_main((3, B.into()), false);
+                c.notify();
+            });
+            t.settle();
+            assert_eq!(roster(t, &[FIRST]), [(1, A.into()), (3, B.into())]);
+            chart_key(t, crate::hotkeys::HotkeyAction::CloseActiveChart);
+            t.with_shell(|s, w, c| {
+                let b = s.backend.read(c);
+                assert_eq!(b.main_chart_target_ref(GROUP), None);
+                take_sent_core_commands();
+                assert!(crate::hotkeys::new_long(
+                    &s.backend,
+                    false,
+                    b.window_target(GROUP),
+                    GROUP,
+                    w,
+                    c
+                ));
+                assert!(take_sent_core_commands().is_empty());
+            });
+            activate(t, BOOK);
+            assert_eq!(
+                book.update(&mut t.cx, |p, c| p.probe_book(c)).0,
+                Some((3, B.into()))
+            );
+        },
+    );
+}
+
 /// A legacy book exposes the retained Main only until its tab is covered or removed.
 #[test]
 fn legacy_book_follows_main_while_visible() {
     run(
         concat!(module_path!(), "::legacy_book_follows_main_while_visible"),
         |t| {
-            let mode = PresetMode::Manual;
-            let mut tree = row(&[FIRST, BOOK]);
-            tree.engine = None;
-            choose(t, mode, &tree, BlocksSection::default());
-            t.backend.update(&mut t.cx, |b, c| {
-                b.open_on_main((1, A.into()), false);
-                c.notify();
-            });
-            t.settle();
-            tree.center = PresetNode::Tabs {
-                panels: vec![BOOK.into(), "Orders".into()],
-                active: Some(BOOK.into()),
-            };
-            choose(t, mode, &tree, BlocksSection::default());
-            let book = books(t).remove(0);
+            let book = legacy_book(t);
             assert_eq!(
                 book.update(&mut t.cx, |p, c| p.probe_book(c)).0,
                 Some((1, A.into()))

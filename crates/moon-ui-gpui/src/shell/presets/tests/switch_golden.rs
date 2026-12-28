@@ -231,7 +231,7 @@ fn journal(shell: &mut Shell, window: &mut gpui::Window, cx: &mut gpui::Context<
     })
 }
 
-/// Observe the retained strip's selection even when the dock offers no public trading target.
+/// Compare the public target for visible charts and the retained selection for hidden strips.
 fn observe(t: &mut Terminal) -> Value {
     let peer = t.peer.as_ref().map(|(shell, _)| shell.clone());
     t.with_shell(|shell, window, cx| {
@@ -240,9 +240,14 @@ fn observe(t: &mut Terminal) -> Value {
         let strip = b.preset_charts[GROUP].upgrade().expect("live strip");
         let tabs = strip.read(cx);
         let (_, retained) = b.preset_charts[GROUP].live().next().expect("live strip");
-        let active = match &retained.tab {
-            Some(tab) => tab.keys.clone().market(),
-            None => retained.target.clone(),
+        let active = if retained.visible && !b.preset_charts[GROUP].legacy_hidden {
+            b.main_chart_target_ref(GROUP)
+                .map(|(core, market)| (core, market.to_owned()))
+        } else {
+            match &retained.tab {
+                Some(tab) => tab.keys.clone().market(),
+                None => retained.target.clone(),
+            }
         };
         let mut specs: Vec<_> = b.chart_specs.iter().filter(|s| s.group == GROUP).collect();
         specs.sort_by_key(|s| (s.num, s.bucket()));
