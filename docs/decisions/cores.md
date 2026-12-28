@@ -27,8 +27,10 @@ Resolution favours IPv4. With only IPv4 answers the client can still dial the na
 Server commands travel through a separate administrator connection. The service is located by its MoonProto port. For a stopped installation check the candidate directory, unit and port evidence. A reachable host alone cannot choose between two installations. The command gate allows logs and service control without `mb`. Application status, login retry and exchange changes need it.
 
 * Editing the connection sends future traffic elsewhere. Stopping the selected service affects **every** client. A worker generation and its target guard returned events. Even discarding an old response cannot recall an instruction the service has already received. Recheck the target when a confirmation was open or a command was waiting during the move.
-* Changing the service port keeps the host this PC can reach. Verify the port on the service, permission to reach it and the saved address separately. If only access failed, repeating a port change would move the target again. Switching exchanges instead brings new connection parameters back to the same row.
+* Changing the port in Server Commands keeps the host this PC can reach. The service can already have moved even if [local saving failed](#which-copy-can-be-restored). An exchange switch returns new connection parameters to the same row.
 * Changing egress changes the route **from the core to the exchange**. A running service restarts to use it. A stopped one takes it on its next start. The administrator address need not change.
+
+**PC tunnel, direct connection from Station.** Changing the port in Server Commands can cut off Station as soon as the old listener stops. Both a port change and a move enable forwarding of the new address. Only the move schedules [Station follow-up](#what-can-change-during-a-write) here. The next sync after a port edit can send Station the PC's tunnel address, leaving that core unreachable from the phone.
 
 ## Save
 
@@ -36,17 +38,17 @@ A draft with an invalid key can show a green dot for the **saved** connection. S
 
 An unsaved connection can share a temporary number with [a different live one](workspace.md#where-a-draft-stops-being-private). `ensure_uids` assigns both identifiers before persistence. The editor needs the normalized IDs too, or the next save can address different history.
 
-`merge` starts from encrypted connections. A row's UID selects its metadata, with a name fallback for old unnumbered rows. Stray metadata cannot bring back a deleted connection. A surviving connection **without** properties can come back enabled in a default group. Starting over at login can leave preferences without connections. The next ordinary save also drops AI rights for gone connections while a saved core group can still remember a missing member.
+`merge` starts from encrypted connections. A row's UID selects its metadata, with a name fallback for old unnumbered rows. Stray metadata cannot bring back a deleted connection. A surviving connection **without** properties can come back enabled in a default group. Starting over at login can leave preferences without connections. A saved group can still remember a missing member. [Local agent access](channels.md#agent-requests) also follows the UID.
 
 With no connections, [newcomer protection](orders.md#which-preset-pays-for-the-order) remains pending. Only the first connection's group qualifies, and only if its defaults are untouched at Save.
 
 ### Which copy can be restored?
 
-| Last successful step | What can be true on the next launch |
+| Last successful step | What is live or recoverable |
 |---|---|
 | Theme, order style or hotkeys | These separate files can already be newer than the adopted configuration. Detect badges are best effort after the pair. |
-| Wrote `servers.enc` | The new password, credentials and addresses can meet an old `settings.toml`. The pending marker blocks backups of the pair. It contains no previous values. A normal load with connections can retry saving the merged pair. Compare the [window recovery journal](workspace.md#restore). |
-| Wrote both files but could not clear the marker | Both files can be current even though Save reported failure. Check which password opens them before repeating the change. A successful in-memory load can also outlive a failed automatic rewrite. |
+| Wrote `servers.enc` | `ServersOnly` leaves Settings on the old live config. Restart can pair new connections with old `settings.toml` and retry saving the merge. The marker blocks backups and contains no previous values. Compare [window recovery](workspace.md#restore). |
+| Wrote both files but could not clear the marker | `MarkerPending` reports an error. Settings adopts the new pair. A [move or port change](#which-address-changes) keeps the **old live address**. The next launch can use the **new address** before any retry. |
 | Saved only a chat binding | `save_telegram` needs a writable, uninterrupted configuration and unique assigned UIDs. It replaces the encrypted aggregate only. [Station access](channels.md#ownership) has a separate owner. |
 
 A missing settings file beside existing connections, a corrupt one successfully set aside and a temporarily unreadable one can all yield defaults on screen. The unreadable file is protected against later writes from this process, including chat and exit saves. A reset or sealed settings source also prevents the scheduled copy from publishing those defaults or pruning good snapshots while the problem is recorded.
@@ -86,6 +88,8 @@ Startup spreads active connections over 0–1.5 seconds. A single core starts im
 
 `conn_epoch` advances **once on leaving Ready**. Five Connecting messages in a single outage do not prove five departures. Leaving Ready removes the live build, unconfirms run state and marks retained settings, balances and telemetry stale. A retry keeps the reason the previous attempt failed until Ready. `begin_connection_attempt` also clears endpoint, startup measurements, Problems and folder support, quota, expiry, Telegram and WatchDog state. A manual rebuild preserves the time of a loss already under way.
 
+**Disable a feed to save work.** Changing the selection reconnects the row. Turning off Strategies can leave a [Manual choice usable until relaunch](strategies.md#when-the-pinned-manual-disappears). Turning off Orders can prevent [a subsequent stop](exits.md#matching-a-later-stop-to-one-order) from finding a new buy.
+
 | Event | What can be used again | What changes for the trader |
 |---|---|---|
 | Link resumed to the same process | `Connected { fresh: false }` restores Ready directly only if initialization already finished. The retained SDK snapshot can republish each half of run state this process had actually supplied. Balances, settings and open report rows are requested again. | A known Trading state can return before the new balance. The [core Telegram editor](channels.md#ownership) still needs a fresh snapshot. Station can rebuild its client for fresh strategy data. |
@@ -95,7 +99,7 @@ Startup spreads active connections over 0–1.5 seconds. A single core starts im
 
 **Confirmation overtakes the restart.** Lifecycle and domain events drain separately. A new identity can arrive just after the lifecycle drain and be consumed before its `ServerRestart`. `RestartIdentity` remembers that confirmation across the gap. Requiring a second one can hide the installed build and delay [saved chart reads](reports.md#picture). A confirmed restart also reopens chart archive requests on the retained client. With no confirmation for 120 seconds the feed requests replacement. First connection has no departed build to protect.
 
-A summary cannot establish a fresh keyboard map. A new detect ring can repeat its batch revision with a new event sequence. The same UID can outlive [the Ready interval of a command](runtime.md#feed).
+**Same UID, fresh enough for what?** After reconnect, pulling [keyboard bindings](workspace.md#follow-an-imported-value-into-the-order) needs a fresh full configuration. A summary leaves the old one stale. A [detect ring](market.md#one-detect-several-decisions) can repeat the old batch revision with a new event sequence. A [queued click](runtime.md#feed) still belongs to its original Ready interval.
 
 ### One wallet, two connections
 
@@ -197,9 +201,11 @@ The queue observes a change to `report_traces_epoch`, also advanced on a market 
 | Station release | Automatic selection respects the newest known controlling terminal. Without a reported terminal version that ceiling is absent. Manual choice is separate. Shutdown can leave an unfinished check without waiting for the network. Installation has different obligations. |
 | Linux packages | The unit is the **host**. Where MoonBot already manages packages, Station leaves them to it. A Station request carries the revision the trader saw and may lead to reboot. A command through one core can affect services absent from this terminal. |
 
+**Update the terminal during a core move.** On Windows and Linux all windows share an installer. Starting a move during installation is blocked. In the other order the update button warns and lets the trader proceed. A successful handoff calls Quit directly. The [final save](runtime.md#shutdown) can run without offering to apply the open Settings draft. macOS opens the installer image and keeps running.
+
 **The new terminal failed at startup.** On Windows and Linux the helper waits for commit and old-process exit. Launch, startup and health acknowledgements are distinct. Health precedes opening portable storage for migrations. Before that boundary the helper can restore the old executable. Later it could meet a new schema.
 
-Rollback, notice delivery and backup removal can fail independently. A local agent can keep the old file in use on Windows. macOS opens the disk image.
+Rollback, notice delivery and backup removal can fail independently. A local agent can keep the old file in use on Windows.
 
 **Reboot with a waiting hook.** Cancelling entries for maintenance and then resuming Start in the same process does not replay a hook saved for restart. After a real restart with no recovered trade and eligible funds, market and strategy, 5% below a new reference of 80 gives 76 instead of 95 from 100. A cancelled ordinary limit has no such recalculation. `CancelBuysOnExit` can prevent recovery.
 
@@ -207,7 +213,10 @@ Rollback, notice delivery and backup removal can fail independently. A local age
 
 An archive initializes a destination. Control of a live source requires [a move](#move-with-history). `core_new_event` reuses a connection only when key and host/port match. A neighbouring port can create a second row. The wizard saves the row, checks exchange login and the listening endpoint and waits for Ready **on that UID**. An installed, running service can remain unreachable from this PC.
 
-A local service is identified by a local address and installed port. A nearby Classic process does not qualify. Windows discovers services at launch. Linux can also start an installation reached through an enabled row and group, subject to its autostart check. A second row can still point at the old installation after a move. Linux restarts via the service. Windows can ask a connected core over MoonProto and use the local channel otherwise.
+A loopback address and installed port identify a local service. A nearby Classic process does not qualify. A second row can still point at the old installation after a move.
+
+* Linux autostart needs an enabled row and group. Start can move a stopped service off an occupied port. `move_and_start` rewrites the local key without enabling [Station forwarding](#which-address-changes). Restart goes through the service.
+* Windows discovers services at launch. Restart can ask a connected core over MoonProto and use the local channel otherwise.
 
 [Closing the last window](workspace.md#closing) with a running local core and visible tray icon can leave sessions alive. Quitting there ends the terminal. The service continues independently.
 
@@ -223,7 +232,7 @@ A local service is identified by a local address and installed port. A nearby Cl
 
 1. `Plan::build` chooses the exchange, takes the settings and tries to read the strategy set. The exchange determines which database the destination opens. An archive naming a different exchange can stop the move here. The wizard stages a **stopped** destination with the report pending. It refuses to combine an archive's own database with a rebuild from the replica.
 2. While installation runs, the source can trade. Before each stop attempt the worker refreshes a previously obtained strategy set. A failed refresh warns and keeps the earlier copy. If the first read fell back to a strategy file in the archive there is no independent set to refresh. Late edits to ordinary settings are outside this second read.
-3. Before shutdown the wizard takes an [order reading](runtime.md#rows) and a [report reading](#during-a-move-with-a-final-report-copy) from the terminal's existing session. A separate client asks the source to stop. A fresh Orders table and a complete report need independent evidence.
+3. Before shutdown the wizard takes an [order reading](runtime.md#rows) and a [report reading](#during-a-move-with-a-final-report-copy) from the terminal's existing session. A separate client asks the source to stop. A [partial fill](exits.md#phase) can look like an entry here and a position at local Stop. Report completeness has its own evidence.
 4. After deciding the source stopped, the worker disables local autostart where applicable, reconnects to the prepared installation, waits for the report writer and copies from the replica. The destination is checked again and the old source rechecked before launch. Exchange login, strategy delivery, cleanup, redirecting this PC and updating Station are later decisions.
 
 #### Can the old service trade again?
@@ -262,7 +271,7 @@ The backend owns the worker. Closing a wizard leaves it running. Explicit cancel
 | Staged, no launch attempted | `next_action` permits the copy only on an untouched destination. The installer checks inactivity and the unconsumed setup key before and after upload. Stopped **after trading** is different. An old upload could destroy newer history. |
 | Launch sent, reply lost | Inspect the destination. Continue on a running service. A stopped one can require a new start. Neither branch rewrites the report. On retry, confirm a new start or strategy replacement and recheck the source. |
 | Service started | The wizard waits for login and a listening endpoint but can continue with a warning even if that check fails. Strategy carry follows startup. A required write can fail after partial application. An optional carry with no confirmation needs a separate check. A cleanup warning for `KeepOrdersAfterCrash` can coexist with a running service. |
-| Desktop save failed | `core_move_switch` keeps the original key and UID and writes the new override with Station forwarding enabled. Only after saving does it adopt the change, update an open draft and reconcile sessions. The destination can already be trading. Retry the address save alone. |
+| Desktop save failed | The destination can already be trading. `core_move_switch` updates the live connection and open draft only after a clean save. It keeps the key and UID. Check [what reached disk](#which-copy-can-be-restored) and retry just the address switch. |
 | Desktop redirected | [Station follow-up](#what-can-change-during-a-write) can still fail or find no match. Check which endpoint serves the phone, which process owns orders and whether the newest trades are present there. |
 
 ## Station
@@ -275,7 +284,7 @@ Removing Station keeps the verified server login for core administration. Forget
 
 One host can have several installations. Match a changed fingerprint to the server shown. A delayed login reply belongs to the window that requested it, even if another wizard now awaits exchange keys. Compare the live backend, original draft target and current saved record before sending.
 
-Helper version, installed binary and package verification are separate evidence. Missing optional status need not mean an older helper. Check override support directly. Concurrent commands still need separate replies and upload files. Host firewall changes can affect neighbouring services, including staged ones.
+A missing status field need not mean an older helper. Check override support directly. Host firewall changes can affect neighbouring services, including staged ones.
 
 The optional `terminal-config` probe reads local settings. Station sync compares against the live server. The CLI does not supplement that list from a local file.
 

@@ -55,14 +55,16 @@ The Mini App summary reads through the end of the local day. The newest-trade li
 
 | Expected message | What starts it and what can suppress it |
 |---|---|
-| Detect | `ReportToTelegram` on the strategy. Time starts at arrival. A new cursor starts at the end of each core's queue, so a new listener can miss an earlier signal. Closed history cannot restore it. |
+| Detect | `tg_detect` can relay an incoming ordinary detect with the strategy's `ReportToTelegram` enabled even with [desktop cards](market.md#one-detect-several-decisions) off. Age starts at arrival. |
 | Opening | A [live opening](runtime.md#the-same-fill-arrives-live-and-in-a-page) needs `ReportTradesToTelegram` and can be emulated. Capture converts entry time to UTC, accepts ±120 seconds and suppresses repeated record numbers. |
 | Text for a closed trade | The scan skips emulation and funding. Select current sessions for the owner or granted IDs for a viewer, then apply the chat's core rule. `decide_gate` keys by core and record number. The lower time bound is the later of activation and 72 hours ago. A known miss is marked seen. Adding a previously excluded core can admit older unexamined trades within the same activation. Lowering a threshold does not replay a known miss. |
 | Photo of that close | An independent activation, thresholds and seen set. `decide_charts` considers **all visible cores**, even with text restricted to one. Text and pictures can be enabled separately. A positive decision still needs [printable tape](#pictures). |
 | Connection down or back | `DownTracker` times every non-Ready state per visible session, even initial Connecting. It uses UTC seconds. A recorded loss allows a return notice even if delivery is still pending. Removing the core forgets it without a return. Disabling the rule clears the timer. Restart can keep the announced flag but lose the duration. Two ports can give two notices and one [desktop warning](cores.md#warnings). |
 | Scheduled report | Completed hour, cumulative Today and month have independent slots. Enabling records the current slot. After a pause each takes the most recent due slot. Individual hours remain separate. Cumulative messages replace the previous one of that kind. |
 
-Detect and opening relays check age again after batching, with a 135-second limit. The minimum interval between batches is two seconds privately and five in a group. Turning the last listener off clears pending events and cursors.
+**One chat missed the opening, another got it.** Detects and openings share one cursor per core. The first read starts at the end. New chats join the existing cursor. Turning off the last listener clears cursors and unsaved events.
+
+The cursor advances before each chat's batch is saved. Events older than 135 seconds drop out. If a chat has any outbox item older than five minutes, it loses the whole new batch. Clearing the backlog cannot recover it.
 
 **Wait for dollars or skip the trade?** A threshold row for the trade's own currency takes precedence. It uses native profit and entry volume. Otherwise supported dollar stablecoins can count directly, and other amounts may need [conversion](reports.md#money). A missing native amount cannot be repaired by a rate. A known failure on either volume or result settles the decision even when the other is unknown.
 
@@ -123,8 +125,6 @@ Chat pages sort by descending UID. Looking up a single filled unfinished row can
 The open-position card's `order_ban` can send the coin to the core's own list, the owning strategy's `CoinsBlackList` or the **market** to a temporary ban. The first requires the core's list. The second needs a nonzero strategy ID and support for that field. Manual orders may have no such target. The timed ban starts at delivery and uses the [live-action check](runtime.md#feed). None of those choices cancels the entry through the Cancel path.
 
 A check tracks the requested value and starting revisions separately from Start. The phone editor overlays pending edits on saved or default values. For up to 100 strategies on one core it offers shared fields. `check_edit` validates each edit date, field and type. One changed row can stop the batch. A pending value does not establish [what was saved](strategies.md#writes) or [what runs](strategies.md#checked-running-and-allowed-to-trade).
-
-For a missing control label, Lite chooses a translation key at runtime. The Mini App dictionary is assembled from `MINI_LABEL_KEYS`. A literal translation search misses both. Core Status supplies the short connection diagnosis already translated.
 
 ### Which reply can arrive late?
 
@@ -191,7 +191,9 @@ The lookup takes the newest real close for this core and coin with BuyDate withi
 
 ### Dragging and tapping at the same price
 
-On tab A highlight B. The highlighted lines belong to B. The tab still trades on A.
+On tab A highlight B. B owns the visible lines. The tab still trades on A.
+
+**When does a long press pick the order?** Start with no orders on A. The first poll showing one switches the highlight to A. If this happens before the hold timer fires, `lineNear` can pick A's line under the finger. If the timer already captured B and B's line stays hidden, releasing sends nothing.
 
 * **Drag B's Take to 102.** `currentLine` matches core, UID, kind and movement permission on release. Buy and Take must still be in the displayed phase. `chart_move` rechecks the live row on B. The market string keys the page's lock and is omitted from this move on the wire. A partly filled entry cannot be moved as untouched. Moving Take can first turn Panic off on that UID. Moving Stop requires a live row with a stop but can outlive a phase change.
 * **Choose Take and tap 102.** `chart_take` sends A's market. `first_move_with_orders` chooses one eligible group on a later snapshot, skipping immune orders. Exits have priority. If the exit disappeared and an eligible BuySet remains, **the tap can move entries and buy more on A**. It sends a parallel shift. With both sides eligible, follow the earlier [side hint](exits.md#moving-a-price-or-a-group).
@@ -228,6 +230,8 @@ A token change or suspension for handover clears them. Desktop shares the chart'
 
 **Which installation did the client open?** Desktop read grants apply while MoonTerminal runs, in that data folder. A configured application or an answering stdio bridge can outlive the host. A successful tool call is stronger evidence. Station can separately grant reading, strategy changes, settings and trading **per core**. Editing a strategy and starting trading use different permissions. A local agent on the VPS has its own binding. A Windows Classic adapter can expose a single bot numbered 1. Another host's 1 can be another account.
 
+**Reconnect or replace a row?** With desktop AI access enabled, `Grant::follow` reads configured core IDs, including rows without a live session. A saved denial belongs to the UID. An address edit preserves it. A new UID defaults to read access, even for the same named core. A display filter cannot define this permission.
+
 Changing AI access can take effect immediately, outside the Settings draft. Choosing this PC asks Station to disable access and revoke clients first. A lost reply calls for a fresh observation of disabled access and empty grants. Closing Settings cannot stop a backend switch already under way. This protects against trading a number from the wrong [core list](cores.md#which-server-and-which-listing). Moving Telegram does not do this translation for an AI client.
 
 ### Which state was read?
@@ -235,7 +239,7 @@ Changing AI access can take effect immediately, outside the Settings draft. Choo
 | Question | Source and limits |
 |---|---|
 | Where are the trades? | The serving host's replica. Progress observed before SQL can lag the rows. An idle sync can still have gaps. Look up market history by venue, raw market and interval, [order lines](reports.md#picture) by core and ReportUID. A recorded quiet interval differs from a gap. |
-| Are these fresh market statistics? | The catalog reads retained figures. An explicit refresh correlates the request UID and reports rows applied. Polling its receipt starts no new calculation. A late reply can update the catalog without completing the next request. Chart filter text only matches the market during a wait, so two replies for the same symbol cannot be separated that way. |
+| Are these fresh market statistics? | The catalog reads retained figures. An explicit refresh correlates the request UID and reports rows applied. Polling its receipt starts no new calculation. A late reply can update the catalog without completing the next request. [Chart filter text](market.md#who-still-wants-the-market) uses a shared slot. During a wait it matches only the market, so two replies for the same symbol cannot be separated that way. |
 | Is the order book live? | A one-off read can return retained levels. A bounded observation has its own cursor. Observers on one pair share subscription demand with each other and charts. Several updates in one pass can produce one retained snapshot. The event and that snapshot need not describe the same update. A disconnect ends observation even while the last book can still be read. |
 | Which parameters opened the trade? | Separate [current strategy, schema defaults and runtime](strategies.md), the observer's version archive, the core's own save journal and the worker's fields. The core may cover a station absence. A one-second entry timestamp cannot order a save and a fill within that second. A nearby observation cannot resolve a reused strategy number. |
 | How much did I lose? | Aggregates can give a USDT subtotal of valued trades. A native result can establish the sign even when conversion is absent. One unvalued closed trade makes maximum USDT drawdown unknown. The missing loss might have been the largest. |
@@ -274,9 +278,9 @@ The event stream retains 512 events and returns up to 100 visible entries. A non
 | What changed after review? | What `preview_matches` and the action-specific checks protect |
 |---|---|
 | Order price changed at the same UID | Move compares the complete reviewed order. Cancel and Panic require the same local lifetime and phase. A transition from entry to take invalidates the old request even if the number survives. |
-| One unit was added to **both** hedge legs | The net is unchanged, the amount to close is larger. Position Close compares both sizes, direction, overall size, emulation and hedge mode. A price change alone need not interfere. Closing and reopening exactly the same quantity between observations can remain invisible. |
+| One unit was added to **both** hedge legs | The net is unchanged, the amount to close is larger. Position Close compares both sizes, direction, overall size, emulation and hedge mode. A price change alone need not interfere. Reopening the same quantity can go unseen. Check [who carries the stop](exits.md#two-sides-of-one-close) on a limit close. |
 | A different strategy was checked | Start compares known checked IDs and running state, falling back to the full comparison when checked membership is unknown. Stop tolerates a change of checks. |
-| A listed strategy already had the requested value | Its full before and after still participate in validation. It can block the batch if changed after preview. Only changed IDs are sent as edits in the [full-set path](strategies.md#writes). A neighbouring invalid folder can still obstruct submission. Individual resolutions after dispatch are separate. |
+| A listed strategy already had the requested value | Its full before and after still participate in validation. It can block the batch if changed after preview. Only changed IDs are sent as edits in the [strategy write](strategies.md#why-editing-sl-can-put-an-old-tp-back). A neighbouring invalid folder can still obstruct submission. Individual results can differ. [Refresh working buys](strategies.md#the-order-already-on-the-book) can reach entries the desktop editor would leave alone. |
 
 **How much can this place?** On a linear market 100 balance units at 20 initially estimate five base units without multiplying by leverage. Inverse contracts use coin amount × price / contract size. A selected non-Manual strategy's positive `OrderSize` can replace the typed amount. Grid orders can multiply exposure. The emulator's `amount_warning` can depend on current market and buying power. It is removed from the submission comparison. Recheck [actual order units](orders.md#price-and-size) and remaining quantity.
 
@@ -293,6 +297,10 @@ The core's live stream does not echo the client order ID returned at placement. 
 | One new match, every old matching order accounted for | The new worker can bind, even if already removed with a final state. A renumbered old entry can be recognized by creation time and original quantity when known. |
 | Two new matches | Ambiguous. The request ID alone cannot pick one. |
 | One new match and one old order gone without a final | Still inconclusive. The new UID could represent the repriced or recreated old entry. |
+
+**Two requests, one UID.** Submit two longs at different limits on the same core and market, with no strategy, before either worker appears. If both appear together the result is ambiguous. If one appears first, `tick_traces` can bind **both requests to it**. Each search runs independently, ignores price and stops at its first unique match.
+
+On Station even a phone bid queued first can appear second. The phone waits for [exit settings](orders.md#why-a-later-cancel-can-run-first). An approved agent placement goes straight from the feed to the SDK after its own checks. The [stop desk](exits.md#when-one-click-produces-two-candidates) has a different baseline and checks price.
 
 After binding, `operation_get` can return a live worker immediately or wait for a final. A report confirming a fill outranks inferred cancellation. Even confirmed cancellation after a partial fill can leave coins without a separate report. Unknown quantity cannot establish zero. A disconnected core can still have a report. An unknown outcome cannot justify another entry.
 

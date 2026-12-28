@@ -18,6 +18,7 @@ One connection has a loop serving SDK events and local commands. `recv_fresh` te
 | Two similar requests | Why one can wait and the other cannot |
 |---|---|
 | Tick a strategy vs tick and Start | Checks describe desired state. A stale combined request can keep the checks alone. A future [Start checked](strategies.md#checked-running-and-allowed-to-trade) can therefore start a strategy whose original Start never ran. |
+| [Refresh working buys](strategies.md#the-order-already-on-the-book) from the editor vs an agent | After 16 seconds in the queue a desktop strategy edit can still displace a newer entry. The agent's edit expires like Cancel Buy, even with time left on the [approval](channels.md#what-did-approval-authorize). |
 | Permanent vs temporary blacklist | A list edit can arrive late. A temporary ban measured from delivery would expire later than requested, so it passes the live-action test. Click immunity is time-sensitive too. Applying it late changes the next [group move](exits.md#moving-a-price-or-a-group). |
 | Refresh a service page vs change its observer | A refresh can ask the current session. A tracked WatchDog or outgoing Telegram action belongs to the old one. A drop can end a waiting UI operation here, before any [core receipt](channels.md#ownership). |
 | Change chart subscriptions vs place two orders | Each market role replaces the complete demand. The newest can stand for earlier ones. Each click still needs its own [price, exit settings and sequence](orders.md#dispatch). |
@@ -63,7 +64,7 @@ Station clears its feed wake before draining too. It remaps providers after iden
 
 A flagged command can request a table immediately. It may reflect a locally changed retained order or precede an asynchronous creation. A client settings snapshot also rebuilds orders. A position with an unfixed stop can acquire a different [displayed SL](exits.md#before-the-first-fill) while no order event arrived. An early table, even an empty one, can precede `OrdersConfirmed`. The [move wizard](cores.md#move-with-history) requires the order subscription, Ready and that confirmation before relying on the list.
 
-`CoreData::apply_with_retirement` ingests earlier partial turns, then the complete rows and finals for **both** publications. Only `Orders` replaces the table and UID index and advances the table revision. A line can therefore precede the row needed for [Cancel](exits.md#phase). A line can also identify a candidate for Now or AtFill. Carry needs the filled row when matching. AtFill needs it later to compute the price. Faster drawing alone cannot supply that row.
+`CoreData::apply_with_retirement` ingests earlier partial turns, then the complete rows and finals for **both** publications. Only `Orders` replaces the table and UID index and advances the table revision. A line can therefore precede the row needed for [Cancel](exits.md#phase). A line can also identify a candidate for Now or AtFill. Carry needs the filled row when matching. AtFill needs it later to compute the price. Disabling order delivery can leave the [individual stop](exits.md#matching-a-later-stop-to-one-order) without a target.
 
 ### Which orders survive a stall?
 
@@ -80,13 +81,19 @@ On desktop the feed scans order events for trade sounds before batching rows. A 
 
 A market print can advance the price while none of this happens. Conversely, a fill can sound with the chart hidden. A [phone opening notice](channels.md#which-event-starts-the-clock) starts from a report update and needs its own strategy flag and time window.
 
-**An unchanged order moves to the top.** Orders highlights the first row in base order for each (core, market) pair on [Main's open list](workspace.md#how-many-main-charts-can-take-a-command). With two orders on A and one on B sharing a ticker, open only A. Lifting highlighted rows moves one. AllTicker can lift all three. A user-selected header sort wins over both. Changing only a core label, correcting a price without changing order or restoring a different sort each needs the right visible rows on the next frame.
+### Why did an ETH bid sound when BTC changed?
+
+`play_price_alert_sounds` checks proximity to orders when the core's **order table or lines** change. ETH can repaint on a price tick alone. A BTC order update can then reveal how close ETH came, provided it is still near.
+
+The first reading is silent and needs [prices](market.md#which-price-is-last) for **all** unfinished rows. A missing BTC price can delay the baseline for ETH. Two cores crossing in one drain share at most one beep. Both remember crossing even in quiet mode.
 
 ### Which changes deserve a frame?
 
+**An unchanged order moves to the top.** Orders highlights the first row in base order for each (core, market) pair on [Main's open list](workspace.md#how-many-main-charts-can-take-a-command). With two orders on A and one on B sharing a ticker, open only A. Lifting highlighted rows moves one. AllTicker can lift all three. A user-selected header sort wins over both. Changing only a core label, correcting a price without changing order or restoring a different sort each needs the right visible rows on the next frame.
+
 A visible chart checks source revisions and view state, including pending history and calculations. A hidden chart can skip the read. A line change can reach visible charts directly while general backend notices coalesce over 250 ms. Orders additionally checks its own scope and filters. Increasing the general notification rate to fix a missing line can cost every visible panel and still leave a missing table batch.
 
-**Hidden book, busy provider.** A [candle request](market.md#provider) can keep a market active and bring up its book upstream. Sending depth to a client needs separate demand. Compare opening a tick chart directly with switching from candles to ticks. With all intervals off there may be no new interval request to revise the earlier subscription. Check release of the market and the other clients before attributing upstream cost to rendering.
+**Hidden book, busy provider.** A candle request can keep a market active and bring up its book upstream. Sending depth to a client needs separate demand. Compare opening a tick chart directly with [switching from candles to ticks](market.md#who-still-wants-the-market).
 
 **Which revision did we see?** For cancel latency start with a visible Main chart already showing that BUY on an isolated feed. The [cancel probe](orders.md#which-order-appeared) sends a real cancellation of an existing order. Suppressing layout saves does not isolate trading. Compare the line history's `closed_rev` with the revision of **that history** in the presented frame. A clock adjustment can invalidate the UI through `CoreData.order_lines_rev`. Several turns in one publication can advance `order_lines.rev` several times. The two sequences cannot time one another.
 
@@ -135,7 +142,7 @@ This happens **before** handing the update to the report database. One fill can 
 ## When a deal window competes with a download
 
 * Replay requests have separate queues by server and purpose but share the server's rate budget. A deal window can wait for the next slot without waiting for the entire tuner run. Local reads are separate. A window can also **add prints** to the [sample](research.md#coverage) the tuner will read.
-* A backtest download belongs to the application. Closing the window leaves it running. Relaunch can restore unfinished work paused. The 250 ms check observes the task snapshot, a changed revision wakes observers and the status bar reads text when drawn. Automatic deal replay backfill (usually 30 days) waits for initial cleanup. With Station selected, its unavailability does not silently redirect that job to the core or exchange. Progress on one job tells little about coverage of a particular fill.
+* A backtest download belongs to the application. Closing the window leaves it running. Relaunch can restore unfinished work paused. The 250 ms check observes the task snapshot, a changed revision wakes observers and the status bar reads text when drawn. Automatic deal replay backfill (usually 30 days) waits for initial cleanup. With Station unavailable, [a deal window can still get data](research.md#coverage) that automatic backfill cannot.
 * An open trade can cause recording without a chart. List prices have a separate recorder. A light station can have tape without those prices. Compare **last observation** and **time covered** separately when a live chart and a [saved deal picture](reports.md#picture) favour different sources.
 
 **A print on station only.** The desktop already copied the close. At 12:00:12 a print stamped 12:00:05 arrives. With aligned clocks and a running recorder, station may have sealed only through 12:00:02 because it allows ten seconds for late data. That print still fits. At or behind the written frontier it would be late. A busy BTC stream can advance the frontier for quiet ETH on the same provider. Check the quiet-market and overwritten-ring cases.
@@ -154,6 +161,6 @@ Queued candle writes can delay background reads while the frame only polls readi
 **Move a divider twice and quit during the first save.** A drag, a committed preference, a dirty model, a snapshot held by the writer and a successful write are distinct observations. In [Auto](workspace.md#restore) the divider can move before release commits it. Reading the saved width on every price tick would snap it back. The shared layout revision carries changes from another window. Fitting the rail to a small window should also work without a tick or a permanent width change.
 
 1. A regular pass polls one outstanding save. A failed class becomes dirty again. After a preset switch, failure to save the preset can defer dependent docks while independent views still save. Explicit [configuration or key saves](cores.md#save) wait for earlier work with `finish_pending`.
-2. Closing a view can leave [a download](#when-a-deal-window-competes-with-a-download) running. Closing the last window can [hide to tray](cores.md#installation-local-services-and-keys). Neither establishes that the quit handler ran.
+2. Closing a view can leave [a download](#when-a-deal-window-competes-with-a-download) running. [Closing the last window](workspace.md#closing) can hide to tray. Neither establishes that the quit handler ran.
 3. Ordinary quit records unfinished core updates as abandoned and captures the latest authorities, including eligible dirty or unacknowledged configuration, presets and Auto layout. `PersistenceCoordinator::shutdown` queues the final save behind prior work, gets its own reply, joins the writer and retries failed classes. The ordinary switch-time deferral is off for that last snapshot. An earlier success cannot certify the second drag.
 4. Telegram shutdown follows this save, so a long poll cannot hold it up. Exit fills and list-price recording have their own bounded shutdown waits. A crash can skip the entire sequence. Check [which files can be recovered](workspace.md#restore), whether the task returned paused and what the independent core still has on the exchange.

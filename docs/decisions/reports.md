@@ -68,6 +68,11 @@ Retaining access to legacy history can be the only way to read an offline archiv
 
 Hiding selected rows goes to each owning core with record numbers and the epoch read at selection. One core can accept while another refuses. Submission, answer, local flag and visible disappearance are separate transitions. Hiding a row can leave it in [version statistics](#time).
 
+**Delete a strategy with its trades.** The rows-only option targets confirmed record numbers. [Deleting the strategy too](strategies.md#when-can-the-source-be-removed) runs `strategy_purge_rows` again across all dates after the strategy disappears. The set can grow **or shrink**.
+
+* A new close can join the deletion. A working take can still fill after that last read.
+* A liquidation matched [by name alone](#funding-and-liquidations) can escape deletion if the replica has already dropped its only match.
+
 Local storage deletion captures UIDs and stores at confirmation. If one core starts synchronising, rechecking eligibility can remove it without adding a newly selected core. For a connected core with reports enabled, `ForgetCore` can request fresh history after deletion commits and earlier pages are acknowledged.
 
 Until the first page of the expected replacement sync arrives, `apply_page` can skip an old page while allowing its acknowledgement. Alive maps wait too. Restarting the feed clears that wait. This protects the reset from a page already in flight.
@@ -88,7 +93,7 @@ A mixed read reserves places for open positions first. Ten open and 600 closed l
 
 You stopped a strategy but left it checked. Yesterday’s loss still appears under **Enabled only**. Uncheck it and let the [strategy replica](strategies.md#history) catch up. The loss can disappear while [an existing take still works](strategies.md#an-old-exit-and-a-restored-id). This filter asks which strategies are checked and undeleted **now**.
 
-Exact keys, name and enabled state intersect. All use the effective core and ID, including [recovered liquidation names](#funding-and-liquidations). The picker clears all three predicates when discovering choices. Otherwise an unchecked strategy could vanish from the menu needed to investigate it.
+Exact keys, name and enabled state intersect. A [Profit Monitor selection](workspace.md#what-does-clearing-profit-monitor-restore) can clear the keys. All use the effective core and ID, including [recovered liquidation names](#funding-and-liquidations). The picker clears all three predicates when discovering choices. Otherwise an unchecked strategy could vanish from the menu needed to investigate it.
 
 In the coin field, `IO` is a substring. A trailing space switches to the exact ticker and its underscore suffixes, so `IO_0626` can stay but `IOTA` drops out. Preserve that distinction in the picker’s cache key.
 
@@ -103,15 +108,18 @@ A [folder copy](strategies.md#copy-or-move) can create a new unchecked ID, then 
 
 ### From a Report row to Main
 
-A row still shows A’s short while a new query for longs is running. `report_chart_history` takes the **published** filter, the row’s coin spelling and its stable focus key. The click still needs a resolvable market on A and current workspace authority. A second press can land on another row after the comment pane opens, so only the first ordinary click navigates.
+A row still shows A's short while a new query for longs is running. `report_chart_history` takes the **published** filter and coin spelling. The click needs a [resolvable market](market.md#when-can-old-trades-be-resolved) and current workspace authority. Only the first click navigates. Opening comments can put another row under the second click.
 
-The [coin menu](workspace.md#which-cores-does-the-coin-menu-reach) takes the current core selection for a ban, even on that older row.
+Even on that older row the [coin menu](workspace.md#which-cores-does-the-coin-menu-reach) takes the **current workspace** scope. In Auto Overview, `query_core_uids` can narrow the table and totals to A while `effective_core_ids` still offers A+B for a ban.
 
 * `query_chart_trade_history_for_cores` keeps date, side, emulator, hidden-row and strategy predicates but replaces the core list and coin search. Only **closed** trades on exact market aliases qualify. Clicking an open position can open its market yet produce no historical arrow for it.
-* By default the chart queries A. In Auto Overview with all-core history enabled, `admitted_history_cores` can add B from the same workspace and identified venue section, even if Report was narrowed to A. An exact strategy key for A can still exclude B. The chart collects aliases from admitted catalogues and the clicked spelling. An empty chart core set must match nothing because an empty Report list means All.
-* The chart’s real and emulator switches filter **after** the history cap. A Report emulator predicate acts **before** it. A hidden simulated trade can occupy a place in one read and release it in the other. Compare [the live target, archived line and mark](market.md#layers) separately.
+* Auto Overview with all-core history can widen A to peers in the same workspace and identified venue section, even if Report was narrowed to A. `admitted_history_cores` feeds both the chart query and the [live caption](market.md#which-price-values-the-position). A strategy key on A can exclude B's arrows while B still contributes session profit.
+* The chart matches aliases from those catalogues and the clicked spelling. An empty chart scope must return no trades. An empty Report list means All.
+* **Which 1,000 trades?** Date filters can use [historical offsets](#time), but all cores share a cap ordered by raw `closedate`. An earlier close on a clock three hours ahead can displace a later one. Report's emulator filter runs before the cap. Hiding simulated arrows on the chart frees no slots. The clicked row's focus key reserves no slot either.
 
-**Export takes a third reading.** The request carries filters, columns, order and time zone from the click through the file picker. Its own read of up to 200,000 rows can include a matching close that arrived meanwhile. A workspace change can invalidate the request. A log dialog tied to a trade can finish its own read across that change, with time following the header. A [tuner snapshot](research.md#sample) can instead preserve the starting rows.
+**Another trade in the separate window.** Filter yesterday by close and open an ETH trade. A second ETH trade entered yesterday and closed today. Main excludes it. With unchanged offsets, `period_history` admits it to the window's arrow history because either endpoint qualifies. It uses the row's core, exact coin spelling and current core offset.
+
+**Export reads again.** The request carries filters, columns, order and time zone from the click through the file picker. Its own read of up to 200,000 rows can include a matching close that arrived meanwhile. A workspace change can invalidate the request. A log dialog tied to a trade can finish its own read across that change, with time following the header. A [tuner snapshot](research.md#sample) can instead preserve the starting rows.
 
 ### Same filters, different result
 
@@ -201,7 +209,7 @@ A group caption needs configured quiet members as well as displayed traders sinc
 
 The monetary calendar applies funding separately, once per core, coin, minute, rounded amount and rounded quantity. Add an identical −0.5 in that minute. It can keep +1.5 while a sum over all rows becomes +1. A percentage view need not include this monetary adjustment.
 
-For a liquidation with zero strategy ID and `LIQUIDATION` in ChannelName, report filters and analytics can recover a live strategy on that core by SignalType, falling back to the comment if empty. They try the full name and then the part before parentheses. Renaming can remove a loss from a filtered result without touching the row. Version statistics use the stored ID. [Exit replay](research.md#evidence) excludes the liquidation even with a known ID.
+For a liquidation with zero strategy ID and `LIQUIDATION` in ChannelName, report filters and analytics can recover a live strategy on that core by SignalType, falling back to the comment if empty. They try the full name and then the part before parentheses. Renaming can remove a loss from a filtered result and [change which rows get deleted](#why-deleted-history-can-return). Version statistics use the stored ID. [Exit replay](research.md#evidence) excludes the liquidation even with a known ID.
 
 ### Five closes and three drawdowns
 

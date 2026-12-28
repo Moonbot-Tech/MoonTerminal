@@ -22,7 +22,7 @@ Three of ten coins fill. Seven can still be bought. The trader wants to stop buy
 | Did anything fill? | `order_entry_filled` sees positive requested quantity and a smaller remainder on the buy leg. `order_holds_position` also accepts SellSet. The first partial execution can set `filled` while phase remains BuySet. |
 | Which side does Orders show? | `executed` uses phase. A long BuySet stays BUY. BuyDone and the sale phases switch to the exit. The fill percentage uses the current **entry** leg's quantity and remainder. Selling half the position need not change it. |
 | Can I move or withdraw the bid? | `OrderHitMode::admits` refuses a Buy drag on any positive fill. Entry cancellation can still withdraw the remainder. A [market move](#moving-a-price-or-a-group) can take a different path. |
-| What does shutdown count? | For a Ready local core, `held` partitions unfinished workers by positive `position_qty`. This one counts as a position with no separate waiting order for the seven. Offline evidence is unavailable. |
+| What does shutdown count? | Local Stop on a Ready core sees a position via `position_qty` with no separate warning for the seven. [Move](cores.md#move-with-history) sees the same real BuySet as a working entry. Until orders are confirmed, Move reports unknown while Stop can see an empty list. |
 | Is there a working exit? | BuyDone can precede a configured SellDelay. A strategy can disable automatic selling. SellFail can follow rejection. A partially sold exit can remain SellSet. SellAlmostDone awaits reconciliation. `job_is_done` ends this worker even on a refusal or cancellation. Check the account separately. |
 
 **Why +10 becomes +3 without a sale.** Assume entry 100, last 101, no fees or contract conversion. The buy leg reports 10 requested, 7 left and zero `quantity_base`. There is no exit quantity yet. `build_order_row` takes each leg's first nonzero base, quantity or remainder and uses the larger magnitude for size. A missing exit remainder falls back to the exit size, then the original size.
@@ -39,19 +39,23 @@ After the bid is cancelled and a take for three appears, the estimate uses three
 
 ### A command in flight
 
+**Focus A, point at a bid in another group B.** Outside text input, a fresh Tab takes the globally hovered chart and checks **B's** permission. It can cancel that bid. Holding Tab in A cannot sweep B's next bid. [Cancel Buy by market](workspace.md#one-pointer-three-decisions) can act on A instead.
+
 **Holding Cancel over a line.** Geometry identifies a candidate. `evaluate_cancel_hold` checks the current workspace and looks up the order table. None and BuySet qualify. A missing row leaves that UID eligible on another sweep. A forbidden core or a row already at BuyDone consumes the (core, UID) for the hold. An accepted target is recorded **before** the local send. Even a closed channel consumes that attempt. Other UIDs remain eligible. A release and a new press start over.
 
 Repeats require the armed window to remain active and own the hovered chart. Windows can check Tab or Delete physically. Without a physical answer, more than one second since the last key event expires the hold. A line arriving before the table can still be caught if the hold remains valid. Check [publication](runtime.md#rows) and the [window under the pointer](workspace.md#one-pointer-three-decisions) separately.
 
 **Dragging the bid.** Start a drag, let the first fraction fill and release while the phase still says BuySet. `finish_order_drag` also requires an active line with no positive fill. Even a first fill smaller than the usual 0.01 percentage-point change threshold updates that distinction. Releasing without a new price sends nothing. At 0.00001000 a move to 0.00001001 is real.
 
+**Edit that same bid in Orders.** The BUY cell can still send a [price edit](#which-fields-travel-together) in BuySet after a partial fill. A spot long can spend the remaining budget at the new price. Lowering it can buy **more coins** than were left on the old bid. A spot short keeps the remaining coin quantity before lot adjustments.
+
 A preview can disappear on a price match, line retirement, a stop failure on that core or after three seconds. Neither its appearance nor disappearance withdraws the old order. It can fill during amendment or cancel and replace.
 
-**The menu survived a fill.** Preserve the original worker and phase through a row reorder. An SDK `OrderTarget` can reject a move or cancel that now names a different leg. Even after this check a [trigger](orders.md#a-trigger-is-already-a-worker) can fire in transit. At the core TargetBuy changes a pending condition in None or replaces a live buy in BuySet. PendingCancel, CancelBuy and CancelSell each require their own phase. Force Cancel can end tracking while background withdrawal continues. An order still live can fill. Join or Split can preclude force cancellation.
+**A trigger fires in transit.** The SDK can reject a stale `OrderTarget` after a fill. Even if it passes, a [pending entry](orders.md#a-trigger-is-already-a-worker) can become a working bid before the command arrives. TargetBuy now reprices the bid. PendingCancel can be logged as `applied` and leave it working. The core records acceptance by the worker before testing the phase for that cancellation.
 
 **Order of arrival.** `CheckActionFresh` remembers action numbers per client, worker and command group. Entry moves and entry cancellation share a group. Exit moves and exit cancellation share another. A delayed older cancellation can lose to a newer price received first. A later price cannot undo a cancellation request already recorded. A newer single-order move can supersede a bulk move on one worker while its neighbours move.
 
-Separate clients have separate sequences. A full stop edit and a single SL move share a group, Panic and VStop have their own. Freshness admits an operation for evaluation. Phase still decides its effect.
+Separate clients have separate sequences. A full stop edit and a single SL move share a group. Panic and VStop have their own. CancelBuy and CancelSell require the matching phase. Force Cancel can end tracking before withdrawal finishes. A live order can still fill. Join or Split can prevent Force Cancel.
 
 ### When a line outlives a row
 
@@ -79,6 +83,8 @@ A strategy fixing its own stop can preclude that general preview before a fill. 
 
 The entry ticket has no worker UID. `StopDesk` captures known market UIDs and the process identity at registration. The feed adds the SDK's known market UIDs at handoff. An order already visible in either set is excluded. A command lost before successful handoff drops its sender. It cannot start a fresh match on a later trade. A successful local handoff starts the **search clock**, separate from [queue admission and settings echoes](orders.md#dispatch).
 
+**Turn off Orders on the connection.** A desktop click can still send a buy and start that clock. Without a [new line](runtime.md#rows), the terminal cannot bind its individual stop to the new worker. A bare order's [shared level](#before-the-first-fill) can still change on the next buy. Hiding the Orders panel leaves the feed running.
+
 | Intent | Evidence needed | What can remain afterwards |
 |---|---|---|
 | `Now` | A Manual with local editing allowed, an explicit override for the current [strategy or hook](strategies.md#manual), and a difference from its current stop. Find a new live matching line within 15 seconds. It may still be unfilled. | Sends a fixed price from expected entry or turns SL off. No extra write under `mb_logic`, on equality, for a lost source or when an enable has no usable level. The strategy can still have later stages. |
@@ -101,7 +107,9 @@ Matching runs on what has been **published together**. Same core, market and sid
 
 ### Which fields travel together?
 
-Open an order editor during BuySet and let the order reach SellSet before OK. A changed working price requires the original UID and status. A mismatch aborts before sending accompanying stop edits. Change **only** SL and that price check does not run. The form targets the worker by UID. Even when both are allowed, the price command goes first and the stop edit can fail separately. A group-owned editor also rechecks Auto scope.
+**When did the price acquire its meaning?** Open the Orders menu during BuySet. Wait for SellSet. Cancel still targets the entry. Edit looks up the UID **when the editor opens**, so it now shows the exit price.
+
+Open Edit before the fill instead. On OK a changed price needs the original UID and phase. A mismatch stops the whole submission before SL. Even an untouched input can differ after rounding to eight decimals. With the same numeric price, SL follows the UID across the phase change. Group authority is checked again. When both edits proceed, the price goes first and the stop can fail separately.
 
 | Action | Transmission and consequence |
 |---|---|
@@ -254,7 +262,7 @@ On futures both Order and Market Sell address the market. The confirmation can s
 
 **A hidden stop can protect a real position.** Only Order requests the [Carry](#matching-a-later-stop-to-one-order) follow-up. At dispatch `position_stops_to_carry` scans filled, unfinished, non-pending rows with enabled positive stops, including simulation. It keeps the highest long price and the lowest short price. A real long of three at SL 95 and a hidden simulated long at SL 99 can give **three real coins and a stop of 99** if the replacement is the only eligible new exit and the write succeeds.
 
-The simulated row can disappear after the click. Market Sell requests no such transfer. Even with two real rows, [Join](#joining-exits) can select 95.
+A simulated row can disappear after the click. Market Sell requests no transfer. An [agent's limit close](channels.md#what-did-approval-authorize) sends the same close as Assets but omits the follow-up that carries the stop. Even with two real rows, [Join](#joining-exits) can select 95.
 
 A hedge account can start a worker for **each** side even from one row. Each worker takes its size before trying to free the position. `StartSellOrder` proceeds without requiring successful cancellation. On Binance Futures and Bybit cancellation can affect orders across the symbol, including another bot's entries. For Binance Futures with long three and short two above minimum, no fills and successful requests, compare these sequences.
 

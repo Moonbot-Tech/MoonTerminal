@@ -8,15 +8,15 @@ Price recovered after the stop. Would a wider stop have kept the position alive?
 |---|---|---|
 | Exclude losing coins, hours or parameter ranges | Recorded entries, measurements and outcomes | [Filters and holdout](#training-and-holdout) can remove rows. They cannot add an entry the live strategy missed. |
 | Test the exit of one trade | A reported deal, its history and the available market path | [Whose decision](#who-decided-to-sell) → [original verification](#did-the-model-reproduce-the-original) → [entry requirements](#when-a-checkbox-changes-the-sample) → [gaps](#where-a-gap-matters) |
-| Change entry distance and look for new trades | Selected market stretches and model inputs | [Which strategies actually run](#why-adding-a-strategy-can-remove-a-run) → [units and warm-up](#what-the-library-receives) → [scoring](#a-result-with-zero-tapes-complete) |
+| Change entry distance and look for new trades | Selected market stretches and model inputs | [Which strategies actually run](#why-adding-a-strategy-can-remove-a-run) → [units and warm-up](#what-the-library-receives) → [search cost and method](#how-much-work-will-the-search-do) → [scoring](#a-result-with-zero-tapes-complete) |
 | Recover or share history | Venue, instrument and time | [What counts as coverage](#coverage) · [download and import](#what-a-download-actually-keeps) · [cleanup](#which-tapes-survive-cleanup) · [reuse](#what-count-can-reuse) |
-| Put the result to work | The trader’s reviewed proposal | [Schedule](#the-last-permitted-minute) · [per-target lists and formulas](#which-change-reaches-each-target) · [live bids](strategies.md#the-order-already-on-the-book) |
+| Put the result to work | The trader’s reviewed proposal | [Recommendation vs Save](#apply) · [schedule](#the-last-permitted-minute) · [per-target lists and formulas](#which-change-reaches-each-target) · [live bids](strategies.md#the-order-already-on-the-book) |
 
 ## Evidence
 
 A bid rested under version A. B was recorded before it filled. The trader then moved the stop by hand and now sees C. Follow three independent decisions.
 
-1. **Which settings?** The selector can recover the strategy kind from current or last known data by core and ID. `replay_row_with` reads field values at **entry**, here B. In a gap `load_raw_json_at` can fall back to the earliest version. Without history, model defaults can remain. A new strategy run may use C. The [observed version boundary](strategies.md#when-two-observers-disagree) dates neither the core’s actual application nor a later order override.
+1. **Which settings?** A stored version supplies the kind by core and ID. `replay_row_with` reads values at **entry**, here B. A gap can select the earliest version. Missing fields can use defaults. Missing **kind** excludes the deal before replay. A fresh run can use C. The [version boundary](strategies.md#when-two-observers-disagree) dates neither actual application nor a later order override.
 2. **Which deals?** `read_traded` starts from visible closed rows in the close period. It needs millisecond stamps, a ReportUID or fallback record key and a strategy ID. Funding, liquidation, joined exits and a sale materially larger than the purchase drop out before model checks. Using a record number cannot make [an archive request](reports.md#identity) possible.
 3. **Which consumer?** `read_deals` then filters kind and reason for Entry/Exit. Manual, Alerts, Watcher and NewListing do not pass. Tape badges use the broader read. A manually exited MoonShot may mark a tape even when excluded from individual tuning. Other eligible owners can keep that tape on disk.
 
@@ -62,6 +62,8 @@ A missing address, an unanswered store, a recorded quiet interval, a gap inside 
 | A late crossing print appeared | [Recorder timing](reports.md#how-far-did-recording-get) determines whether it entered shared storage. A covered interval can skip later interior additions. Compare interior points and the [result already held](#what-count-can-reuse), even with identical endpoints. |
 | A page ended inside a millisecond | The time cursor cannot address a third print at the same instant. Keep ties together, even if the first group exceeds the normal budget. Resume a deferred next piece at its own start. A later failure can leave earlier pieces filed. Check the [shared host limit](reports.md#how-far-did-recording-get). |
 | A row passed verification but lost its in-memory tape | `retain_within_cap` takes whole eligible tapes from newest to oldest. A large one can be skipped while an older small one fits. Accuracy can still count the completed verdict. The comparison needs retained prints. Narrowing the sample can recover a loss without a download. |
+
+**The same gap on two screens.** With Station configured, the tuner's automatic backfill can wait for it even when the exchange has the prints. A desktop [deal window](reports.md#how-opening-one-trade-changes-another-replay) can ask Station first and continue to a supported venue. `station_prefill` waits up to five seconds if the lead-in is missing. A gap only after entry need not delay the venue request. Opening the chart can thus supply data for a later tuning run while Station is down.
 
 ### Why could a longer recording change an earlier fill?
 
@@ -136,7 +138,9 @@ The general save action uses checked rows unless several are highlighted. A row 
 
 **On desktop**, a report trade and a saved collection can claim the same minutes. Removing one releases only the parts for which no other claim remains. Hide collection A and its download pauses in the same transaction. B can protect the overlap. Hide B too and neither protects it. Restoring A can bring back its coordinates but cannot recreate deleted prints or resume its job automatically. An unreadable collection database cannot justify deleting everything.
 
-**Why can deleting an unrelated report change free space?** The desktop cleanup path uses [kind and exit reason](#who-decided-to-sell), including eligible [hidden rows](reports.md#same-last-record-three-results). It asks the live catalogue for a route. Without one, `NameIndex::may_be` also protects plausible prefixes and opaque markets. An unresolved AC trade can protect its minutes on ACEUSDT and `@107`. Once the catalogue identifies AC exactly, those other minutes can lose that protection. If live and persisted clock offsets disagree, both windows can be retained.
+**Why can forgetting a strategy cost an old trade its replay?** The desktop cleanup path uses [kind and exit reason](#who-decided-to-sell), including eligible [hidden rows](reports.md#same-last-record-three-results). [Forget](strategies.md#restore-the-settings-or-the-identity) can erase the last version supplying a strategy's kind. The report can survive while its claim on the tape disappears.
+
+**Which market stays?** Cleanup asks the live catalogue for a route. For an unresolved coin `build_keep` protects plausible prefixes and reserves its interval on every opaque market. An unresolved AC trade can protect its minutes on ACEUSDT and `@107`. Once the catalogue identifies AC exactly, those other minutes can lose that protection. If live and persisted clock offsets disagree, both windows can be retained.
 
 Settings uses narrower spellings to count deals with tape and counts **any** overlap. That count can rise while no additional trade can be verified.
 
@@ -194,6 +198,8 @@ Time selection instead orders by UTC close but checks [placement minutes on the 
 
 With the corridor restriction enabled, keep the near edge fixed and modifiers off. Training rows allowed a far edge of 2%, today’s strategy uses 3% and the proposal uses 2.5%. A retained holdout row at 3% can reject that proposal because `CorridorGuard` sees all kept rows. Training profit still uses only the training subset. Whole-tape search can model new entries and omits this restriction.
 
+**Twenty jobs, Search disabled.** Count can run ten tape stretches against two strategies. The Backtest search buttons require twenty stretches. `search_too_few` counts market samples, while [work estimates](#how-much-work-will-the-search-do) count strategy runs. Adding a strategy supplies no new history.
+
 ### What Count can reuse
 
 On Backtest, Count works by tape, strategy and side of the comparison. Change only V1 and the current side may be reusable. A cached cell needs the matching settings signature **and** terms. A missing candle-store response or unresolved contract size makes `Cell::stands` false. A successful run with short candle history can stand until fresh input invalidates it. The five-minute history job marks affected stretches stale, including a cut whose start lies inside the changed parent tape.
@@ -230,11 +236,13 @@ Collapsing the table can save layout but must preserve station replies, earlier 
 
 ### How much work will the search do?
 
-For search cost, distinguish a point, an entry calculation and exit trials sharing the entry. Identical grids can give different estimates after another row matures or a new throughput measurement arrives. A known grid can still have no eligible starts. Sharing the button's sample and throughput with its tooltip can keep the point count visible without inventing a duration. A later confirmation can need a new estimate. A completed restart and a cancelled partial pass give different evidence.
+**The work estimate can change the answer.** When Backtest varies both entry and exit, `search_over` estimates points × training jobs. Up to 60,000 it can optimise exits inside each entry trial. Above that it searches the fields together. Adding a strategy on the same tapes can change which combinations get tried.
 
-When advanced search becomes available at eight logical processors, the budget can still be six workers, five for search and one for the column. Check field selection, depth and restart limits at that boundary.
+The tooltip takes a percentage of jobs and rounds down. Launch uses `train_len`, which keeps equal end times together before overlap removal. Near the threshold the tooltip can describe a different search. A known grid can have no eligible starts. Recheck the estimate after a row matures or the measured throughput changes.
 
-Two ways to save work have different preconditions. With no nonblank variant edits, skip building a field set. With edits but an empty grid, keep them until the grid can identify unknown fields. A disabled search probe can skip scanning for fit rows. When enabled, checking whether it should fire starts its delay and can consume its single run. Wait until loading completes and a suitable row exists.
+Advanced search can unlock at eight logical processors with only six workers, five for search and one for the column. A cancelled partial pass and a completed restart provide different timing evidence.
+
+With no nonblank variant edits, skip building a field set. With edits but an empty grid, keep them until the grid can identify unknown fields.
 
 ### When is a completed pick stale?
 
@@ -246,7 +254,9 @@ A requested report snapshot can keep its captured rows, period, core information
 
 ## Apply
 
-Stopping a search can preserve the best point found. Cancelling discards it. V1 remains an editable proposal. Where a strategy change preserves V1, distinguish the last search on A from the current destination B. A later manual edit also means the last search label cannot certify every field.
+Stopping a search can preserve the best point found. Cancelling discards it. V1 remains an editable proposal. Where a strategy change preserves V1, distinguish the last search on A from the current destination B. Editing V1 can invalidate the comparison.
+
+**Ahead on holdout, still advised against applying.** V1 beats the baseline by 6. One strategy on one tape contributed 8 from two gains of 4. Remove that **job** and the gain becomes −2. `checked_verdict` can withdraw the recommendation even when removing either gain alone leaves +2. The warning still allows confirmation. Save checks [targets and proposed changes](#what-changes-while-the-confirmation-is-open) again.
 
 ### The last permitted minute
 
