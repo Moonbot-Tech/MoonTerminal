@@ -2,57 +2,86 @@
 
 [Decision map](../DECISIONS.md) · [Recorded evidence](reports.md#picture) → **Reconstruction and search** → [Save](#apply) → [Next live order](strategies.md#apply)
 
-[Exit reason](#who-decided-to-sell) · [Coverage](#coverage) · [Gaps](#where-a-gap-matters) · [Model inputs](#what-did-the-model-know-then) · [Holdout](#training-and-holdout) · [Progress](#a-result-with-zero-tapes-complete) · [Hours](#the-last-permitted-minute) · [Write back](#which-change-reaches-each-target)
+Price recovered after the stop. Would a wider stop have kept the position alive? If so, could the account still have funded the next entry? The first question can be answered under explicit model assumptions. The second needs a common account and timeline. Adjacent report rows and independently scored tape jobs do not establish that.
 
-The market recovered after the actual stop. Could the position have survived until then? If it did, would the account still have been free to enter the next trade? Choose the calculation before interpreting the answer.
-
-| Calculation | What stays fixed | What can change |
+| What you ask the terminal to do | What stays fixed | Where the answer can change |
 |---|---|---|
-| Filter an observed sample | Actual entries, recorded features and outcomes | Some trades disappear. Missed entries cannot appear. |
-| Replay one deal | A reported trade and its surrounding evidence | The exit and, for a supported entry model, the entry. Adjacent rows remain independent. |
-| Run a strategy on tapes | Selected stretches and model inputs | Entirely different entries or none. Check the state shared between runs before inferring simultaneous exposure. |
+| Exclude losing coins, hours or parameter ranges | Recorded entries, measurements and outcomes | [Filters and holdout](#training-and-holdout) can remove rows. They cannot add an entry the live strategy missed. |
+| Test the exit of one trade | A reported deal, its history and the available market path | [Whose decision](#who-decided-to-sell) → [original verification](#did-the-model-reproduce-the-original) → [entry requirements](#when-a-checkbox-changes-the-sample) → [gaps](#where-a-gap-matters) |
+| Change entry distance and look for new trades | Selected market stretches and model inputs | [Which strategies actually run](#why-adding-a-strategy-can-remove-a-run) → [units and warm-up](#what-the-library-receives) → [scoring](#a-result-with-zero-tapes-complete) |
+| Recover or share history | Venue, instrument and time | [What counts as coverage](#coverage) · [download and import](#what-a-download-actually-keeps) · [cleanup](#which-tapes-survive-cleanup) · [reuse](#what-count-can-reuse) |
+| Put the result to work | The trader’s reviewed proposal | [Schedule](#the-last-permitted-minute) · [per-target lists and formulas](#which-change-reaches-each-target) · [live bids](strategies.md#the-order-already-on-the-book) |
 
 ## Evidence
 
-A bid was placed under version A. B was recorded before it filled. The trader later moved the stop by hand and now sees C. The selector can recognise the strategy kind from current or last known data for the core and ID. Replay fields look for a covering version at **entry**, here B. In a gap `load_raw_json_at` can fall back to the earliest record. With no history model defaults can remain. A new strategy run can use C. Neither the local observation time nor the [version boundary](strategies.md#history) establishes when the core applied an edit or what was subsequently changed on that order.
+A bid rested under version A. B was recorded before it filled. The trader then moved the stop by hand and now sees C. Follow three independent decisions.
 
-Follow visible closed rows selected by close period. Missing millisecond stamps, no report or fallback record key, missing strategy ID, funding, liquidation, joined exits and a sale materially larger than the purchase can remove a row before judging any model. Scope also checks kind and sale reason. Manual, Alerts and Watcher containers and an unmodelled NewListing do not become reproducible merely because they have a strategy ID. Check **which trades** survived in each column.
+1. **Which settings?** The selector can recover the strategy kind from current or last known data by core and ID. `replay_row_with` reads field values at **entry**, here B. In a gap `load_raw_json_at` can fall back to the earliest version. Without history, model defaults can remain. A new strategy run may use C. The [observed version boundary](strategies.md#when-two-observers-disagree) dates neither the core’s actual application nor a later order override.
+2. **Which deals?** `read_traded` starts from visible closed rows in the close period. It needs millisecond stamps, a ReportUID or fallback record key and a strategy ID. Funding, liquidation, joined exits and a sale materially larger than the purchase drop out before model checks. Using a record number cannot make [an archive request](reports.md#identity) possible.
+3. **Which consumer?** `read_deals` then filters kind and reason for Entry/Exit. Manual, Alerts, Watcher and NewListing do not pass. Tape badges use the broader read. A manually exited MoonShot may mark a tape even when excluded from individual tuning. Other eligible owners can keep that tape on disk.
 
 ### Who decided to sell?
 
-A trader switches on [Panic](exits.md#panic) for one resting take. A limit replacement can record `Manual PanicSell`, excluded from tuning. With a supported market exit, cancellation comes first. If two of ten sell while cancellation is underway, only eight go to market. Accepted submission can give `StopLoss Market Sell`. If all ten sell during cancellation the reason can be `StopLoss (filled on cancel)` without a new market order. Neither reason starts with Manual. Verification can match the market reason to either a stop or trailing protection. The time Panic was enabled is better evidence of who acted. Global PanicSell is excluded separately. For prices embedded in a reason, compare a delimited number with a prefix cut off at the end of the text. Keep the original decimal precision when deciding whether a stated stop is accurate enough to verify.
+A trader switches on [Panic](exits.md#panic) for one resting take. A limit replacement can record `Manual PanicSell`. A market sale first cancels that limit. If two of ten sell meanwhile, only eight go to market. Submission can give `StopLoss Market Sell`. If all ten sold, the reason can be `StopLoss (filled on cancel)` without a market order.
 
-The opposite is possible on a regular MoonShot. A key from another strategy moves the take from 110 to 101 and it fills before panic. The common replacement path can record `Manual Sell` below 95% of the original price. Moving the same take by hand to 109 can leave `Sell Price`. Both moves can stop further timed reductions. With everything else equal the automatic exit is excluded and the hand-edited exit can pass.
+Neither of those last two labels starts with Manual. Verification can match the market reason to a stop or trailing protection. Trace when Panic was enabled to identify who acted. A stop price cut off mid-number in the reason can also mislead verification. Check the delimiter and original decimal precision.
 
-The same reason test reaches tape ownership and cleanup. The move to 101 alone cannot protect its ticks. The ownership check shares the kind and reason filter without repeating every eligibility test, such as sold quantity versus bought quantity. Even a [hidden close](reports.md#same-last-record-three-results) can protect its interval. Another eligible deal or a [visible collection](#which-market-reaches-the-backtest) can protect overlapping time. Change a reason filter and check both the next sample and what remains recoverable after cleanup. A model mismatch later in the process is a separate decision.
+The opposite is possible on a regular MoonShot. A [trigger from another strategy](strategies.md#when-an-unfilled-bid-can-sell-another-position) moves the take from 110 to 101 and it fills before Panic. The common replacement path can record `Manual Sell` below 95% of the original price. Moving the same take by hand to 109 can leave `Sell Price`. Both moves can stop further timed reductions. On these labels the automatic exit is excluded and the hand-edited one can pass.
+
+`is_tunable` rules out reasons starting with Manual and the explicit `SellFromAssets` and `Global PanicSell` cases. This classification also reaches [desktop tape cleanup](#which-tapes-survive-cleanup) without repeating every replay test, such as sold versus bought quantity. Changing one reason can alter the next sample **and** the evidence available next month. A later verdict disagreeing with the model is a separate decision.
 
 ### Did the model reproduce the original?
 
-Align the UTC trade times with coverage and the first **own** [archived line](reports.md#picture) of each role. Entry placement needs creation time. Its earliest line point must be within one second. An archive with lines but no own entry line can allow the purchase price as a fallback. An entirely empty answer does not give that evidence. The same straight line can be drawn for both.
+Align UTC times with the first **own** [archived line](reports.md#where-was-the-order) of each role. Entry placement needs creation time and the earliest point within one second. A reply with other lines but no own entry can allow purchase price as a fallback. A wholly empty reply lacks that evidence. The displayed straight line can look identical.
 
-The exit check starts from the actual purchase to isolate it from entry error. Ordinary search admission needs a matching exit and no explicit entry failure. An unchecked entry differs from a failed one. A stop with matching path and level but a timing miss can otherwise exclude a large loss. A nonzero timing allowance can admit the observed stop within tolerance. The default allowance is zero. Changing a dependent field removes the basis for using that observation and can change the comparison sample itself.
+**A verified stop and a simulated profit can agree on the rules.** A long at 100 has a resting take at 102. A trade prints at 102 without reaching our place in the queue. The market falls and our stop sells at 98.
 
-**Why is the trade missing even from Fact?** The original buy at 100 and sale at 102 verified with entry-time settings. Today's strategy asks for 105 and the tape reaches only 102. The current baseline leaves the position open. The common comparison can drop it from both columns before trying V1's take at 101. A profitable alternative on that path cannot bring the row back into the comparison.
+* Verification starts at the actual purchase. `walk_held` prevents earlier prints from filling the limit through the reported close. It can confirm the stop and the preceding path of the working order.
+* Running the same settings normally, `fill_on` counts a touch after the take reaches the book. It models no queue. The result can be a sale at 102. A verification hit establishes neither this fill nor the profit.
+
+`fit_for_search` requires a matching exit and no explicit entry failure. An unchecked entry differs from a failed one. A stop with matching level and path but a timing miss can exclude a major loss. A nonzero timing allowance can admit that observed stop within tolerance. The default is zero. Changing a dependent field removes that evidence.
+
+### When a checkbox changes the sample
+
+A MoonShot bid sat for two minutes. The tape covers the position and its required margins but misses the earlier bid. Keep the same stored prints and compare these choices.
+
+* With every entry parameter read by the current method locked and no corresponding V1 change, `entry_tape::wanted` can release the entry-history requirement. `held_sides` tests coverage from the fill separately from coverage from placement. Verification can proceed from the reported purchase.
+* Unlock a relevant field or type a new value in V1 even while its search checkbox is clear. An entry model needing the earlier interval now lacks evidence. The changed requirement invalidates carried verdicts. Other modelled kinds need their own rules. A method that always takes the actual entry has no modelled order to check.
+* Even with full entry coverage, changing `SellDelay`, entry, stop or delta modifiers can remove rows admitted only on the observed stop. `keeps_fact_stop` considers the varied fields and held V1 edits. Compare the admitted trade IDs **before** comparing money.
+
+**Why is the trade missing even from Fact?** A buy at 100 and sale at 102 verified under B. C now asks for 105 and the tape reaches only 102. If the current baseline leaves the position open, the common comparison can drop it from both columns before trying V1’s take at 101. A profitable alternative cannot put the row back.
 
 ## Coverage
 
-A missing market address, an unanswered read, a recorded quiet stretch, a gap during the position and too little history after the exit require different decisions. Check admission, readiness and the expiry boundary before requesting another download.
+A missing address, an unanswered store, a recorded quiet interval, a gap inside the position and a short tail have different remedies. A [complete-looking picture](reports.md#how-far-did-recording-get) can still fail a model’s coverage test.
 
-* **After the close.** With 20 seconds in hand and a one-minute minimum, wait while extension is possible. The station decision allows the greater of margin and minimum plus 120 seconds. If both are one minute, check again three minutes after close. A successful answer still short can record that this deal cannot be extended. A disconnect cannot. With pre-close coverage, no internal gap and a good verdict, those same 20 seconds may now qualify with a short-tail warning. Changed station coverage or scope can reopen the question.
-* **Before the close.** More history can change even an earlier price. Inferring the price step considers the smallest positive adjacent difference over the read window. With only 100 and 101, a calculated 101.40 target can round to 101. Add 101.10 after the actual close. The inferred step becomes 0.10 and the earlier touch at 101 no longer suffices.
-* **Recording.** A print stamped 12:00:05 arriving at 12:00:12 can join a [station batch](reports.md#how-far-did-recording-get) filed through 12:00:02. It is late once filing reaches its own timestamp. Filing can also skip interiors of covered intervals. Compare the crossing print even when the endpoints agree. [Opening a deal](reports.md#how-opening-one-trade-changes-another-replay), automatic recovery and a collection download may help one another via shared storage. They have separate completion states. Local filing need not invalidate a previously scored row.
-* **At a page boundary.** The station and reader resume by time. There is no address for the third print within one millisecond. Keep equal timestamps together even if the first group exceeds the normal page budget. If the next piece cannot start on that page, resume at its start. Earlier pieces may already be filed when a later request fails. Check the shared host limit as well as the queue.
-* **In memory.** Retention walks from newest to oldest. An entire oversized tape can be skipped and an older short one still fit. A verified row can count toward accuracy but be absent from Fact for variants. Narrow the sample and the loss can return without a new download. Compare fit rows with rows retaining tapes. When counting accuracy by completed verdicts, a later failure to extend the tail should not erase an existing verdict or turn an untested side into a miss.
+| What changed | Does another read help? |
+|---|---|
+| Only 20 seconds follow the recorded close and the minimum is one minute | Wait while extension is possible. [Recording](cores.md#when-a-tuner-edit-changes-recording-on-station) can already extend beyond that minimum. The station allows another 120 seconds to settle. With one-minute margin and minimum, check at three minutes after close. |
+| The station answered but still lacks the tail | A settled answer can mark the deal unfillable. A disconnect cannot. With required earlier coverage, no internal gap and a passing verdict, those 20 seconds can now qualify with a short-tail warning. A different route, scope or station filing can reopen the decision. |
+| A late crossing print appeared | [Recorder timing](reports.md#how-far-did-recording-get) determines whether it entered shared storage. A covered interval can skip later interior additions. Compare interior points and the [result already held](#what-count-can-reuse), even with identical endpoints. |
+| A page ended inside a millisecond | The time cursor cannot address a third print at the same instant. Keep ties together, even if the first group exceeds the normal budget. Resume a deferred next piece at its own start. A later failure can leave earlier pieces filed. Check the [shared host limit](reports.md#how-far-did-recording-get). |
+| A row passed verification but lost its in-memory tape | `retain_within_cap` takes whole eligible tapes from newest to oldest. A large one can be skipped while an older small one fits. Accuracy can still count the completed verdict. The comparison needs retained prints. Narrowing the sample can recover a loss without a download. |
+
+### Why could a longer recording change an earlier fill?
+
+`infer_tick` considers positive adjacent differences over the supplied window. With 100 then 101, a target of 101.40 can round to 101. Add 101.10 after the real close and the inferred step can become 0.10. An earlier touch at 101 no longer suffices. Check the inferred tick before attributing a changed result to the extra trading time.
+
+**When does rounding count as a move?** In replay let PriceDown reduce a long take at 100 by 0.3% of its current price each time, with tick 1 and a floor below 99. The first 99.70 rounds back to 100. No replacement, no added replacement lag. But `Line::place` keeps 99.70 for the next step, which reaches 99.4009 and sends 99. Now the next step starts at 99. Discarding every fractional step could keep the take at 100 forever.
 
 ### What the exit needs from before the fill
 
 A long has a fixed take at 101. The first print after it reaches the book is 102. With a prevailing 100.20 on arrival the model treats the take as resting and fills at 101. With a prevailing 102 the take is already marketable and can fill at the first print of 102. These are replay decisions. An actual fill requires [execution evidence](reports.md#picture).
 
-Before the entry fills, a valid print replaces the previous price for this line. Keep the latest one including ties at the fill and process the interval while the take travels. A stop based on an average can need earlier prints too. Test both consumers before shortening a tape.
+Before the entry fills, a valid print replaces the previous price for this line. Keep the latest one including ties at the fill and process the interval while the take travels. A stop based on an average can need earlier prints too. A ticker stop can instead use [an independently recorded bid or ask](market.md#what-price-did-the-stop-see), even when the drawn midpoint stayed flat. Test both consumers before shortening a tape.
 
-**Same prices, different fast stop.** Buy at 100 with the original stop at 97. Test 99 instead. Two 10 ms dips to 98 are too brief for the duration rule but two consecutive volume-weighted readings below 99 can trigger. At 380 ms let the averaging window contain a nine-coin print at 100 and a one-coin dip at 98. At 460 ms let it contain two nine-coin prints at 100 and another one-coin dip. The readings are 99.80 and about 99.895. The 102 take can still fill. Reverse the quantities and 98.20 and 98.36 can trigger the stop.
+**Same prices, different fast stop.** Buy at 100 with the original stop at 97. Test 99 instead. Two 10 ms dips to 98 are too brief for the duration rule but two consecutive volume-weighted readings below 99 can trigger. At 380 ms let the averaging window contain a nine-coin print at 100 and a one-coin dip at 98. At 460 ms let it contain two nine-coin prints at 100 and another one-coin dip.
 
-Check the original verification and the packed variant input separately. A price-and-side encoding that returns zero quantity uses the last 98 for both averages and can fire at 460 ms even on the small dips. With 100 ms latency and the next eligible sell print at 600 ms priced at 100, ten coins would lose 20 of modelled gross proceeds relative to the 102 take. The original 97 still verifies. The quantity-preserving encoding must carry the same data to the column, search, single picture and volume formulas. At 12 bytes per print, 144 million bytes hold 12 million packed prints. Fractional milliseconds and overlong spans can still need 24-byte records, so the admitted sample can change. Reuse formula series within one search by row and both window bounds. Dropping a search should release its inputs. A run without formulas needs no per-print cache work.
+The readings are 99.80 and about 99.895. The 102 take can still fill. Reverse the quantities and 98.20 and 98.36 can trigger the stop.
+
+The initial verification reads quantities directly. `PackedTape` keeps quantity along with signed price and millisecond offset for subsequent columns, search, individual pictures and volume formulas. Dropping quantity would substitute the last 98 for both averages and could fire at 460 ms even on the small dips. With 100 ms latency and the next eligible sell print at 600 ms priced at 100, ten coins would lose 20 of modelled gross proceeds relative to the 102 take. The original 97 still verifies.
+
+Packing affects admission too. At 12 bytes per print, 144 million bytes hold 12 million packed prints. Fractional milliseconds and overlong spans can require 24-byte records. A single out-of-range timestamp can change retention of **another row**. Within one search formula series can be shared by row and both window bounds. A cancelled search should release its inputs and a run without formulas needs no per-print cache work.
 
 ## Where a gap matters
 
@@ -70,41 +99,122 @@ Crossing the gap depends on what could have acted. A price-following rule, pendi
 
 ### Three different boundaries
 
-1. Scanned. A long download may find nothing passing the selection. Recording the scanned interval lets it resume without selecting any tape.
-2. Selected. Physical recording precedes the transaction committing progress and collection membership. An interruption can leave stored data without that membership. Collection coordinates alone cannot prove the data are still there.
-3. Protected. Union visible stretches per venue and market with ten minutes of warm-up before each. An unreadable collection database cannot establish that nothing claims the tape. With overlapping A and B, hide A. Its coordinates can remain while its download pauses and only B protects history. Hide B and neither protects it. Restore A and protection returns, but the paused download and any data already removed require separate checks.
+The selected period, the retained data and the interval in which the strategy can trade are different boundaries. Suppose one tape spans 23:55–00:10.
 
-Expanding a coin exposes stretches. Checking them changes the run. A period filter tests overlap. Today can admit an entire 23:55–00:10 stretch including a pre-midnight entry. An explicit cut at 00:02–00:05 sets a trading interval. Earlier inputs can warm the model and the run stops at 00:05. Ten minutes of storage protection do not set trading hours. Reapplying a selection rule to new data can produce different stretches from reopening stored coordinates.
+| Action | What can happen before midnight? |
+|---|---|
+| Choose Today | `tapes_of` selects overlapping stretches without clipping them. An entry at 23:58 can count. |
+| Save a collection covering 00:02–00:05 | Earlier prints can warm the run. `TapeTask::trade` restricts trading to the cut and the input ends at 00:05. A gesture over a gap can create several stretches. |
+| Keep the collection through cleanup | The collection also protects ten minutes before the cut wherever held. That can preserve 23:58 without admitting a trade there. A saved condition selects again from available data and protects no prints by itself. |
+
+### Why adding a strategy can remove a run
+
+Keep one Bybit tape selected through a collection. Strategy A comes from Binance. Now add B from Bybit. Assume both strategies accept the coin.
+
+| Selected strategies | Which run on this Bybit tape? | Which execution assumptions? |
+|---|---|---|
+| A alone | A, because Bybit is foreign to every selected strategy | Bybit defaults for costs and booked spend. The time offset and round-trip estimate can still come from A’s core. |
+| A and B | B only, because Bybit is now a home venue | B’s core can supply its own observed terms if usable. A stops contributing even though still checked. |
+
+`TapesState::plays_on` first tests membership in the **union** of home venues. A third venue outside that union gets both strategies. The default list uses selected strategies’ venues, then the window’s core scope, then all. A manual venue choice is remembered alongside the set it was made against. A different home set can suspend that choice. A collection or explicit venue filter can expose foreign markets.
+
+**Check, highlight and hide have different effects.** `work_out` applies venue, coin, badge kind and required history before selecting checked, available stretches to play. It hides stretches with no simulated entries **after** constructing that list. A collapsed or idle coin can still contribute to the next run. Expanding the row lets the trader uncheck individual stretches. A refusal differs from a quiet successful answer.
+
+The general save action uses checked rows unless several are highlighted. A row action can take the highlighted set containing that row or the addressed row alone. A single highlight on ETH while only BTC is checked can therefore save different files depending on the button. See `meant_places` and `meant_by`.
+
+### What a download actually keeps
+
+**Scanned, stored and named are separate facts.** An exchange archive can be read in full and yield no qualifying stretch. Progress must still advance. Conversely an interruption after filing prints can leave data in the store before collection membership catches up. Closing Analytics or the download window does not cancel a job owned by the backend. A running job found after process restart can appear paused.
+
+* The download verifies a file before admitting its staged prints. With known units it feeds five-minute candles from the full stream **before** selection. A downloaded day can therefore improve warm-up while adding no tradable tapes. With no contract size a price-only job can retain raw prints without supplying those candles. A turnover condition needs the conversion.
+* `Cutter` looks backward from each print. Requested shot directions and range are alternatives. The selected movement still needs the requested turnover and burst conditions. A lower turnover bound can already pass in an incomplete window. An upper bound needs the whole interval. For an upper shot limit of 3%, a fall from 100 through 98 to 95 can qualify at 98 on the way down. Returning to 98 while the deeper move remains in the lookback cannot. The earlier decision never sees tomorrow’s low.
+* A real gap ends a run and resets price history. Splitting an otherwise continuous file into chunks must preserve it. `end_run` can commit the scanned interval even where nothing passed. Retrying a conditional job needs enough surrounding history to recompute selection. Resuming mechanically at the last stored print can miss a qualifying move spanning the interruption.
+* A file preview writes nothing. With a bare chart the exchange and time zone can require an answer. `share::put` checks overlap and missing size first. Insufficient room under the ceiling rejects the import before writing. After admission a stop or an individual failure can leave earlier files installed. The result holds cleanup off until the application records the collection. A file can fill missing time without replacing [an already covered interval](reports.md#how-opening-one-trade-changes-another-replay).
+* A whole five-minute bucket in a terminal recording or archive can seed a missing candle, even a quiet one with a known preceding price. A saved bot chart or cut fragment cannot certify that silence. Two imports showing the same visible prices can supply different [warm-up data](#what-the-library-receives).
+
+### Which tapes survive cleanup?
+
+**On desktop**, a report trade and a saved collection can claim the same minutes. Removing one releases only the parts for which no other claim remains. Hide collection A and its download pauses in the same transaction. B can protect the overlap. Hide B too and neither protects it. Restoring A can bring back its coordinates but cannot recreate deleted prints or resume its job automatically. An unreadable collection database cannot justify deleting everything.
+
+**Why can deleting an unrelated report change free space?** The desktop cleanup path uses [kind and exit reason](#who-decided-to-sell), including eligible [hidden rows](reports.md#same-last-record-three-results). It asks the live catalogue for a route. Without one, `NameIndex::may_be` also protects plausible prefixes and opaque markets. An unresolved AC trade can protect its minutes on ACEUSDT and `@107`. Once the catalogue identifies AC exactly, those other minutes can lose that protection. If live and persisted clock offsets disagree, both windows can be retained.
+
+Settings uses narrower spellings to count deals with tape and counts **any** overlap. That count can rise while no additional trade can be verified.
+
+**Station makes a different decision.** At a fresh start [its list of trades](runtime.md#can-an-offline-core-keep-the-disk-full) omits hidden rows. For a listed trade `tuner_can_replay` checks usable millisecond entry and close times. A visible `Manual Sell` with both stamps can qualify here even with tuner-only retention. A live real close can protect its interval directly. Age, overlaps and live windows can still keep prints even if a row is missing.
+
+The candle store consults saved intervals and existing print coverage. It protects minute and five-minute data for the instrument and BTC on that venue, reaching back 25 hours and ten minutes from the relevant span. A BTC candle can thus remain useful with no BTC position. This decision can precede the same startup’s trade cleanup. Removed prints can leave candles until a later pass. A smaller logical store can also occupy the same disk space until [compaction](reports.md#why-deleted-history-can-return).
+
+### What the library receives
+
+A whole-tape job combines strategy settings, variant, instrument, retained interval and permitted trading interval. The library receives a prepared input. Report fills can help calibrate terms or mark trades for later comparison. A Telegram or news signal cannot be reconstructed from market prints.
+
+**Quantity.** `part_in_coins` decides units using the original span before cutting out the requested times. Core and saved-file inputs supply coins. Venue quantities may count contracts. A linear conversion multiplies by coins per contract. On an inverse contract worth 100 USD, two contracts at 50,000 become 0.004 coins. The quarterly library input converts back to two contracts and uses unit steps. Feeding 0.004 as a count of contracts would change how much could fill.
+
+Older Station spans can need inference. With a linear contract and step both 0.01, three positive integer prints can support a contract reading while an isolated one may be ambiguous. Cutting first changes the evidence. For Gate Futures `worth_by_tapes` can use repeated consistent lot observations if no core supplies them. An unresolved size can refuse the run even when the chart has prices.
+
+**Warm-up.** `TapeRun::new` starts preparation at the five-minute boundary at or before tape start. A first real print at 12:03 can be preceded by a synthetic 12:00 buy of 0.001 at the preceding candle’s close if it ended there, otherwise at the first real price. This seed is no observed trade. An unanswered candle store can refuse the job. Fewer than 300 closed five-minute bars can instead leave a short-history remark. The BTC request also reaches along the tape. A core may identify its exchange before its BTC listing arrives.
+
+**Ticker.** `tells_ticker` requests the recorded track on Gate, Hyperliquid and OKX. The library receives midpoint observations with print-based samples filling holes when a track is available. [Individual exit replay](market.md#what-price-did-the-stop-see) can use separate bid and ask. A matching chart line does not imply matching stop inputs.
 
 ### What did the model know then?
 
-Each task combines a variant, venue, instrument and interval. Its own lists can exclude that market. Market prints alone cannot supply a Telegram or news signal. A reverse check of one actual trade needs one continuous span from entry to exit. Two covered edges that suffice for a picture can fail this test.
+**Venue delta.** ETH starts at noon. At 12:03 everything passes except possibly `Delta_Market_Max` of +2%. The first observation comes from another coin at 12:08 and is +4%. `held_through` extends the first observation to the start and holds later values from their own times. The 12:03 signal fails. An older report point of +1% at 12:01 can make it pass with identical ETH trades. `marked` collects these points by venue at entry even if the donor coin has no matching tape.
 
-Check the tick step and quantity units. Core and saved-file inputs supply coins here. Venue data may count contracts. Linear conversion multiplies by coins per contract. Inverse conversion uses dollar face value divided by each print's price. Older station data can need inference from the values. Matching traded volume cannot establish that another order could have filled at that price.
+An individual library check can instead carry the deal’s recorded delta throughout.
 
-Short candle history can shorten delta windows. Inspect BTC, venue and ticker inputs independently. A core can identify an exchange before its BTC market appears. A later lookup for BTC warm-up can therefore succeed after an earlier one for tick values. If sharing a catalogue scan, preserve the point at which the consumer needs its answer.
+**BTC path.** A rising or flat candle supplies synthetic open, low, high, close. A falling candle supplies open, high, low, close. The points occur at quarter-interval steps, so even the close can appear before the candle actually ended. One available minute can suppress the five-minute bar for that whole interval and lose an extreme from a different missing minute. OHLC does not establish which extreme came first.
 
-* **Venue delta.** ETH starts at noon. At 12:03 everything passes except possibly `Delta_Market_Max` of +2%. The first venue observation comes from another coin at 12:08 and is +4%. The input builder extends the first value back to the start, then holds each later observation from its own time. The 12:03 signal fails. Add an older report point of +1% at 12:01 and it passes with identical ETH trades. An individual replay can carry its one recorded delta throughout. A match does not prove the observation was available in real time.
-* **BTC path.** A rising or flat candle supplies synthetic open, low, high, close. A falling candle supplies open, high, low, close. One available minute can suppress the five-minute bar for that whole interval. An extreme in another missing minute can disappear. No OHLC record establishes which extreme really came first.
-* **Costs and capital.** The run can use reported latency, estimates from the core's own MoonShot movements or model delays. Whole-tape runs use leverage one and a large starting balance. Percentage scoring can still estimate notional relative to recorded spend. For ten bought at 100 and sold at 101, net 9 implies a cost of 1. Holding that entry and cost fixed, 102 gives 19. Whole-tape terms draw on multiple own trades and can use venue defaults elsewhere. These runs cannot establish that the live account could fund every entry.
+**Costs and capital.** `Ground::tasks` can learn costs and a notional-to-spend ratio from suitable trades of the home core, including other strategies. Elsewhere expect venue defaults. The library uses a large starting balance, leverage one for whole tapes and delays from a measured round trip, a MoonShot estimate or defaults. Percentage scoring still uses the assumed booked spend. For ten bought at 100 and sold at 101, net 9 implies a cost of 1. Holding that entry and cost fixed, 102 gives 19. These assumptions cannot establish whether the account could fund overlapping trades.
 
-Trust checks use actual trades of the strategy with entry-time settings. A close repeat can allow 1.5 seconds on entry, 2 seconds on exit and 0.3 percentage points of directional price movement from each entry. Long 100 → 101 and 110 → 111.1 both give 1%. Equal prices, exchange queue position and individual fills are outside this test. New model entries have no corresponding execution to check.
+### What a trust score verifies
+
+A badge can count a trade whose **entry or close** lies on a tape. `own_trades` requires the selected strategy and core, **both** endpoints inside the played part, and counts each eligible trade once. A check on a real deal needs one continuous span, even when the two ends suffice for a picture. It uses settings at entry and can use the recorded leverage and the core’s offset at that entry. The whole-tape profile instead takes its offset at tape start. Check a clock change between them.
+
+`places` groups nearby actual entries by core, strategy, coin and direction. For a grid, nearby legs are assigned by the order in which prices would be met, higher first for longs and lower first for shorts. A lone entry can choose by price proximity among nearby candidates.
+
+`repeats` then allows 1.5 seconds on entry, two seconds on exit and 0.3 percentage points of directional movement from each entry. Long 100 → 101 and 110 → 111.1 both give 1%. Such a match establishes neither equal prices nor exchange queue position. New simulated entries have no corresponding execution to verify.
 
 ## Sample
 
 ### Training and holdout
 
-Ten valued trades of one strategy close at exactly the same time. At 30% the [what-if report](channels.md#agent-requests) can reserve three. Batch coin picking separates core and strategy, excludes funding and unvalued trades and keeps equal close times together. Without a time boundary it can reserve zero. In deal replay remove training intervals that extend into the first validation read. Include the tail where a later alternative exit could happen. Whole tapes compare trading intervals, allowing warm-up to overlap.
+Before accepting a higher result compare **membership, time and units**. A [current-rate conversion](reports.md#which-rate-reaches-the-result) can change which coin looks worth excluding. A sum of percentage returns can have the opposite sign to the monetary result. An apparent improvement can come entirely from dropping unavailable rows.
 
-Check the clock used for ordering. A at UTC+3 closes from 10:00 to 10:19 UTC. B at UTC closes from 11:00 to 11:19. Both groups qualify. When coin and threshold selection compare raw close values, B's 11 precedes A's 13. A pooled half split can train on the later group. Time selection orders by UTC close but tests schedule minutes on the core's own clock. Repeat with both on UTC. The display zone alone cannot repair the ordering. With 20 rows per core the pooled run can meet a 20-trade holdout minimum, while the same half split in a per-strategy batch leaves only ten each.
+| Choice | What the split actually compares |
+|---|---|
+| Ten trades of one strategy all close together | A 30% [what-if report](channels.md#agent-requests) can reserve three. Batch coin picking groups by core and strategy and excludes funding and unvalued rows. `train_split` moves to a change in close time, looking forward first, then back. Without a boundary it can reserve zero. |
+| Individual replay | `purged_train` excludes training reads extending past the earliest validation input. If validation starts reading at 12:00:30, a trade closed at 12:00 with 60 seconds of alternative exit time is too late. An end exactly at 12:00:30 survives. The first validation **close** need not own the earliest read. |
+| Whole tapes | The overlap test uses trading intervals. Their warm-up may overlap. The task can still read older candles and [construct an earlier delta](#what-did-the-model-know-then). |
 
-A reported MoonShot sample contains only spikes that reached its entries. Moving closer to market could add weaker spikes absent from the sample. With the corridor restriction enabled, keep the near edge fixed and modifiers off. Training rows allowed a far edge of 2%, today's strategy uses 3% and the candidate uses 2.5%. A single retained holdout row at 3% can disqualify the candidate **before** scoring its training profit. The guard sees all retained rows. Check profit on the training subset only. Whole-tape search disables it because new entries can be modelled there.
+**Which clock orders the sample?** A at UTC+3 closes from 10:00 to 10:19 UTC. B at UTC closes from 11:00 to 11:19. Coin and threshold searches comparing raw closes put B’s 11 before A’s 13. A pooled half split can train on the later group.
+
+Time selection instead orders by UTC close but checks [placement minutes on the core clock](#the-last-permitted-minute). Repeat with both cores on UTC. A display-zone change cannot repair the ordering. With 20 eligible trades per core a pooled half split can meet a 20-trade holdout minimum while per-strategy batches have ten each.
+
+**Can a holdout row change the search before scoring?** A MoonShot report contains only spikes that reached its entries. Moving closer can add weaker spikes absent from this sample.
+
+With the corridor restriction enabled, keep the near edge fixed and modifiers off. Training rows allowed a far edge of 2%, today’s strategy uses 3% and the proposal uses 2.5%. A retained holdout row at 3% can reject that proposal because `CorridorGuard` sees all kept rows. Training profit still uses only the training subset. Whole-tape search can model new entries and omits this restriction.
+
+### What Count can reuse
+
+On Backtest, Count works by tape, strategy and side of the comparison. Change only V1 and the current side may be reusable. A cached cell needs the matching settings signature **and** terms. A missing candle-store response or unresolved contract size makes `Cell::stands` false. A successful run with short candle history can stand until fresh input invalidates it. The five-minute history job marks affected stretches stale, including a cut whose start lies inside the changed parent tape.
+
+* `is_behind_store` looks for actual removals on listed intervals. An unrelated market can let the page advance its cleanup cursor without reloading. A cleanup touching a counted tape can invalidate the count even if the strategy is identical.
+* A count can notice loss before or after its batches. The idle page checks on return and then at intervals of at least five minutes while eligible. A completed current count can be scheduled again after a reload. A stopped partial count keeps settled answers without requiring automatic continuation. A deferred count rechecks the selected set and V1 after loading.
+* Individual Entry/Exit replay uses a different decision. `ReloadKey` includes scope, period, model, sample requirements, refusal revision, tape revision and routing. A settled miss can be reused only while its address, eligibility and short-tail decision still agree. Seeing new prints in a [deal window](reports.md#how-opening-one-trade-changes-another-replay) alone cannot certify that an old scored result used them.
 
 ### A result with zero tapes complete
 
-One tape, strategies A and B, current and V1. Both A replies and only current B have arrived. Column figures include A on both sides while zero tapes have all replies. Without proposed changes only current is needed. A refusal for B's V1 completes the replies, leaving current B available. A successful empty run means no entry. An exclusion by list has its own mark. Any current entry suffices for a tape with entries. Refusals on either side count once per completed tape.
+One tape, strategies A and B, current and V1. Suppose current B was cached. Both A replies arrive while V1 for B remains outstanding.
 
-When producing intermediate totals from borrowed answers, preserve the order each reader needs. Closed trades sorted stably by exit time determine drawdown. Ties can change it. The first refusal follows job order, with current taking priority. Shared remarks require more than one successful listed current run and an occurrence count matching that group. The worst result is one trade. Removing the best market subtracts all its closed results on that venue. With just one market that measure is absent. A stopped partial result belongs to its own generation. A partial summary can wait for a batch boundary after 250 ms. Completion needs a final summary even if it arrives sooner.
+| State | Column results | Completed tapes |
+|---|---|---|
+| A answered, B waiting for V1 | Both columns include A. Current B waits for its pair. | 0 of 1 |
+| V1 for B refuses | Current B can now contribute. V1 shows a refusal for B. | 1 of 1, with one refusal |
+| V1 for B returns no trades | The answer can represent no entry or explicit exclusion by a list. | 1 of 1. Any current entry suffices for a tape with entries. |
+
+Without changes only current is required. `figures` uses complete pairs. `seen` waits for every scheduled run on a tape and counts refusals on either side once. Worker progress counts jobs, so it can already move before the next partial summary. Batches can refresh that summary after 250 ms. Completion publishes one even when faster.
+
+**Which order matters?** Stable exit-time order determines drawdown, including [ties](reports.md#five-closes-and-three-drawdowns). The first refusal follows job order with current taking priority. Shared remarks require multiple successful listed current runs and matching occurrence counts. The worst outcome is one trade. Removing the best market subtracts all of that market’s closed results on that venue. With only one market this measure is absent.
 
 A comparison row can contain an actual trade and two simulated trades for the same strategy. Preserve the record key for the actual trade, and side, tape start and trade index for a simulation. Reordering the virtual list must not retarget a click by stale index. A click on the number chooses that trade. A click on the row can retain the previous column. When rebuilding, retain the selection or a visible neighbour from the old row. Switching to the real trade must retire simulated lines.
 
@@ -112,15 +222,25 @@ A comparison row can contain an actual trade and two simulated trades for the sa
 
 Numeric conditions use displayed precision. Raw 1.234 displayed as 1.23 can pass equality to 1.23. A dash differs from measured zero. Profit and average order can use different units. Percentage profit can coexist with averages in USDC and USDT. Clear only numeric conditions when checking the denominator, retaining Auto and readiness filters. A background pass has to reach rows still lacking its own result.
 
-The threshold search has another missing-value rule. Equal edges take the last eligible bin. Below the minimum is a separate state. A missing detect measurement can go to the top bin so it survives a minimum-only test. Keep that convention separate from a missing numeric schema default, which resolves to zero even for UInt64. A malformed number supplies no default.
+The threshold search has a separate missing-value rule. Equal edges take the last eligible bin. Below the minimum is a separate state. A missing detect measurement can go to the top bin so it survives a minimum-only test. Keep that convention separate from a missing numeric schema default, which resolves to zero even for UInt64. A malformed number supplies no default.
 
-For a batch of 450 with 120 matching the current view, progress can reach 450/450 while findings describe 120. Count selected strategies by available keys, excluding a hidden core. Distinguish loading without a snapshot, an empty answer and a nonempty answer filtered to zero. Collapsing the table can save layout but must preserve station replies, earlier downloads and open settings. Recheck tail age, refusal changes and sorting on return. A late histogram must match its request. A coin search with no hits does not shorten the working blacklist used to explain coins without trades. Missing coverage and known zero coverage also need different counts.
+For a batch of 450 with 120 matching the current view, progress can reach 450/450 while findings describe 120. Count selected strategies by available keys, excluding a hidden core. Distinguish loading without a snapshot, an empty answer and a nonempty answer filtered to zero.
 
-For search cost, distinguish a point, an entry calculation and exit trials sharing the entry. Identical grids can give different estimates after another row matures or a new throughput measurement arrives. A known grid can still have no eligible starts. Sharing the button's sample and throughput with its tooltip can keep the point count visible without inventing a duration. A later confirmation can need a new estimate. A completed restart and a cancelled partial pass give different evidence. When advanced search becomes available at eight logical processors, the budget can still be six workers, five for search and one for the column. Check field selection, depth and restart limits at that boundary.
+Collapsing the table can save layout but must preserve station replies, earlier downloads and open settings. Recheck tail age, refusal changes and sorting on return. A late histogram must match its request. A coin search with no hits does not shorten the working blacklist used to explain coins without trades. Missing coverage and known zero coverage also need different counts.
+
+### How much work will the search do?
+
+For search cost, distinguish a point, an entry calculation and exit trials sharing the entry. Identical grids can give different estimates after another row matures or a new throughput measurement arrives. A known grid can still have no eligible starts. Sharing the button's sample and throughput with its tooltip can keep the point count visible without inventing a duration. A later confirmation can need a new estimate. A completed restart and a cancelled partial pass give different evidence.
+
+When advanced search becomes available at eight logical processors, the budget can still be six workers, five for search and one for the column. Check field selection, depth and restart limits at that boundary.
 
 Two ways to save work have different preconditions. With no nonblank variant edits, skip building a field set. With edits but an empty grid, keep them until the grid can identify unknown fields. A disabled search probe can skip scanning for fit rows. When enabled, checking whether it should fire starts its delay and can consume its single run. Wait until loading completes and a suitable row exists.
 
-Keep a completed pick for the same question separate from refreshed actuals. Compare incoming trades with the whole starting sample before holdout. Within the same period day, the stale-sample warning requires at least five additional trades and at least 5% growth. Five on 100 qualifies, five on 200 does not. Crossing midnight under Today can change the question without a new trade. Moving a range handle and releasing it can change the period. Clicking it without movement should preserve the result. Leaving the coin axis can stop outstanding work while preserving a completed selection. A late reply must not stop the replacement batch.
+### When is a completed pick stale?
+
+A changed blacklist can invalidate a completed coin pick before another close arrives. `SampleSnapshot::materially_changed` compares the whole starting sample before holdout. Within the same UTC end day it needs five more trades and at least 5% growth. Five on 100 qualifies, five on 200 does not. A later UTC end day can trigger the warning without a trade. A calendar preset can also shift with the [display zone](reports.md#time).
+
+Dragging and releasing a range handle can change the period. Clicking without movement should preserve the result. Leaving the coin axis can stop outstanding work while preserving a completed selection. A late reply must not stop the replacement batch.
 
 A requested report snapshot can keep its captured rows, period, core information and model when the page changes, but delivery still belongs to the requesting window. A saved file can outlive that window. Compare a cancelled picker with a failed one before treating absence as the user's choice.
 
@@ -130,24 +250,37 @@ Stopping a search can preserve the best point found. Cancelling discards it. V1 
 
 ### The last permitted minute
 
-A profitable order was placed at 12:15:30 and a losing one at 12:40:30. Time selection can isolate minute 15. It uses the placement minute on the core clock when usable, falling back to purchase then close. A calendar grouped by close cannot verify this schedule. The tuner includes both endpoint minutes. The live rule compares fractional times with strict bounds and treats equal endpoints as wrapping.
+A profitable order was placed at 12:15:30 and a losing one at 12:40:30. Time selection can isolate minute 15. It uses the placement minute on the core clock when usable, falling back to purchase then close. A calendar grouped by close cannot verify this schedule. The internal selection includes both endpoint minutes. The live rule compares fractional times with strict bounds and treats equal endpoints as wrapping.
 
 | WorkingTime field | Inclusive minute interpretation | Effect of sending those literal endpoints |
 |---|---|---|
 | `15-15` | Only minute 15 | Both example orders can pass because almost the whole hour is inside the wrapping test |
 | `15-20` | Through minute 20 | 12:19:30 passes, 12:20:30 fails |
 
-When encoding the end after the last selected minute, minute 15 becomes `15-16`, minute 59 becomes `59-0`. Sunday through 23:58 ends at `7.23:59` and through 23:59 at `7`. An existing saved equal-endpoint string does not reveal its author's intention. Compare a fractional minute with the exact boundary. A working MoonShot can have the time condition checked again while waiting on the exchange.
+`TimeWindow::field_bounds` writes the end **after** the last selected minute. Minute 15 becomes `15-16`, minute 59 becomes `59-0`. Sunday through 23:58 ends at `7.23:59` and through 23:59 at `7`. An existing saved equal-endpoint string does not reveal its author's intention. Compare a fractional minute with the exact boundary. A working MoonShot can have the time condition checked again while waiting on the exchange.
 
-A group schedule can clear both IgnoreTime and IgnoreFilters. Blank fields are skipped. Writing hours alone can leave a prior weekday restriction in force and reactivate funding restrictions. Inspect the resulting schedule on each target, including untouched fields.
+With one target a changed schedule normally turns IgnoreTime off, subject to the explicit choice. A group write uses `changes_forced`. Any supplied window clears **both** IgnoreTime and IgnoreFilters. Blank fields are skipped. Writing hours alone can leave a prior weekday restriction in force and reactivate funding restrictions. The preview can name those surviving windows per target. Compare the whole resulting schedule, including untouched fields.
 
 ### Which change reaches each target?
 
-**Can read A and B, can write only A.** Auto Overview can analyse A in the active group together with B outside it. Read scope and action scope differ. Filtering by action scope alone could silently keep just A. In Classic a legacy ID without a core could instead expand to every matching core. All selected targets must have a core and pass the write check before anything goes out. B blocks that joint write. This differs from two authorised sends with only one successful reply.
+**Can read A and B, can write only A.** Auto Overview can analyse A in the active group together with B outside it. A joint write cannot silently narrow to A. A legacy ID without a core could instead expand to several matching rows. `write_source` requires an authorised Ready core, a current list and schema and that particular ID. `checked_targets` validates the whole preparation before submission. B can block the joint write here.
 
-* Filter slots can hold five minutes in Delta3 on A and Delta2 on B. Writing slot 2 blindly can overwrite a different interval. Check overwritten or dropped filters with both slots occupied. Clearing IgnoreDelta can activate a dormant fifteen-minute rule. For integer bounds around 87.4, compare scoring 87 below and 88 above with what is actually saved. Preserve a fractional field such as 0.00567 and an explicit zero that disables a bound. A number's place inside a formula is meaningful only in the same formula.
-* Coin suggestions score a particular list. BTC lost 50, ETH earned 10 and the rest earned 10. Excluding BTC and ETH gives +10 instead of −30. Remove BTC from the suggestion and apply only the ETH exclusion. The same sample now gives −40. Recompute the remaining proposal. A removed token can remain visible for Undo while Copy uses the active list. Verify BTC and BTC_0626 separately. Removing an explicit BTC token cannot cancel a remaining `BT*` mask.
-* A shared editor shows the union. A allows only BTC and B only ETH. Remove BTC and ETH remains visible. Subtracting per target leaves B unchanged but clears A's whitelist. On a full core A can now admit BTC or SOL subject to other filters. If A originally allowed both, it retains ETH. An empty whitelist removes the restriction, whereas a nonempty one matching nothing in the sample gives zero trades. Show every newly unrestricted target at confirmation.
-* Trace **when** the lists become final. A bulk write prepared from the replica before confirmation can lose an intervening addition of SOL even if it rechecks targets. Recomputing the lists needs the actual core and ID, its own schema and strategy row, pending changes and queued menu edits at confirmation. If A lost ETH while the dialog was open, subtracting BTC can now lift a restriction the trader never confirmed. Stop that preparation and show the changed scope. A reread cannot include a remote change that has not arrived.
+### What changes while the confirmation is open?
 
-A historical row suffices for study. It cannot authorise a write. Recheck workspace, dialog, live targets, formula and types before sending. An unavailable destination or invalid value can prevent preparation for everyone. Once sent, [confirmation](strategies.md#apply) is per core. A late failure on A survives success on B. A copied strategy gets a different ID and starts unchecked. This path does not request an update to working entries. Check accepted fields, participating strategies and the **next eligible order**. An old position can retain its earlier stop.
+| Proposal | Prepared for the preview | Checked at confirmation |
+|---|---|---|
+| Five-minute threshold | `plan_slots` can keep Delta3 on A and Delta2 on B. Matching periods have priority, then unused slots, then replacements with warnings. Too many requests can leave a filter out. | Field presence and type are checked again. The stored per-target changes already name their slots. Rechecking the schema cannot detect that another writer repurposed a slot meanwhile. Clearing IgnoreDelta can activate a dormant fifteen-minute rule too. |
+| Number in a sell formula | The position identifies a number only within the same `SellByCustomEMA` expression. | `target_changes` reads the formula again and can refuse a changed basis. For ordinary numeric bounds compare an integer field with a threshold of 87.4 and a fractional field of 0.00567. `fmt_bound` falls back to full precision if compact text fails a round trip. Explicit zero can disable a bound. |
+| Blacklist or whitelist | The editor shows a union, but stores additions and removals. The preview records which fields would become empty on **each** target. | `PendingDelta::apply_to` applies the changes to the fresh row including open edits. A pending [coin-menu blacklist](strategies.md#what-undo-can-remove) takes precedence for that list. A newly empty field outside the preview cancels preparation. A remote edit still in flight is invisible. |
+
+A allows BTC and ETH, B allows only ETH. Remove BTC. Both should retain ETH. Now let another client remove ETH from A before confirmation. The proposal would clear A entirely. On a full core an empty whitelist can admit BTC or SOL subject to other filters. A nonempty whitelist matching nothing in the sample gives zero trades. Seeing ETH in the shared editor cannot distinguish the two outcomes. BTC and BTC_0626 also need separate checks. Removing a literal token cannot cancel a remaining `BT*` mask.
+
+**Does the adopted list still have the advertised result?** BTC lost 50, ETH earned 10 and the rest earned 10. Excluding BTC and ETH yields +10 instead of −30. Remove BTC from the proposed exclusions and the result is −40. Recompute for the remaining tokens. An excluded suggestion can stay visible for Undo while Copy uses the active list.
+
+### Did the core accept the proposal?
+
+`send_bulk_changes` groups prepared edits by core and records an independent cursor for each core and ID that accepted submission. One failure can coexist with success elsewhere. Check [the corresponding echo](strategies.md#which-edit-came-back) for adjustments, timeouts and later supersession. A historical row alone cannot authorise a write.
+
+**Save a copy** accepts one target. It starts from the live row, overlays pending fields, the queued menu blacklist and the proposal in that order, picks a free name and asks for a new unchecked ID at the root with the source as insertion anchor. A [folder copy](strategies.md#copy-or-move) has different check behaviour. Neither tuner action requests a refresh of working bids.
+
+Check accepted fields, participating strategies and the **next eligible order**. An old position can retain its earlier stop.

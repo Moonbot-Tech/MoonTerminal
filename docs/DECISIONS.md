@@ -1,135 +1,133 @@
 # MoonTerminal decision map
 
-[Start from a change](#start-from-a-change) · [Follow a request](#follow-a-request) · [Start from the symptom](#start-from-the-symptom) · [Extend the map](#experimental-method) · [Existing checks](#where-an-existing-check-stops) · [Cross-checks](#cross-checks)
+[Change](#start-from-a-change) · [Trader's action](#follow-a-request) · [Symptom](#start-from-the-symptom) · [How to extend the map](#experimental-method)
 
-**What else will change if we fix this here?** Suppose you improve the candle cache. The chart still shows ETH. Should you check which orders Cancel All will remove?
+**What else changes if we do this?** Start with the action or value you know. Follow the links until you can say what the trader can still do, what is live on the exchange, and where a difference stops. Use the [product map](PRODUCT_MAP.md) for names and the [architecture guide](ARCHITECTURE.md) for components.
 
-In this example the core that fetches candles also services a cancellation **with no symbol in the request**. Suppose the last fetch selected BTC there. A cache hit on ETH can leave BTC selected. A miss can select ETH. On Binance Futures and Bybit, with no intervening selection or override, the two otherwise identical requests can cancel orders on **different markets**, including a take protecting an existing position. If another core served the chart, that fetch cannot explain this cancellation. Follow the [choice of provider](decisions/market.md#provider) → [candle request](decisions/market.md#when-a-candle-request-changes-cancel-all) → [scope of each cancel command and what stays live](decisions/exits.md#cancel-which-orders).
+**Example — fewer requests for candles.** On Binance Futures and Bybit, Cancel All in core settings can reach a single market. Its request names no coin. One core worker serves the candle and cancellation requests of all connected terminals. It can reuse the last selected market. After fetching BTC, a cached ETH chart can leave BTC selected. A miss can select ETH before the fetch succeeds. The chart can look identical while different positions lose their takes.
 
-This dependency is a reason to check cancellation. It does **not** make a cache-dependent target a requirement. Establish what the trader meant to cancel before deciding which behaviour to preserve. Use the [product map](PRODUCT_MAP.md) to find a feature and the [architecture guide](ARCHITECTURE.md) to find its components. Here, start with the first fact your edit can change. The links lead to the decisions that depend on it, including those made much later.
+This requires the **same engine** with no intervening market selection or override. A provider on another core breaks the link. Follow [who supplied the chart](decisions/market.md#provider) → [what the core fetched](decisions/market.md#when-a-candle-request-changes-cancel-all) → [which cancel command was sent](decisions/exits.md#cancel-which-orders). Cache-dependent cancellation is an implementation hazard. Establish which orders the trader meant to withdraw before deciding what to preserve.
 
 ## Start from a change
 
-| If you change… | Follow the effect beyond the edited code | What would reveal a difference? |
-|---|---|---|
-| Selection or a cached list of cores | [Auto, Classic and Overview](decisions/workspace.md#scope) → [wallet authority](decisions/exits.md#wallets-and-transfers) or [fleet Start](decisions/cores.md#what-did-start-start) | Remove the only selected core. An empty selection can now mean All. Compare balances, sell badges and transfer target in the same rebuild. A hidden core may also receive Start. |
-| Matching by coin, venue or address | [Quote provider](decisions/market.md#provider) → [book and price units](decisions/market.md#which-book) → [entry](decisions/orders.md#price-and-size) · [wallet totals](decisions/cores.md#one-wallet-two-connections) | Two connections can show one wallet twice. Two contracts with the same label can have different quote units. Check the actual market, account and amount independently. |
-| Sorting, deduplicating or batching ticks | [Arrival order and history overlap](decisions/market.md#which-price-is-last) → [order limit](decisions/orders.md#price-and-size) · [phone chart](decisions/channels.md#phone-chart) · [recording and replay](decisions/research.md#coverage) | Deliver an older, higher trade last. The rightmost point on the phone can stay put while the desktop's aggressive buy can reach a new seller. Check a second identical print in the same millisecond too. |
-| A redundant-looking write before an entry | [NoManualStrategy](decisions/orders.md#dispatch) → [shared settings](decisions/strategies.md#writes) → [manual Join](decisions/exits.md#joining-exits) and [sale from Assets](decisions/exits.md#the-account-view) | The bare remote buy can be identical with the core switch on or off. Compare the [SL shown before the first fill](decisions/exits.md#before-the-first-fill) and who manages the **next** combined exit. A keyed Join has its own selection. |
-| Units, presets or order construction | [Import](decisions/workspace.md#follow-an-imported-value-into-the-order) → [sizing and splitting](decisions/orders.md#when-one-click-exceeds-the-preset) → [stop assignment](decisions/exits.md#matching-a-later-stop-to-one-order) | One click can lead to several workers but only one local stop exception. Compare a direct order, a [trigger](decisions/orders.md#a-trigger-is-already-a-worker) moved across the market and one recreated there. |
-| A fill flag, row order or UID lookup | [Current quantity](decisions/exits.md#phase) → [line and table clocks](decisions/runtime.md#rows) → [Take on the phone](decisions/channels.md#dragging-and-tapping-at-the-same-price) · [Join and hedge side](decisions/exits.md#moving-a-price-or-a-group) | After three of ten fill, a position exists while the bid can still buy seven. Drag, Cancel and Take need different answers. Repeat with an unfilled short ahead of two long exits. |
-| Treating simulated rows as display-only | [Execution mode](decisions/orders.md#which-account-was-live) → [stop carried to a real position](decisions/exits.md#the-account-view) · [Panic](decisions/exits.md#panic) · [strategy sessions](decisions/strategies.md#session-limits) | Hide a simulated long with the tighter stop. Check the replacement exit, the other live bids after a sale and the next allowed trade. |
-| Strategy identity, order or restore | [Copy vs edit](decisions/strategies.md#copy-or-move) → [still-open worker](decisions/strategies.md#an-old-exit-and-a-restored-id) → [shared exit](decisions/exits.md#joining-exits) → [report](decisions/reports.md#identity) | Restore the same ID while an old take is open. Compare the loss trigger and pause of each participant. One loss in the report can affect two later entries. |
-| Reusing a drawing, an alert ID or a cached layer | [Chart layers](decisions/market.md#layers) → [crossing](decisions/market.md#whose-drawing-crosses) → [detect consumers](decisions/market.md#one-detect-several-decisions) → [message](decisions/channels.md#why-a-card-can-be-absent) | Hold price still. Move an existing line through it, then create a fresh line at the same destination. Only the old line has a previous side. Also check Undo after a remote alert. |
-| History writer, backpressure or retry | [Feed and Cancel](decisions/runtime.md#can-a-history-change-leave-a-live-entry-on-the-exchange) → [durable frontier](decisions/reports.md#recovery) → [final copy during a move](decisions/cores.md#move-with-history) | A full queue can age out a cancellation. Skipping a page instead can move the resume point past a missing trade. Check both the live bid and the next restart. |
-| Assigning a sale reason or dropping old tapes | [Manual vs automatic exit](decisions/research.md#who-decided-to-sell) → [retention](decisions/research.md#three-different-boundaries) → [sample](decisions/research.md#sample) → [next strategy write](decisions/research.md#apply) | A manual Panic can be recorded as a stop. An automatic reprice can look manual. A changed label can change which trades keep their recordings. |
-| A read-only deal view or a history source | [Stored chart](decisions/reports.md#how-opening-one-trade-changes-another-replay) → [shared tape](decisions/runtime.md#when-a-deal-window-competes-with-a-download) → [replay](decisions/research.md#where-a-gap-matters) | Open one trade, then replay another on that venue and market. The window can add missing prints. A late point inside an already covered range can still be absent. |
-| A timestamp, a total or a cache key | [Recovery](decisions/reports.md#recovery) → [calendar](decisions/reports.md#time) · [version history](decisions/strategies.md#history) · [valuation](decisions/reports.md#money) · [training](decisions/research.md#sample) | Close an older row without advancing the highest ID, hide it, then change only the exchange rate. A day, a strategy version and a training sample need different invalidations. |
-| Reconnecting, switching groups or moving a service | [Process vs session](decisions/cores.md#what-came-back) → [station numbering](decisions/cores.md#station) → [delivery and pending protection](decisions/channels.md#the-order-was-sent-and-the-answer-was-lost) | A new process can take over the old address. [Sending A’s new name to Station](decisions/cores.md#can-renaming-a-change-a-pending-stop-on-b) can erase a pending stop instruction on B. A tape-window reload keeps it. |
-| Reducing wakes, copies or redraws | [Order admission and retirement](decisions/runtime.md#rows) → [frame](decisions/market.md#canvas) → [next visible state](decisions/workspace.md#restore) | With the market quiet, change only a label or the selected core. Try hiding the panel and restoring it. Check another core sharing the consumer and a divider still being dragged. |
+[Workspace](decisions/workspace.md) · [Market data](decisions/market.md) · [Entries](decisions/orders.md) · [Exits](decisions/exits.md) · [Strategies](decisions/strategies.md) · [Reports](decisions/reports.md) · [Replay and tuning](decisions/research.md) · [Cores](decisions/cores.md) · [Runtime](decisions/runtime.md) · [Telegram and agents](decisions/channels.md)
 
-## Experimental method
+### Display, filters and controls
 
-For a complex change, extend the affected part in **four successive passes**. A small change can fit in a review. Let the connections determine how far you investigate. Let the task determine how much you change.
-
-1. **Start with the trader.** Trace the existing path, including code the patch leaves alone. What has to change for the person at the screen? If you drop the proposed mechanism, which requirement goes unmet?
-2. **Start with the first changed fact.** It could be the value, its owner, unit, order, timing or even how often a function runs. Follow each reader, copy, wake and later use until the difference disappears or changes an outcome. Pick two cases differing in one fact that should produce different answers. Predict both from the trader’s intent before comparing with the implementation. Include a case that must stay unchanged.
-3. **Have a fresh reader go backwards.** Start from the outstanding order, balance, visible result or state after restart. Find another path that produces the same observation. What would distinguish them? Look for a consumer the forward pass failed to predict.
-4. **Resolve the disagreement in code.** Check the actual producer and recipient. Compare both outcomes and the unaffected case. A simplification must preserve them and remove real work or a second source of truth. If you discover an unrelated defect, separate that decision from this change. Check idle cost too. Leave the deciding condition and the connections in the map where the next developer will enter from either side.
-
-## Before changing a shared mechanism
-
-Start at the client settings tests. A bare order switches Manual off first, an explicit strategy leaves the switch alone, and a core that keeps the switch on need not strand the order. These cases establish queue behaviour. To assess removing the write, keep the two entry results identical and vary the switch at [Join](decisions/exits.md#joining-exits). Observe which strategy takes the remainder. Even before a fill, a zero-ID row can [inherit its displayed stop](decisions/exits.md#before-the-first-fill) from that switch.
-
-For a local example, the Assets tests cover pruning and scope. When reusing a query, check **when** it ran relative to [pruning the last selected core](decisions/workspace.md#scope). The list can grow from empty to all surviving cores during that call. The first list feeds sell badges. Reusing it for balances would also hide the newly eligible balances. Merely hiding the old core in a Classic preset keeps its selection.
-
-**Where can we stop?** In [replay](decisions/research.md#where-a-gap-matters), with SellLevel off there is no next adjustment that could read its private list of bars. Skip collecting and sorting that list. Keep the source bars for EMA. A negative delay still schedules an adjustment, so treating every nonpositive value as off would change the exit. This is enough to remove work without inventing another cache.
-
-### Where an existing check stops
-
-| Existing control | What still needs following through |
+| You're changing | Follow this consequence |
 |---|---|
-| Routing tests distinguish explicit Compact ownership from a quote fallback. | The chosen price source need not own the order. Check which core received the [candle request](decisions/market.md#when-a-candle-request-changes-cancel-all) and which receives Cancel. |
-| Quantity tests pass an unfilled flag and 25% into the helper. | [Live conversion](decisions/exits.md#phase) can already set the flag on a partial fill. Check the helper's **actual inputs** before changing its arithmetic. |
-| Start dispatch distinguishes confirmed from unknown state. | Work back to the [core list and checks](decisions/strategies.md#checked-running-and-allowed-to-trade) sent by this particular button, including hidden rows. |
-| The report replica resumes at its frontier and commits a checkpoint with membership. | A row can close with neither a new ID nor a membership change. Check [the next read of that open row](decisions/reports.md#same-last-record-three-results), then the day total, version and tape. |
-| Agent trace tests cover two new orders and an unaccounted old one. | The [phone's transition to a closed trade](decisions/channels.md#whose-line-and-whose-money) can choose by a different time. Two entries a minute apart can fill in the same second. |
+| Window preset, Lite, visible buttons | [Hiding a slot](decisions/workspace.md#when-hiding-a-button-changes-the-next-order) can change the selected size and take. Restoring the layout can leave the [next order](decisions/orders.md#target) different. |
+| Active core, chart tabs, window focus | [Commands and books](decisions/workspace.md#one-pointer-three-decisions) can follow different charts. Carry the selected account through [sizing](decisions/orders.md#price-and-size) and [exit commands](decisions/exits.md#scope). |
+| Filtering the list of cores | [An empty set](decisions/workspace.md#when-removing-one-core-adds-another) can mean no matches or All. It affects [wallets](decisions/exits.md#wallets-and-transfers), [fleet Start](decisions/cores.md#what-did-start-start) and [writes from Analytics](decisions/research.md#which-change-reaches-each-target) differently. |
+| Restoring a saved layout or settings | [Which state was durable?](decisions/workspace.md#restore) A dock can be restored while a [connection](decisions/cores.md#save) has different settings. Check the next command after [shutdown](decisions/runtime.md#shutdown). |
+| A new sort, cache or redraw condition | [Which change wakes the reader?](decisions/runtime.md#wake-and-fan-out) A first fill, a changed caption or a closed neighbour can require [a new frame](decisions/market.md#layers) with no new market tick. |
+| Reusing a drawing or an alert ID | [Moving a line](decisions/market.md#can-moving-a-line-trigger-it) through a stationary price and creating it there can produce different signals. Follow [the detect](decisions/market.md#one-detect-several-decisions) through [delivery](decisions/channels.md#why-a-card-can-be-absent). |
 
-## Where the paths meet
+### Market, orders and automation
 
-Three coins fill on a bid for ten at 100. At 101 a local estimate can show +10, then +3 after the remaining bid is cancelled and a take for three appears. Nothing sold. The estimate changed its quantity basis. To explain the number, read up from [the row](decisions/exits.md#phase). To understand the next click, follow the still-open bid and the position separately.
+| You're changing | Follow this consequence |
+|---|---|
+| Coin matching, venue or connection order | [Which contract survives a switch?](decisions/workspace.md#when-the-same-coin-changes-contract) Check [quote and book](decisions/market.md#which-book), [order units](decisions/orders.md#price-and-size) and [whether two cores share a wallet](decisions/cores.md#one-wallet-two-connections). |
+| Subscriptions, history requests or a cache hit | [Who still needs the market?](decisions/market.md#who-still-wants-the-market) A different fetch can even change [Cancel All](decisions/market.md#when-a-candle-request-changes-cancel-all). |
+| Sorting, merging or replaying trades | An older, higher trade arriving last can move the [entry limit](decisions/market.md#which-price-is-last) without advancing the [phone chart](decisions/channels.md#phone-chart). Check [what was recorded](decisions/research.md#coverage) too. |
+| Strategy identity, copy, restore or reorder | [An old exit can meet a restored ID](decisions/strategies.md#an-old-exit-and-a-restored-id). Follow both participants in a [Join](decisions/exits.md#joining-exits) to the next [session limit](decisions/strategies.md#session-limits) and [report](decisions/reports.md#identity). |
+| Editing price and protection together | [A change of phase](decisions/exits.md#which-fields-travel-together) can block an SL edit that would succeed by itself. |
+| Order of commands or settings echoes | [Cancel Buy can overtake Place](decisions/orders.md#why-a-later-cancel-can-run-first). Acknowledging the cancellation can still leave a fresh bid on the exchange. |
+| An apparently redundant write before entry | [Clearing Manual](decisions/orders.md#what-can-change-without-a-buy) can leave this buy unchanged and change [what manages the combined exit](decisions/exits.md#joining-exits) or [the next sale from Assets](decisions/exits.md#the-account-view). |
+| Order size, conversion or split | One click can produce [multiple workers](decisions/orders.md#when-one-click-exceeds-the-preset). Which can the terminal [match to the stop](decisions/exits.md#matching-a-later-stop-to-one-order)? |
+| Row order, fill flag or lookup by UID | [Partial fills](decisions/exits.md#phase) leave two live quantities. A [phone tap](decisions/channels.md#dragging-and-tapping-at-the-same-price), a drag and a [hedge-side Join](decisions/exits.md#moving-a-price-or-a-group) answer different questions. |
+| Emulation or hiding simulated trades | [Which engine placed the order?](decisions/orders.md#which-account-was-live) Check [Cancel All](decisions/exits.md#which-symbol-reaches-cancel-all), [real exposure](decisions/exits.md#the-account-view), [Panic](decisions/exits.md#panic) and [who can enter next](decisions/strategies.md#session-limits). |
 
-~~~mermaid
-flowchart TD
-  UI["Desktop or phone"] -->|"action and scope"| Entry["Trading core, market, side and size"]
-  Market["Market data provider"] -->|"quotes"| Entry
-  Rules["Order rule provider"] -->|"units and minimum size"| Entry
-  Setup["Strategy and settings"] -->|"exit terms"| Entry
-  Entry -->|"local command"| Queue["Feed command queue"]
-  Queue -->|"new or pending entry"| Sequence["Client settings sequence"]
-  Sequence -->|"entry after settings"| Core["Core and exchange"]
-  Queue -->|"stop edits and cancellations"| Core
-  Core -->|"worker snapshots"| Live["Live order stream"]
-  Live -->|"lines or table batch"| Line["Line history"]
-  Live -->|"table batch"| Rows["Orders and quantities"]
-  Line -->|"new UID"| Stop["Local stop follow-up"]
-  Rows -->|"fill and phase"| Stop
-  Stop -->|"per-order edit"| Queue
-  Core -->|"history pages and updates"| DB["Report replica"]
-  DB -->|"close and value"| Totals["Totals and notifications"]
-  DB -->|"trade identity"| Picture["Deal picture and replay"]
-  Archive["Order traces"] --> Picture
-  Market -->|"recorded prints"| Picture
-  Market -->|"tapes for simulation"| Tuner["Tuner"]
-  Picture -->|"saved prints may fill gaps"| Tuner
-  Tuner -->|"proposal after review"| Setup
-~~~
+### Persistence, services and analysis
 
-A drawn line does not publish the Orders table. A complete table cannot repair missing report pages. A tape can explain the market around a fill without recording the trader's actual fill.
+| You're changing | Follow this consequence |
+|---|---|
+| Queueing, retry or batching | Waiting for disk could [delay Cancel](decisions/runtime.md#can-a-history-change-leave-a-live-entry-on-the-exchange). Silently skipping a page could move the [checkpoint](decisions/reports.md#recovery) past a trade needed in a [move](decisions/cores.md#move-with-history). |
+| Reconnect, rename, update or move | Distinguish [process from connection](decisions/cores.md#what-came-back). [Renaming A on Station](decisions/cores.md#can-renaming-a-change-a-pending-stop-on-b) can affect a [pending stop on B](decisions/channels.md#the-order-was-sent-and-the-answer-was-lost). |
+| Disabling a connection | [Station](decisions/runtime.md#can-an-offline-core-keep-the-disk-full) waits for each configured session to list trades. [Desktop cleanup](decisions/research.md#which-tapes-survive-cleanup) can protect more markets after a core disappears. |
+| Tuner eligibility or saved settings | [A parameter left unlocked](decisions/research.md#when-a-checkbox-changes-the-sample) can disqualify a trade even for the baseline. [Requiring more prints after close](decisions/cores.md#when-a-tuner-edit-changes-recording-on-station) can change how long Station records. |
+| A read-only deal view | [Opening one trade](decisions/reports.md#how-opening-one-trade-changes-another-replay) can [compete with a download](decisions/runtime.md#when-a-deal-window-competes-with-a-download), add prints to shared storage and change [another replay](decisions/research.md#where-a-gap-matters). |
+| Sale reason, retention or cleanup | The [reason recorded](decisions/research.md#who-decided-to-sell) can change [which tapes survive](decisions/research.md#which-tapes-survive-cleanup), the [sample](decisions/research.md#sample) and the [settings sent back](decisions/research.md#apply). |
+| Time, totals or cache invalidation | [The highest ID can stay put](decisions/reports.md#same-last-record-three-results) while a [day closes](decisions/reports.md#time), a [strategy version](decisions/strategies.md#history) gains a loss or [another row changes valuation](decisions/reports.md#when-another-trade-changes-a-liquidation). |
+| Chat permissions, service owner or caller identity | [Who answers?](decisions/channels.md#ownership) Follow [queued delivery](decisions/channels.md#decided-queued-received), the [scope of a read](decisions/channels.md#which-state-was-read) and [what a confirmed action can still do](decisions/channels.md#what-did-approval-authorize). |
 
 ## Follow a request
 
-| Starting question | Follow the decisions in order |
+| What did the trader ask for? | Decisions along the way |
 |---|---|
-| I pressed Long. Which account and which price? | [Window and pointer](decisions/workspace.md#scope) → [provider](decisions/market.md#provider) → [price and units](decisions/orders.md#price-and-size) → [order admission](decisions/orders.md#dispatch) |
-| What will protect this entry? | [Manual and hook](decisions/strategies.md#manual) → [planned or fill-based take](decisions/orders.md#who-sets-the-exit) → [stop ownership](decisions/exits.md#stop-ownership) → [what survived](decisions/exits.md#phase) |
-| Cancel, move, join, Panic or close the position? | [Line and worker](decisions/exits.md#phase) → [scope and hedge side](decisions/exits.md#scope) → [account exposure](decisions/exits.md#the-account-view) → [reported result](decisions/reports.md#picture) |
-| Copy these strategies and start the selected ones | [Copy and identity](decisions/strategies.md#copy-or-move) → [checks and runtime](decisions/strategies.md#checked-running-and-allowed-to-trade) → [market and signal](decisions/market.md#alerts) → [next order](decisions/strategies.md#apply) |
-| Reproduce the chart and test a different stop | [Own fills and market path](decisions/reports.md#picture) → [recording](decisions/research.md#coverage) → [effect of a gap](decisions/research.md#where-a-gap-matters) → [sample](decisions/research.md#sample) → [save to each target](decisions/research.md#apply) |
-| Reconcile yesterday's profit across accounts | [Replica](decisions/reports.md#recovery) → [included trades](decisions/reports.md#which-trades-count) → [clocks](decisions/reports.md#time) → [units](decisions/reports.md#money) → [publication](decisions/runtime.md#publication) |
-| Restore my layout, settings and shortcuts | [Tab inheritance](decisions/workspace.md#what-belongs-to-a-tab) → [import](decisions/workspace.md#import-and-edit) → [save](decisions/cores.md#save) → [restore](decisions/workspace.md#restore) → [next trade](decisions/orders.md#target) |
-| Replace or move a core without losing track of it | [Identity](decisions/cores.md#identity) → [service and copy boundary](decisions/cores.md#updates-and-moves) → [readiness](decisions/cores.md#readiness) → [history](decisions/reports.md#recovery) → [station numbering](decisions/cores.md#station) |
-| Run Telegram on the VPS and act from the phone | [Bot owner](decisions/channels.md#ownership) → [data profile](decisions/cores.md#station) → [delivery](decisions/channels.md#pictures) → [action target](decisions/channels.md#phone-chart) → [new state](decisions/runtime.md#rows) |
+| Open here at this price | [Window and pointer](decisions/workspace.md#scope) → [price source](decisions/market.md#provider) → [terms](decisions/orders.md#price-and-size) → [dispatch](decisions/orders.md#dispatch) |
+| Protect the entry, even if it waits | [Manual or hook](decisions/strategies.md#manual) → [planned vs fill-based take](decisions/orders.md#who-sets-the-exit) → [pending trigger](decisions/orders.md#a-trigger-is-already-a-worker) → [stop ownership](decisions/exits.md#stop-ownership) |
+| Cancel, move, join or close | [Worker phase](decisions/exits.md#phase) → [scope](decisions/exits.md#scope) → [account exposure](decisions/exits.md#the-account-view) → [observed fills](decisions/reports.md#what-filled) |
+| Copy strategies and start the selection | [Identity](decisions/strategies.md#copy-or-move) → [checks and runtime](decisions/strategies.md#checked-running-and-allowed-to-trade) → [signal](decisions/strategies.md#a-signal-without-an-order) → [working order](decisions/strategies.md#the-order-already-on-the-book) |
+| Reconcile yesterday's profit | [Replica](decisions/reports.md#recovery) → [eligible rows](decisions/reports.md#which-trades-count) → [clock](decisions/reports.md#time) → [units](decisions/reports.md#money) → [publication](decisions/runtime.md#publication) |
+| Try a wider stop, then use it live | [Recorded trade](decisions/reports.md#picture) → [verification](decisions/research.md#evidence) → [gaps](decisions/research.md#where-a-gap-matters) → [holdout](decisions/research.md#training-and-holdout) → [write](decisions/research.md#apply) |
+| Restore a profile on another machine | [Import](decisions/workspace.md#import-and-edit) → [ownership](decisions/cores.md#identity) → [recovery](decisions/workspace.md#restore) → [next order](decisions/orders.md#target) |
+| Replace a core without losing trades | [Identity](decisions/cores.md#identity) → [stop and copy](decisions/cores.md#move-with-history) → [return](decisions/cores.md#readiness) → [Station mapping](decisions/cores.md#station) |
+| Move Telegram to the VPS and trade from the phone | [Handover](decisions/channels.md#moving-the-bot-and-bringing-it-back) → [available data](decisions/cores.md#what-arrives-on-another-computer) → [phone command](decisions/channels.md#phone-chart) → [what appeared](decisions/runtime.md#rows) |
 
 ## Start from the symptom
 
-| Observation | First distinction | Where the two paths separate |
-|---|---|---|
-| BUY, 30% filled, P&L on the full size | Worker phase vs filled flag vs remaining quantity | [Three out of ten](decisions/exits.md#phase) · [phone quantity](decisions/channels.md#phone-chart) |
-| Start reached more strategies than shown | Filtered rows vs participating cores vs fleet button | [Selection](decisions/strategies.md#checked-running-and-allowed-to-trade) · [workspace](decisions/workspace.md#scope) |
-| Tapped Take and an entry moved | Market fallback vs a specific order UID | [Phone gesture](decisions/channels.md#phone-chart) · [live legs](decisions/exits.md#phase) |
-| Right chart, wrong account | Quote provider vs trading core vs owner of the clicked line | [Scope](decisions/workspace.md#scope) · [routing](decisions/market.md#provider) · [phone](decisions/channels.md#phone-chart) |
-| Heard a signal, no card or order | Newest event vs newest eligible sound vs an actual worker | [Detect fan-out](decisions/market.md#alerts) · [runtime selection](decisions/strategies.md#checked-running-and-allowed-to-trade) |
-| Stop appeared late or changed price | Waiting for UID vs waiting for fill vs stale configuration | [Follow-up](decisions/exits.md#stop-ownership) · [two writers](decisions/strategies.md#writes) |
-| Cancel seemed slow | Old command vs blocked publication vs late frame | [Feed](decisions/runtime.md#feed) · [retirement](decisions/runtime.md#rows) · [line disappearance](decisions/exits.md#when-a-line-outlives-a-row) |
-| Deleted history returned | Live replica vs offline connection vs archive | [Storage confirmation and resync](decisions/reports.md#why-deleted-history-can-return) · [identity](decisions/cores.md#identity) |
-| Totals changed without a new row | Existing close, new rate or new day | [Frontier](decisions/reports.md#recovery) · [valuation](decisions/reports.md#money) · [calendar](decisions/reports.md#time) |
-| Replay fills a take above its limit | Market already through on arrival vs crossing a resting take | [Arrival price](decisions/research.md#what-the-exit-needs-from-before-the-fill) · [recording](decisions/research.md#coverage) |
-| A result with no completed tapes | Answered strategy pair vs all replies on a tape | [Comparison](decisions/research.md#sample) · [available history](decisions/research.md#coverage) |
-| Chart repaints or a neighbouring chart disappears | Wake vs actual draw vs a blit outside the slot | [Counters](decisions/runtime.md#is-the-panel-doing-the-work) · [canvas and cache](decisions/market.md#canvas) · [stack ownership](decisions/workspace.md#what-belongs-to-a-tab) |
-| Core package times out | First install on PC, install over SSH or update of a running core | [Machine doing the download](decisions/cores.md#updates-and-moves) · [version after restart](decisions/cores.md#readiness) |
-| One loss alert for two connections | Restart in progress vs waiting for a turn vs two cores at one IP | [Readiness and warnings](decisions/cores.md#warnings) · [update queue](decisions/cores.md#updates-and-moves) |
-| A warning remains but the graph is empty | Episode vs live and stored measurements | [Warning sources](decisions/cores.md#warnings) · [render layers](decisions/market.md#layers) |
-| The bot answered but the deal picture never arrived | Report access vs eligibility vs printable data by deadline | [Notice](decisions/channels.md#why-a-card-can-be-absent) · [picture deadlines](decisions/channels.md#pictures) |
-| The agent and desktop give different results | Serving host, replica and measurement time | [Agent evidence](decisions/channels.md#agent-requests) · [version history](decisions/strategies.md#history) |
-| Settings came back after a restart | Last rendered value vs last applied edit vs last durable snapshot | [Persistence](decisions/runtime.md#shutdown) · [window pair](decisions/workspace.md#restore) · [configuration pair](decisions/cores.md#save) |
+| What the trader sees | What would distinguish the explanations? |
+|---|---|
+| Right coin, wrong account | Separate [quote provider](decisions/market.md#provider), [recipient of the action](decisions/workspace.md#scope) and [owner of the line](decisions/exits.md#a-command-in-flight). |
+| The same position shows two profits | Separate the [valuation price](decisions/market.md#which-price-values-the-position) from the [quantity](decisions/exits.md#phase) used by each reader. |
+| A BUY is 30% filled but profit uses the whole amount | Compare [worker phase and quantity basis](decisions/exits.md#phase) with [what the phone received](decisions/channels.md#whose-line-and-whose-money). |
+| The phone opened a trade for my cancelled bid | A [buy leg's closing timestamp](decisions/channels.md#when-the-order-disappears) can survive cancellation without an execution. |
+| I tapped Take and bought more | Was the gesture aimed at a [specific order or a market](decisions/channels.md#dragging-and-tapping-at-the-same-price)? What [could move](decisions/exits.md#moving-a-price-or-a-group) at dispatch? |
+| A limit appeared after cancellation | Which [worker or market](decisions/exits.md#cancel-which-orders) did the action address? What was [still waiting for settings](decisions/orders.md#why-a-later-cancel-can-run-first)? |
+| Stop late, absent or at a different price | Distinguish [waiting for a UID](decisions/exits.md#matching-a-later-stop-to-one-order), waiting for a fill and [another settings writer](decisions/strategies.md#writes). |
+| Cancel was slow | Separate [command age](decisions/runtime.md#feed), [line retirement](decisions/exits.md#when-a-line-outlives-a-row) and [the presented frame](decisions/runtime.md#which-changes-deserve-a-frame). |
+| A sale withdrew one bid and spared a pending order | Follow [the first cancellation that succeeded](decisions/exits.md#when-a-sale-removes-another-entry). |
+| The bid is gone but a sale followed | A [trigger from another strategy](decisions/strategies.md#when-an-unfilled-bid-can-sell-another-position) can outlive the bid. Check [how the sale was attributed](decisions/research.md#who-decided-to-sell). |
+| More strategies started than I could see | Which [selection survived](decisions/strategies.md#checked-running-and-allowed-to-trade)? Did the button [include hidden cores](decisions/cores.md#what-did-start-start)? |
+| Sound but no card or entry | Compare [sound and chart](decisions/market.md#one-detect-several-decisions), [desktop and phone cards](decisions/market.md#one-signal-on-the-desktop-and-phone) and [trading permission](decisions/strategies.md#a-signal-without-an-order). |
+| A chart repaints or a neighbour disappears | Compare [wakes, draws and timed work](decisions/runtime.md#is-the-panel-doing-the-work) with [the actual drawing area](decisions/market.md#canvas). |
+| Saved values came back after restart | Was the edit [live or in a draft](decisions/workspace.md#where-a-draft-stops-being-private)? Which [file pair](decisions/cores.md#save) could be recovered? |
+| Unchecking a strategy changed past profit | Follow [the filter applied now](decisions/reports.md#which-strategies-count-today) back to the [strategy at entry](decisions/strategies.md#history). |
+| Deleted history returned | Check [who can resupply rows](decisions/reports.md#why-deleted-history-can-return) and [whose ID they carry](decisions/cores.md#identity). |
+| Totals changed without a new trade | Compare [an older open record](decisions/reports.md#same-last-record-three-results), [valuation](decisions/reports.md#money) and [a date boundary](decisions/reports.md#time). |
+| Replay missed a stop I see on the chart | Compare [ticker and print times](decisions/market.md#what-price-did-the-stop-see) with the [orders and fills we observed](decisions/reports.md#what-filled). |
+| Verification agrees with a stop but replay reports profit | A [touch of a resting take](decisions/research.md#did-the-model-reproduce-the-original) can end a simulation early. |
+| Replay sold above my limit | Was the order [already through the market on arrival](decisions/research.md#what-the-exit-needs-from-before-the-fill)? Did the [recording cover the wait](decisions/research.md#coverage)? |
+| Adding a strategy removed a run | [How each venue picks its strategies](decisions/research.md#why-adding-a-strategy-can-remove-a-run) also determines which fees apply. |
+| Results with zero tapes complete | A [current/variant pair](decisions/research.md#a-result-with-zero-tapes-complete) and an entire tape can finish at different times. |
+| Download timed out | [Who fetched the package?](decisions/cores.md#which-machine-changes) Was this an install, an update or [a wait for the new process](decisions/cores.md#updating-three-cores)? |
+| One outage warning for two cores, or a warning with no graph | Separate [expected loss, detection, persisted evidence](decisions/cores.md#warnings) and [waiting for an update slot](decisions/cores.md#updating-three-cores). |
+| A picture arrived from a core I excluded | The [text and photo rules](decisions/channels.md#which-event-starts-the-clock) share access checks but differ in scope. |
+| The bot answered but no picture arrived | Check [chat eligibility and delivery](decisions/channels.md#why-a-card-can-be-absent), then [data available by the drawing deadline](decisions/channels.md#pictures). |
+| Backtest events changed when I reopened them | [Event details](decisions/channels.md#why-can-a-backtest-read-need-the-calculator) can be recomputed with more history. |
+| The agent disagrees with the desktop | Compare [host, replica and measurement time](decisions/channels.md#which-state-was-read), then the [strategy recorded at entry](decisions/strategies.md#history). |
 
-## Cross-checks
+## Where the paths meet
 
-The venue, mode and choice of provider affect what **can** happen. To establish what did happen, match the actual request, process, order, reply and subsequent state. Use isolated fixtures without live accounts for trading cases.
+Three units fill on a bid for ten at 100. At 101 the [row](decisions/exits.md#phase) can show +10, then +3 after the remaining bid is cancelled and a take appears. Nothing sold. The quantity behind the estimate changed.
 
-* Trade commands and settings meet at order terms and assignment of protection.
-* Moves, status and reports meet at the last committed trade, the returning process and who can restart.
-* Replay and strategies meet when a proposal becomes an order.
-* Station and messaging, charts and workspace meet at the owner of a line, a delayed action and the first frame after restore.
-* When simplifying, compare the old and new point of observation, including hidden panels, old files and the first event after inactivity.
+| The first place a difference can be seen | What that observation still leaves open |
+|---|---|
+| Terminal accepted a click | [Feed admission](decisions/runtime.md#feed), [required settings](decisions/orders.md#dispatch), SDK handoff and exchange acceptance are separate events. |
+| A new worker appears | A [stop follow-up](decisions/exits.md#stop-ownership) needs the correct worker. Its line and [Orders row](decisions/runtime.md#rows) can arrive separately. |
+| A position exists | More of the entry can still fill. A position alone cannot tell you the remaining quantity of [each take](decisions/exits.md#joining-exits). |
+| A worker disappears | The [report](decisions/reports.md#recovery), [observed fills](decisions/reports.md#what-filled) and [market tape](decisions/research.md#coverage) have separate sources. The public tape cannot identify the trader. |
+
+## Experimental method
+
+For a complex change extend the affected part in **four successive passes**. A small change can fit in a review. Let the links determine how far to investigate and the trader's request determine what to change.
+
+1. **Start from the trader.** What should still be possible at the next price change? Trace what the application already does. Which part of the request would go unmet if you changed nothing?
+2. **Follow the first difference.** Track the value, owner, units, ordering, frequency and lifetime through each reader until a decision changes or the paths become equivalent. Find two similar cases that should diverge, and one that must stay unchanged. Predict each outcome from the trader’s intent before checking the implementation.
+3. **Have a fresh reader work backwards.** Start at the open order, the balance or the restored display. Which other path could produce it? What evidence would tell them apart?
+4. **Resolve differences in code.** Follow each path through the actual callers in the application. Check what work disappears and what it costs at idle. Separate unrelated defects. Write the deciding condition beside its consequence. Link to it both where someone would start making the change and where the trader would notice it.
+
+### Before changing a shared mechanism
+
+* **Same first result, different next action.** A bare remote entry can work with the core's Manual switch on or off. Before removing the Manual switch write, check [SL before the first fill](decisions/exits.md#before-the-first-fill) and [which strategy inherits the next Join](decisions/exits.md#joining-exits).
+* **Same query, different answers.** Removing the last selected core can expand a filter during [one Assets rebuild](decisions/workspace.md#when-removing-one-core-adds-another). Reusing the earlier result for balances could hide the remaining account. Hiding a core and removing it are different operations.
+* **No reader, no work.** With [SellLevel](decisions/research.md#where-a-gap-matters) off, replay can skip sorting its private list of bars. EMA may still need the source bars. A negative delay can still schedule an adjustment.
+
+### Where an existing check stops
+
+A quantity helper may be tested with 25% progress and the filled flag off, while [live conversion](decisions/exits.md#phase) supplies a filled flag. Verify the producer actually reaches the reader with the inputs you think it does. For a round trip, compare with an [independent producer](decisions/workspace.md#follow-an-imported-value-into-the-order) too.
+
+### Cross-checks
+
+A code path establishes what **can** happen. To explain an actual incident, match the request, process, order, reply and next observed state. Use isolated data without live accounts for trading checks.
