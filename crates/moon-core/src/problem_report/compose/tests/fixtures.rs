@@ -1,0 +1,287 @@
+//! Independently specified facts for full-file comparisons.
+
+use super::*;
+use crate::problem_report::{
+    history::{EventKind, HistoryEvent},
+    runs::{CrashRecord, Incident, OpenFreeze, Verdict},
+};
+
+/// Real and emulated counts are measured independently of visibility.
+fn core(uid: u64) -> CoreFacts {
+    let mut c = CoreFacts {
+        uid,
+        exchange: Some("Binance F".into()),
+        link: Some(Link::Ready),
+        ping_ms: Some(24),
+        market_age: Age::Millis(100),
+        compact: Some(false),
+        build: Some("7.73 N8".into()),
+        feed_on: Some(true),
+        order_age: Age::Millis(400),
+        open: Some(1),
+        emulator: Some(0),
+        ..Default::default()
+    };
+    if uid == 3 {
+        c.exchange = Some("Bybit F".into());
+        c.since_ms = Some(CLICK - 120_000);
+        c.ping_ms = Some(61);
+        c.market_age = Age::Millis(400);
+        c.compact = Some(true);
+        c.order_age = Age::Millis(600);
+        c.open = Some(7);
+        c.emulator = Some(2);
+    } else if uid == 4 {
+        c.exchange = Some("Gate F".into());
+        c.link = Some(Link::Silent);
+        c.since_ms = Some(CLICK - 360_000);
+        c.ping_ms = None;
+        c.market_age = Age::Millis(360_000);
+        c.compact = None;
+        c.build = Some("7.72".into());
+        c.order_age = Age::Millis(360_000);
+        c.open = None;
+        c.emulator = None;
+    }
+    c
+}
+
+/// Distinguish an invalid time window from a recoverable exchange refusal.
+fn deal(bad_time: bool) -> Origin {
+    let trade = Trade {
+        order: Order {
+            uid: 3,
+            coin: Some("SOL".into()),
+            task: Some(48190),
+            side: Some("LONG".into()),
+            strategy: Some(1),
+        },
+        opened: Some(if bad_time {
+            at(11, 6, 28)
+        } else {
+            at(10, 56, 27)
+        }),
+        closed: Some(at(11, 6, 27)),
+        offset_secs: Some(0),
+    };
+    let display = if bad_time {
+        DealDisplay {
+            failure: Some("время закрытия раньше времени открытия, показать нечего".into()),
+            screen: Some("«У сделки некорректное время открытия или закрытия.»".into()),
+            reason: Some("DegenerateWindow, повтор не поможет".into()),
+            ..Default::default()
+        }
+    } else {
+        DealDisplay {
+            failure: Some("биржа не отдала свечи, HTTP 503".into()),
+            screen: Some("«Не удалось получить данные с биржи. Можно повторить.»".into()),
+            candles: Some(
+                "SOLUSDT, окно 04:56:27 .. 13:06:27, отказ на первой странице: HTTP 503".into(),
+            ),
+            ticks: Some(
+                "загрузка включена; из архива ядра: пусто, спрошено до свечей и после".into(),
+            ),
+            exchange_ticks: Some("у биржи не запрашивались, до них не дошло".into()),
+            reason: None,
+        }
+    };
+    Origin::Deal { trade, display }
+}
+
+/// The record and the current build share a revision but not a start time.
+pub(super) fn crash(case: &str) -> CrashFacts {
+    let linux = case == "linux";
+    let at = at(11, 19, 40);
+    let mut crash = CrashRecord {
+        id: "run".into(),
+        ..Default::default()
+    };
+    if case == "panic" {
+        crash.panics.push(Incident {
+            at,
+            thread: Some("main".into()),
+            location: Some("moon-ui-gpui/src/panels/report/rows.rs:218:31".into()),
+            text: Some("index out of bounds".into()),
+            frames: vec!["moonterminal moonterminal::panels::report::rows::cell".into()],
+            ..Default::default()
+        });
+        crash.count = 1;
+    } else {
+        let process = if linux {
+            "rss_mb=6812"
+        } else {
+            "working_set=6812MiB (peak 6812MiB) commit=7204MiB handles=2140 user_objects=412 gdi_objects=388"
+        };
+        crash.native = Some(Incident {
+            at,
+            thread: Some(0x2B1Cu32.to_string()),
+            code: Some(if linux { 11u32 } else { 0xC0000005 }.to_string()),
+            address: Some(0x7FF6A1BA4F2Cu64.to_string()),
+            frames: vec!["moonterminal +0x1A4F2C".into()],
+            process: Some(process.into()),
+            dump: Some("written".into()),
+            ..Default::default()
+        });
+    }
+    CrashFacts {
+        crash,
+        run: Some(run()),
+        platform: if linux {
+            crash_text::Platform::Posix
+        } else {
+            crash_text::Platform::Windows
+        },
+        main_thread: Some(true),
+    }
+}
+
+/// Freeze start and last heartbeat are different times, both before the new launch.
+pub(super) fn case(name: &str) -> ReportInput {
+    let mut i = input();
+    let linux = name == "linux";
+    i.system = SystemFacts {
+        build: Some("1a41606af".into()),
+        release_base: Some("v0.74.1".into()),
+        moon_ui: Some("1f19995".into()),
+        uptime_ms: Some(18_720_000),
+        os: Some(
+            if linux {
+                "Ubuntu 24.04, X11"
+            } else {
+                "Windows 11 Pro 26300"
+            }
+            .into(),
+        ),
+        threads: Some(16),
+        ram_mb: Some(32768),
+        screens: vec![
+            Screen {
+                width: 2560,
+                height: 1440,
+                scale: Some(1.25),
+                main: Some(true),
+            },
+            Screen {
+                width: 1920,
+                height: 1080,
+                scale: Some(1.0),
+                main: Some(false),
+            },
+        ],
+        cpu_percent: Some(3),
+        total_cpu_percent: Some(9),
+        gpu_percent: (!linux).then_some(11),
+        rss_mb: Some(1434),
+        fps: Some(60),
+        windows: vec!["главное (MANUAL, Скальпинг)".into()],
+        theme: Some("светлая".into()),
+        language: Some("русский".into()),
+        font_percent: Some(100),
+        diagnostics: Some(false),
+        crashes_in_day: Some(0),
+    };
+    let mut c = core(match name {
+        "silent" => 4,
+        "deal" | "badtime" | "waiting" | "hidden" | "compact" | "second" => 3,
+        _ => 1,
+    });
+    i.words = "на ядре стоят ордера, а в терминале половины нет".into();
+    match name {
+        "empty" => i.words = " \n ".into(),
+        "deal" | "badtime" => {
+            i.words = "сделка не открывается, пишет ошибку".into();
+            i.origin = deal(name == "badtime");
+        }
+        "windows" | "linux" | "panic" => {
+            let at = at(11, 19, 40);
+            i.system.crashes_in_day = Some(1);
+            i.system.uptime_ms = Some(120_000);
+            i.words = "открывал отчёт за год".into();
+            i.origin = Origin::Crash { at };
+            i.last_crash = Some(crash(name));
+            i.logs = logs::LogRequest::ending_at(CLICK, &Verdict::Crash { at });
+        }
+        "frozen" => {
+            i.words = "переключил пресет, и всё встало".into();
+            i.system.uptime_ms = Some(120_000);
+            let mut r = run();
+            let since = at(11, 19, 2);
+            r.start = at(6, 9, 50);
+            r.last_alive = at(11, 19, 55);
+            r.freeze = Some(OpenFreeze {
+                since,
+                operation: Some("смена пресета «Скальпинг»".into()),
+            });
+            i.logs = logs::LogRequest::ending_at(
+                CLICK,
+                &Verdict::Frozen {
+                    since,
+                    last_alive: r.last_alive,
+                    operation: None,
+                },
+            );
+            i.origin = Origin::Frozen {
+                since,
+                run: Box::new(r),
+            };
+        }
+        "update" => i.system.uptime_ms = Some(1_020_000),
+        "feed_off" => c.feed_on = Some(false),
+        "waiting" => {
+            c.history.complete_from_ms = Some(CLICK - 1_800_000);
+            let mut waiting = vec![];
+            for (uid, coin) in [(48204, "ENAUSDT"), (48207, "PNUTUSDT")] {
+                waiting.push(WaitingOrder {
+                    uid,
+                    coin: coin.into(),
+                });
+                c.history.events.push(HistoryEvent {
+                    at_ms: at(11, 19, 51),
+                    kind: EventKind::Waiting {
+                        uid,
+                        coin: coin.into(),
+                        created_ms: None,
+                    },
+                });
+            }
+            c.waiting = Some(waiting);
+        }
+        "hidden" | "second" => {
+            let detached = name == "second";
+            i.table = Some(TableFacts {
+                detached: Some(detached),
+                rows: vec![TableRow {
+                    uid: 3,
+                    shown: Some(3),
+                    hidden: Some(2),
+                    hidden_by: Some("вид: реальные".into()),
+                    changed_ms: None,
+                }],
+                all_cores: Some(true),
+                own_group: Some(true),
+                kind: Some("реальные".into()),
+                coin_mask: Some(false),
+                strategy_mask: Some(false),
+                source: Some("все".into()),
+                current_market: Some(false),
+            });
+            if detached {
+                i.origin = Origin::Hotkey {
+                    window: Some("отдельное окно «Ордера · группа»".into()),
+                };
+                i.system.windows.push("Ордера · группа".into());
+            } else {
+                i.charts.push(Chart {
+                    coin: Some("SOL".into()),
+                    updated_ms: Some(at(11, 20, 2)),
+                });
+            }
+        }
+        "compact" | "no_cores" | "no_disk" | "silent" => {}
+        _ => panic!("unknown fixture"),
+    }
+    if name != "no_cores" {
+        i.cores.push(c);
+    }
+    i
+}

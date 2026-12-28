@@ -1,6 +1,6 @@
 //! Reconstruct a crash section from named fields. No raw diagnostics file is consulted.
 
-use super::runs::{self, CrashRecord, Incident, RunRecord, Verdict};
+use super::runs::{self, CrashRecord, Incident, RunRecord};
 use crate::applog;
 
 const UNKNOWN: &str = "неизвестно";
@@ -44,12 +44,21 @@ fn number(value: &Option<String>, format: impl FnOnce(u64) -> String) -> String 
 }
 
 /// Use only the relative source name or a final file component for an external location.
-fn location(event: &Incident) -> Field {
+pub(super) fn location(event: &Incident) -> Field {
     let Some(value) = event.location.as_deref() else {
         return lit(UNKNOWN);
     };
     let normalized = value.replace('\\', "/");
-    let relative = normalized.starts_with("crates/") && !normalized.split('/').any(|p| p == "..");
+    let relative = normalized.split_once("/src/").is_some_and(|(root, tail)| {
+        !root.contains(['/', ':'])
+            && !normalized.split('/').any(|p| matches!(p, "" | "." | ".."))
+            && tail.rsplit_once(':').is_some_and(|(file, col)| {
+                col.parse::<u32>().is_ok()
+                    && file.rsplit_once(':').is_some_and(|(path, line)| {
+                        !path.contains(':') && line.parse::<u32>().is_ok()
+                    })
+            })
+    });
     external(if relative {
         Some(&normalized)
     } else {
@@ -178,10 +187,9 @@ pub fn section(
     platform: Platform,
 ) -> Option<Section> {
     let run = run.filter(|r| r.id == crash.id);
-    let Verdict::Crash { at } = runs::verdict(run, Some(crash)).verdict else {
-        return None;
-    };
-    let event = crash.native.as_ref().or_else(|| crash.panics.last())?;
+    let assessment = runs::verdict(run, Some(crash));
+    let event = assessment.fatal.as_ref()?;
+    let at = event.at;
     let (date, time) = applog::split_unix_ms(at);
     let stamp = match (date.get(8..10), date.get(5..7), time.get(..8)) {
         (Some(d), Some(m), Some(t)) if at > 0 => format!("{d}.{m} {t} UTC"),
@@ -252,7 +260,20 @@ pub fn section(
     let before = lines.len();
     for (index, raw) in event.frames.iter().enumerate() {
         if let Some(name) = frame(raw, panic) {
-            lines.push(vec![lit(format!("{index:4}: ")), external(Some(&name))]);
+            let mut line = vec![lit(format!("{index:4}: "))];
+            // A module joined to a hex offset resembles a credential. Clean the name alone.
+            if let Some((module, hex)) = name.rsplit_once("+0x").filter(|(_, hex)| {
+                !panic
+                    && !hex.is_empty()
+                    && hex.len() <= 16
+                    && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            }) {
+                line.push(external(Some(module)));
+                line.push(lit(format!("+0x{hex}")));
+            } else {
+                line.push(external(Some(&name)));
+            }
+            lines.push(line);
         }
     }
     if before == lines.len() {

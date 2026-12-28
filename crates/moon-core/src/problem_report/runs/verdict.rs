@@ -20,6 +20,8 @@ pub enum Verdict {
 #[derive(Debug)]
 pub struct Assessment {
     pub verdict: Verdict,
+    /// The exact incident selected by the verdict, even if a caught panic followed it.
+    pub fatal: Option<Incident>,
     pub survived: Vec<Incident>,
     /// Unresolved panics in sequence order, including causes preceding a secondary abort.
     pub unresolved: Vec<Incident>,
@@ -42,10 +44,11 @@ pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessme
                 })
     });
     unresolved.sort_by_key(|p| p.sequence);
-    let outcome = if let Some(event) = aborted
+    let incident = aborted
         .or_else(|| crash.and_then(|c| c.native.as_ref()))
-        .or_else(|| unresolved.last())
-    {
+        .or_else(|| unresolved.last());
+    let fatal = incident.cloned();
+    let outcome = if let Some(event) = incident {
         Verdict::Crash { at: event.at }
     } else if let Some((r, open)) = run
         .filter(|r| r.state == State::Running)
@@ -61,6 +64,7 @@ pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessme
     };
     Assessment {
         verdict: outcome,
+        fatal,
         survived,
         unresolved,
         opening_report: run.is_some_and(|r| r.opening_report),
