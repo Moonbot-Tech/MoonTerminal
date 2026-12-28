@@ -225,6 +225,10 @@ impl MarketDataSource {
     pub fn catalog_revision(&self, core: CoreId) -> Option<(CoreId, u64, u64)> {
         let inner = self.inner.read().expect("market source poisoned");
         let provider = inner.core_provider.get(&core).copied()?;
+        #[cfg(feature = "test-support")]
+        if let Some(markets) = inner.seeded.get(&provider) {
+            return Some((provider, 0, markets.len() as u64));
+        }
         let (epoch, catalog) = inner
             .clients
             .get(&provider)
@@ -350,6 +354,16 @@ impl MarketDataSource {
         let client = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.market_provider(core, market)?;
+            #[cfg(feature = "test-support")]
+            if inner
+                .seeded
+                .get(&provider)
+                .is_some_and(|m| m.contains_key(market))
+            {
+                let store = inner.store.read().expect("market store poisoned");
+                let (bid, ask) = store.view(provider, market)?.book.best_bid_ask()?;
+                return Some(f64::from(if asks { ask } else { bid })).filter(|p| live(*p));
+            }
             inner
                 .clients
                 .get(&provider)
@@ -773,6 +787,10 @@ impl MarketDataSource {
         let client = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.order_rule_provider(core)?;
+            #[cfg(feature = "test-support")]
+            if let Some((tick, _)) = inner.seeded.get(&provider).and_then(|m| m.get(market)) {
+                return Some(*tick);
+            }
             inner.clients.get(&provider).and_then(SharedMoonClient::get)
         };
         let Some(client) = client else {
@@ -1311,6 +1329,10 @@ impl MarketDataSource {
         let client = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.order_rule_provider(core)?;
+            #[cfg(feature = "test-support")]
+            if let Some((_, rules)) = inner.seeded.get(&provider).and_then(|m| m.get(market)) {
+                return Some(*rules);
+            }
             inner
                 .clients
                 .get(&provider)

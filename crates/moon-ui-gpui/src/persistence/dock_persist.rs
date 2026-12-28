@@ -263,7 +263,7 @@ struct RegisteredInstances(HashSet<String>);
 impl Global for RegisteredInstances {}
 
 /// Register copies after the bare factories have captured the backend and epoch.
-/// Replaying a leaf under its bare name keeps the existing view-state decoders.
+/// Detachable copies share their constructor with the detached window.
 pub(crate) fn register_instances(
     cx: &mut App,
     _backend: &Entity<Backend>,
@@ -289,70 +289,6 @@ pub(crate) fn register_instances(
                 group: group.clone(),
             };
             let inner: Rc<dyn moon_ui::PanelView> = match kind {
-                K::Orders => Rc::new(cx.new(|cx| {
-                    crate::panels::OrdersPanel::for_block(
-                        backend.clone(),
-                        block.clone(),
-                        info,
-                        window,
-                        cx,
-                    )
-                })),
-                K::CoreStatus => Rc::new(cx.new(|cx| {
-                    crate::panels::CoreStatusView::for_block(
-                        backend.clone(),
-                        block.clone(),
-                        false,
-                        window,
-                        cx,
-                    )
-                })),
-                K::Assets => Rc::new(cx.new(|cx| {
-                    let mut panel = crate::panels::AssetsView::restored_group(
-                        backend.clone(),
-                        group,
-                        window,
-                        cx,
-                    );
-                    panel.set_block(block.clone(), cx);
-                    panel
-                })),
-                K::Figures => Rc::new(cx.new(|cx| {
-                    crate::panels::AlertsPanel::for_block(
-                        backend.clone(),
-                        block.clone(),
-                        Some(info),
-                        window,
-                        cx,
-                    )
-                })),
-                K::Report => Rc::new(cx.new(|cx| {
-                    let mut panel =
-                        crate::panels::ReportPanel::new(backend.clone(), group, window, cx);
-                    panel.set_block(block.clone(), cx);
-                    panel
-                })),
-                K::Coins => Rc::new(cx.new(|cx| {
-                    let mut panel =
-                        crate::panels::CoinsPanel::new(backend.clone(), group, false, cx);
-                    panel.set_block(block.clone(), cx);
-                    panel
-                })),
-                K::News => Rc::new(cx.new(|cx| {
-                    crate::panels::NewsView::for_block(backend.clone(), block.clone(), window, cx)
-                })),
-                K::Log => Rc::new(cx.new(|cx| {
-                    let mut panel =
-                        crate::panels::LogPanel::new(backend.clone(), group, window, cx);
-                    panel.set_block(block.clone(), cx);
-                    panel
-                })),
-                K::BtcMini => Rc::new(cx.new(|cx| {
-                    let mut panel =
-                        crate::panels::BtcMiniPanel::new(backend.clone(), group, window, cx);
-                    panel.set_block(block.clone(), cx);
-                    panel
-                })),
                 K::Detects => Rc::new(cx.new(|cx| {
                     let mut panel = crate::panels::DetectsPanel::new(
                         backend.clone(),
@@ -383,16 +319,7 @@ pub(crate) fn register_instances(
                         )
                     }))
                 }
-                K::Books => {
-                    let mut bare = panel_state_with_group(kind.panel_name(), &group);
-                    if let PanelInfo::Panel(_) = info {
-                        bare.info = info.clone();
-                    }
-                    let moon_ui::DockItem::Panel(inner) = bare.to_item(window, cx) else {
-                        unreachable!("a PanelInfo::Panel leaf always builds a panel")
-                    };
-                    inner
-                }
+                _ => registry::build_copy(kind, &backend, &block, info, false, window, cx).panel,
             };
             InstancePanel::wrap(block, inner)
         });

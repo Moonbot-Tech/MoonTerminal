@@ -700,9 +700,16 @@ impl Render for ChartTabs {
             .pr(design::ui_px(cx, 6.0))
             .gap(design::ui_px(cx, design::CHROME_GAP))
             .children(sections);
+        let slot = self.book_slot.clone();
         v_flex()
             .size_full()
             .relative()
+            .child(
+                canvas(move |bounds, _, _| slot.set(bounds), |_, _, _, _| ())
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
+            )
             .when(self.strip_visible(), |root| {
                 root.child(
                     // Tabs yield (`flex_1 min_w_0`); the right chrome cluster is a real flex sibling,

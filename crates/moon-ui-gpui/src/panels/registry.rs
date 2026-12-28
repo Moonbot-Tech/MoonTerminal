@@ -22,10 +22,12 @@ use gpui::{AnyView, App, AppContext, Entity, Window};
 use moon_ui::{MoonDataTableState, PanelInfo, PanelView};
 
 use crate::Backend;
+use crate::panels::instance::BlockCx;
 use crate::panels::{
     AlertsPanel, AssetsView, BtcMiniPanel, CoinsPanel, CoreStatusView, ExchangeBooksPanel,
     LogPanel, NewsView, OrdersPanel, ReportPanel,
 };
+use moon_core::config::presets::ids::BlockKind;
 
 /// A detached-window panel plus the optional auto-width reset binding its window header exposes.
 ///
@@ -99,6 +101,140 @@ impl DockPanelKind {
         cx: &mut App,
     ) -> DetachedContent {
         (self.mk_detached)(backend, group, window, cx)
+    }
+}
+
+/// Keep the concrete view for detached roots and the panel interface for docks.
+pub(crate) struct CopyPanel {
+    pub(crate) panel: Rc<dyn PanelView>,
+    pub(crate) content: DetachedContent,
+}
+
+impl CopyPanel {
+    /// Erase the type only after any detached table has switched its width context.
+    fn new<T: gpui::Render + 'static>(
+        panel: Entity<T>,
+        widths_reset: Option<(&'static str, Entity<MoonDataTableState>)>,
+    ) -> Self
+    where
+        Entity<T>: PanelView,
+    {
+        Self {
+            panel: Rc::new(panel.clone()),
+            content: DetachedContent {
+                view: panel.into(),
+                widths_reset,
+            },
+        }
+    }
+}
+
+/// Restore a named copy with the same block identity on either side of a detach.
+pub(crate) fn build_copy(
+    kind: BlockKind,
+    backend: &Entity<Backend>,
+    block: &BlockCx,
+    info: &PanelInfo,
+    detached: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> CopyPanel {
+    let group = block.group.clone();
+    match kind {
+        BlockKind::Orders => {
+            let p = cx
+                .new(|cx| OrdersPanel::for_block(backend.clone(), block.clone(), info, window, cx));
+            let reset = detached.then(|| {
+                p.update(cx, |p, cx| p.mark_table_detached(cx));
+                ("orders-reset-widths-win", p.read(cx).table_state())
+            });
+            CopyPanel::new(p, reset)
+        }
+        BlockKind::CoreStatus => {
+            let p = cx.new(|cx| {
+                CoreStatusView::for_block(backend.clone(), block.clone(), detached, window, cx)
+            });
+            let reset =
+                detached.then(|| ("core-status-reset-widths-win", p.read(cx).table_state()));
+            CopyPanel::new(p, reset)
+        }
+        BlockKind::Figures => {
+            let p = cx.new(|cx| {
+                AlertsPanel::for_block(backend.clone(), block.clone(), Some(info), window, cx)
+            });
+            let reset = detached.then(|| {
+                p.update(cx, |p, cx| p.mark_table_detached(cx));
+                ("alerts-reset-widths-win", p.read(cx).table_state())
+            });
+            CopyPanel::new(p, reset)
+        }
+        BlockKind::Report => {
+            let p = cx.new(|cx| {
+                let mut p = ReportPanel::new(backend.clone(), group, window, cx);
+                p.set_block(block.clone(), cx);
+                p
+            });
+            let reset = detached.then(|| {
+                p.update(cx, |p, cx| p.mark_table_detached(cx));
+                ("report-reset-widths-win", p.read(cx).table_state())
+            });
+            CopyPanel::new(p, reset)
+        }
+        BlockKind::Assets => CopyPanel::new(
+            cx.new(|cx| {
+                let mut p = if detached {
+                    AssetsView::detached_group(backend.clone(), group, window, cx)
+                } else {
+                    AssetsView::restored_group(backend.clone(), group, window, cx)
+                };
+                p.set_block(block.clone(), cx);
+                p
+            }),
+            None,
+        ),
+        BlockKind::Coins => CopyPanel::new(
+            cx.new(|cx| {
+                let mut p = CoinsPanel::new(backend.clone(), group, detached, cx);
+                p.set_block(block.clone(), cx);
+                p
+            }),
+            None,
+        ),
+        BlockKind::News => CopyPanel::new(
+            cx.new(|cx| NewsView::for_block(backend.clone(), block.clone(), window, cx)),
+            None,
+        ),
+        BlockKind::Log => CopyPanel::new(
+            cx.new(|cx| {
+                let mut p = LogPanel::new(backend.clone(), group, window, cx);
+                p.set_block(block.clone(), cx);
+                p
+            }),
+            None,
+        ),
+        BlockKind::BtcMini => CopyPanel::new(
+            cx.new(|cx| {
+                let mut p = BtcMiniPanel::new(backend.clone(), group, window, cx);
+                p.set_block(block.clone(), cx);
+                p
+            }),
+            None,
+        ),
+        BlockKind::Books => CopyPanel::new(
+            cx.new(|cx| {
+                ExchangeBooksPanel::for_block(
+                    backend.clone(),
+                    block.clone(),
+                    Some(info),
+                    window,
+                    cx,
+                )
+            }),
+            None,
+        ),
+        BlockKind::Chart | BlockKind::Detects | BlockKind::DetectsStrip => {
+            unreachable!("dock-only factory")
+        }
     }
 }
 

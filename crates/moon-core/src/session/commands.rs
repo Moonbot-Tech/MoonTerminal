@@ -2179,6 +2179,13 @@ impl SessionManager {
         &self.store
     }
 
+    /// Supply the handshake facts of a synthetic core without starting a network client.
+    #[cfg(feature = "test-support")]
+    pub fn seed_venue(&mut self, core: CoreId, venue: CoreVenue, base: &str) {
+        self.core_venue.insert(core, venue);
+        self.core_base.insert(core, base.to_owned());
+    }
+
     /// The store itself, for a test that plays the feed of a core it does not connect.
     #[cfg(feature = "test-support")]
     pub fn store_mut(&mut self) -> &mut CoreStore {

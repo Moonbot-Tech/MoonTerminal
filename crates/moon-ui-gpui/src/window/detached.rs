@@ -788,7 +788,31 @@ pub fn spawn(
         let mut widths_reset: Option<(&'static str, Entity<moon_ui::MoonDataTableState>)> = None;
         let content: AnyView = match registry::find(base(&spec.panel)) {
             Some(kind) => {
-                let detached = kind.build_detached(&backend, &spec.group, window, cx);
+                let detached = if let Some(copy) =
+                    moon_core::config::presets::ids::kind_of(&spec.panel)
+                        .filter(|_| spec.panel != kind.name)
+                {
+                    let block = crate::panels::instance::BlockCx {
+                        group: spec.group.clone(),
+                        name: spec.panel.clone(),
+                    };
+                    let info = backend
+                        .read(cx)
+                        .dock_states
+                        .get(&spec.group)
+                        .and_then(|state| state.hidden.get(&spec.panel))
+                        .map(|state| state.info.clone())
+                        .unwrap_or_else(|| {
+                            crate::persistence::dock_persist::panel_state_with_group(
+                                &spec.panel,
+                                &spec.group,
+                            )
+                            .info
+                        });
+                    registry::build_copy(copy, &backend, &block, &info, true, window, cx).content
+                } else {
+                    kind.build_detached(&backend, &spec.group, window, cx)
+                };
                 widths_reset = detached.widths_reset;
                 detached.view
             }

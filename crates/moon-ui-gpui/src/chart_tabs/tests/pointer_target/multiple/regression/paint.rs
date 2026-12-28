@@ -44,7 +44,7 @@ fn isolated_request_and_accent_refresh() {
                     c.new(|_| Counted(t, count))
                 });
                 backend.update(c, |b, c| {
-                    b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into()], c)
+                    b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into()], &[], c)
                 });
                 let split = c.new(|_| Split(pair));
                 moon_ui::Root::new(split, w, c)

@@ -33,6 +33,9 @@ pub(crate) struct HostState {
 pub(crate) struct ChartHosts {
     pub order: Vec<String>,
     pub ordered: bool,
+    pub parked: Vec<String>,
+    /// A v1 manual dock may retain a strip solely for its settings and detects.
+    pub legacy_hidden: bool,
     pub by_name: HashMap<String, HostState>,
     pub rested: Option<ActiveChart>,
     pub revision: u64,
@@ -162,13 +165,20 @@ impl ChartHosts {
     }
 
     /// Keep a removed strip alive until the deferred transfer can safely update it.
-    pub(crate) fn reorder(&mut self, ordered: &[String]) -> Vec<Entity<ChartTabs>> {
+    pub(crate) fn reorder(
+        &mut self,
+        ordered: &[String],
+        parked: &[String],
+    ) -> Vec<Entity<ChartTabs>> {
         let removed = self
-            .live()
-            .filter(|(name, _)| !ordered.iter().any(|n| n == name))
-            .filter_map(|(_, s)| s.view.as_ref()?.upgrade())
+            .order
+            .iter()
+            .chain(&self.parked)
+            .filter(|name| !ordered.contains(name) && !parked.contains(name))
+            .filter_map(|name| self.by_name.get(name)?.view.as_ref()?.upgrade())
             .collect();
         self.order = ordered.to_vec();
+        self.parked = parked.to_vec();
         self.ordered = true;
         self.revision = self.revision.wrapping_add(1);
         removed
@@ -274,7 +284,11 @@ impl ChartTabs {
     }
 
     /// Taking stacks once makes a later release of a parked entity a no-op.
-    fn transfer(&mut self, main: Vec<Market>) -> Transfer {
+    fn transfer(&mut self, mut main: Vec<Market>) -> Transfer {
+        // Only the symbolic display belongs to the definition. Keep any user opens.
+        if let Some((_, display)) = self.followed.iter().find(|(key, _)| *key == Tab::Main) {
+            main.retain(|market| market != display);
+        }
         Transfer {
             from: self.host.clone(),
             main,
@@ -438,7 +452,14 @@ pub(crate) fn handover(
     let transfers: Vec<_> = removed
         .into_iter()
         .filter_map(|view| {
-            if view.read(cx).docked(cx) {
+            let tabs = view.read(cx);
+            if tabs.docked(cx)
+                || backend
+                    .read(cx)
+                    .preset_charts
+                    .get(group)
+                    .is_some_and(|hosts| hosts.parked.contains(&tabs.host))
+            {
                 return None;
             }
             Some(view.update(cx, |tabs, cx| {
@@ -448,11 +469,12 @@ pub(crate) fn handover(
                 tabs.host_visible = visible;
                 tabs.active = Tab::Main;
                 tabs.bindings.clear();
-                tabs.followed.clear();
                 tabs.block = None;
                 tabs.parked = true;
                 let markets = tabs.main.update(cx, |stack, cx| stack.take_markets(cx));
-                tabs.transfer(markets)
+                let transfer = tabs.transfer(markets);
+                tabs.followed.clear();
+                transfer
             }))
         })
         .collect();

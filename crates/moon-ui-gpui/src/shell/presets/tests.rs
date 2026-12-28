@@ -20,6 +20,7 @@ use super::{OrderGuards, boot_state, topology};
 use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 
 mod bench;
+mod copies;
 mod detached;
 mod drags;
 mod editor;

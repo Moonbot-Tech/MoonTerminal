@@ -5,7 +5,7 @@ use crate::shell::docks;
 use crate::shell::presets::DockReset;
 
 impl Shell {
-    /// Publish once per ordered host change, including covered tabs and closed side roots.
+    /// Publish both dock membership and mode parking, including an initially empty dock.
     pub(in crate::shell) fn sync_chart_hosts(&mut self, cx: &mut Context<Shell>) {
         use moon_core::config::presets::ids::{BlockKind, kind_of};
         let dock = self.dock.read(cx).topology_by_name(cx);
@@ -24,10 +24,44 @@ impl Shell {
             .into_iter()
             .filter(|name| kind_of(name) == Some(BlockKind::Chart) && !ordered.contains(name))
             .collect();
-        if self.chart_hosts.as_ref() == Some(&ordered) {
+        let backend = self.backend.read(cx);
+        let mode = backend.workspace_mode(&self.group);
+        let legacy_hidden = ordered.is_empty()
+            && mode == WorkspaceMode::Classic
+            && !bridge::marked(&backend.presets, &self.group, PresetMode::Manual)
+            && !self
+                .editor
+                .parked_charts
+                .iter()
+                .any(|name| name == BlockKind::Chart.panel_name())
+            && backend
+                .preset_charts
+                .get(&self.group)
+                .is_some_and(|h| h.by_name.contains_key(BlockKind::Chart.panel_name()));
+        if self.chart_hosts.as_ref() == Some(&ordered)
+            && self
+                .backend
+                .read(cx)
+                .preset_charts
+                .get(&self.group)
+                .is_some_and(|hosts| {
+                    hosts.parked == self.editor.parked_charts
+                        && hosts.legacy_hidden == legacy_hidden
+                })
+        {
             return;
         }
-        // chart hosts of the window: handed to the backend here
+        self.backend.update(cx, |b, cx| {
+            let hosts = b.preset_charts.entry(self.group.clone()).or_default();
+            if hosts.legacy_hidden != legacy_hidden {
+                hosts.legacy_hidden = legacy_hidden;
+                hosts.ordered = false;
+            }
+            // Legacy chart settings and detects still belong to the hidden first strip.
+            let legacy = [BlockKind::Chart.panel_name().to_owned()];
+            let names = if legacy_hidden { &legacy[..] } else { &ordered };
+            b.sync_chart_hosts(&self.group, names, &self.editor.parked_charts, cx);
+        });
         self.chart_hosts = Some(ordered);
     }
 
@@ -137,9 +171,20 @@ impl Shell {
         self.drain_dock_open_requests(window, cx);
 
         if let Some(surface) = surface {
-            self.sync_auto_dock_topology(Some(surface.panel_name()), window, cx);
+            // Opening a coin reveals its receiving strip, never a new sibling of that strip.
+            let name = if surface == crate::workspace::AutoWorkspaceSurface::ChartTabs {
+                let b = self.backend.read(cx);
+                match b.main_host(&self.group) {
+                    Some(host) => host.to_owned(),
+                    None if bridge::marked(&b.presets, &self.group, PresetMode::Auto) => return,
+                    None => surface.panel_name().to_owned(),
+                }
+            } else {
+                surface.panel_name().to_owned()
+            };
+            self.sync_auto_dock_topology(Some(&name), window, cx);
             self.dock.update(cx, |dock, cx| {
-                dock.activate_panel_by_name(surface.panel_name(), window, cx);
+                dock.activate_panel_by_name(&name, window, cx);
             });
         }
     }

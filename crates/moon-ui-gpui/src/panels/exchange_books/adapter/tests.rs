@@ -21,6 +21,13 @@ use super::{
 use crate::panels::chart::TradeMouseButton;
 use crate::panels::chart::click_series::{ClickSeries, CloseMarks};
 
+impl Ledger {
+    /// Inspect live subscription ownership independently of a retained model.
+    pub(in crate::panels::exchange_books) fn has_subscriptions(&self) -> bool {
+        !self.held.is_empty()
+    }
+}
+
 impl BookColumn {
     /// Freeze or empty a synthetic column as the live sampler would.
     pub(in crate::panels::exchange_books) fn state_fixture(&mut self, book: BookState) {
@@ -96,6 +103,7 @@ fn model_with(
         })
         .collect();
     let instrument = Instrument {
+        host: None,
         chart: ChartMarket {
             core: chart,
             venue: venue_key(&venues[&chart]),

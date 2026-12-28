@@ -134,7 +134,7 @@ fn rebuilt(stand: &mut Stand, name: &str) {
         drop(old);
         let new = build(&stand.backend, name, None, w, c);
         stand.backend.update(c, |b, c| {
-            b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into(), name.into()], c)
+            b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into(), name.into()], &[], c)
         });
         new
     });

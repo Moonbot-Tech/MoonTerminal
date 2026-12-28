@@ -21,7 +21,7 @@ use crate::persistence::{dock_persist, panel_meta};
 
 impl ExchangeBooksPanel {
     /// Stable dock key shared between the reconstructed panel and its saved group payload.
-    const NAME: &'static str = "ExchangeBooks";
+    pub(super) const NAME: &'static str = "ExchangeBooks";
 
     /// The group's Main target supplies the instrument again on restore.
     pub(crate) fn saved_state(group: &str, kind: impl Into<Option<BookKind>>) -> PanelState {
@@ -75,6 +75,15 @@ impl ExchangeBooksPanel {
         self.click.reset();
         self.last_press = None;
         self.poll(cx);
+        if self
+            .backend
+            .upgrade()
+            .is_some_and(|b| self.owns_settings(b.read(cx)))
+        {
+            self.refresh_toolbar(cx);
+            cx.notify();
+            return;
+        }
         if let Some(dock) = self.dock.as_ref().and_then(|d| d.upgrade()) {
             dock.update(cx, |_, cx| {
                 cx.emit(DockEvent::LayoutChanged);
@@ -105,11 +114,33 @@ impl ExchangeBooksPanel {
         choice.or(chart).unwrap_or(BookKind::Ladder)
     }
 
-    /// The view and the model must see the same effective choice after a graphics edit.
-    fn effective_kind(&self, cx: &App) -> BookKind {
-        let choice = *self.kind.read(cx);
-        let chart = self.charts(cx).map(|tabs| tabs.read(cx).book_kind(cx));
+    /// A legacy preset may change its own style while the block has an independent override.
+    fn style_handle(&self, cx: &App) -> &Entity<Option<BookKind>> {
+        if self
+            .backend
+            .upgrade()
+            .is_some_and(|b| self.owns_settings(b.read(cx)))
+        {
+            &self.block_kind
+        } else {
+            &self.kind
+        }
+    }
+
+    /// The view and model follow the same strip as the prices.
+    fn effective_kind(&self, source: &super::source::Source, cx: &App) -> BookKind {
+        let choice = *self.style_handle(cx).read(cx);
+        let chart = source.host.as_ref().map(|tabs| tabs.read(cx).book_kind(cx));
         Self::resolve_kind(choice, chart)
+    }
+
+    /// A suspended manual panel must not subscribe or trade through a different workspace.
+    fn installed(&self, b: &crate::Backend) -> bool {
+        !self.removed
+            && (b.workspace_mode(&self.group) == moon_core::config::WorkspaceMode::Classic
+                || (self.dock.is_some()
+                    && b.auto_dock_topology()
+                        .is_some_and(|tree| tree.panel_names().contains(&self.name))))
     }
 
     /// Toolbar content is owned by the dock and is not redrawn by a panel-only notify.
@@ -123,39 +154,51 @@ impl ExchangeBooksPanel {
     /// movement that the GPU presented without redrawing the dock.
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let visible = !self.gate.defer_if_inactive();
-        let moved = visible && self.sync_plot(cx);
+
         let half_rows = view::half_rows(&self.scroll, cx);
         let now = self.started.elapsed().as_millis() as u64;
         let Some(backend) = self.backend.upgrade() else {
             return;
         };
+        if !self.installed(backend.read(cx)) {
+            backend.update(cx, |b, _| self.ledger.sync(b, Default::default()));
+            self.stop_tracking(cx);
+            self.click.reset();
+            self.last_press = None;
+            self.catalog_dirty = true;
+            self.market_dirty = true;
+            return;
+        }
+        let selected = self.source(cx);
+        let moved = visible && self.sync_plot(&selected, cx);
         let mut reset_axis = false;
-        let kind = self.effective_kind(cx);
+        let style = self
+            .settings(backend.read(cx))
+            .and_then(|books| books.style);
+        if *self.block_kind.read(cx) != style {
+            self.block_kind.update(cx, |choice, _| *choice = style);
+        }
+        let kind = self.effective_kind(&selected, cx);
         let style_changed = visible && self.model.depth_theme.is_some() != (kind == BookKind::Bars);
         let mut header_changed = style_changed;
         let mut chooser_changed = false;
-        let notify = backend.update(cx, |b, _| {
-            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
-                self.ledger.sync(b, Default::default());
-                self.click.reset();
-                self.last_press = None;
-                self.catalog_dirty = true;
-                self.market_dirty = true;
-                return false;
-            }
+        let notify = backend.update(cx, |b, bcx| {
             if self.catalog_dirty
-                || b.layout
-                    .book_venues
-                    .as_ref()
-                    .is_some_and(|p| p != &self.model.chooser.prefs)
-                || self.catalog.target_changed(b.books_target_ref(&self.group))
+                || (self.settings(b).is_none_or(|s| s.venues.is_none())
+                    && b.layout
+                        .book_venues
+                        .as_ref()
+                        .is_some_and(|p| p != &self.model.chooser.prefs))
+                || self.source_changed(&selected)
                 || self.catalog.books_changed(b.chart_books(&self.group))
             {
                 let source = b.session.market_source();
-                let mut model = self.catalog.resolve(b, &source, &self.group);
+                let mut model =
+                    self.catalog
+                        .resolve(b, &source, &self.group, &selected, self.preferences(b));
                 chooser_changed = true;
                 header_changed |= model.pair != self.model.pair || model.size != self.model.size;
-                if model.chooser.remember_new(&mut b.layout.book_venues) {
+                if !self.owns_settings(b) && model.chooser.remember_new(&mut b.layout.book_venues) {
                     b.layout_dirty = true;
                 }
                 model.retain_offline(&self.model);
@@ -172,6 +215,7 @@ impl ExchangeBooksPanel {
                 self.catalog_dirty = false;
             }
             if visible {
+                self.sync_pending(b.session.store(), bcx);
                 self.model
                     .apply_kind(kind, b.preview.as_ref().unwrap_or(&b.config).chart_theme());
                 self.model.sample(
@@ -266,7 +310,7 @@ impl ExchangeBooksPanel {
                     {
                         return;
                     }
-                    let _ = this.backend.update(cx, |b, _| {
+                    let _ = this.backend.update(cx, |b, cx| {
                         let Some(uid) = b
                             .config
                             .servers
@@ -276,8 +320,17 @@ impl ExchangeBooksPanel {
                         else {
                             return;
                         };
-                        b.layout.set_book_core(&this.group, venue.clone(), uid);
-                        b.layout_dirty = true;
+                        if this.owns_settings(b) {
+                            this.save_choices(
+                                b,
+                                cx,
+                                &this.model.chooser.prefs,
+                                Some((&venue, uid)),
+                            );
+                        } else {
+                            b.layout.set_book_core(&this.group, venue.clone(), uid);
+                            b.layout_dirty = true;
+                        }
                     });
                     this.click.reset();
                     this.last_press = None;
@@ -347,10 +400,11 @@ impl ExchangeBooksPanel {
         let target = &binding.target;
         // A retained chart can pan between repaints. Read before borrowing the backend
         // for dispatch, and compare the resulting axis with the actual rendered target.
-        let current_band = self.current_band(cx);
+        let selected = self.source(cx);
+        let current_band = self.current_band(&selected);
         let backend = self.backend.upgrade()?;
         let sent = backend.update(cx, |b, bcx| {
-            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
+            if !self.installed(b) {
                 return None;
             }
             let intent = intent(self, b)?;
@@ -358,7 +412,9 @@ impl ExchangeBooksPanel {
             // Dispatch reads current facts even before their observer fires. Reconcile this
             // uncached result on the next poll even if the previous binding is now invalid.
             self.catalog_dirty = true;
-            let live = self.catalog.resolve(b, &source, &self.group);
+            let live =
+                self.catalog
+                    .resolve(b, &source, &self.group, &selected, self.preferences(b));
             let current =
                 live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
             #[cfg(test)]
@@ -408,7 +464,7 @@ impl ExchangeBooksPanel {
         }
         if sent.placed {
             self.click.reset();
-            self.model.queued(target);
+            super::pending::Pending::record(self.backend.clone(), target, cx);
             cx.notify();
         }
         cx.stop_propagation();
@@ -518,7 +574,9 @@ impl Panel for ExchangeBooksPanel {
     /// Save the owning group and the style. The picked cores live in the window layout beside the
     /// chosen exchanges, so they also survive a detach and a return; live orders are never saved.
     fn dump(&self, cx: &App) -> PanelState {
-        Self::saved_state(&self.group, *self.kind.read(cx))
+        let mut state = Self::saved_state(&self.group, *self.kind.read(cx));
+        state.panel_name.clone_from(&self.name);
+        state
     }
 
     /// Use the dock's compact native detach button and its existing guarded shell route.
@@ -538,6 +596,7 @@ impl Panel for ExchangeBooksPanel {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
+        self.removed = false;
         self.dock = Some(dock_area);
     }
 
@@ -548,6 +607,8 @@ impl Panel for ExchangeBooksPanel {
         self.stop_tracking(cx);
         self.areas.body.clear();
         self.dock = None;
+        self.removed = true;
+        self.poll(cx);
     }
 
     /// Use the standard group-panel detach action beside the style selector.
@@ -559,7 +620,10 @@ impl Panel for ExchangeBooksPanel {
         let plan = Header::measure(&self.model, self.width, false, cx);
         Some(plan.toolbar(
             &self.model.pair,
-            header::switch(&self.kind, self.effective_kind(cx)),
+            header::switch(
+                self.style_handle(cx),
+                self.effective_kind(&self.source(cx), cx),
+            ),
             self.menu.clone(),
             &self.areas,
             cx,
@@ -584,7 +648,10 @@ impl Render for ExchangeBooksPanel {
             let header = Header::measure(&self.model, self.width, true, cx);
             root = root.child(header.line(
                 &self.model.pair,
-                header::switch(&self.kind, self.effective_kind(cx)),
+                header::switch(
+                    self.style_handle(cx),
+                    self.effective_kind(&self.source(cx), cx),
+                ),
                 self.menu.clone(),
                 cx,
             ));

@@ -79,7 +79,7 @@ fn pair(app: &mut gpui::TestAppContext, backend: Entity<Backend>) -> Stand {
             )
         });
         backend.update(cx, |b, c| {
-            b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into()], c)
+            b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into()], &[], c)
         });
         let pair = cx.new(|_| Pair { first, second });
         moon_ui::Root::new(pair, window, cx)
@@ -165,13 +165,104 @@ fn two_hosts_send_only_to_the_chart_under_the_pointer() {
     );
 }
 
+/// The chart keeps the second reader's reservation when the larger reader goes away.
+#[test]
+fn remaining_book_keeps_its_insets() {
+    with_cores(
+        concat!(module_path!(), "::remaining_book_keeps_its_insets"),
+        |app, backend| {
+            let mut stand = pair(app, backend.clone());
+            stand.visual.update(|_, cx| {
+                let hosts = &backend.read(cx).preset_charts[GROUP];
+                let chart = hosts.named(BARE).unwrap();
+                let a = chart.entity_id();
+                let b = hosts.named(COPY).unwrap().entity_id();
+                chart.update(cx, |tabs, c| {
+                    tabs.align_book(a, Some([12., 3.]), c);
+                    tabs.align_book(b, Some([-5., 2.]), c);
+                    assert_eq!(tabs.book_insets, [12., 5.]);
+                    tabs.align_book(a, None, c);
+                    assert_eq!(tabs.book_insets, [7., 5.]);
+                    tabs.align_book(b, None, c);
+                    assert_eq!(tabs.book_insets, [0., 0.]);
+                });
+            });
+        },
+    );
+}
+
+/// A closing detached stack belongs to the live Main even while its own strip is mode-parked.
+#[test]
+fn closing_detached_stack_moves_out_of_the_parked_strip() {
+    with_cores(
+        concat!(
+            module_path!(),
+            "::closing_detached_stack_moves_out_of_the_parked_strip"
+        ),
+        |app, backend| {
+            let mut stand = pair(app, backend.clone());
+            let stack = stand.visual.update(|_, cx| {
+                let from = backend.read(cx).preset_charts[GROUP].named(COPY).unwrap();
+                let stack = from.update(cx, |tabs, c| {
+                    let stack = tabs.restored_add_stack(7, ChartBucket::Shared, c);
+                    stack.update(c, |s, c| {
+                        s.origin_host = COPY.to_owned();
+                        s.set_detached(true, c);
+                        fill(s, &[THIRD], c);
+                    });
+                    tabs.detached.push((7, ChartBucket::Shared, stack.clone()));
+                    stack
+                });
+                backend.update(cx, |b, c| {
+                    b.sync_chart_hosts(GROUP, &[BARE.into()], &[COPY.into()], c)
+                });
+                stack
+            });
+            stand.visual.run_until_parked();
+            stand.visual.update(|_, cx| {
+                backend.update(cx, |b, c| {
+                    b.chart_repin_request
+                        .push((GROUP.into(), COPY.into(), 7, ChartBucket::Shared));
+                    c.notify();
+                })
+            });
+            stand.visual.run_until_parked();
+            stand.visual.read(|cx| {
+                let b = backend.read(cx);
+                let hosts = &b.preset_charts[GROUP];
+                assert!(b.chart_repin_request.is_empty());
+                assert_eq!(
+                    hosts
+                        .named(BARE)
+                        .unwrap()
+                        .read(cx)
+                        .add_stack(7, &ChartBucket::Shared),
+                    Some(stack)
+                );
+                assert!(
+                    hosts.by_name[COPY]
+                        .view
+                        .as_ref()
+                        .unwrap()
+                        .upgrade()
+                        .unwrap()
+                        .read(cx)
+                        .detached
+                        .is_empty()
+                );
+            });
+            stand.close();
+        },
+    );
+}
+
 /// Replace the list exactly as the dock does after a preset switch.
 fn order(stand: &mut Stand, names: &[&str]) {
     stand.visual.update(|_, cx| {
         stand.backend.update(cx, |b, c| {
             let names: Vec<_> = names.iter().map(|name| name.to_string()).collect();
-            b.sync_chart_hosts(GROUP, &names, c);
-            b.sync_chart_hosts(GROUP, &names, c);
+            b.sync_chart_hosts(GROUP, &names, &[], c);
+            b.sync_chart_hosts(GROUP, &names, &[], c);
         })
     });
     stand.visual.run_until_parked();
@@ -238,6 +329,7 @@ fn closing_one_copy_does_not_move_its_twin() {
                     b.sync_chart_hosts(
                         GROUP,
                         &[BARE.into(), COPY.into(), "ChartTabs~more".into()],
+                        &[],
                         c,
                     )
                 });

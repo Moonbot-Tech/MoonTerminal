@@ -321,6 +321,8 @@ pub struct ChartTabs {
     host_visible: bool,
     /// Space needed above and below the plot by a visible sibling book's chrome.
     book_insets: [f32; 2],
+    book_requests: HashMap<EntityId, [f32; 2]>,
+    pub(crate) book_slot: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Number of markets already seen while each `(number, bucket)` tab was active.
     /// The badge is `pane_count - seen`; active tabs catch up and hide it, while inactive tabs
     /// retain their seen count so new detects increase the badge.
@@ -766,6 +768,8 @@ impl ChartTabs {
             active: Tab::Main,
             host_visible: true,
             book_insets: [0.; 2],
+            book_requests: HashMap::new(),
+            book_slot: Default::default(),
             seen: HashMap::new(),
             add_seq: HashMap::new(),
             last_sig: initial_sig,
@@ -1367,11 +1371,23 @@ impl ChartTabs {
             .book_axis(core, market)
     }
 
-    /// Reconcile the measured delta against the previous reservation, including resizes.
-    pub(crate) fn align_book(&mut self, gaps: Option<[f32; 2]>, cx: &mut Context<Self>) {
-        let next = gaps.map_or([0.; 2], |gaps| {
-            std::array::from_fn(|i| (self.book_insets[i] + gaps[i]).max(0.).round())
-        });
+    /// Each reader measures against the current plot. Reserve the largest request on each edge.
+    pub(crate) fn align_book(
+        &mut self,
+        book: EntityId,
+        gaps: Option<[f32; 2]>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(gaps) = gaps {
+            self.book_requests.insert(
+                book,
+                std::array::from_fn(|i| (self.book_insets[i] + gaps[i]).max(0.).round()),
+            );
+        } else {
+            self.book_requests.remove(&book);
+        }
+        let next =
+            std::array::from_fn(|i| self.book_requests.values().map(|r| r[i]).fold(0., f32::max));
         if self.book_insets != next {
             self.book_insets = next;
             cx.notify();

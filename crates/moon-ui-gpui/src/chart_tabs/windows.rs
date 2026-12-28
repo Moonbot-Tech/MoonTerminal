@@ -373,7 +373,16 @@ impl ChartTabs {
             // A preset may restore the originating strip while Main holds the detached stack.
             let local = self.detached_slot(&owner, n, &bucket, cx);
             let held = local.map(|pos| self.detached.remove(pos)).or_else(|| {
-                for peer in self.peer_strips(cx) {
+                // A mode flip suspends the originating strip with its detached handles intact.
+                // Only the closing stack moves to the live Main.
+                let parked = self
+                    .backend
+                    .read(cx)
+                    .preset_charts
+                    .get(&self.group)
+                    .filter(|hosts| hosts.parked.contains(&owner))
+                    .and_then(|hosts| hosts.by_name.get(&owner)?.view.as_ref()?.upgrade());
+                for peer in self.peer_strips(cx).into_iter().chain(parked) {
                     if let Some(pos) = peer.read(cx).detached_slot(&owner, n, &bucket, cx) {
                         return Some(peer.update(cx, |tabs, _| tabs.detached.remove(pos)));
                     }

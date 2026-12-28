@@ -25,13 +25,14 @@ impl Backend {
         &mut self,
         group: &str,
         ordered: &[String],
+        parked: &[String],
         cx: &mut Context<Self>,
     ) {
         let hosts = self.preset_charts.entry(group.to_owned()).or_default();
-        if hosts.ordered && hosts.order == ordered && !hosts.ready() {
+        if hosts.ordered && hosts.order == ordered && hosts.parked == parked && !hosts.ready() {
             return;
         }
-        let removed = hosts.reorder(ordered);
+        let removed = hosts.reorder(ordered, parked);
         hosts.refresh_mark(self.group_windows.get(group).copied().map(Into::into), cx);
         self.refresh_chart_window(group, true);
         let backend = cx.entity();
@@ -55,6 +56,9 @@ impl Backend {
     /// Navigation may choose Main when ambiguous. A close never makes that guess.
     pub(crate) fn chart_key_host(&self, group: &str, close: bool) -> Option<String> {
         let hosts = self.preset_charts.get(group)?;
+        if hosts.legacy_hidden {
+            return None;
+        }
         if let Some(active) = hosts.active() {
             return Some(active.host.clone());
         }
@@ -363,6 +367,13 @@ impl Backend {
     /// Borrow the coin the Exchange books panel shows: the window's own target, or on a tab of
     /// several charts the one the pointer last rested on.
     pub(crate) fn books_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
+        if self
+            .preset_charts
+            .get(group)
+            .is_some_and(|h| h.legacy_hidden)
+        {
+            return None;
+        }
         let followed = self
             .preset_charts
             .get(group)
@@ -379,6 +390,13 @@ impl Backend {
 
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
     pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
+        if self
+            .preset_charts
+            .get(group)
+            .is_some_and(|h| h.legacy_hidden)
+        {
+            return WindowTarget::NoChart;
+        }
         if let Some(hosts) = self.preset_charts.get(group)
             && hosts.live().take(2).count() != 1
         {

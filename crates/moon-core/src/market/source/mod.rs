@@ -99,6 +99,8 @@ struct CandleSubState {
 
 /// Shared catalog ownership, quote routing and retained market state behind the source lock.
 pub(super) struct MarketDataSourceInner {
+    #[cfg(feature = "test-support")]
+    seeded: HashMap<CoreId, HashMap<String, (f64, OrderSizeRules)>>,
     store: SharedMarketStore,
     pub(super) clients: HashMap<CoreId, SharedMoonClient>,
     core_provider: HashMap<CoreId, CoreId>,

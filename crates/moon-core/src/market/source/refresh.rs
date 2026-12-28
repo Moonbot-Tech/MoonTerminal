@@ -84,11 +84,35 @@ fn forget_client_slot(inner: &mut MarketDataSourceInner, core: CoreId) {
 }
 
 impl MarketDataSource {
+    /// Publish an isolated catalog entry and depth through the retained store for UI tests.
+    #[cfg(feature = "test-support")]
+    pub fn seed_market(
+        &self,
+        core: CoreId,
+        market: &str,
+        tick: f64,
+        rules: super::OrderSizeRules,
+        book: &crate::feed::OrderBook,
+    ) {
+        let mut inner = self.inner.write().expect("market source poisoned");
+        inner.core_provider.insert(core, core);
+        inner
+            .seeded
+            .entry(core)
+            .or_default()
+            .insert(market.to_owned(), (tick, rules));
+        let mut store = inner.store.write().expect("market store poisoned");
+        store.reset(core, market);
+        store.apply_book(core, market, book);
+    }
+
     /// Create an unrouted source; the coordinator publishes catalog and quote ownership together.
     pub fn new(store: SharedMarketStore) -> Self {
         Self {
             inner: Arc::new(RwLock::new(MarketDataSourceInner {
                 store,
+                #[cfg(feature = "test-support")]
+                seeded: HashMap::new(),
                 clients: HashMap::new(),
                 core_provider: HashMap::new(),
                 market_provider_overrides: HashMap::new(),

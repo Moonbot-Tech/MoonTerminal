@@ -25,8 +25,11 @@ mod grid;
 mod header;
 mod menu;
 mod panel;
+mod pending;
 mod picker;
 mod pointer;
+mod settings;
+mod source;
 mod strip;
 mod venues;
 mod view;
@@ -102,6 +105,9 @@ fn observe_eligibility(previous: &mut u64, current: u64, dirty: &mut bool) {
 pub struct ExchangeBooksPanel {
     backend: WeakEntity<Backend>,
     group: String,
+    name: String,
+    removed: bool,
+    block_kind: Entity<Option<BookKind>>,
     gate: RenderGate,
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
@@ -143,19 +149,56 @@ impl ExchangeBooksPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let b = backend.read(cx);
-        let saved = Self::initial_kind(info, &b.detached, &group);
-        let kind = b
-            .preset_books
-            .get(&group)
-            .and_then(|kind| kind.upgrade())
-            .unwrap_or_else(|| cx.new(|_| saved));
-        backend.update(cx, |b, _| {
-            b.preset_books.insert(group.clone(), kind.downgrade());
-        });
+        Self::for_block(
+            backend,
+            crate::panels::instance::BlockCx::first(
+                moon_core::config::presets::ids::BlockKind::Books,
+                &group,
+            ),
+            info,
+            window,
+            cx,
+        )
+    }
+
+    /// Keep the legacy style handle exclusive to the first book in a group.
+    pub(crate) fn for_block(
+        backend: Entity<Backend>,
+        block: crate::panels::instance::BlockCx,
+        info: Option<&moon_ui::PanelInfo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let crate::panels::instance::BlockCx { group, name } = block;
+        let kind = if name == Self::NAME {
+            let b = backend.read(cx);
+            let saved = Self::initial_kind(info, &b.detached, &group);
+            let kind = b
+                .preset_books
+                .get(&group)
+                .and_then(|kind| kind.upgrade())
+                .unwrap_or_else(|| cx.new(|_| saved));
+            backend.update(cx, |b, _| {
+                b.preset_books.insert(group.clone(), kind.downgrade());
+            });
+            kind
+        } else {
+            cx.new(|_| None)
+        };
         cx.observe(&kind, |this, _, cx| this.style_changed(cx))
             .detach();
         let mut panel = Self::reader(backend.downgrade(), group, kind, cx);
+        panel.name = name;
+        cx.observe(&panel.block_kind, |this, style, cx| {
+            let choice = *style.read(cx);
+            let _ = this.backend.update(cx, |b, cx| {
+                if this.owns_settings(b) {
+                    this.edit_settings(b, cx, |books| books.style = choice);
+                }
+            });
+            this.style_changed(cx);
+        })
+        .detach();
         // The modifier state a returning window is told again is not a press.
         cx.observe_window_activation(window, |this, window, _| {
             if !window.is_window_active() {
@@ -164,7 +207,13 @@ impl ExchangeBooksPanel {
         })
         .detach();
         cx.subscribe(&panel.menu, |this, _, edit: &venues::Edit, cx| {
-            let _ = this.backend.update(cx, |b, _| {
+            let _ = this.backend.update(cx, |b, cx| {
+                if this.owns_settings(b) {
+                    let mut prefs = this.model.chooser.prefs.clone();
+                    venues::edit(&mut prefs, edit.clone(), &this.model.venues);
+                    this.save_choices(b, cx, &prefs, None);
+                    return;
+                }
                 let prefs = b
                     .layout
                     .book_venues
@@ -197,7 +246,12 @@ impl ExchangeBooksPanel {
             )
         };
         let mut previous = fingerprint(backend.read(cx), &panel.group);
+        let mut settings = panel.settings(backend.read(cx)).cloned();
         cx.observe(&backend, move |this, backend, cx| {
+            if settings.as_ref() != this.settings(backend.read(cx)) {
+                settings = this.settings(backend.read(cx)).cloned();
+                this.catalog_dirty = true;
+            }
             let current = fingerprint(backend.read(cx), &this.group);
             observe_eligibility(&mut previous, current, &mut this.catalog_dirty);
         })
@@ -259,6 +313,9 @@ impl ExchangeBooksPanel {
         Self {
             backend,
             group,
+            name: Self::NAME.into(),
+            removed: false,
+            block_kind: cx.new(|_| None),
             gate: RenderGate::default(),
             focus: cx.focus_handle(),
             dock: None,

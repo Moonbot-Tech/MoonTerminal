@@ -149,7 +149,7 @@ fn absent_specs_restore_after_restart() {
             let _host = s.visual.update(|w, c| {
                 let h = build(&backend, OTHER, None, w, c);
                 backend.update(c, |b, c| {
-                    b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into(), OTHER.into()], c)
+                    b.sync_chart_hosts(GROUP, &[BARE.into(), COPY.into(), OTHER.into()], &[], c)
                 });
                 h
             });

@@ -242,8 +242,6 @@ impl SectionGlue for ManualDock {
                 },
             )
         });
-        cx.shell
-            .finish_auto_topology_application(generation, cx.app);
         cx.manual_applied = fit.is_some();
         if let Some(fit) = fit {
             super::blocks::set_engine(cx, PresetMode::Manual, tree.engine);
@@ -255,6 +253,9 @@ impl SectionGlue for ManualDock {
                 }
             });
         }
+        // Handover distinguishes a legacy hidden strip from an intentionally empty editor dock.
+        cx.shell
+            .finish_auto_topology_application(generation, cx.app);
         if cx.manual_applied
             && let Some(style) = cx
                 .shell
