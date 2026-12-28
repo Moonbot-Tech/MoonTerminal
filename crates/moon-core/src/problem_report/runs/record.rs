@@ -273,14 +273,28 @@ impl RunRecord {
             facts: Facts::default(),
         }
     }
+}
 
-    /// Record transitions on the heartbeat, independently of fact page rotation.
-    pub(in crate::problem_report) fn observe_logging(&mut self, now: i64, enabled: bool) {
-        if self.disk_logging != enabled {
-            let changes = self.disk_changes.get_or_insert_default();
-            changes.push((now, enabled));
-            changes.drain(..changes.len().saturating_sub(16));
-            self.disk_logging = enabled;
+/// Launch-local transitions shared by reports and heartbeat headers.
+#[derive(Default)]
+pub(super) struct Logging {
+    changes: Vec<(i64, bool)>,
+}
+
+impl Logging {
+    /// Only actual transitions reach this point. Bound the serialized header.
+    pub(super) fn changed(&mut self, now: i64, enabled: bool) {
+        self.changes.push((now, enabled));
+        self.changes.drain(..self.changes.len().saturating_sub(16));
+    }
+
+    /// Replace the previous snapshot, preserving the initial setting until the first switch.
+    pub(super) fn copy_to(&self, run: &mut RunRecord) {
+        if let Some(&(_, enabled)) = self.changes.last() {
+            run.disk_logging = enabled;
+            run.disk_changes
+                .get_or_insert_default()
+                .clone_from(&self.changes);
         }
     }
 }

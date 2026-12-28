@@ -111,10 +111,75 @@ fn qualified_receivers_keep_only_our_crates() {
         "<moonterminal <moonterminal::X as gpui::Render>::render",
         "moonterminal <moonterminal::X as gpui::Render>::render",
         "&moon_core &moon_core::X::read",
+        "<&mut moon_core <&mut moon_core::X as Iterator>::next",
+        "moon_core <&mut moon_core::X as Iterator>::next",
         "dyn moon_app dyn moon_app::Work",
     ] {
         assert!(frame(raw, true).is_some(), "{raw}");
     }
     assert!(frame("<other <other::X as moon_core::Run>::run", true).is_none());
     assert!(frame("other <moonterminal::X as gpui::Render>::render", true).is_none());
+}
+
+/// An abort may trigger a second native record. Its address cannot replace the panic site.
+#[test]
+fn aborted_panic_owns_the_crash_section() {
+    let crash = CrashRecord {
+        panics: vec![Incident {
+            at: 1000,
+            aborted: true,
+            location: Some("moon_core/src/feed.rs:12:8".into()),
+            text: Some("cause".into()),
+            ..Default::default()
+        }],
+        native: Some(Incident {
+            at: 2000,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let text = render(&crash, Platform::Windows);
+    assert!(text.contains("PANIC at moon_core/src/feed.rs:12:8: cause"));
+    assert!(!text.contains("NATIVE CRASH"));
+}
+
+/// The name cleaner skips module paths, so prose disguised as a symbol must stop at the crate.
+#[test]
+fn frames_require_complete_rust_symbols() {
+    for symbol in [
+        "moon_core::SAMPLE RED",
+        "moon_core::work::call secret",
+        "moon_core::work::<SAMPLE RED>::call",
+        "moon_core::work::<T",
+        "moon_core::work::call=secret",
+    ] {
+        assert_eq!(
+            frame(&format!("moon_core {symbol}"), true).as_deref(),
+            Some("moon_core")
+        );
+    }
+    for (module, symbol) in [
+        (
+            "<impl core",
+            "<impl core::fmt::Display for moon_core::X>::fmt",
+        ),
+        ("moon_core", "<T as Trait>::call"),
+        (
+            "moon_core",
+            "moon_core::work::<T, Vec<U>>::call::{{closure}}::h0123456789abcdef",
+        ),
+        ("<&mut moon_core", "<&mut moon_core::X as Iterator>::next"),
+    ] {
+        assert_eq!(
+            frame(&format!("{module} {symbol}"), true).as_deref(),
+            Some(symbol)
+        );
+    }
+    assert!(
+        frame(
+            "<impl moon_core <impl moon_core::Trait for other::X>::call",
+            true
+        )
+        .is_none()
+    );
 }

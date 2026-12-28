@@ -47,11 +47,19 @@ pub struct Omission {
     pub to_ms: i64,
 }
 
+/// Recent context yields to the attached order's own evidence under either byte cap.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Priority {
+    Ordinary,
+    Recent,
+    Marker,
+}
+
 /// Metadata stays attached across both passes, including a merge with older ring rows.
 struct Row<T> {
     at_ms: i64,
     writer_start: i64,
-    protected: bool,
+    priority: Priority,
     memory: bool,
     payload: T,
     order: usize,
@@ -62,7 +70,8 @@ struct Row<T> {
 pub(super) struct Pending<T = CleanRecord> {
     head: Vec<Row<T>>,
     tail: VecDeque<Row<T>>,
-    protected: VecDeque<Row<T>>,
+    recent: VecDeque<Row<T>>,
+    markers: VecDeque<Row<T>>,
     head_bytes: usize,
     tail_bytes: usize,
     bytes: usize,
@@ -76,7 +85,8 @@ impl<T> Default for Pending<T> {
         Self {
             head: Vec::new(),
             tail: VecDeque::new(),
-            protected: VecDeque::new(),
+            recent: VecDeque::new(),
+            markers: VecDeque::new(),
             head_bytes: 0,
             tail_bytes: 0,
             bytes: 0,
@@ -92,8 +102,10 @@ impl<T> Pending<T> {
         row.order = self.order;
         self.order += 1;
         self.bytes += row.bytes;
-        if row.protected {
-            self.protected.push_back(row);
+        if row.priority == Priority::Marker {
+            self.markers.push_back(row);
+        } else if row.priority == Priority::Recent {
+            self.recent.push_back(row);
         } else {
             self.tail_bytes += row.bytes;
             self.tail.push_back(row);
@@ -116,7 +128,7 @@ impl<T> Pending<T> {
         }
     }
 
-    /// Cut at the inner edge of the larger half, then at the oldest protected edge.
+    /// Cut the ordinary middle, then oldest context, then oldest task markers.
     fn remove(&mut self, notes: &mut Notes) {
         let row = if self.head_bytes > self.tail_bytes {
             self.head.pop().inspect(|r| self.head_bytes -= r.bytes)
@@ -125,15 +137,15 @@ impl<T> Pending<T> {
                 .pop_front()
                 .inspect(|r| self.tail_bytes -= r.bytes)
         } else {
-            self.protected.pop_front()
+            self.recent.pop_front().or_else(|| self.markers.pop_front())
         };
         if let Some(row) = row {
             self.bytes -= row.bytes;
-            self.cut |= !row.protected;
-            let gap = if row.protected {
-                &mut notes.protected
-            } else {
+            let gap = if row.priority == Priority::Ordinary {
+                self.cut = true;
                 &mut notes.middle
+            } else {
+                &mut notes.protected
             };
             let lost = gap.get_or_insert(Omission {
                 lines: 0,
@@ -149,7 +161,8 @@ impl<T> Pending<T> {
     /// Restore writer order after keeping protected rows separately.
     fn ordered(mut self) -> Vec<Row<T>> {
         self.head.extend(self.tail);
-        self.head.extend(self.protected);
+        self.head.extend(self.recent);
+        self.head.extend(self.markers);
         self.head
             .sort_unstable_by_key(|r| (r.writer_start, r.order));
         self.head
@@ -161,7 +174,7 @@ impl Pending<String> {
     pub fn retain(
         &mut self,
         at_ms: i64,
-        protected: bool,
+        priority: Priority,
         writer: Option<i64>,
         line: String,
         budget: usize,
@@ -170,7 +183,7 @@ impl Pending<String> {
         self.push(
             Row {
                 at_ms,
-                protected,
+                priority,
                 writer_start: writer.unwrap_or_default(),
                 memory: writer.is_none(),
                 bytes: line.len() + 1,
@@ -218,7 +231,7 @@ impl Pending<String> {
                 Row {
                     at_ms: row.at_ms,
                     writer_start: 0,
-                    protected: row.protected,
+                    priority: row.priority,
                     memory: row.memory,
                     bytes: record.bytes(),
                     payload: record,
@@ -269,7 +282,13 @@ pub(super) fn fit<T>(blocks: &mut [(LogBlock, Pending<T>)], cap: usize) {
                     (
                         ordinary,
                         if ordinary { r.bytes } else { 0 },
-                        std::cmp::Reverse(r.protected.front().map(|line| line.at_ms)),
+                        !r.recent.is_empty(),
+                        std::cmp::Reverse(
+                            r.recent
+                                .front()
+                                .or_else(|| r.markers.front())
+                                .map(|line| line.at_ms),
+                        ),
                     )
                 })
         else {
@@ -287,8 +306,10 @@ pub(super) fn fit<T>(blocks: &mut [(LogBlock, Pending<T>)], cap: usize) {
         if rows.tail.capacity() > 2 * rows.tail.len() {
             rows.tail.shrink_to_fit();
         }
-        if rows.protected.capacity() > 2 * rows.protected.len() {
-            rows.protected.shrink_to_fit();
+        for queue in [&mut rows.recent, &mut rows.markers] {
+            if queue.capacity() > 2 * queue.len() {
+                queue.shrink_to_fit();
+            }
         }
     }
 }

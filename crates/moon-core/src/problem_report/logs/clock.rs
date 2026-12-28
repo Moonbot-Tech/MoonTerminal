@@ -1,9 +1,22 @@
 //! Partition a UTC window into writer days using the offset in force at each instant.
 
-use super::CoreSource;
 use super::span::{DAY, Span};
+use super::{CoreSource, Notes};
 use crate::applog;
 use crate::db::ReportAxis;
+
+/// Ping rounds to a quarter hour, leaving at most half a step on either side.
+const REMAINDER_MS: i64 = 450_000;
+
+/// Producers timestamp before acquiring the writer lock. Allow brief scheduling inversions.
+const REORDER_MS: i64 = 3_000;
+
+/// Compare every parsed stamp against the high water mark, including rejected rows.
+pub(super) fn observe(high: &mut Option<i64>, stamp: i64, notes: &mut Notes) {
+    let peak = high.get_or_insert(stamp);
+    notes.clock_ran_back |= peak.saturating_sub(stamp) > REORDER_MS;
+    *peak = (*peak).max(stamp);
+}
 
 /// One contiguous piece of the requested window on the writer's calendar.
 #[derive(Clone, Copy)]
@@ -12,11 +25,64 @@ pub(super) struct Period {
     pub shift: i64,
 }
 
-impl Period {
-    /// Resolve a wall stamp only within the segment that produced it.
-    pub fn resolve(self, stamp: i64) -> Option<i64> {
-        let at = stamp.saturating_sub(self.shift);
-        self.utc.contains(at).then_some(at)
+/// Use receipt time to break ties in a repeated hour. An ordinary older disk prefix
+/// is expected, but a missed tail or a missed in-window receipt is evidence of loss.
+pub(super) fn resolve(
+    periods: &[Period],
+    stamp: i64,
+    receipt: Option<i64>,
+    core: bool,
+    notes: &mut Notes,
+) -> Option<i64> {
+    let mut near = receipt.is_some();
+    let mut best = None;
+    for period in periods {
+        let at = stamp.saturating_sub(period.shift);
+        if period.utc.contains(at) {
+            let Some(recv) = receipt else { return Some(at) };
+            if best.is_none_or(|old: i64| old.abs_diff(recv) > at.abs_diff(recv)) {
+                best = Some(at);
+            }
+        } else if at > period.utc.to && at.abs_diff(period.utc.to) <= REMAINDER_MS as u64 {
+            near = true;
+        }
+    }
+    if core && near && best.is_none() {
+        notes.unresolved_near_window += 1;
+    }
+    best
+}
+
+/// Estimate only the live part of the current segment. The largest plausible delta
+/// has the least transport delay. Keep the measured zone separate for display.
+pub(super) fn align(periods: &mut Vec<Period>, core: &CoreSource, live: Option<Span>) {
+    let Some(last) = periods.last_mut() else {
+        return;
+    };
+    let active = live.and_then(|span| span.intersect(last.utc));
+    let remainder = core
+        .memory
+        .iter()
+        .rev()
+        .take(200)
+        .filter(|row| active.is_some_and(|span| span.contains(row.recv_ms)))
+        .map(|row| {
+            row.time_ms
+                .saturating_sub(row.recv_ms)
+                .saturating_sub(last.shift)
+        })
+        .filter(|delta| delta.unsigned_abs() <= REMAINDER_MS as u64)
+        .max();
+    if let (Some(utc), Some(delta)) = (active, remainder) {
+        let shift = last.shift + delta;
+        if utc.from > last.utc.from && delta != 0 {
+            last.utc.to = utc.from - 1;
+            periods.push(Period { utc, shift });
+        } else {
+            last.shift = shift;
+        }
+    } else {
+        last.utc.to = last.utc.to.saturating_add(REMAINDER_MS);
     }
 }
 

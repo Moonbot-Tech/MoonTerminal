@@ -105,6 +105,10 @@ pub struct Notes {
     pub labelled_from: Option<i64>,
     pub commands: usize,
     pub outside_writer: usize,
+    /// Rows close enough to the requested interval to be affected by clock uncertainty.
+    pub unresolved_near_window: usize,
+    /// File freshness alone cannot identify the first row written by this launch.
+    pub ownership_unproven: bool,
     pub clock_ran_back: bool,
     pub disk_off_from: Option<i64>,
     pub disk_on_from: Option<i64>,
@@ -133,7 +137,7 @@ impl LogBlock {
 }
 
 /// Blocking collection. The cleaner sees complete TSV records and returns None to omit a line.
-/// Notify the caller after each source. A failed run directory read aborts collection.
+/// Notify the caller after each source in both passes. A failed run directory read aborts collection.
 pub fn collect(
     request: &LogRequest,
     budget: usize,
@@ -144,7 +148,7 @@ pub fn collect(
     let live = runs::current_facts().and_then(|(id, facts)| {
         let run = runs.iter_mut().find(|pair| pair.id == id)?.run.as_mut()?;
         run.facts = facts;
-        run.observe_logging(request.until_utc_ms, applog::file_logging_enabled());
+        runs::capture_logging(run);
         Some(id)
     });
     let memory = if request.terminal && live.is_some() {

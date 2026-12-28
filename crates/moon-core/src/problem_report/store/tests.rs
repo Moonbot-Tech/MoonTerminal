@@ -2,6 +2,53 @@
 
 use super::*;
 
+/// A numbered folder can disappear after enumeration and be replaced by unrelated data.
+#[test]
+fn vanished_child_does_not_stop_reservation_or_describe_a_report() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let child = dir.path().join("1");
+    fs::create_dir(&child)?;
+    let stale = fs::read_dir(dir.path())?.next().unwrap()?;
+    fs::remove_dir(&child)?;
+    assert!(report_folder(stale).is_none());
+    fs::create_dir(&child)?;
+    fs::write(child.join("keep.txt"), "foreign")?;
+    let saved = save_in(dir.path(), 1000, "body", &[], None, write_file_atomic).unwrap();
+    assert_eq!(saved.number, 2);
+    assert_eq!(fs::read_to_string(saved.text)?, "body");
+    assert_eq!(fs::read_to_string(child.join("keep.txt"))?, "foreign");
+    Ok(())
+}
+
+/// A transient sharing error must not roll back a completed save, or retry forever.
+#[test]
+fn marker_removal_retries_only_briefly() -> io::Result<()> {
+    let mut attempts = 0;
+    finish_mark(
+        || {
+            attempts += 1;
+            if attempts < 3 {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        },
+        |_| {},
+    )?;
+    assert_eq!(attempts, 3);
+    let mut attempts = 0;
+    let result = finish_mark(
+        || {
+            attempts += 1;
+            Err(io::ErrorKind::WouldBlock.into())
+        },
+        |_| {},
+    );
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(attempts, 4);
+    Ok(())
+}
+
 /// A minute identifies the attachment, never the directory. Allocation must be race-safe.
 #[test]
 fn same_minute_saves_do_not_overwrite() -> io::Result<()> {

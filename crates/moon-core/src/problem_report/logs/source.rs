@@ -1,7 +1,7 @@
 //! Read attributable daily files, matching the live tail on the writer's original clock.
 
 use super::clock::{self, Period};
-use super::limit::{self, Pending};
+use super::limit::{self, Pending, Priority};
 use super::span::{DAY, Evidence, Span};
 use super::{CoreSource, CoverageState, LogBlock, LogRequest, Notes, Reason, Source, read};
 use crate::applog::{self, LogLine};
@@ -41,27 +41,25 @@ impl Selection<'_> {
                 .iter()
                 .skip(core.memory.len().saturating_sub(200))
             {
+                if !live.contains(row.recv_ms) {
+                    continue;
+                }
                 let stamp = row.time_ms;
                 let at = if self.periods.is_empty() {
-                    if !live.contains(row.recv_ms) {
-                        continue;
-                    }
                     stamp
                 } else {
-                    let Some(at) = self
-                        .periods
-                        .iter()
-                        .filter_map(|p| p.resolve(stamp))
-                        .min_by_key(|at| at.abs_diff(row.recv_ms))
+                    let Some(at) =
+                        clock::resolve(&self.periods, stamp, Some(row.recv_ms), true, notes)
                     else {
                         continue;
                     };
                     if !live.contains(at) {
+                        notes.unresolved_near_window += 1;
                         continue;
                     }
                     at
                 };
-                let fields = format!("INFO\t\t{}", row.msg.replace(['\r', '\n'], " "));
+                let fields = applog::clock::core_fields(&row.msg);
                 self.memory.push(CopyLine { stamp, at, fields });
             }
         } else {
@@ -113,22 +111,39 @@ impl Selection<'_> {
             if notes.offset_secs.is_none() {
                 p.utc.to.saturating_add(p.shift)
             } else {
-                p.utc.to
+                self.evidence.window.to
             }
         });
-        let protected = (self.attached && at >= end.saturating_sub(300_000))
-            || self.marker.is_some_and(|m| fields.contains(m));
+        let priority = if self.marker.is_some_and(|m| fields.contains(m)) {
+            Priority::Marker
+        } else if self.attached && at >= end.saturating_sub(300_000) {
+            Priority::Recent
+        } else {
+            Priority::Ordinary
+        };
         notes.last_ms = Some(notes.last_ms.map_or(at, |last| last.max(at)));
         let line = format!("{}\t{fields}", applog::split_unix_ms(at).1);
-        rows.retain(at, protected, writer, line, self.budget, notes);
+        rows.retain(at, priority, writer, line, self.budget, notes);
     }
 
     /// Search only the dated days a real core clock can reach. The newest complete stamp
     /// anchors a relative lookback, never a measured offset or a claim of full coverage.
-    fn unmeasured(&mut self, dir: &Path, files: &[(String, Vec<Span>)], block: &mut LogBlock) {
+    fn unmeasured(
+        &mut self,
+        dir: &Path,
+        files: &[(String, Vec<Span>)],
+        block: &mut LogBlock,
+    ) -> Option<i64> {
         let mut found = false;
-        for (label, allowed) in files.iter().rev() {
-            let Some(run) = allowed.iter().max_by_key(|part| part.to) else {
+        let mut writers: Vec<_> = files
+            .iter()
+            .filter_map(|(label, allowed)| {
+                Some((label, allowed.iter().max_by_key(|part| part.to)?))
+            })
+            .collect();
+        writers.sort_by_key(|(_, span)| std::cmp::Reverse(span.to));
+        for (label, run) in writers {
+            let Some(start) = self.evidence.launch_start(run.to) else {
                 continue;
             };
             let first = run
@@ -141,22 +156,22 @@ impl Selection<'_> {
                 .div_euclid(DAY);
             for day in (first..=last).rev() {
                 let midnight = day.saturating_mul(DAY);
-                match read::latest(&path(dir, midnight, label), &mut block.notes) {
+                match read::latest(&path(dir, midnight, label), start, &mut block.notes) {
                     Ok(Some(time)) => {
                         let stamp = midnight.saturating_add(time);
                         let shift = stamp.saturating_sub(run.to);
-                        let Some(from) = self.evidence.launch_start(run.to) else {
-                            continue;
+                        let utc = Span {
+                            from: start.max(self.evidence.window.from),
+                            to: run.to,
                         };
-                        let utc = Span { from, to: run.to };
                         self.periods.push(Period { utc, shift });
-                        return;
+                        return Some(start);
                     }
                     Ok(None) => found = true,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => {
                         read_error(e, block);
-                        return;
+                        return None;
                     }
                 }
             }
@@ -164,6 +179,7 @@ impl Selection<'_> {
         if !found && !files.is_empty() {
             block.notes.skipped_days.push(Reason::Missing);
         }
+        None
     }
 
     /// Resolve owners before opening any candidate. Labels from a request alone prove nothing.
@@ -175,13 +191,24 @@ impl Selection<'_> {
                 Err(reason) => block.notes.skipped_days.push(reason),
             }
         }
-        let unmeasured = self.periods.is_empty();
-        if unmeasured {
-            self.unmeasured(dir, &files, block);
-        }
+        let launch = if self.periods.is_empty() {
+            self.unmeasured(dir, &files, block)
+        } else {
+            None
+        };
         let days = clock::days(&self.periods);
-        for (name, allowed) in files {
-            let mut previous = None;
+        for (name, mut allowed) in files {
+            if let (Source::Core(uid), Some(last)) = (self.source, self.periods.last()) {
+                if last.utc.to > self.evidence.window.to {
+                    let end = self.evidence.tail_end(uid, &name, last.utc.to);
+                    for writer in &mut allowed {
+                        if writer.to == self.evidence.window.to {
+                            writer.to = end;
+                        }
+                    }
+                }
+            }
+            let mut high = None;
             for day in &days {
                 if !day.periods.iter().any(|period| {
                     allowed
@@ -191,10 +218,21 @@ impl Selection<'_> {
                     continue;
                 }
                 let file = path(dir, day.midnight, &name);
-                let result =
-                    read::visit(&file, day.since(), &mut block.notes, |time, line, notes| {
+                let result = read::visit(
+                    &file,
+                    day.since(),
+                    launch,
+                    &mut block.notes,
+                    |time, line, notes| {
                         let stamp = day.midnight.saturating_add(time);
-                        let Some(at) = day.periods.iter().find_map(|p| p.resolve(stamp)) else {
+                        clock::observe(&mut high, stamp, notes);
+                        let Some(at) = clock::resolve(
+                            &day.periods,
+                            stamp,
+                            None,
+                            self.source != Source::Terminal,
+                            notes,
+                        ) else {
                             return;
                         };
                         let Some(writer) = allowed.iter().find(|span| span.contains(at)) else {
@@ -206,22 +244,29 @@ impl Selection<'_> {
                             }
                             return;
                         };
-                        if previous.is_some_and(|last| stamp < last) {
-                            notes.clock_ran_back = true;
-                        }
-                        previous = Some(stamp);
+                        notes.ownership_unproven |= launch.is_some();
                         if let Some(fields) = line.get(13..) {
                             self.admit(
                                 stamp,
-                                if unmeasured { stamp } else { at },
+                                if launch.is_some() { stamp } else { at },
                                 fields,
                                 Some(writer.from),
                                 notes,
                                 rows,
                             );
                         }
-                    });
+                    },
+                );
                 if let Err(e) = result {
+                    // A speculative fast-clock tail alone does not require tomorrow's file.
+                    if e.kind() == io::ErrorKind::NotFound
+                        && day
+                            .periods
+                            .iter()
+                            .all(|p| p.utc.from > self.evidence.window.to)
+                    {
+                        continue;
+                    }
                     read_error(e, block);
                 }
             }
@@ -270,7 +315,8 @@ fn state(block: &LogBlock, live: bool, disk_off: bool) -> CoverageState {
         }
         return CoverageState::NoLines;
     }
-    if n.incomplete + n.unlabelled + n.malformed + n.outside_writer != 0
+    if n.incomplete + n.unlabelled + n.malformed + n.outside_writer + n.unresolved_near_window != 0
+        || n.ownership_unproven
         || n.read_limit
         || n.clock_ran_back
         || n.offset_secs.is_none()
@@ -306,8 +352,11 @@ pub(in crate::problem_report) fn collect_in(
     {
         let source = core.map_or(Source::Terminal, |c| Source::Core(c.uid));
         let label = core.map_or("app", |c| c.label.as_str());
-        let periods = clock::periods(core, evidence.window);
+        let mut periods = clock::periods(core, evidence.window);
         let offset_secs = periods.last().map(|p| (p.shift / 1000) as i32);
+        if let Some(core) = core {
+            clock::align(&mut periods, core, evidence.live);
+        }
         let mut selection = Selection {
             source,
             evidence: &evidence,
@@ -353,6 +402,7 @@ pub(in crate::problem_report) fn collect_in(
         raw.push((block, rows));
         // Share the reserve too, so selecting many noisy cores does not multiply cleaner work.
         limit::fit(&mut raw, budget.saturating_mul(2));
+        progress(raw.len(), 2 * total);
     }
     let mut blocks = Vec::new();
     for (mut block, rows) in raw {
@@ -362,7 +412,7 @@ pub(in crate::problem_report) fn collect_in(
         }
         blocks.push((block, rows));
         limit::fit(&mut blocks, budget);
-        progress(blocks.len(), total);
+        progress(total + blocks.len(), 2 * total);
     }
     limit::finish(blocks)
 }

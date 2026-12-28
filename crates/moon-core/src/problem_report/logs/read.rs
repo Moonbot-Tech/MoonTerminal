@@ -57,17 +57,27 @@ fn start(file: &mut File, end: u64, since: i64, notes: &mut Notes) -> io::Result
     Ok(floor)
 }
 
-/// Never follow a link when looking for either a clock anchor or the records themselves.
-fn open(path: &Path) -> io::Result<File> {
+/// Check freshness on the opened file for both the anchor and subsequent unmeasured reads.
+fn open(path: &Path, launch: Option<i64>) -> io::Result<File> {
     if !path.symlink_metadata()?.is_file() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    File::open(path)
+    let file = File::open(path)?;
+    if let Some(start) = launch {
+        let modified = file.metadata()?.modified()?;
+        let age = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        if age.as_millis() < start.max(0) as u128 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+    }
+    Ok(file)
 }
 
 /// Find the newest complete clock without assuming anything about the core's time zone.
-pub(super) fn latest(path: &Path, notes: &mut Notes) -> io::Result<Option<i64>> {
-    let mut file = open(path)?;
+pub(super) fn latest(path: &Path, launch: i64, notes: &mut Notes) -> io::Result<Option<i64>> {
+    let mut file = open(path, Some(launch))?;
     let end = file.metadata()?.len();
     let floor = end.saturating_sub(MAX_SCAN);
     let mut pos = end;
@@ -118,10 +128,11 @@ pub(super) fn latest(path: &Path, notes: &mut Notes) -> io::Result<Option<i64>> 
 pub(super) fn visit(
     path: &Path,
     since: i64,
+    launch: Option<i64>,
     notes: &mut Notes,
     mut take: impl FnMut(i64, &str, &mut Notes),
 ) -> io::Result<()> {
-    let mut file = open(path)?;
+    let mut file = open(path, launch)?;
     let end = file.metadata()?.len();
     let pos = start(&mut file, end, since, notes)?;
     file.seek(SeekFrom::Start(pos))?;

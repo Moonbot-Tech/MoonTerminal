@@ -758,11 +758,14 @@ fn transitions_survive_header_only_updates() -> io::Result<()> {
     let mut run = RunRecord::new(1, "test");
     run.disk_logging = false;
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
+    let mut logging = record::Logging::default();
     for at in 1..=20 {
-        writer.run().observe_logging(at, at % 2 == 1);
+        logging.changed(at, at % 2 == 1);
     }
+    logging.copy_to(writer.run());
     writer.save(None, false)?;
     let saved = record::read(file, &run.id).unwrap();
+    assert!(!saved.disk_logging);
     assert_eq!(
         saved.disk_changes.unwrap(),
         (5..=20).map(|at| (at, at % 2 == 1)).collect::<Vec<_>>()

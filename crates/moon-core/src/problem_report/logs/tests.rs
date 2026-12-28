@@ -1,4 +1,4 @@
-//! Synthetic dated files and run evidence. No logger or process-wide configuration is changed.
+//! Synthetic dated files and run evidence. No logger or live run is installed.
 
 use super::*;
 use crate::applog::LogLine;
@@ -347,7 +347,7 @@ fn oversized_message_is_cleaned_whole() -> io::Result<()> {
     Ok(())
 }
 
-/// Keep the newest protected lines even if the entire allowance is smaller than one block.
+/// Keep recent context from the new edge and the last marker even when it predates the noise.
 #[test]
 fn only_protected_and_zero_budget() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -359,15 +359,25 @@ fn only_protected_and_zero_budget() -> io::Result<()> {
     req.attached = Some(Attached { uid: 1, task: 42 });
     fs::write(
         dir.path().join("2024-01-02_CORE_A.log"),
-        "00:01:00.000\tINFO\t\t(42)\n00:26:00.000\tINFO\t\told\n00:29:00.000\tINFO\t\tnew\n",
+        "00:01:00.000\tINFO\t\t(42)\n00:02:00.000\tINFO\t\t(42)\n00:26:00.000\tINFO\t\told\n00:29:00.000\tINFO\t\tnew\n",
     )?;
     let runs = [run];
-    let b = read(dir.path(), &req, &runs, 23);
-    assert_eq!(lines(&b[0]), ["00:29:00.000\tINFO\t\tnew"]);
-    assert_eq!(b[0].notes.protected.as_ref().unwrap().lines, 2);
+    let b = read(dir.path(), &req, &runs, 71);
+    assert_eq!(
+        lines(&b[0]),
+        [
+            "00:01:00.000\tINFO\t\t(42)",
+            "00:02:00.000\tINFO\t\t(42)",
+            "00:29:00.000\tINFO\t\tnew"
+        ]
+    );
+    assert_eq!(b[0].bytes(), 71);
+    let b = read(dir.path(), &req, &runs, 24);
+    assert_eq!(lines(&b[0]), ["00:02:00.000\tINFO\t\t(42)"]);
+    assert_eq!(b[0].notes.protected.as_ref().unwrap().lines, 3);
     let b = read(dir.path(), &req, &runs, 0);
     assert_eq!(b[0].bytes(), 0);
-    assert_eq!(b[0].notes.protected.as_ref().unwrap().lines, 3);
+    assert_eq!(b[0].notes.protected.as_ref().unwrap().lines, 4);
     Ok(())
 }
 
@@ -403,7 +413,12 @@ fn shared_budget_removes_the_noisy_middle_first() -> io::Result<()> {
 }
 
 /// Write fixed-size lines without allocating a file-sized fixture.
-fn noisy(dir: &Path, count: u64, mib: usize) -> io::Result<(LogRequest, PreviousRun)> {
+fn noisy(
+    dir: &Path,
+    count: u64,
+    mib: usize,
+    width: usize,
+) -> io::Result<(LogRequest, PreviousRun)> {
     let mut run = launch(MIDNIGHT, MIDNIGHT + WINDOW_MS);
     let mut req = LogRequest::ending_at(MIDNIGHT + WINDOW_MS, &Verdict::None);
     req.terminal = false;
@@ -415,10 +430,16 @@ fn noisy(dir: &Path, count: u64, mib: usize) -> io::Result<(LogRequest, Previous
         let mut file = io::BufWriter::new(fs::File::create(
             dir.join(format!("2024-01-02_{name}.log")),
         )?);
-        let payload = "x".repeat(1000);
-        for i in 0..mib * 1024 {
-            let tag = if i == mib * 512 { "(42)" } else { "idle" };
-            writeln!(file, "00:10:00.000\tINFO\t\t{tag}{payload}")?;
+        let payload = "x".repeat(width - 24);
+        let rows = mib * 1024 * 1024 / width;
+        for i in 0..rows {
+            let minute = if i >= rows * 7 / 8 { "29" } else { "10" };
+            let tag = if uid == 1 && i == rows / 2 {
+                "(42)"
+            } else {
+                "idle"
+            };
+            writeln!(file, "00:{minute}:00.000\tINFO\t\t{tag}{payload}")?;
         }
         file.flush()?;
     }
@@ -429,7 +450,7 @@ fn noisy(dir: &Path, count: u64, mib: usize) -> io::Result<(LogRequest, Previous
 #[test]
 fn noisy_core_retains_task() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let (req, run) = noisy(dir.path(), 1, 60)?;
+    let (req, run) = noisy(dir.path(), 1, 60, 1024)?;
     let b = read(dir.path(), &req, &[run], BUDGET);
     assert!(b[0].bytes() <= BUDGET);
     assert_eq!(
@@ -440,7 +461,9 @@ fn noisy_core_retains_task() -> io::Result<()> {
         1
     );
     assert_eq!(
-        b[0].notes.middle.as_ref().unwrap().lines + b[0].records.len(),
+        b[0].notes.middle.as_ref().unwrap().lines
+            + b[0].notes.protected.as_ref().unwrap().lines
+            + b[0].records.len(),
         60 * 1024
     );
     assert!(!b[0].notes.read_limit);
@@ -452,34 +475,36 @@ fn noisy_core_retains_task() -> io::Result<()> {
 #[ignore = "manual 3 x 20 MiB report timing"]
 fn three_logs_timing() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let (req, run) = noisy(dir.path(), 3, 20)?;
-    use crate::problem_report::clean::{Cleaner, KnownValues, Source as Origin};
-    let known = KnownValues {
-        cores: (1..=60).map(|id| (id, format!("CORE_{id}"))).collect(),
-        strategies: (1..=500).map(|id| (1, id, format!("UNIT_{id}"))).collect(),
-        ..Default::default()
-    };
-    let start = std::time::Instant::now();
-    let mut cleaner = Cleaner::new(known).unwrap();
-    let mut bytes = 0;
-    let b = collect_in(
-        dir.path(),
-        &req,
-        &[run],
-        None,
-        &[],
-        BUDGET,
-        |_, line| {
-            bytes += line.len() + 1;
-            let result = cleaner.log(&format!("{line}\n"), Origin::Core);
-            (result.dropped == 0).then(|| result.text.trim_end_matches('\n').to_owned())
-        },
-        |_, _| {},
-    );
-    println!("three logs: {:?}", start.elapsed());
-    assert!((BUDGET..=2 * BUDGET).contains(&bytes));
-    assert!(b.iter().map(LogBlock::bytes).sum::<usize>() <= BUDGET);
-    assert!(b.iter().all(|v| !v.records.is_empty()));
+    for width in [1024, 100] {
+        let (req, run) = noisy(dir.path(), 3, 20, width)?;
+        use crate::problem_report::clean::{Cleaner, KnownValues, Source as Origin};
+        let known = KnownValues {
+            cores: (1..=60).map(|id| (id, format!("CORE_{id}"))).collect(),
+            strategies: (1..=500).map(|id| (1, id, format!("UNIT_{id}"))).collect(),
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        let mut cleaner = Cleaner::new(known).unwrap();
+        let mut bytes = 0;
+        let b = collect_in(
+            dir.path(),
+            &req,
+            &[run],
+            None,
+            &[],
+            BUDGET,
+            |_, line| {
+                bytes += line.len() + 1;
+                let result = cleaner.log(&format!("{line}\n"), Origin::Core);
+                (result.dropped == 0).then(|| result.text.trim_end_matches('\n').to_owned())
+            },
+            |_, _| {},
+        );
+        println!("three logs ({width} bytes per row): {:?}", start.elapsed());
+        assert!((BUDGET..=2 * BUDGET).contains(&bytes));
+        assert!(b.iter().map(LogBlock::bytes).sum::<usize>() <= BUDGET);
+        assert!(b.iter().all(|v| !v.records.is_empty()));
+    }
     Ok(())
 }
 
@@ -530,7 +555,7 @@ fn unknown_clock_anchors_to_latest_and_uses_receipt_for_memory() -> io::Result<(
         |_, s| Some(s.into()),
         |i, n| progress.push((i, n)),
     );
-    assert_eq!(progress, [(1, 2), (2, 2)]);
+    assert_eq!(progress, [(1, 4), (2, 4), (3, 4), (4, 4)]);
     assert_eq!(
         lines(&blocks[0]),
         [
@@ -546,6 +571,7 @@ fn unknown_clock_anchors_to_latest_and_uses_receipt_for_memory() -> io::Result<(
     assert_eq!(blocks[0].notes.memory_lines, 1);
     for b in blocks {
         assert_eq!(b.notes.offset_secs, None);
+        assert!(b.notes.ownership_unproven);
         assert_eq!(b.state, CoverageState::Cut);
     }
     Ok(())
@@ -839,7 +865,7 @@ fn returning_to_a_label_restores_writer_order() -> io::Result<()> {
     let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::None);
     req.terminal = false;
     req.cores.push(core(1, "A"));
-    let b = read(dir.path(), &req, &[run], BUDGET);
+    let b = read(dir.path(), &req, std::slice::from_ref(&run), BUDGET);
     assert_eq!(
         lines(&b[0]),
         [
@@ -849,5 +875,188 @@ fn returning_to_a_label_restores_writer_order() -> io::Result<()> {
         ]
     );
     assert_eq!(b[0].state, CoverageState::Whole);
+    fs::write(
+        dir.path().join("2024-01-02_A.log"),
+        "00:02:00.000\tINFO\t\tfirst\n00:29:00.000\tINFO\t\tlast\n",
+    )?;
+    req.cores[0].clock.offset_secs = None;
+    let b = read(dir.path(), &req, &[run], BUDGET);
+    assert_eq!(
+        lines(&b[0]),
+        [
+            "00:02:00.000\tINFO\t\tfirst",
+            "00:12:00.000\tINFO\t\tmiddle",
+            "00:29:00.000\tINFO\t\tlast"
+        ]
+    );
+    assert!(b[0].notes.ownership_unproven);
+    Ok(())
+}
+
+/// Thread scheduling can invert milliseconds. Even filtered stamps must reveal a real rollback.
+#[test]
+fn clock_step_uses_every_parsed_stamp() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("2024-01-02_app.log");
+    let end = MIDNIGHT + WINDOW_MS;
+    let req = LogRequest::ending_at(end, &Verdict::None);
+    let runs = [launch(MIDNIGHT, end)];
+    for (stamps, stepped) in [
+        (&["00:20:00.005", "00:20:00.000"][..], false),
+        (&["00:20:04.000", "00:20:02.000", "00:20:00.000"], true),
+        (&["01:19:00.000", "00:20:00.000"], true),
+    ] {
+        fs::write(
+            &path,
+            stamps
+                .iter()
+                .map(|s| format!("{s}\tINFO\tapp\tline\n"))
+                .collect::<String>(),
+        )?;
+        let b = read(dir.path(), &req, &runs, BUDGET);
+        assert_eq!(b[0].notes.clock_ran_back, stepped);
+        assert_eq!(
+            b[0].state,
+            if stepped {
+                CoverageState::Cut
+            } else {
+                CoverageState::Whole
+            }
+        );
+    }
+    Ok(())
+}
+
+/// Both copies use the same estimated clock and host mask, including a ring-only tail.
+#[test]
+fn fast_live_clock_joins_masked_ring_before_cleaning() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let mut run = launch(MIDNIGHT, end);
+    writer(&mut run, 1, "CORE_A");
+    let mut req = LogRequest::ending_at(end, &Verdict::None);
+    req.terminal = false;
+    let mut c = core(1, "CORE_A");
+    c.clock.offset_secs = Some(10_800);
+    applog::redact::remember_endpoints(["collector-fixture.example:3000"]);
+    c.memory = vec![
+        raw(
+            end + 10_839_000,
+            end - 1000,
+            "joined collector-fixture.example:3000",
+        ),
+        raw(end + 10_840_000, end, "tail collector-fixture.example:3000"),
+    ];
+    req.cores.push(c);
+    fs::write(
+        dir.path().join("2024-01-02_CORE_A.log"),
+        "03:30:38.000\tINFO\t\tdisk\n03:30:39.000\tINFO\t\tjoined <addr>\n03:30:41.000\tINFO\t\tunknown\n",
+    )?;
+    let b = collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        &[],
+        BUDGET,
+        |_, line| {
+            assert!(!line.contains("collector-fixture"));
+            Some(line.into())
+        },
+        |_, _| {},
+    );
+    assert_eq!(
+        lines(&b[0]),
+        [
+            "00:29:58.000\tINFO\t\tdisk",
+            "00:29:59.000\tINFO\t\tjoined <addr>",
+            "00:30:00.000\tINFO\t\ttail <addr>",
+        ]
+    );
+    assert_eq!(b[0].notes.memory_lines, 1);
+    assert_eq!(b[0].notes.offset_secs, Some(10_800));
+    assert_eq!(b[0].notes.unresolved_near_window, 1);
+    assert_eq!(b[0].state, CoverageState::Cut);
+    Ok(())
+}
+
+/// The no-ring margin crosses midnight but never borrows the next launch or writer.
+#[test]
+fn fast_crashed_clock_respects_later_owners() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT - 20_000;
+    let mut run = launch(end - WINDOW_MS, end);
+    writer(&mut run, 1, "CORE_A");
+    run.crash = Some(CrashRecord {
+        native: Some(Incident {
+            at: end,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let mut req = LogRequest::ending_at(end, &Verdict::Crash { at: end });
+    req.terminal = false;
+    req.cores.push(core(1, "CORE_A"));
+    fs::write(
+        dir.path().join("2024-01-01_CORE_A.log"),
+        "23:59:30.000\tINFO\t\tbefore\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-02_CORE_A.log"),
+        "00:00:20.000\tINFO\t\tlast\n00:00:40.000\tINFO\t\tnext\n00:07:10.001\tINFO\t\tuncertain\n",
+    )?;
+    let mut runs = vec![run];
+    let b = read(dir.path(), &req, &runs, BUDGET);
+    assert_eq!(b[0].records.len(), 3);
+    assert_eq!(b[0].notes.unresolved_near_window, 1);
+    assert_eq!(b[0].state, CoverageState::Cut);
+    let mut later = launch(end + MINUTE, end + WINDOW_MS);
+    writer(&mut later, 1, "CORE_A");
+    let check = |runs: &[PreviousRun]| {
+        let b = read(dir.path(), &req, runs, BUDGET);
+        assert_eq!(
+            lines(&b[0]),
+            ["23:59:30.000\tINFO\t\tbefore", "00:00:20.000\tINFO\t\tlast"]
+        );
+        assert_eq!(b[0].notes.outside_writer, 1);
+    };
+    runs.push(later);
+    check(&runs);
+    runs.pop();
+    runs[0]
+        .run
+        .as_mut()
+        .unwrap()
+        .facts
+        .entries
+        .push(Fact::LogFile {
+            uid: 2,
+            file: "CORE_A".into(),
+            from: end + MINUTE,
+            to: None,
+        });
+    check(&runs);
+    Ok(())
+}
+
+/// A silent, unmeasured launch must not adopt a file left by an earlier owner.
+#[test]
+fn unmeasured_clock_skips_old_file() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let mut run = launch(MIDNIGHT, end);
+    writer(&mut run, 1, "CORE_A");
+    let mut req = LogRequest::ending_at(end, &Verdict::None);
+    req.terminal = false;
+    req.cores.push(core(1, "CORE_A"));
+    req.cores[0].clock.offset_secs = None;
+    let path = dir.path().join("2024-01-02_CORE_A.log");
+    fs::write(&path, "00:01:00.000\tINFO\t\told\n")?;
+    fs::File::options().write(true).open(path)?.set_modified(
+        std::time::UNIX_EPOCH + std::time::Duration::from_millis((MIDNIGHT - MINUTE) as u64),
+    )?;
+    let b = read(dir.path(), &req, &[run], BUDGET);
+    assert!(b[0].records.is_empty());
+    assert_eq!(b[0].state, CoverageState::NotTaken(Reason::NoRunLog));
     Ok(())
 }

@@ -3,7 +3,7 @@
 mod crash;
 mod record;
 mod verdict;
-pub use verdict::{Assessment, Verdict, newest_unseen, verdict};
+pub use verdict::{Assessment, Kind, Verdict, newest_unseen, verdict};
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -34,6 +34,28 @@ static CURRENT: OnceLock<Current> = OnceLock::new();
 struct Current {
     crash: CrashLog,
     facts: Mutex<Facts>,
+    logging: Mutex<record::Logging>,
+}
+
+/// Keep transitions in memory until the watchdog publishes them, without I/O on the UI.
+pub(crate) fn note_logging(now: i64, enabled: bool) {
+    if let Some(mut log) = CURRENT
+        .get()
+        .and_then(|current| current.logging.lock().ok())
+    {
+        log.changed(now, enabled);
+        LOG_REVISION.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// The live report and the watchdog must see the same history between checkpoints.
+pub(super) fn capture_logging(run: &mut RunRecord) {
+    if let Some(log) = CURRENT
+        .get()
+        .and_then(|current| current.logging.lock().ok())
+    {
+        log.copy_to(run);
+    }
 }
 
 /// An independent crash header can survive damage to both run slots.
@@ -126,6 +148,7 @@ impl RunOwner {
             .set(Current {
                 crash,
                 facts: Mutex::default(),
+                logging: Mutex::default(),
             })
             .map_err(|_| io::Error::other("run already open"))?;
         Ok(Self { writer })
@@ -152,7 +175,7 @@ impl RunOwner {
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
         run.last_alive = now;
         run.freeze = freeze;
-        run.observe_logging(now, crate::applog::file_logging_enabled());
+        capture_logging(run);
         self.writer
             .save(facts.then(|| snapshot(now)).flatten(), recovered != 0)?;
         if let Some(log) = crash_log().filter(|_| recovered != 0) {
@@ -182,10 +205,9 @@ impl RunOwner {
         let previous = run.clone();
         run.state = state;
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
-        run.disk_logging = crate::applog::file_logging_enabled();
         run.last_alive = now;
         run.quitting_at.get_or_insert(now);
-        run.observe_logging(now, crate::applog::file_logging_enabled());
+        capture_logging(run);
         run.freeze = None;
         let mut result = self.writer.save(facts, true);
         if clean && result.is_err() {

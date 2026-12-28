@@ -16,12 +16,20 @@ pub enum Verdict {
     },
 }
 
+/// Which hook supplied the fatal incident when both hooks left evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Panic,
+    Native,
+}
+
 /// Evidence retained for a manual report, including incidents in the report window itself.
 #[derive(Debug)]
 pub struct Assessment {
     pub verdict: Verdict,
     /// The exact incident selected by the verdict, even if a caught panic followed it.
     pub fatal: Option<Incident>,
+    pub kind: Option<Kind>,
     pub survived: Vec<Incident>,
     /// Unresolved panics in sequence order, including causes preceding a secondary abort.
     pub unresolved: Vec<Incident>,
@@ -45,10 +53,10 @@ pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessme
     });
     unresolved.sort_by_key(|p| p.sequence);
     let incident = aborted
-        .or_else(|| crash.and_then(|c| c.native.as_ref()))
-        .or_else(|| unresolved.last());
-    let fatal = incident.cloned();
-    let outcome = if let Some(event) = incident {
+        .map(|event| (Kind::Panic, event))
+        .or_else(|| Some((Kind::Native, crash?.native.as_ref()?)))
+        .or_else(|| Some((Kind::Panic, unresolved.last()?)));
+    let outcome = if let Some((_, event)) = incident {
         Verdict::Crash { at: event.at }
     } else if let Some((r, open)) = run
         .filter(|r| r.state == State::Running)
@@ -64,7 +72,8 @@ pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessme
     };
     Assessment {
         verdict: outcome,
-        fatal,
+        fatal: incident.map(|(_, event)| event.clone()),
+        kind: incident.map(|(kind, _)| kind),
         survived,
         unresolved,
         opening_report: run.is_some_and(|r| r.opening_report),

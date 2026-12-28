@@ -58,33 +58,33 @@ fn report_name(name: &str) -> bool {
     [a, b, c, d, e, f, g, h].iter().all(|v| v.is_ascii_digit())
 }
 
-/// Never follow a link or treat a foreign numbered directory as a report.
-fn folders(dir: &Path) -> io::Result<Vec<(u64, PathBuf, bool)>> {
-    let mut list = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let Ok(number) = name.parse::<u64>() else {
-            continue;
-        };
-        if number == 0 || name != number.to_string() || !entry.file_type()?.is_dir() {
-            continue;
-        }
-        let mut finished = false;
-        let mut unfinished = false;
-        for item in fs::read_dir(entry.path())? {
-            let item = item?;
-            if item.file_type()?.is_file() {
-                let name = item.file_name();
-                unfinished |= name == UNFINISHED;
-                finished |= name.to_str().is_some_and(report_name);
-            }
-        }
-        if unfinished || finished {
-            list.push((number, entry.path(), unfinished));
+/// Require a complete listing before classifying a folder, even if a marker was seen first.
+fn report_folder(entry: fs::DirEntry) -> Option<(u64, PathBuf, bool)> {
+    let name = entry.file_name();
+    let name = name.to_str()?;
+    let number = name.parse::<u64>().ok()?;
+    if number == 0 || name != number.to_string() || !entry.file_type().ok()?.is_dir() {
+        return None;
+    }
+    let mut finished = false;
+    let mut unfinished = false;
+    for item in fs::read_dir(entry.path()).ok()? {
+        let item = item.ok()?;
+        if item.file_type().ok()?.is_file() {
+            let name = item.file_name();
+            unfinished |= name == UNFINISHED;
+            finished |= name.to_str().is_some_and(report_name);
         }
     }
+    (unfinished || finished).then(|| (number, entry.path(), unfinished))
+}
+
+/// Only failure to open the root prevents saving. Ignore inaccessible or vanished children.
+fn folders(dir: &Path) -> io::Result<Vec<(u64, PathBuf, bool)>> {
+    let mut list: Vec<_> = fs::read_dir(dir)?
+        .flatten()
+        .filter_map(report_folder)
+        .collect();
     list.sort_unstable_by(|a, b| b.cmp(a));
     Ok(list)
 }
@@ -145,6 +145,27 @@ fn atomic(result: anyhow::Result<()>) -> Result<(), SaveError> {
     })
 }
 
+/// A scanner can hold the finished marker briefly without delete sharing on Windows.
+fn finish_mark(
+    mut remove: impl FnMut() -> io::Result<()>,
+    wait: impl Fn(std::time::Duration),
+) -> io::Result<()> {
+    for delay in [25, 50, 100] {
+        match remove() {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::WouldBlock
+                ) || (cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))) =>
+            {
+                wait(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    remove()
+}
+
 /// Use generated basenames only, so no picture can escape its reservation.
 fn save_in(
     root: &Path,
@@ -179,7 +200,7 @@ fn save_in(
             atomic(write(&path, bytes, "problem report"))?;
             files.push(path);
         }
-        fs::remove_file(mark)?;
+        finish_mark(|| fs::remove_file(&mark), std::thread::sleep)?;
         Ok(())
     })();
     if let Err(e) = result {

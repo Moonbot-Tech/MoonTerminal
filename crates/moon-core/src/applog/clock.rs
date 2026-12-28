@@ -34,6 +34,14 @@ pub(crate) fn fields(line: &LogLine) -> String {
     )
 }
 
+/// A raw feed row has only literal addresses masked. Match the dated writer before joining.
+pub(crate) fn core_fields(message: &str) -> String {
+    format!(
+        "INFO\t\t{}",
+        super::one_line(super::redact::addresses(message))
+    )
+}
+
 /// Correct named-file rows only, preserving the original text of any unreadable timestamp.
 pub fn correct_disk_lines(
     axis: &mut ReportAxis,

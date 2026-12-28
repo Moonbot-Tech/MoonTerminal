@@ -42,9 +42,11 @@ static FILE_LOG: AtomicBool = AtomicBool::new(true);
 /// Log-file retention period in days. 0 keeps everything. See [`purge_old`].
 static RETENTION_DAYS: AtomicU32 = AtomicU32::new(14);
 
-/// Applies file-logging settings from config, after loading and after saving settings.
+/// Record each switch at application time so a brief gap survives the next checkpoint.
 pub fn set_file_logging(enabled: bool, retention_days: u32) {
-    FILE_LOG.store(enabled, Ordering::Relaxed);
+    if FILE_LOG.swap(enabled, Ordering::Relaxed) != enabled {
+        crate::problem_report::runs::note_logging(now_ms_i64(), enabled);
+    }
     RETENTION_DAYS.store(retention_days, Ordering::Relaxed);
 }
 

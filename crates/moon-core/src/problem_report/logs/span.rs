@@ -40,6 +40,7 @@ impl Span {
 pub(super) struct Evidence<'a> {
     pub window: Span,
     pub live: Option<Span>,
+    next_launch: Option<i64>,
     runs: Vec<(Span, &'a RunRecord)>,
 }
 
@@ -48,7 +49,16 @@ impl<'a> Evidence<'a> {
     pub fn new(window: Span, runs: &'a [PreviousRun], current: Option<&str>) -> Self {
         let mut live = None;
         let mut spans = Vec::new();
+        let mut next_launch = None;
         for pair in runs {
+            let start = pair
+                .run
+                .as_ref()
+                .map(|r| r.start)
+                .or_else(|| pair.id.split_once('-')?.0.parse().ok());
+            if let Some(at) = start.filter(|at| *at > window.to) {
+                next_launch = Some(next_launch.map_or(at, |old: i64| old.min(at)));
+            }
             let Some(run) = &pair.run else { continue };
             let active = Some(pair.id.as_str()) == current;
             let to = if active {
@@ -74,6 +84,7 @@ impl<'a> Evidence<'a> {
         Self {
             window,
             live,
+            next_launch,
             runs: spans,
         }
     }
@@ -170,7 +181,29 @@ impl<'a> Evidence<'a> {
         self.runs
             .iter()
             .rev()
-            .find_map(|(span, run)| (run.labels == 1 && span.contains(end)).then_some(span.from))
+            .find_map(|(span, run)| (run.labels == 1 && span.contains(end)).then_some(run.start))
+    }
+
+    /// Only the final writer can claim a fast clock's tail. Even an unlabelled later
+    /// launch or a different core taking the file ends that allowance.
+    pub fn tail_end(&self, uid: u64, label: &str, until: i64) -> i64 {
+        let label = key(label);
+        let next = self
+            .runs
+            .iter()
+            .flat_map(|(_, run)| &run.facts.entries)
+            .filter_map(|fact| match fact {
+                Fact::LogFile {
+                    uid: other,
+                    file,
+                    from,
+                    ..
+                } if *from > self.window.to && (*other == uid || key(file) == label) => Some(*from),
+                _ => None,
+            })
+            .chain(self.next_launch)
+            .min();
+        next.map_or(until, |start| until.min(start - 1))
     }
 
     /// Check every owner, including unrequested cores. Only the proven suffix of a

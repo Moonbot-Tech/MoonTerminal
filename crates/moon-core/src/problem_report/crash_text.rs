@@ -86,11 +86,59 @@ fn own(module: &str) -> bool {
     )
 }
 
+/// The cleaner preserves names beside double colons. Accept only complete demangled
+/// paths there, including type arguments and qualified receivers, never trailing prose.
+fn rust_symbol(symbol: &str) -> bool {
+    /// Return the unconsumed suffix so callers can check delimiters at their own depth.
+    fn path(mut s: &str, depth: usize) -> Option<&str> {
+        // A crash file can contain arbitrarily nested, untrusted type arguments.
+        if depth > 32 {
+            return None;
+        }
+        s = s.trim_start_matches('&');
+        s = s.strip_prefix("mut ").unwrap_or(s);
+        s = s.strip_prefix("dyn ").unwrap_or(s);
+        loop {
+            if let Some(rest) = s.strip_prefix('<') {
+                let implementation = rest.strip_prefix("impl ");
+                s = path(implementation.unwrap_or(rest), depth + 1)?;
+                if implementation.is_some() {
+                    s = path(s.strip_prefix(" for ")?, depth + 1)?;
+                } else if let Some(rest) = s.strip_prefix(" as ") {
+                    s = path(rest, depth + 1)?;
+                } else {
+                    while let Some(rest) = s.strip_prefix(',') {
+                        s = path(rest.trim_start_matches(' '), depth + 1)?;
+                    }
+                }
+                s = s.strip_prefix('>')?;
+            } else if let Some(rest) = s.strip_prefix("{{closure}}") {
+                s = rest;
+            } else {
+                let first = s.chars().next()?;
+                if first != '_' && !first.is_alphabetic() {
+                    return None;
+                }
+                s = s.trim_start_matches(|c: char| c == '_' || c.is_alphanumeric());
+                if s.starts_with('<') {
+                    continue;
+                }
+            }
+            let Some(rest) = s.strip_prefix("::") else {
+                return Some(s);
+            };
+            s = rest;
+        }
+    }
+    path(symbol, 0) == Some("")
+}
+
 /// The writer repeats the root before the symbol, including any trait qualifiers.
 fn frame(raw: &str, panic: bool) -> Option<String> {
     /// A trait implementation can start with several receiver qualifiers.
     fn bare(name: &str) -> &str {
         let name = name.trim_start_matches(['<', '&']);
+        let name = name.strip_prefix("mut ").unwrap_or(name);
         name.strip_prefix("dyn ").unwrap_or(name)
     }
     let (module, symbol) = raw.rsplit_once(" +0x").map_or_else(
@@ -99,7 +147,11 @@ fn frame(raw: &str, panic: bool) -> Option<String> {
             prefix.match_indices(' ').find_map(|(i, _)| {
                 let module = raw.get(..i)?.rsplit(['/', '\\']).next()?;
                 let root = prefix.get(i + 1..)?;
-                (bare(module) == bare(root)).then_some((module, raw.get(i + 1..)?))
+                let symbol = raw.get(i + 1..)?;
+                let generic = root.starts_with('<') && root.ends_with('>') && root.contains(" as ");
+                let qualified = generic || root.starts_with("<impl ");
+                (bare(module) == bare(root) || (own(module) && qualified))
+                    .then_some((module, symbol))
             })
         },
         |(m, _)| Some((m, raw.get(m.len() + 1..)?)),
@@ -115,8 +167,20 @@ fn frame(raw: &str, panic: bool) -> Option<String> {
     {
         return Some(format!("{module}{symbol}"));
     }
-    let (root, _) = symbol.split_once("::")?;
-    (bare(root) == bare(module) && (!panic || own(bare(root)))).then(|| symbol.into())
+    symbol.split_once("::")?;
+    let receiver = symbol
+        .strip_prefix("<impl ")
+        .and_then(|s| s.split_once(" for "))
+        .and_then(|(_, ty)| ty.split_once("::"))
+        .map_or(bare(module), |(name, _)| bare(name));
+    if panic && !own(receiver) {
+        return None;
+    }
+    if rust_symbol(symbol) {
+        Some(symbol.into())
+    } else {
+        own(receiver).then(|| receiver.into())
+    }
 }
 
 /// Select only numeric process counters. Never copy a foreign diagnostic line wholesale.
@@ -180,7 +244,7 @@ fn build(run: Option<&RunRecord>, event: &Incident) -> Vec<Field> {
     ]
 }
 
-/// A survived panic is reported elsewhere. The native record wins if both hooks fired.
+/// A survived panic is reported elsewhere. Use the incident selected by the verdict.
 pub fn section(
     crash: &CrashRecord,
     run: Option<&RunRecord>,
@@ -197,7 +261,7 @@ pub fn section(
     };
     let mut lines = vec![vec![lit(format!("==== ЗАПИСЬ О ПАДЕНИИ, {stamp} ===="))]];
     let mut version = build(run, event);
-    let panic = crash.native.is_none();
+    let panic = assessment.kind == Some(runs::Kind::Panic);
     if panic {
         lines.push(vec![
             lit("PANIC at "),
