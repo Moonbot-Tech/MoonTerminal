@@ -76,6 +76,44 @@ fn moonbot_preset_names_the_core_first_and_prints_prices() {
     );
 }
 
+/// Coins that trade below 0.0001 need more than eight decimals: Gate quotes SATS_USDT futures at
+/// `0.00000000585`. A buy there and a sell at `0.00000000602` is a 2.9% gain
+/// (0.602 / 0.585 = 1.029), so the card must show two different prices, not
+/// `0.00000001` twice, and a coin below half of `0.00000001` must not read `0`. Prices that
+/// eight decimals can hold keep the text they had.
+#[test]
+fn prices_below_eight_decimals_keep_their_digits() {
+    let _locale = crate::test_locale::force("en");
+    let layout = CardLayout {
+        lines: vec![vec![CardField::Prices]],
+        ..CardLayout::default()
+    };
+    for (entry, exit, shown) in [
+        (
+            0.00000000585,
+            0.00000000602,
+            "0.00000000585 \u{2192} 0.00000000602",
+        ),
+        (
+            0.0000000002164,
+            0.0000000002201,
+            "0.0000000002164 \u{2192} 0.0000000002201",
+        ),
+        (
+            0.0000001234,
+            0.0000001259,
+            "0.0000001234 \u{2192} 0.0000001259",
+        ),
+        (0.00001235, 0.00001301, "0.00001235 \u{2192} 0.00001301"),
+        (64123.45, 0.00012345, "64123.45 \u{2192} 0.00012345"),
+    ] {
+        let mut row = trade();
+        row.buy_price = Some(entry);
+        row.sell_price = Some(exit);
+        assert_eq!(trade_card(&row, false, &layout), shown);
+    }
+}
+
 /// Coupling the switches or bypassing escaping would rename or corrupt the other name.
 #[test]
 fn hashtag_switches_are_independent_and_plain_names_are_escaped() {

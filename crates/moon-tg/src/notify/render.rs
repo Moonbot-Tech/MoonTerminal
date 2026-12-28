@@ -97,8 +97,8 @@ pub(crate) fn card_lines(
                     .map(|(entry, exit)| {
                         Span::plain(format!(
                             "{} \u{2192} {}",
-                            fmt::compact(entry, 8),
-                            fmt::compact(exit, 8)
+                            price_text(entry),
+                            price_text(exit)
                         ))
                     })
                     .into_iter()
@@ -155,6 +155,17 @@ fn card_name_span(value: &str, hashtag: bool) -> crate::preview::Span {
         text,
         tone: if link { Tone::Link } else { Tone::Plain },
         ..Span::plain("")
+    }
+}
+
+/// An entry or exit price with up to eight decimals. Below 0.0001 those leave fewer than five
+/// significant digits, and none at all for a coin quoted at 0.000000002, so such a price
+/// takes [`fmt::adaptive`]'s places, as the terminal's trade history shows it.
+fn price_text(price: f64) -> String {
+    if price.abs() < 0.0001 {
+        fmt::adaptive(price)
+    } else {
+        fmt::compact(price, 8)
     }
 }
 
