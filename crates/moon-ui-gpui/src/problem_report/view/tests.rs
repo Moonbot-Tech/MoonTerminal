@@ -469,6 +469,26 @@ fn assert_text(name: &str, report: &Report) {
             if &*rust_i18n::locale() == "ru" {
                 assert_eq!(detail, "BUY по 3.812, не исполнен");
             }
+            let mut partial = draft();
+            let mut source = press("order");
+            let Origin::OrderRow {
+                state: Some(OrderState::Entry { percent, .. }),
+                ..
+            } = &mut source.origin
+            else {
+                unreachable!()
+            };
+            *percent = 30.;
+            partial.source = Some(source);
+            let (_, detail) = object(&partial).expect("partially filled order");
+            let expected = match rust_i18n::locale().as_ref() {
+                "tr" => "giriş %30 gerçekleşti",
+                "ru" | "uk" | "es" => "30 %",
+                "en" | "pt" | "vi" | "zh" => "30%",
+                other => panic!("missing percentage form for {other}"),
+            };
+            assert!(detail.contains(expected), "{detail}");
+            assert_eq!(detail.matches('%').count(), 1);
         }
         "trade" | "deal" | "badtime" => {
             let (_, detail) = object(d).expect("trade");
