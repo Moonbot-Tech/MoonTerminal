@@ -45,7 +45,7 @@ fn schema(row: &StrategyRow, suffix: char) -> StrategySchemaModel {
     let fields = [
         ("StrategyName", "String", Edit),
         ("OrderSize", "Double", Edit),
-        ("Distance", "Double", Edit),
+        ("MShotPrice", "Double", Edit),
         ("Short", "Bool", Checkbox),
         ("Formula", "String", Edit),
         ("Choice", "String", Combo),
@@ -94,7 +94,7 @@ fn strategy(index: usize, suffix: char) -> StrategyRow {
             "OrderSize".into(),
             if suffix == 'A' { "721.25" } else { "722.25" }.into(),
         ),
-        ("Distance".into(), "9.875".into()),
+        ("MShotPrice".into(), "9.875".into()),
         ("Short".into(), "No".into()),
         ("Formula".into(), format!("EXPR_{suffix}\nTAIL_{suffix}")),
         ("Choice".into(), format!("PICK_{suffix}")),

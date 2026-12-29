@@ -165,8 +165,8 @@ fn strategies_pictures_keep_only_public_text() {
                         &["OrderSize", "9.875"],
                     ),
                     (Multi, &["WIRE_", "EXPR_", "LIST"], &["OrderSize", "9.875"]),
-                    (Pending, &["WAIT_"], &["Distance"]),
-                    (Timeout, &["WAIT_"], &["Distance"]),
+                    (Pending, &["WAIT_"], &["MShotPrice"]),
+                    (Timeout, &["WAIT_"], &["MShotPrice"]),
                     (
                         History,
                         &["PREV_", "SNAP_", "LIVE_", "72", "73", "74"],
@@ -182,7 +182,7 @@ fn strategies_pictures_keep_only_public_text() {
                         &["GONE_", "PREV_", "SNAP_"],
                         &["OrderSize", "7 trades"],
                     ),
-                    (Restored, &["DRAFT_"], &["fields filled in", "Distance"]),
+                    (Restored, &["DRAFT_"], &["fields filled in", "MShotPrice"]),
                     (Scheme, &["CORE_", "bundle · RULE_", "NEXT_"], &["MoonShot"]),
                     (
                         OpenPlaque,

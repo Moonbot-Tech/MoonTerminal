@@ -3,23 +3,11 @@
 use super::*;
 use crate::problem_report::covers::{self, covered_sum, covered_whole};
 
-/// Only typed, valid numbers and switches are public. A numeric editor can hold arbitrary
-/// pasted text before Apply, and a string can look numeric even when it is a private label.
+/// A numeric editor can hold arbitrary pasted text before Apply. Check both the value
+/// and its unit before showing a number, including in snapshot comparisons.
 fn covered_value(field: &SchemaField, value: &str, child: impl IntoElement) -> AnyElement {
     if !covers::active() || value.is_empty() {
         return child.into_any_element();
-    }
-    if [
-        "OrderSize",
-        "OrderSizeStep",
-        "MinReducedSize",
-        "MinFreeBalance",
-        "MaxBalance",
-    ]
-    .iter()
-    .any(|key| field.name.eq_ignore_ascii_case(key))
-    {
-        return covered_sum(child);
     }
     let kind = field.name.eq_ignore_ascii_case("SignalType")
         && moon_strategy_ops::fields::signaltype_to_kind_ordinal(None, value).is_some();
@@ -27,11 +15,20 @@ fn covered_value(field: &SchemaField, value: &str, child: impl IntoElement) -> A
         && ["yes", "no", "on", "off", "true", "false", "0", "1"]
             .iter()
             .any(|word| value.eq_ignore_ascii_case(word));
+    if kind || switch {
+        return child.into_any_element();
+    }
     let typed = matches!(
         field.type_name.as_str(),
         "Int32" | "Int64" | "UInt32" | "UInt64" | "Byte" | "Word" | "Double" | "Single"
     ) && moon_core::feed::field_text_is_valid(&field.type_name, value);
-    covers::covered_if(!(kind || typed || switch), child)
+    if !typed {
+        covered_whole(child)
+    } else if private_strategy_number(&field.name) {
+        covered_sum(child)
+    } else {
+        child.into_any_element()
+    }
 }
 
 impl StrategiesView {

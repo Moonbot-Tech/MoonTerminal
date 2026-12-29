@@ -20,6 +20,7 @@ mod full_params;
 #[cfg(test)]
 pub(crate) mod leak_fixture;
 pub(crate) mod logic;
+mod number_privacy;
 mod overview;
 mod param_entries;
 mod params;
@@ -81,6 +82,7 @@ use rules::{Rules, Values};
 use settings::StrategiesPrefs;
 
 pub(crate) use adjusted::adjusted_diff_suffix;
+pub(crate) use number_privacy::private_strategy_number;
 pub(crate) use session::StrategiesSessionState;
 
 pub type Key = (CoreId, u64);
