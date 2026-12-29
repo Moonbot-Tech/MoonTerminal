@@ -98,8 +98,8 @@ impl ReportPanel {
             row_count == 0,
             empty_text,
             p,
-            cx,
             &self.block,
+            None,
             MoonDataTable::new("report-table", row_count, move |ri, _window, _app| {
                 columns::report_data_row(
                     ri,

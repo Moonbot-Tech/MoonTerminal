@@ -2,9 +2,12 @@
 
 use gpui::*;
 use moon_core::config::presets::ids::is_copy;
-use moon_ui::{MoonDataTable, MoonPalette};
+use moon_ui::{MoonDataTable, MoonPalette, MoonVirtualListScrollHandle};
 
 use crate::design;
+
+mod scrollbar;
+pub(crate) use scrollbar::vertical as vertical_bar;
 
 /// Leave the unused fraction below the last complete row.
 fn fitted_height(height: f32, header: f32, row: f32) -> f32 {
@@ -18,16 +21,56 @@ pub(crate) fn host(
     empty: bool,
     message: impl IntoElement,
     palette: MoonPalette,
-    cx: &App,
     block: &crate::panels::instance::BlockCx,
+    scroll: Option<MoonVirtualListScrollHandle>,
     table: MoonDataTable,
 ) -> impl IntoElement {
-    let content = if is_copy(&block.name) {
-        Rows(table).into_any_element()
-    } else {
-        table.into_any_element()
-    };
-    super::data_table_host(id, empty, message, palette, cx, content)
+    TableHost {
+        id: id.into(),
+        empty,
+        message: message.into_any_element(),
+        palette,
+        copy: is_copy(&block.name),
+        scroll,
+        table,
+    }
+}
+
+/// Bind the visible scrollbar and the table to one row position in this window.
+#[derive(IntoElement)]
+struct TableHost {
+    id: SharedString,
+    empty: bool,
+    message: AnyElement,
+    palette: MoonPalette,
+    copy: bool,
+    scroll: Option<MoonVirtualListScrollHandle>,
+    table: MoonDataTable,
+}
+
+impl RenderOnce for TableHost {
+    /// Keep a panel-owned position when supplied. The fallback lasts while the table is drawn
+    /// and is scoped to the owning view's GPUI element path, including its copy identity.
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = self.scroll.unwrap_or_else(|| {
+            window
+                .use_keyed_state(
+                    SharedString::from(format!("{}:rows", self.id)),
+                    cx,
+                    |_, _| MoonVirtualListScrollHandle::new(),
+                )
+                .read(cx)
+                .clone()
+        });
+        let table = self.table.track_scroll(&scroll);
+        let content = if self.copy {
+            Rows(table).into_any_element()
+        } else {
+            table.into_any_element()
+        };
+        super::data_table_host(self.id, self.empty, self.message, self.palette, cx, content)
+            .child(vertical_bar(scroll, self.palette))
+    }
 }
 
 /// The additional measuring layer belongs to copies only.

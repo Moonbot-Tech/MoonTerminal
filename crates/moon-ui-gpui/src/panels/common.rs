@@ -865,7 +865,7 @@ pub(crate) fn data_table_host(
     p: MoonPalette,
     cx: &App,
     table: impl IntoElement,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     div()
         .id(host_id.into())
         .debug_selector(|| "table-slot".into())
