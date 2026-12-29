@@ -171,7 +171,9 @@ impl StrategiesView {
     ) -> (Entity<Self>, Entity<Backend>) {
         use self::Scene::*;
         let count = if scene == Blocks { 4 } else { 1 };
-        let backend = fixtures::backend_with_cores(count, cx);
+        let mut config = fixtures::app_config(count);
+        config.servers[0].name = format!("CORE_{suffix}");
+        let backend = fixtures::synthetic_backend(config, cx);
         let venue = if scene == Search {
             CoreVenue::identify(255, "", Some(&format!("EX_{suffix}")))
         } else {
@@ -179,8 +181,6 @@ impl StrategiesView {
         };
         backend.update(cx, |b, _| {
             b.strategies_window = Some(window.window_handle().downcast().expect("Strategies root"));
-            b.config.servers[0].name = format!("CORE_{suffix}");
-            b.session.reconcile(&b.config, None);
             *b.session.store_mut() = fixtures::core_store(count, 0, 0, 0, 0);
             for core in 1..=count as u64 {
                 b.session.seed_venue(core, venue.clone(), "USDT");

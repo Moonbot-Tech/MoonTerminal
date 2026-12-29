@@ -597,7 +597,7 @@ fn summary_side_column_keeps_insight_why_lines_and_one_trades_table() {
     let value = chain_between(
         &ins,
         "format!(\"sum-ins-value-{i}\")",
-        ".child(it.value.clone())",
+        ".child(if it.tag == InsightTag::Quality {",
         "insight value cell",
     );
     let line = chain_between(
@@ -618,18 +618,36 @@ fn summary_side_column_keeps_insight_why_lines_and_one_trades_table() {
         line.contains(".min_w_0()") && line.contains(".truncate()"),
         "the category, subject and reason lines must end in an ellipsis instead of wrapping"
     );
+    // The paint-only wrappers delegate layout. Keep checking both branches of the value cells.
+    let compact: String = ins.split_whitespace().collect();
+    let renders = |child: &str| compact.contains(&child.split_whitespace().collect::<String>());
     assert!(
         ins.contains("line(\"what\")")
-            && ins.contains(".child(it.what.clone())")
+            && renders(
+                ".child(covers::covered_if(it.tag == InsightTag::Leader, it.what.clone(),))"
+            )
             && ins.contains("line(\"why\")")
-            && ins.contains(".child(why.clone())"),
+            && renders(
+                ".child(if it.tag == InsightTag::Minus {
+                crate::analytics::covered_pnl(why.clone())
+            } else {
+                why.clone().into_any_element()
+            })"
+            ),
         "an insight must draw its subject and, when it has one, its reason line"
     );
     assert!(
         value.contains(".flex_none()")
             && value.contains(".w(px(value_w) + gap)")
             && value.contains(".border_l_1()")
-            && !value.contains(".truncate()"),
+            && !value.contains(".truncate()")
+            && renders(
+                ".child(if it.tag == InsightTag::Quality {
+                it.value.clone().into_any_element()
+            } else {
+                crate::analytics::covered_pnl(it.value.clone())
+            })"
+            ),
         "the insight value must keep its full text in one shared column behind a rule"
     );
     assert!(
@@ -3085,7 +3103,8 @@ fn summary_uses_resolved_core_colors_and_tooltips_unresolved_top_strategies() {
         strat.contains(".flex_1()")
             && strat.contains(".min_w_0()")
             && strat.contains(".truncate()")
-            && trades.contains(".child(strategy_cell.child(c.strategy.text))"),
+            && trades
+                .contains(".child(covers::covered_whole(strategy_cell.child(c.strategy.text)))"),
         "the strategy cell must truncate as a direct child of the row: an intermediate flex around          truncating text collapses the line to an ellipsis"
     );
 }
