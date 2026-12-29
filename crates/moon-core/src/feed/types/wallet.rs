@@ -169,12 +169,13 @@ pub enum AccountWallet {
         /// Wallet balance in USDT; zero is a real balance, never replaced by the available one.
         total_usdt: f64,
     },
-    /// Multi-Assets account: one wallet behind the USDT and the USDC cores, counted once per
-    /// account.
+    /// Multi-Assets or Portfolio Margin account: one wallet behind the USDT and the USDC cores,
+    /// counted once per account.
     SharedUsd {
         /// Available balance in USD, as the core supplied it.
         free_usdt: f64,
-        /// Wallet balance in USD without unrealized PnL, as the core supplied it.
+        /// Wallet balance in USD, as the core supplied it: without unrealized PnL in Multi-Assets,
+        /// `actualEquity` in Portfolio Margin.
         total_usdt: f64,
     },
 }

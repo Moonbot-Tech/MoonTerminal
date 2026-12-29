@@ -293,6 +293,7 @@ fn auth(binance_account_id: i64, account_id: &str) -> moonproto::AuthCheckRespon
         known_dexes: Vec::new(),
         hl_dex_market: None,
         hl_spot_market: None,
+        binance_portfolio_margin: None,
     }
 }
 
