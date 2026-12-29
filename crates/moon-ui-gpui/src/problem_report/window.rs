@@ -90,6 +90,7 @@ fn place(
     caller: Bounds<Pixels>,
     automatic: bool,
     zoom: f32,
+    desired: f32,
 ) -> Bounds<Pixels> {
     let width = px(620. * zoom).min(work.size.width);
     let floor = if automatic {
@@ -103,7 +104,7 @@ fn place(
     } else {
         floor
     };
-    let height = px(700. * zoom).min((floor - work.top() - px(6.)).max(px(1.)));
+    let height = px(desired.min(700.) * zoom).min((floor - work.top() - px(6.)).max(px(1.)));
     let x = (caller.right() - width - px(8.))
         .max(work.left())
         .min(work.right() - width);
@@ -249,7 +250,7 @@ fn show(
     let area = display
         .and_then(|id| cx.find_display(id))
         .map_or(caller, |d| d.visible_bounds());
-    let bounds = place(area, caller, automatic, window.content_zoom());
+    let zoom = window.content_zoom();
     cx.spawn(async move |cx| {
         while cx.update(|cx| {
             cx.global::<Slot>()
@@ -271,6 +272,14 @@ fn show(
                 .await;
         }
         cx.update(|cx| {
+            let width = (f32::from(area.size.width) / zoom).min(620.);
+            let desired = super::view::opening_height(
+                &session.borrow(),
+                width,
+                super::view::Platform::current(),
+                cx,
+            );
+            let bounds = place(area, caller, automatic, zoom, desired);
             let opened = create(session, bounds, owner, display, cx);
             let slot = cx.global_mut::<Slot>();
             slot.opening = false;

@@ -141,12 +141,15 @@ fn placement_reserves_the_entry() {
             origin: point(px(-1094.), px(10.)),
             size: size(px(1094.), px(606.)),
         };
-        let rect = place(work, work, false, zoom);
+        let rect = place(work, work, false, zoom, 700.);
+        let short = place(work, work, false, zoom, 350.);
+        assert_eq!(rect.bottom(), short.bottom());
+        assert!(short.size.height <= px(350. * zoom));
         assert!(rect.left() >= work.left() && rect.top() >= work.top() + px(6.));
         assert!(
             rect.right() <= work.right() && rect.bottom() <= work.bottom() - px(24. * zoom + 8.)
         );
-        assert_eq!(place(work, work, true, zoom).center(), work.center());
+        assert_eq!(place(work, work, true, zoom, 700.).center(), work.center());
     }
 }
 
@@ -247,7 +250,7 @@ fn short_callers_use_free_monitor_height() {
         size: size(px(320.), px(220.)),
     };
     for zoom in [1., 2.] {
-        let placed = place(work, caller, false, zoom);
+        let placed = place(work, caller, false, zoom, 700.);
         assert!(placed.size.height >= px(220. * zoom));
         assert!(placed.top() >= work.top() && placed.bottom() <= work.bottom());
     }

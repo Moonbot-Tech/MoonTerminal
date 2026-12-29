@@ -35,6 +35,11 @@ struct Turn {
 }
 
 impl Turn {
+    /// An already requested still can arrive after this client's retry turn.
+    fn reply_left(self, now: Instant) -> Duration {
+        (self.pressed + BUDGET).saturating_duration_since(now)
+    }
+
     /// An early success leaves its unused time to the remaining clients.
     fn share(pressed: Instant, now: Instant, remaining: usize) -> Self {
         let end = pressed + BUDGET;
@@ -131,11 +136,7 @@ impl Job {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 request(sender);
                 let (at, pixels) = receiver
-                    .recv_timeout(
-                        self.turn
-                            .retry_until
-                            .saturating_duration_since(Instant::now()),
-                    )
+                    .recv_timeout(self.turn.reply_left(Instant::now()))
                     .map_err(|_| NoPicture::OutOfTime)?
                     .map_err(|_| NoPicture::NotReadable)?;
                 Ok((at, pixels))
@@ -220,10 +221,7 @@ fn capture_with_pause<T, R>(
         if frames.refusal().is_some() {
             return Err(NoPicture::NotReadable);
         }
-        if obtained
-            .checked_duration_since(turn.pressed)
-            .is_none_or(|elapsed| elapsed >= BUDGET)
-        {
+        if obtained < turn.pressed || turn.reply_left(obtained).is_zero() {
             return Err(NoPicture::OutOfTime);
         }
         if let Some(result) = accept(raw) {

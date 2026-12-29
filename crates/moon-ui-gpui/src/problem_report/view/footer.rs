@@ -19,13 +19,27 @@ pub(super) fn size_text(bytes: usize) -> String {
     t!("problem_report.size", size = size).to_string()
 }
 
+/// A section smaller than a kilobyte retains its exact byte count.
+pub(super) fn section_size(bytes: usize) -> String {
+    if bytes < 1024 {
+        t!("problem_report.bytes", count = bytes).to_string()
+    } else if bytes < 1024 * 1024 {
+        t!("problem_report.kb", size = bytes.div_ceil(1024)).to_string()
+    } else {
+        size_text(bytes)
+    }
+}
+
 /// Compute the transfer size from the bytes used by the preview.
 pub(super) fn contents(d: &Draft) -> String {
     let n = d.included.len();
     let label = match n {
         0 => t!("problem_report.file"),
         1 => t!("problem_report.pair"),
-        _ => t!("problem_report.multiple", count = n),
+        _ => t!(
+            &crate::display_text::plural_key("problem_report.multiple", n as u64),
+            count = n
+        ),
     };
     if d.outcome == Outcome::Copied {
         return match n {
@@ -42,7 +56,7 @@ pub(super) fn contents(d: &Draft) -> String {
             .filter_map(|o| o.picture.as_ref().ok()?.as_ref())
             .map(|p| p.png.len())
             .sum::<usize>();
-    format!("{label} · {}", size_text(bytes))
+    format!("{label}, {}", size_text(bytes))
 }
 
 /// Every outcome is described separately so a failed copy never reads as a busy clipboard.
@@ -160,6 +174,7 @@ impl Report {
                         t!("backtest_files.show").to_string(),
                         cx,
                     )
+                    .padding_x(0.)
                     .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
                     .render(),
                 );
@@ -220,7 +235,7 @@ impl Report {
                 gap: 7.,
             })
             .padding_x(if width < 580. { 12. } else { 18. })
-            .label(action.to_string())
+            .segment(moon_ui::MoonButtonSegment::new(action.to_string()).weight(600.))
             .disabled(waiting);
         if !linux && !waiting {
             button = button.leading_icon(MoonButtonIconSlot::new("icons/copy.svg").size(15.));

@@ -101,6 +101,16 @@ impl Lines {
     }
 }
 
+/// Tint the header surface lightly enough to keep the selected text readable in either theme.
+pub(super) fn section_colors(p: MoonPalette) -> (u32, u32, u32) {
+    let panel = design::u32_to_rgb(p.panel_head);
+    let accent = design::u32_to_rgb(p.accent);
+    let fill = design::rgb_to_u32(std::array::from_fn(|i| {
+        ((u16::from(panel[i]) * 7 + u16::from(accent[i])) / 8) as u8
+    }));
+    (fill, readable(p.text, fill), readable(p.text_muted, fill))
+}
+
 impl Report {
     /// Read down the first column, then the second, including odd core counts.
     pub(super) fn names(&self, d: &Draft, rows: usize, cx: &Context<Self>) -> impl IntoElement {
@@ -109,6 +119,10 @@ impl Report {
         let scroll = self.names_scroll.clone();
         div()
             .id("report-names-content")
+            .py(px(10.))
+            .px(px(14.))
+            .font_family(design::ui_font())
+            .text_color(moon(p.text))
             .child(
                 row()
                     .justify_between()
@@ -154,7 +168,6 @@ impl Report {
                                     .flex_1()
                                     .min_w_0()
                                     .gap(px(10.))
-                                    .font_family(design::mono())
                                     .border_b_1()
                                     .border_color(moon(p.row_line));
                                 if let Some(core) = d.cores.get(i) {
@@ -168,6 +181,8 @@ impl Report {
                                     .child(
                                         div()
                                             .id(("report-name", i))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(moon(p.text))
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
@@ -198,7 +213,7 @@ impl Report {
     pub(super) fn preview(&mut self, d: &Draft, width: f32, cx: &Context<Self>) -> AnyElement {
         let p = MoonPalette::active(cx);
         let wide = width >= 820.;
-        let nav_width = if wide { 184. } else { (width * 0.39).min(248.) };
+        let nav_width = if wide { 172. } else { (width * 0.39).min(248.) };
         let mut files = div()
             .id("report-attachments")
             .w(px((width * 0.24).clamp(290., 432.)))
@@ -215,12 +230,7 @@ impl Report {
             .overflow_y_scroll()
             .p(px(8.))
             .bg(moon(p.panel_head));
-        let mut stack = div().w_full().child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .mb(px(8.))
-                .child(t!("problem_report.outgoing").to_string()),
-        );
+        let mut stack = div().w_full();
         for (i, &shot) in d.included.iter().enumerate() {
             let Some(image) = attachments::picture(d, shot) else {
                 stack = stack.child(div().h(px(104.)).child(moon_ui::MoonSpinner::new()));
@@ -321,34 +331,83 @@ impl Report {
         let active = lines.active(preview, self.first_line.get());
         for (i, section) in preview.sections.iter().enumerate() {
             let index = lines.row(section.range.start);
-            let (short, _) = design::fit_text(&section.title, nav_width - 36., |s| {
+            let size = footer::section_size(section.range.len());
+            let room = nav_width - 36. - design::ui_body_text_width(cx, &size, 400.);
+            let (short, _) = design::fit_text(&section.title, room.max(16.), |s| {
                 design::ui_body_text_width(cx, s, 500.)
             });
+            let (fill, ink, muted) = if i == active {
+                section_colors(p)
+            } else {
+                (
+                    p.panel_head,
+                    readable(p.text, p.panel_head),
+                    readable(p.text_muted, p.panel_head),
+                )
+            };
             nav = nav.child(
                 div()
-                    .py(px(3.))
+                    .id(("report-section", i))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .h(px(28.))
+                    .w_full()
                     .rounded(px(5.))
+                    .focus_visible(|r| r.border_1().border_color(moon(p.accent)))
+                    .tooltip(crate::panels::common::tooltip_face(
+                        section.title.clone(),
+                        false,
+                        Some(420.),
+                    ))
                     .when(i == active, |r| {
-                        r.bg(moon(p.table_selected))
-                            .debug_selector(|| "report-active-section".into())
+                        r.debug_selector(|| "report-active-section".into())
                     })
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                            && !event.is_held
+                        {
+                            this.scroll
+                                .scroll_to_item_strict(index, ScrollStrategy::Top);
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(
-                        link(("report-section", i), short, cx)
-                            .tooltip(section.title.clone())
+                        moon_ui::MoonListItem::new(("report-index-row", i))
+                            .w_full()
+                            .h_full()
+                            .py_0()
+                            .px(px(6.))
+                            .rounded(px(5.))
+                            .bg(moon(fill))
+                            .child(
+                                row()
+                                    .w_full()
+                                    .gap(px(4.))
+                                    .whitespace_nowrap()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(moon(ink))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_size(design::t_body_step_px(cx, -1.))
+                                            .child(short),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(moon(muted))
+                                            .text_size(design::t_body_step_px(cx, -2.))
+                                            .child(size),
+                                    ),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.scroll
                                     .scroll_to_item_strict(index, ScrollStrategy::Top);
                                 cx.notify();
-                            }))
-                            .render(),
-                    )
-                    .child(
-                        div()
-                            .pl(px(6.))
-                            .text_size(design::t_body_step_px(cx, -2.))
-                            .child(
-                                t!("problem_report.bytes", count = section.range.len()).to_string(),
-                            ),
+                            })),
                     ),
             );
         }
@@ -365,7 +424,16 @@ impl Report {
             .gap(px(8.))
             .when(wide, |r| r.child(files))
             .child(nav)
-            .child(lines.list(&self.scroll, self.first_line.clone(), cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .p(px(16.))
+                    .bg(moon(p.card))
+                    .child(lines.list(&self.scroll, self.first_line.clone(), cx)),
+            )
             .into_any_element()
     }
 }

@@ -7,7 +7,9 @@ fn reason(reason: &NoPicture) -> String {
         NoPicture::Unsupported => t!("problem_report.linux"),
         NoPicture::OldSystem => t!("problem_report.old"),
         NoPicture::SmallScale => t!("problem_report.small_scale"),
+        #[cfg(any(windows, target_os = "macos", test))]
         NoPicture::OutOfTime => t!("problem_report.out_of_time"),
+        #[cfg(any(windows, target_os = "macos", test))]
         NoPicture::Stale => t!("problem_report.stale"),
         NoPicture::NotReadable => t!("problem_report.covered"),
         NoPicture::OpenLayer => t!("problem_report.layer"),
@@ -33,15 +35,25 @@ fn unsupported(d: &Draft) -> Option<&NoPicture> {
         .find(|e| matches!(e, NoPicture::OldSystem | NoPicture::Unsupported))
 }
 
-/// The trade window title ends in the closing timestamp. Reserve that suffix before fitting the coin.
-pub(super) fn chip_label(name: &str, cx: &App) -> String {
+/// The native deal title is formatted by trade_window::window::native_title.
+fn trade_title(name: &str) -> Option<(&str, &str)> {
+    let (coin, stamp) = name.strip_prefix("MoonTerminal - ")?.rsplit_once(" - ")?;
+    let (_, time) = stamp.rsplit_once(' ')?;
+    time.contains(':').then_some((coin, time))
+}
+
+/// Only multiple deals for the same coin need a closing timestamp.
+pub(super) fn chip_label(name: &str, offers: &[super::super::model::Offer], cx: &App) -> String {
     let measure = |s: &str| design::ui_text_width_zoomed(cx, s, 13., 500., false);
-    if let Some((coin, stamp)) = name
-        .strip_prefix("MoonTerminal - ")
-        .and_then(|s| s.rsplit_once(" - "))
-        && let Some((_, time)) = stamp.rsplit_once(' ')
-        && time.contains(':')
-    {
+    if let Some((coin, time)) = trade_title(name) {
+        if offers
+            .iter()
+            .filter(|o| trade_title(&o.title).is_some_and(|(other, _)| other == coin))
+            .nth(1)
+            .is_none()
+        {
+            return design::fit_text(&t!("problem_report.deal", coin = coin), 116., measure).0;
+        }
         let time = if measure(&format!("{coin} · {time}")) > 116. {
             time.split_once('.').map_or(time, |(seconds, _)| seconds)
         } else {
@@ -52,6 +64,15 @@ pub(super) fn chip_label(name: &str, cx: &App) -> String {
         return format!("{short}{suffix}");
     }
     design::fit_text(name, 116., measure).0
+}
+
+/// The opening measurement and the rendered attachment must reserve the same space.
+pub(super) fn has_frame(d: &Draft, platform: Platform) -> bool {
+    let waiting = (!d.offered && !d.failed) || d.current.is_some_and(|s| picture(d, s).is_none());
+    waiting
+        || (platform != Platform::Linux
+            && unsupported(d).is_none()
+            && (d.current.is_some() || d.offers.len() > 1))
 }
 
 /// A previous-run incident cannot offer a screenshot of the current desktop by default.
@@ -113,7 +134,7 @@ impl Report {
                 let shot = o.shot;
                 let included = d.included.contains(&shot);
                 let name = crate::display_text::flatten_lines(&o.title);
-                let label = chip_label(&name, cx);
+                let label = chip_label(&name, &d.offers, cx);
                 let tip = match &o.picture {
                     Ok(_) => name,
                     Err(error) => format!("{name} · {}", reason(error)),
@@ -125,41 +146,63 @@ impl Report {
                 } else {
                     "icons/plus.svg"
                 };
+                let available = o.picture.is_ok();
+                let active = d.included.len() > 1 && d.current == Some(shot);
                 div()
+                    .id(("report-chip-host", i))
                     .flex_none()
                     .h(px(28.))
                     .whitespace_nowrap()
                     .overflow_hidden()
+                    .rounded(px(6.))
                     .when(i == 0, |r| r.debug_selector(|| "report-chip".into()))
+                    .tooltip(crate::panels::common::tooltip_face(tip, false, Some(420.)))
+                    .when(available, |r| {
+                        r.tab_index(0)
+                            .cursor_pointer()
+                            .focus_visible(|r| r.border_1().border_color(moon(p.accent)))
+                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                    && !event.is_held
+                                {
+                                    this.session.borrow_mut().draft.select(shot);
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                }
+                            }))
+                    })
                     .child(
-                        MoonButton::new(("report-shot", i))
-                            .full_width()
-                            .mono(false)
-                            .tab_stop(true)
-                            .size(MoonButtonSize::Custom {
-                                height: button_height(cx, 28., 16.),
-                                radius: 6.,
-                                font_size: design::body_font_base(cx, -1.),
-                                line_height: 16.,
-                                gap: 6.,
-                            })
-                            .padding_x(9.)
-                            .label(label)
-                            .tooltip(tip)
-                            .selected(d.included.len() > 1 && d.current == Some(shot))
-                            .disabled(o.picture.is_err())
-                            .leading_icon(
-                                MoonButtonIconSlot::new(glyph).size(14.).color(if included {
-                                    p.green_text
-                                } else {
-                                    p.text_muted
-                                }),
+                        moon_ui::MoonListItem::new(("report-shot", i))
+                            .w_full()
+                            .h_full()
+                            .py_0()
+                            .px(px(9.))
+                            .rounded(px(6.))
+                            .disabled(!available)
+                            .bg(moon(p.card))
+                            .border_1()
+                            .border_color(moon(if active { p.accent } else { p.border }))
+                            .child(
+                                row()
+                                    .w_full()
+                                    .gap(px(6.))
+                                    .text_size(design::t_body_step_px(cx, -1.))
+                                    .text_color(moon(if included {
+                                        p.text
+                                    } else {
+                                        readable(p.text_muted, p.card)
+                                    }))
+                                    .when(included, |r| r.font_weight(FontWeight::MEDIUM))
+                                    .child(icon(
+                                        glyph,
+                                        if included { p.green_text } else { p.text_muted },
+                                    ))
+                                    .child(div().min_w_0().truncate().child(label)),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.borrow_mut().draft.select(shot);
                                 cx.notify();
-                            }))
-                            .render(),
+                            })),
                     )
             }))
     }
@@ -175,7 +218,7 @@ impl Report {
         let unavailable = self.platform == Platform::Linux || unsupported(d).is_some();
         let waiting =
             (!d.offered && !d.failed) || d.current.is_some_and(|s| picture(d, s).is_none());
-        let frame = waiting || !unavailable && (d.current.is_some() || d.offers.len() > 1);
+        let frame = has_frame(d, self.platform);
         let heading = caption(t!("problem_report.picture").to_string())
             .child(div().flex_1())
             .when(d.current.is_some(), |r| {
@@ -208,6 +251,7 @@ impl Report {
             .items_center()
             .justify_center()
             .rounded(px(7.))
+            .when(frame, |r| r.border_1().border_color(moon(p.border)))
             .bg(moon(p.gutter))
             .overflow_hidden()
             .debug_selector(|| "report-frame".into());
@@ -250,11 +294,19 @@ impl Report {
                 .gap(px(10.))
                 .text_color(moon(readable(p.text_muted, p.gutter)))
                 .when(frame, |r| r.flex_col())
+                .when(!frame, |r| r.justify_start())
                 .child(div().min_w_0().child(message))
                 .when(!unavailable && d.offered, |r| {
                     r.when(!frame, |r| r.child(div().flex_1())).child(
                         MoonButton::new("report-restore")
-                            .small()
+                            .size(MoonButtonSize::Custom {
+                                height: button_height(cx, 26., 16.),
+                                radius: 5.,
+                                font_size: design::body_font_base(cx, -1.),
+                                line_height: 16.,
+                                gap: 6.,
+                            })
+                            .mono(false)
                             .tab_stop(true)
                             .label(
                                 if d.dropped.is_some() {
@@ -408,6 +460,17 @@ impl Render for Enlargement {
         if !current {
             window.defer(cx, |w, _| w.remove_window());
         }
+        let view = window.viewport_size();
+        let pixels = self.image.size(0);
+        let width = pixels.width.0.max(1) as f32;
+        let height = pixels.height.0.max(1) as f32;
+        let pad = 16.;
+        let hint = 20.;
+        let gap = 12.;
+        let margin = 2. * pad + 2.;
+        let scale = ((f32::from(view.width) - margin) / width)
+            .min((f32::from(view.height) - margin - gap - hint) / height)
+            .max(0.);
         div()
             .id("report-zoom")
             .track_focus(&self.focus)
@@ -419,20 +482,30 @@ impl Render for Enlargement {
             .bg(moon(p.gutter))
             .text_color(moon(p.text))
             .cursor_pointer()
-            .p(px(16.))
-            .gap(px(8.))
+            .p(px(pad))
+            .gap(px(gap))
             .when(current, |r| {
                 r.child(
-                    div().flex_1().min_h_0().w_full().child(
-                        img(self.image.clone())
-                            .object_fit(ObjectFit::Contain)
-                            .size_full(),
-                    ),
+                    div()
+                        .flex_none()
+                        .w(px((width * scale).floor() + 2.))
+                        .h(px((height * scale).floor() + 2.))
+                        .border_1()
+                        .border_color(moon(p.border))
+                        .overflow_hidden()
+                        .debug_selector(|| "report-zoom-picture".into())
+                        .child(
+                            img(self.image.clone())
+                                .object_fit(ObjectFit::Contain)
+                                .size_full(),
+                        ),
                 )
             })
             .child(
                 div()
                     .flex_none()
+                    .h(px(hint))
+                    .line_height(px(hint))
                     .debug_selector(|| "report-zoom-hint".into())
                     .child(t!("problem_report.close_hint").to_string()),
             )

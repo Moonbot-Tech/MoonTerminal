@@ -173,6 +173,20 @@ pub(super) fn inventory_at(
         }) else {
             continue;
         };
+        // Use the owning registry for translated labels, including minimized windows.
+        let b = backend.read(cx);
+        let id = handle.window_id();
+        let title = if b.group_windows.values().any(|w| w.window_id() == id) {
+            rust_i18n::t!("problem_report.main_window").to_string()
+        } else if let Some(((_, name), _)) = b
+            .detached_panel_windows
+            .iter()
+            .find(|(_, w)| w.window_id() == id)
+        {
+            crate::persistence::panel_meta::panel_title(name).to_string()
+        } else {
+            title
+        };
         let Some((display, scale, dark)) = geometry else {
             candidates.push(Candidate {
                 handle,
@@ -193,8 +207,6 @@ pub(super) fn inventory_at(
         if let (Some(id), Some(scale)) = (display, scale) {
             scales.insert(id, scale);
         }
-        let b = backend.read(cx);
-        let id = handle.window_id();
         let own = b
             .trade_windows
             .iter()

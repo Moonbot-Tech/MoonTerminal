@@ -266,6 +266,28 @@ fn silent_or_stale_client_cannot_starve_the_next_three() {
     }
 }
 
+/// An in-flight first request still has the rest of the click, including on AppKit.
+#[test]
+fn the_turn_only_limits_the_start_of_another_read() {
+    let at = Instant::now();
+    let turn = Turn::share(at, at, 4);
+    let late_in_turn = at + Duration::from_millis(100);
+    assert!(late_in_turn > turn.retry_until);
+    assert_eq!(turn.reply_left(late_in_turn), Duration::from_millis(150));
+    assert!(turn.reply_left(at + BUDGET).is_zero());
+    assert_eq!(
+        capture_with_pause(
+            turn,
+            &FrameNumbers::stamped(1),
+            || Ok((late_in_turn, 1)),
+            Some,
+            || at,
+            |_| panic!("unexpected retry")
+        ),
+        Ok(1)
+    );
+}
+
 /// A minimized client is unavailable immediately. A late capture has a different remedy.
 #[test]
 fn unavailable_and_late_reads_have_different_reasons() {

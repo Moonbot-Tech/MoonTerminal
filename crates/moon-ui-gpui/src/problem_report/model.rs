@@ -71,8 +71,10 @@ pub enum NoPicture {
     /// Device pixels cannot carry a verifiable stamp at this zoom.
     SmallScale,
     /// No native image was obtained in the shared acquisition budget.
+    #[cfg(any(windows, target_os = "macos", test))]
     OutOfTime,
     /// The compositor only returned unmarked or earlier frames.
+    #[cfg(any(windows, target_os = "macos", test))]
     Stale,
     /// Hidden, minimised or otherwise unavailable.
     NotReadable,

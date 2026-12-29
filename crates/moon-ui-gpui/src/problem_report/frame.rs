@@ -1,6 +1,7 @@
 //! A frame stamp painted in client coordinates while cover registration is armed.
 
 use gpui::{Bounds, IntoElement, Styled as _, canvas, fill, point, px, rgb, size};
+#[cfg(any(windows, target_os = "macos", test))]
 use image::RgbImage;
 
 const CELL: f32 = 4.;
@@ -15,6 +16,7 @@ fn encode(number: u32) -> [bool; CELLS] {
 }
 
 /// Recover the frame number only if the contrast anchors and check byte match.
+#[cfg(any(windows, target_os = "macos", test))]
 fn decode(cells: [bool; CELLS]) -> Option<u32> {
     let mut number = 0;
     for (bit, set) in cells[1..33].iter().enumerate() {
@@ -50,6 +52,7 @@ pub(super) fn readable(scale: f32) -> bool {
 }
 
 /// Sample just the cell centres, including on an unconverted native surface.
+#[cfg(any(windows, target_os = "macos", test))]
 pub(super) fn read(scale: f32, pixel: impl Fn(u32, u32) -> Option<[u8; 3]>) -> Option<u32> {
     if !readable(scale) {
         return None;
@@ -67,6 +70,7 @@ pub(super) fn read(scale: f32, pixel: impl Fn(u32, u32) -> Option<[u8; 3]>) -> O
 }
 
 /// Read the cell centres in physical pixels, then replace the entire mark with adjacent background.
+#[cfg(any(windows, target_os = "macos", test))]
 pub fn read_and_erase(image: &mut RgbImage, scale: f32) -> Option<u32> {
     if !readable(scale) {
         return None;

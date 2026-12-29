@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{
     AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    WindowBounds, div, px, rgb, size,
+    Window, WindowBounds, div, px, rgb, size,
 };
 use moon_ui::Root;
 use windows::Win32::{

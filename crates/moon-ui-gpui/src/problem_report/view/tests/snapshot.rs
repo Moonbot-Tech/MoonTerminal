@@ -76,7 +76,6 @@ fn capture() {
             opts.show = false;
             opts.focus = false;
             app.open_window(opts, move |window, app| {
-                window.resize(viewport);
                 window.set_content_zoom(zoom, app);
                 let report = app.new(|cx| {
                     let mut report = fixture(name, window, cx);
@@ -93,6 +92,19 @@ fn capture() {
                     }
                     report
                 });
+                let viewport = if !matches!(name, "team" | "picture" | "min") && zoom == 1. {
+                    let editor = report.read(app);
+                    let height = super::super::opening_height(
+                        &editor.session.borrow(),
+                        620.,
+                        editor.platform,
+                        app,
+                    );
+                    size(px(620.), px(height))
+                } else {
+                    viewport
+                };
+                window.resize(viewport);
                 let content = if name == "picture" {
                     let session = report.read(app).session.clone();
                     attachments::snapshot_viewer(session, Shot(0), app)

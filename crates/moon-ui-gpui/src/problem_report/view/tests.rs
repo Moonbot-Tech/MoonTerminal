@@ -64,6 +64,8 @@ const STATES: &[&str] = &[
     "second",
     "nocores",
     "nopicture",
+    "late",
+    "stale",
     "detached",
     "full",
     "nolog",
@@ -123,9 +125,9 @@ fn offer(i: u64) -> Offer {
     Offer {
         shot: Shot(i),
         title: if i == 0 {
-            t!("problem_report.title").to_string()
+            t!("problem_report.main_window").to_string()
         } else {
-            format!("XALPHA {i} · UNIT_01")
+            format!("MoonTerminal - XALPHA{i} - 2026-12-27 11:06:27")
         },
         picture: Ok(Some(Picture {
             taken_at: 1234,
@@ -165,7 +167,7 @@ fn press(name: &str) -> Press {
         },
         "order" => Origin::OrderRow {
             order,
-            price: Some(12.34),
+            price: Some(3.812),
             state: Some(OrderState::Entry {
                 phase: "BuySet",
                 percent: 0.,
@@ -196,6 +198,7 @@ fn press(name: &str) -> Press {
                     display: DealDisplay {
                         failure: Some(message.to_string()),
                         screen: Some(message.to_string()),
+                        local_screen: Some(message.to_string()),
                         ..Default::default()
                     },
                 }
@@ -252,6 +255,8 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
                 });
             }
         }
+        "late" => offers[0].picture = Err(NoPicture::OutOfTime),
+        "stale" => offers[0].picture = Err(NoPicture::Stale),
         "nopicture" => offers[0].picture = Err(NoPicture::OpenLayer),
         "crash" | "crash_nolog" | "freeze_nolog" | "frozen" | "linux" | "nofolder" | "shown" => {
             offers.clear()
@@ -428,7 +433,10 @@ fn assert_text(name: &str, report: &Report) {
                 title.contains("UNIT_02")
                     && title.contains(&*t!("core_status.fault.short.no_response"))
             );
-            assert!(detail.contains("30.0") && detail.contains(&*t!("core_status.fault.retrying")));
+            assert!(detail.contains("30") && detail.contains(&*t!("problem_report.reconnecting")));
+            if &*rust_i18n::locale() == "ru" {
+                assert_eq!(detail, "30 секунд тишины, переподключается");
+            }
             assert!(warning(d));
         }
         "order" => {
@@ -436,15 +444,26 @@ fn assert_text(name: &str, report: &Report) {
             assert!(title.contains("UNIT_02") && title.contains("XALPHA"));
             assert!(
                 detail.contains("BUY")
-                    && detail.contains("12.34")
+                    && detail.contains("3.812")
                     && detail.contains(&*t!("problem_report.unfilled"))
             );
             assert!(!warning(d));
+            if &*rust_i18n::locale() == "ru" {
+                assert_eq!(detail, "BUY по 3.812, не исполнен");
+            }
         }
         "trade" | "deal" | "badtime" => {
             let (_, detail) = object(d).expect("trade");
             assert!(detail.contains("SHORT") && detail.contains("01.01 00:01:00"));
             assert_eq!(warning(d), name != "trade");
+            if name != "trade" {
+                let message = if name == "badtime" {
+                    t!("trade_window.empty.bad_window")
+                } else {
+                    t!("trade_window.state.failed")
+                };
+                assert!(detail.contains(&format!("«{message}»")));
+            }
             if name == "deal" {
                 let mut ready = draft();
                 let mut source = press("deal");
@@ -482,9 +501,12 @@ fn assert_text(name: &str, report: &Report) {
         "linux" | "shown" => t!("problem_report.drag"),
         "team" | "collect" | "wait" => t!("problem_report.collect", done = 1, total = 2),
         "capturing" => t!("problem_report.collect", done = 2, total = 2),
-        "two" => t!("problem_report.multiple", count = 2),
+        "two" => t!(
+            &crate::display_text::plural_key("problem_report.multiple", 2),
+            count = 2
+        ),
         "crash" | "crash_nolog" | "frozen" | "freeze_nolog" | "nopicture" | "macold"
-        | "dropped" => t!("problem_report.file"),
+        | "dropped" | "late" | "stale" => t!("problem_report.file"),
         _ => t!("problem_report.pair"),
     };
     assert!(status.starts_with(&*expected), "{name} {status}");
@@ -503,6 +525,8 @@ fn assert_text(name: &str, report: &Report) {
         "frozen" | "freeze_nolog" => Some("problem_report.no_freeze"),
         "dropped" => Some("problem_report.none"),
         "capturing" => Some("problem_report.preparing"),
+        "late" => Some("problem_report.out_of_time"),
+        "stale" => Some("problem_report.stale"),
         "nopicture" => Some("problem_report.layer"),
         "macold" => Some("problem_report.old"),
         _ => None,
@@ -545,6 +569,17 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                     });
                 }
                 let context = format!("{} {case} {zoom}", language.code());
+                if matches!(case, "crash" | "default") {
+                    let opening = edit(handle, cx, |report, _, app| {
+                        super::opening_height(&report.session.borrow(), 620., report.platform, app)
+                    })
+                    .unwrap();
+                    if case == "crash" {
+                        assert!(opening < 500., "{context}: {opening}");
+                    } else {
+                        assert!((560. ..=620.).contains(&opening), "{context}: {opening}");
+                    }
+                }
                 let header = visual.debug_bounds("report-header").expect("header");
                 assert_eq!(header.size.height, px(38.), "{context}");
                 let title = visual.debug_bounds("report-heading").expect("title");
@@ -709,9 +744,25 @@ fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
                 let ink = design::u32_to_rgb(readable(color, p.window));
                 assert!(crate::contrast::contrast_ratio(ink, design::u32_to_rgb(p.window)) >= 4.5);
             }
+            let (fill, ink, muted) = preview::section_colors(p);
+            for foreground in [ink, muted] {
+                assert!(
+                    crate::contrast::contrast_ratio(
+                        design::u32_to_rgb(foreground),
+                        design::u32_to_rgb(fill)
+                    ) >= 4.5
+                );
+            }
+            let mut offers = [offer(1), offer(2)];
+            offers[0].title = "MoonTerminal - SOL - 2026-12-27 10:41:09".into();
+            offers[1].title = "MoonTerminal - SOL - 2026-12-27 11:06:27".into();
+            assert_eq!(
+                attachments::chip_label(&offers[0].title, &offers[..1], app),
+                t!("problem_report.deal", coin = "SOL").to_string()
+            );
             for time in ["10:41:09", "11:06:27", "11:06:27.123"] {
                 let title = format!("MoonTerminal - SOL - 2026-12-27 {time}");
-                let label = attachments::chip_label(&title, app);
+                let label = attachments::chip_label(&title, &offers, app);
                 assert!(label.contains("SOL") && label.contains(&time[..8]));
             }
         });
@@ -784,6 +835,10 @@ fn enlarged_picture_returns_to_its_opener(cx: &mut TestAppContext) {
             let _ = w.draw(app);
         });
         let hint = visual.debug_bounds("report-zoom-hint").expect("close hint");
+        let image = visual.debug_bounds("report-zoom-picture").expect("image");
+        assert!(image.bottom() + px(12.) <= hint.top());
+        assert!(image.left() >= px(0.) && image.right() <= work.size.width);
+        assert!(hint.bottom() <= work.size.height);
         if preview {
             visual.simulate_keystrokes("escape");
         } else {

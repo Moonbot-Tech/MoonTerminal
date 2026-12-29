@@ -130,11 +130,11 @@ fn object(d: &Draft) -> Option<(String, String)> {
     Some(match &press.origin {
         Origin::Ticker | Origin::StatusBar | Origin::Hotkey { .. } => return None,
         Origin::Crash { at } | Origin::AttachedCrash { at, .. } => (
-            t!("problem_report.crash", time = clock(*at)).to_string(),
+            t!("problem_report.crash", time = &clock(*at)[..5]).to_string(),
             String::new(),
         ),
         Origin::Frozen { since, .. } => (
-            t!("problem_report.frozen", time = clock(*since)).to_string(),
+            t!("problem_report.frozen", time = &clock(*since)[..5]).to_string(),
             String::new(),
         ),
         Origin::CoreFault { uid, reason, .. } => {
@@ -145,16 +145,21 @@ fn object(d: &Draft) -> Option<(String, String)> {
             );
             let mut line = Vec::new();
             if let Some(ms) = detail.and_then(|f| f.elapsed_ms) {
+                let seconds = ms / 1_000;
                 line.push(
-                    t!("core_status.startup.secs", t = crate::conn_diag::secs(ms)).to_string(),
+                    t!(
+                        &crate::display_text::plural_key("problem_report.silence", seconds),
+                        n = seconds
+                    )
+                    .to_string(),
                 );
             }
             if detail.is_some_and(|f| f.retrying) {
-                line.push(t!("core_status.fault.retrying").to_string());
+                line.push(t!("problem_report.reconnecting").to_string());
             }
             (
                 format!("{name} · {}", fault(reason.as_deref())),
-                line.join(" · "),
+                line.join(", "),
             )
         }
         Origin::OrderRow {
@@ -162,10 +167,14 @@ fn object(d: &Draft) -> Option<(String, String)> {
             price,
             state,
         } => {
-            let mut details = vec![side_name(order.side).to_owned()];
-            if let Some(v) = price {
-                details.push(v.to_string());
-            }
+            let side = side_name(order.side);
+            let mut details = vec![match price {
+                Some(v) if !side.is_empty() => {
+                    t!("problem_report.order_price", side = side, price = v).to_string()
+                }
+                Some(v) => v.to_string(),
+                None => side.to_owned(),
+            }];
             if let Some(state) = state {
                 details.push(
                     match state {
@@ -189,7 +198,7 @@ fn object(d: &Draft) -> Option<(String, String)> {
                     t!("problem_report.order", coin = coin),
                     core(order.uid)
                 ),
-                details.join(" · "),
+                details.join(", "),
             )
         }
         Origin::Deal { trade, .. } | Origin::TradeRow(trade) => {
@@ -203,7 +212,7 @@ fn object(d: &Draft) -> Option<(String, String)> {
             if let Origin::Deal { display, .. } = &press.origin
                 && let Some(message) = &display.local_screen
             {
-                details.push(message.clone());
+                details.push(format!("«{message}»"));
             }
             details.retain(|v| !v.is_empty());
             (
@@ -212,7 +221,7 @@ fn object(d: &Draft) -> Option<(String, String)> {
                     t!("problem_report.deal", coin = coin),
                     core(trade.order.uid)
                 ),
-                details.join(" · "),
+                details.join(", "),
             )
         }
     })
@@ -257,6 +266,72 @@ pub(super) enum Platform {
     Windows,
     Mac,
     Linux,
+}
+
+impl Platform {
+    /// The native editor and its initial height use the same attachment policy.
+    pub(super) fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::Mac
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// Fit the known rows once. Updates after opening only change the scrollable middle.
+pub(super) fn opening_height(
+    state: &super::state::State,
+    width: f32,
+    platform: Platform,
+    cx: &App,
+) -> f32 {
+    let d = &state.draft;
+    let subject = match object(d) {
+        Some((_, details)) if details.is_empty() => 40.,
+        Some(_)
+            if matches!(
+                d.source.as_ref().map(|s| &s.origin),
+                Some(Origin::Deal { .. })
+            ) =>
+        {
+            78.
+        }
+        Some(_) => 59.,
+        None if state.previous.is_some() => 59.,
+        None => 0.,
+    };
+    let frame = attachments::has_frame(d, platform);
+    let chips = if frame && width < 620. && !d.offers.is_empty() {
+        6. + (d.offers.len().min(7) * 34 - 6) as f32
+    } else {
+        0.
+    };
+    let notices = d.preview.as_ref().map_or(0, |p| {
+        p.incomplete
+            .iter()
+            .filter(|(_, r)| !matches!(r, CoverageState::Whole))
+            .count()
+    });
+    // Header, footer, body insets and gaps, two labels, input, picture, and disclosure lines.
+    let chrome = 38. + 62. + 32. + 2. * 16. + 2. * 26.;
+    let facts = 44.
+        + if !d.cores.is_empty() || d.preview.is_none() {
+            24.
+        } else {
+            0.
+        };
+    let total = chrome
+        + message_height(&state.words, width, cx)
+        + facts
+        + chips
+        + if frame { 240. } else { 40. }
+        + if subject > 0. { subject + 16. } else { 0. }
+        + 24. * notices as f32
+        + if d.folder_failed { 34. } else { 0. };
+    total.min(700.)
 }
 
 impl Report {
@@ -307,13 +382,7 @@ impl Report {
             editor_scroll: ScrollHandle::new(),
             names_scroll: ScrollHandle::new(),
             enlargement: None,
-            platform: if cfg!(windows) {
-                Platform::Windows
-            } else if cfg!(target_os = "macos") {
-                Platform::Mac
-            } else {
-                Platform::Linux
-            },
+            platform: Platform::current(),
         }
     }
 
@@ -373,29 +442,33 @@ impl Report {
             .text_color(moon(readable(p.text_muted, p.window)));
         if let Some(preview) = &d.preview {
             for &(source, reason) in &preview.incomplete {
-                let label = match reason {
+                let log = match source {
+                    Source::Terminal => t!("problem_report.terminal").to_string(),
+                    Source::Core(uid) => t!("problem_report.core_log", uid = uid).to_string(),
+                };
+                let mut label = match reason {
                     CoverageState::Whole => continue,
-                    CoverageState::DiskOff => t!("problem_report.disk_off"),
-                    CoverageState::Busy => t!("problem_report.log_busy"),
-                    CoverageState::StreamOff => t!("problem_report.stream_off"),
-                    CoverageState::Cut => t!("problem_report.cut"),
+                    CoverageState::DiskOff => t!("problem_report.disk_off").to_string(),
+                    CoverageState::Busy => t!("problem_report.log_busy", source = log).to_string(),
+                    CoverageState::StreamOff => {
+                        format!("{log}. {}", t!("problem_report.stream_off"))
+                    }
+                    CoverageState::Cut => format!("{log}. {}", t!("problem_report.cut")),
                     CoverageState::NoLines | CoverageState::NotTaken(_) => {
-                        t!("problem_report.missing")
+                        format!("{log}. {}", t!("problem_report.missing"))
                     }
                 };
-                let label = if matches!(reason, CoverageState::DiskOff | CoverageState::Busy)
+                if matches!(reason, CoverageState::DiskOff | CoverageState::Busy)
                     && has_log(preview, source)
                 {
-                    format!("{label} · {}", t!("problem_report.tail"))
-                } else {
-                    label.to_string()
-                };
+                    label.push_str(&format!(", {}", t!("problem_report.tail")));
+                }
                 col = col.child(
                     row()
                         .gap(px(8.))
                         .text_color(moon(p.text))
                         .child(icon("icons/triangle-alert.svg", p.amber))
-                        .child(format!("{} · {label}", source_name(source))),
+                        .child(div().min_w_0().child(label)),
                 );
             }
         }
@@ -415,87 +488,85 @@ impl Report {
                 ),
         );
         if !d.cores.is_empty() {
-            let all = d
-                .cores
-                .iter()
-                .take(4)
-                .map(|c| format!("{} {}", c.uid, crate::display_text::flatten_lines(&c.name)))
-                .collect::<Vec<_>>()
-                .join("    ");
-            let full = format!("{}: {all}", t!("problem_report.names"));
-            // A single name belongs inline even when the translated heading wraps.
-            // There are no additional entries to look up in a separate popover.
-            if d.cores.len() == 1 {
-                return col.child(div().w_full().min_w_0().child(full));
-            }
+            let heading = format!("{}:", t!("problem_report.names"));
             let measure =
-                |s: &str| design::ui_text_width_zoomed(cx, s, design::BODY_TEXT - 1.5, 400., false);
-            let many = d.cores.len() > 4 || measure(&full) > width - 40.;
-            let label = if many {
-                let representative = d
-                    .source
-                    .as_ref()
-                    .and_then(|press| press.core)
-                    .and_then(|uid| d.cores.iter().find(|c| c.uid == uid))
-                    .unwrap_or(&d.cores[0]);
-                let more = t!("problem_report.more", count = d.cores.len() - 1).to_string();
-                let prefix = format!("{}: {} ", t!("problem_report.names"), representative.uid);
-                let reserved = format!("{prefix}  {more} {}", t!("problem_report.show"));
-                let budget =
-                    (width - 72. - design::ui_body_text_width(cx, &reserved, 500.)).max(16.);
-                let name = design::fit_text(
-                    &crate::display_text::flatten_lines(&representative.name),
-                    budget,
-                    measure,
+                |s: &str| design::ui_text_width_zoomed(cx, s, design::BODY_TEXT - 1.5, 500., false);
+            let many = d.cores.len() > 4
+                || (d.cores.len() > 1
+                    && measure(&heading)
+                        + d.cores
+                            .iter()
+                            .map(|core| {
+                                12. + measure(&core.uid.to_string())
+                                    + measure(&crate::display_text::flatten_lines(&core.name))
+                            })
+                            .sum::<f32>()
+                        > width - 40.);
+            let mut names = row()
+                .min_w_0()
+                .gap(px(4.))
+                .child(div().flex_none().child(heading));
+            for (index, core) in d.cores.iter().take(if many { 1 } else { 4 }).enumerate() {
+                let name = crate::display_text::flatten_lines(&core.name);
+                names = names
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(index > 0, |r| r.ml(px(4.)))
+                            .child(core.uid.to_string()),
+                    )
+                    .child(
+                        div()
+                            .id(("report-inline-name", index))
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(moon(readable(p.text, p.window)))
+                            .child(name.clone())
+                            .tooltip(crate::panels::common::tooltip_face(name, false, Some(420.))),
+                    );
+            }
+            col = col.child(row().gap(px(8.)).child(names).when(many, |r| {
+                let r = r
+                    .child(
+                        div().flex_none().child(
+                            t!("problem_report.more", count = d.cores.len() - 1).to_string(),
+                        ),
+                    )
+                    .child(div().flex_1());
+                let view = cx.weak_entity();
+                let trigger = div()
+                    .id("report-names")
+                    .debug_selector(|| "report-names-trigger".into())
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .text_color(moon(readable(p.accent, p.window)))
+                    .hover(|s| s.underline())
+                    .focus_visible(|s| s.underline())
+                    .child(t!("problem_report.show").to_string())
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+                        if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                            && !event.is_held
+                        {
+                            this.layer(Layer::Names, w, cx);
+                            cx.stop_propagation();
+                        }
+                    }));
+                let rows = ((height - 72.) / 26.).floor().clamp(1., 10.) as usize;
+                r.child(
+                    moon_ui::MoonPopover::new("report-names-popup")
+                        .placement(moon_ui::MoonPopoverPlacement::TopEnd)
+                        .content_width((width - 64.).max(1.))
+                        .open(self.session.borrow().layer == Layer::Names)
+                        .on_open_change(move |open, w, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.layer(if open { Layer::Names } else { Layer::Editor }, w, cx)
+                            });
+                        })
+                        .trigger(trigger)
+                        .content(self.names(d, rows, cx)),
                 )
-                .0;
-                format!("{prefix}{name}  {more}")
-            } else {
-                full
-            };
-            col = col.child(
-                row()
-                    .justify_between()
-                    .child(div().min_w_0().truncate().child(label))
-                    .when(many, |r| {
-                        let view = cx.weak_entity();
-                        let trigger = div()
-                            .id("report-names")
-                            .debug_selector(|| "report-names-trigger".into())
-                            .tab_index(0)
-                            .cursor_pointer()
-                            .text_color(moon(readable(p.accent, p.window)))
-                            .hover(|s| s.underline())
-                            .focus_visible(|s| s.underline())
-                            .child(t!("problem_report.show").to_string())
-                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
-                                if matches!(event.keystroke.key.as_str(), "space" | "enter")
-                                    && !event.is_held
-                                {
-                                    this.layer(Layer::Names, w, cx);
-                                    cx.stop_propagation();
-                                }
-                            }));
-                        let rows = ((height - 72.) / 26.).floor().clamp(1., 10.) as usize;
-                        r.child(
-                            moon_ui::MoonPopover::new("report-names-popup")
-                                .placement(moon_ui::MoonPopoverPlacement::TopEnd)
-                                .content_width((width - 64.).max(1.))
-                                .open(self.session.borrow().layer == Layer::Names)
-                                .on_open_change(move |open, w, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.layer(
-                                            if open { Layer::Names } else { Layer::Editor },
-                                            w,
-                                            cx,
-                                        )
-                                    });
-                                })
-                                .trigger(trigger)
-                                .content(self.names(d, rows, cx)),
-                        )
-                    }),
-            );
+            }));
         }
         col
     }
@@ -744,6 +815,7 @@ impl Render for Report {
                             row()
                                 .flex_none()
                                 .px(px(20.))
+                                .py(px(8.))
                                 .gap(px(8.))
                                 .child(t!("problem_report.folder_failed").to_string())
                                 .child(
