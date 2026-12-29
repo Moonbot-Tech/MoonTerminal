@@ -29,9 +29,9 @@ use crate::db::analytics::Query;
 use crate::db::read_fail::read_fail_on;
 pub(crate) use moon_tape_model::threshold_search::train_split;
 pub use moon_tape_model::threshold_search::{
-    ComposeBudget, ComposeDecision, ComposeSkip, ComposedSet, EDGES_MAX, EDGES_MAX_LIGHT,
-    EDGES_MIN, RESTARTS_MIN, SearchHandle, SearchParams, SearchResult, composition_budget,
-    edges_max, restarts_max,
+    ComposeBudget, ComposeDecision, ComposeSkip, ComposedSet, EDGES_DEFAULT, EDGES_MAX,
+    EDGES_MAX_LIGHT, EDGES_MIN, RESTARTS_DEFAULT, RESTARTS_MIN, SearchHandle, SearchParams,
+    SearchResult, composition_budget, edges_max, restarts_max,
 };
 use moon_tape_model::threshold_search::{chronological_order, effective_field_value, gather};
 use rusqlite::Connection;
@@ -76,13 +76,43 @@ pub fn suggest(
         params,
         handle,
         ne,
-        || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0)
-        },
+        clock_seed,
     ))
+}
+
+/// The seed of a search nobody chose one for.
+fn clock_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// [`suggest`] over the trades of ONE strategy that are in memory already.
+///
+/// Args:
+///     rows: Profits, one column of raw cells per entry of [`FIELDS`], and closes, in any order.
+pub(crate) fn suggest_from_rows(
+    (profits, cells, closes): (Vec<f64>, Vec<Vec<Option<f64>>>, Vec<i64>),
+    params: SearchParams<'_>,
+    handle: &SearchHandle,
+) -> Option<SearchResult> {
+    let ne = params.edges.clamp(EDGES_MIN, edges_max());
+    let vals: Vec<Vec<f64>> = (FIELDS.iter().zip(cells))
+        .map(|(spec, column)| {
+            let effective = |cell| effective_field_value(spec.class, cell);
+            column.into_iter().map(effective).collect()
+        })
+        .collect();
+    let order = chronological_order(&closes, &profits, &vals);
+    let sample = (
+        gather(&profits, &order),
+        vals.iter().map(|column| gather(column, &order)).collect(),
+        order.iter().map(|at| closes[*at]).collect(),
+    );
+    moon_tape_model::threshold_search::suggest_from_sample(
+        sample, true, params, handle, ne, clock_seed,
+    )
 }
 
 /// The column-oriented sample the optimizer runs on: per-trade profits, one value column per

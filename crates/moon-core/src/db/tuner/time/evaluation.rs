@@ -77,6 +77,20 @@ pub(crate) fn suggest_time_usdt_on(
     Ok((evaluate(rows, min_n, true, axes, train_frac), money))
 }
 
+/// [`suggest_time_checked`] over trades that are in memory already.
+///
+/// Args:
+///     rows: `(weekday, minute of the day, profit, close)` of each, on the core's own clock but for
+///         the close, in any order.
+pub(crate) fn suggest_time_from_rows(
+    rows: Vec<(i64, i64, f64, i64)>,
+    min_n: Option<i64>,
+    axes: TimeAxes,
+    train_frac: f64,
+) -> TimeEvaluation {
+    evaluate(rows, min_n, true, axes, train_frac)
+}
+
 /// Read `(weekday, minute of the day, profit, close)` of every trade of a source.
 fn rows_on(conn: &Connection, q: &Query, src: &str) -> ReadResult<Vec<(i64, i64, f64, i64)>> {
     let mut rows = Vec::new();

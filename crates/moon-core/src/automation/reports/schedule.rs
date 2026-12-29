@@ -3,11 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::filter::{self, TradeFilter};
+use super::run_sample::RunSample;
 use super::{Scope, read_error, stats};
 use crate::db::analytics::Query;
 use crate::db::metrics::Tally;
@@ -16,6 +17,7 @@ use crate::db::tuner::{
     is_full_week, parse_week_span, parse_working_time,
 };
 use crate::db::{ReportAxis, ReportAxisLoad as _};
+use crate::util::display_time;
 
 /// What is searched. The last two are the formats of one field and compete for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -30,10 +32,11 @@ enum Axis {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleArgs {
-    core: String,
-    strategy_id: String,
-    from_ms: i64,
-    to_ms: i64,
+    /// Whose trades and of when; all four absent when a backtest is the sample.
+    core: Option<String>,
+    strategy_id: Option<String>,
+    from_ms: Option<i64>,
+    to_ms: Option<i64>,
     /// All of them unless named, as on the page.
     #[serde(default = "all_axes")]
     axes: Vec<Axis>,
@@ -91,18 +94,35 @@ fn axes_of(args: &ScheduleArgs) -> Result<TimeAxes> {
 ///
 /// Errors:
 ///     A bad argument, a read failure or a time-out.
-pub fn run(scope: &Scope, args: ScheduleArgs) -> Result<Value> {
+pub fn run(scope: &Scope, sample: Option<&RunSample>, args: ScheduleArgs) -> Result<Value> {
     ensure!(args.holdout_pct <= 90, "holdout_pct must be 0..90");
     ensure!(args.min_trades != Some(0), "min_trades must be at least 1");
     let axes = axes_of(&args)?;
+    let min_n = args.min_trades.map(i64::from);
+    let train_frac = 1.0 - f64::from(args.holdout_pct) / 100.0;
+    if let Some(sample) = sample {
+        let of_report = [&args.core, &args.strategy_id].iter().any(|v| v.is_some())
+            || args.from_ms.or(args.to_ms).is_some()
+            || args.include_emulator;
+        ensure!(
+            !of_report,
+            "with backtest leave out core, strategy_id, from_ms, to_ms and include_emulator: the run says them"
+        );
+        return over_run(sample, min_n, axes, train_frac);
+    }
+    let (Some(core), Some(strategy_id)) = (&args.core, &args.strategy_id) else {
+        bail!(
+            "supply core, strategy_id, from_ms and to_ms, or backtest to search in a finished run"
+        );
+    };
     let period = TradeFilter {
-        from_ms: Some(args.from_ms),
-        to_ms: Some(args.to_ms),
-        strategy_ids: vec![args.strategy_id.clone()],
+        from_ms: args.from_ms,
+        to_ms: args.to_ms,
+        strategy_ids: vec![strategy_id.clone()],
         ..Default::default()
     };
     let (from_ms, to_ms) = filter::window(&period)?;
-    let core: u64 = args.core.parse().context("core must be an exact id")?;
+    let core: u64 = core.parse().context("core must be an exact id")?;
     ensure!(
         scope.cores.contains(&core),
         "core is outside the read scope"
@@ -124,18 +144,42 @@ pub fn run(scope: &Scope, args: ScheduleArgs) -> Result<Value> {
         prefer_usdt: true,
         ..Query::default()
     };
-    let (found, money) = tuner::suggest_time_usdt_on(
-        &conn,
-        &q,
-        args.min_trades.map(i64::from),
-        axes,
-        1.0 - f64::from(args.holdout_pct) / 100.0,
-    )
-    .map_err(read_error)?;
+    let (found, money) =
+        tuner::suggest_time_usdt_on(&conn, &q, min_n, axes, train_frac).map_err(read_error)?;
     let mut answer = told(&found, money, axes);
     answer["core"] = json!(core.to_string());
-    answer["strategy_id"] = json!(args.strategy_id);
+    answer["strategy_id"] = json!(strategy_id);
     answer["core_clock_measured"] = json!(!own_clock);
+    Ok(answer)
+}
+
+/// The same search over the deals of a finished backtest.
+fn over_run(run: &RunSample, min_n: Option<i64>, axes: TimeAxes, train_frac: f64) -> Result<Value> {
+    let conn = crate::db::open_reader().map_err(read_error)?;
+    let axis = ReportAxis::load(&conn, &jiff::tz::TimeZone::UTC).map_err(read_error)?;
+    let utc = jiff::tz::TimeZone::UTC;
+    let mut measured = true;
+    let rows = (run.deals.iter())
+        .map(|deal| {
+            let at = deal.entry_ms.div_euclid(1000);
+            let offset = axis.offset_secs(run.core, at);
+            measured &= offset.is_some();
+            // The core's own clock read as if it were UTC, as the report's schedule rows are.
+            let local = at + i64::from(offset.unwrap_or(0));
+            let minute = display_time::minute_of_week(local, &utc).unwrap_or(0);
+            (minute / 1440, minute % 1440, deal.profit, deal.close_ms)
+        })
+        .collect();
+    let found = tuner::suggest_time_from_rows(rows, min_n, axes, train_frac);
+    let mut answer = told(&found, Money::Quote, axes);
+    answer["sample"] = run.told();
+    answer["profit_in"] = answer["sample"]["profit_in"].clone();
+    answer["core"] = json!(run.core.to_string());
+    answer["strategy_id"] = json!(run.strategy_id.to_string());
+    answer["core_clock_measured"] = json!(measured);
+    answer["clock"] = json!(
+        "The run's deals are placed by the moment their entry was filled: it does not tell when the order was placed."
+    );
     Ok(answer)
 }
 

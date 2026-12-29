@@ -2279,6 +2279,18 @@ need read access alone: no order, strategy or setting is touched.
   for the one tape and variant asked for, with the same seed and clock phase, and the answer says so
   if the inputs have changed since.
 
+**Searches for AI clients** (`mcp/searches.rs`): `filter_candidates` and `backtest_search` answer a
+handle at once; `search_read` and `search_stop` follow it. A search is a thread; the last four, and
+any still under way, are kept in memory for the caller that began them. A stop finishes the best
+answer reached, a second one gives up finishing it.
+- `filter_candidates` is the By filter page's search (`automation/reports/filters.rs`). It,
+  `working_time_candidates` and `blacklist_candidates` take the report or, by `backtest`, the closed
+  deals of a finished run of the caller (`mcp/backtest/sample.rs`): those become report rows in memory
+  (`automation/reports/run_sample.rs`) and are written nowhere. One such search goes at a time.
+- `backtest_search` is the Backtest page's Pick (`mcp/backtest/search.rs`) over `search_over`,
+  `known_fields::range_spans` and `Trust`, which the page uses too. It holds the backtests'
+  calculator. On a station the core makes the runs (`moon_backtest::pool::Runner`), one at a time.
+
 Saved chart requests still use one correlated core request for the selected wire section.
 `report_chart` applies inclusive UTC bounds to samples after decoding and pages in saved order.
 The reply gives the observed range of the stored series, selected samples and returned page.

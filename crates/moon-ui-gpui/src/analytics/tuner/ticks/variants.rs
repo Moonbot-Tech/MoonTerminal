@@ -142,7 +142,7 @@ fn score_variant(
 }
 
 /// Restarts when the box is empty.
-pub(super) const DEFAULT_RESTARTS: usize = 20;
+pub(super) const DEFAULT_RESTARTS: usize = moon_core::db::tuner::ticks::search::DEFAULT_RESTARTS;
 
 /// Passes per restart the search runs with, out of the box's text: the search's default when
 /// empty or unreadable, clamped to a sane range.

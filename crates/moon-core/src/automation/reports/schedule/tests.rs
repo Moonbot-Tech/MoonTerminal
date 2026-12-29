@@ -72,13 +72,16 @@ fn the_search_agrees_with_the_page_on_a_real_replica() {
     let _permit = crate::db::report_recovery::prepare();
     let ask: Value = serde_json::from_str(&std::env::var("MT_SCHEDULE_ASK").unwrap()).unwrap();
     let args: ScheduleArgs = serde_json::from_value(ask).unwrap();
-    let core: u64 = args.core.parse().unwrap();
+    let core: u64 = args.core.as_ref().unwrap().parse().unwrap();
     let axes = axes_of(&args).unwrap();
     let page = Query {
-        from: ceil_secs(args.from_ms),
-        to: ceil_secs(args.to_ms),
+        from: ceil_secs(args.from_ms.unwrap()),
+        to: ceil_secs(args.to_ms.unwrap()),
         emulator: (!args.include_emulator).then_some(false),
-        strategies: vec![(args.strategy_id.parse::<u64>().unwrap() as i64, Some(core))],
+        strategies: vec![(
+            args.strategy_id.as_ref().unwrap().parse::<u64>().unwrap() as i64,
+            Some(core),
+        )],
         prefer_usdt: true,
         ..Query::default()
     };
@@ -90,7 +93,7 @@ fn the_search_agrees_with_the_page_on_a_real_replica() {
         ..Default::default()
     };
     let started = Instant::now();
-    let answer = run(&scope, args).unwrap();
+    let answer = run(&scope, None, args).unwrap();
     println!("{} ms\n{answer:#}", started.elapsed().as_millis());
     let page = told(&page, Money::Usdt, axes);
     for key in [

@@ -1,9 +1,10 @@
 //! The backtest for AI clients: saved strategies and variants of them over the host's own recorded
 //! tapes, on an account of its own.
 //!
-//! Four tools. `backtest_tapes` lists what is recorded, `backtest_run` starts a calculation and
+//! `backtest_tapes` lists what is recorded, `backtest_run` starts a calculation and
 //! answers its handle at once, `backtest_read` tells how far it is and what it found, and
-//! `backtest_stop` ends it. Nothing of it reaches the market: no order, no strategy and no setting
+//! `backtest_stop` ends it. `backtest_search` looks for better values of a strategy over the same
+//! tapes and is followed as every search is ([`super::searches`]). Nothing of it reaches the market: no order, no strategy and no setting
 //! of a core is touched, so read access is what it asks for.
 //!
 //! Where it is calculated is the host's ([`Calculated`]): the terminal loads Moonbot's library
@@ -17,6 +18,8 @@
 mod inputs;
 mod plan;
 mod run;
+pub(super) mod sample;
+mod search;
 mod view;
 
 use std::collections::VecDeque;
@@ -26,19 +29,22 @@ use anyhow::{Context, Result, ensure};
 use moon_backtest::library::{InstallError, Library};
 use moon_core::automation::ids;
 use moon_core::config::AppConfig;
+use moon_core::db::tuner::threshold_search::SearchHandle;
 use moon_core::session::SessionManager;
 use moon_core::station_api::mcp::Scope;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{Caller, OwnerReply, Shared, tools::report_read};
+use super::{Caller, OwnerReply, Shared, searches, tools::report_read};
 use plan::{Ask, Listing};
 use run::{Engine, Run};
+use search::Search;
 
 pub(super) const TAPES: &str = "backtest_tapes";
 pub(super) const RUN: &str = "backtest_run";
 pub(super) const READ: &str = "backtest_read";
 pub(super) const STOP: &str = "backtest_stop";
+pub(super) const SEARCH: &str = "backtest_search";
 
 /// Runs kept to be read, the one under way among them.
 const KEPT: usize = 4;
@@ -91,7 +97,7 @@ impl Backtests {
 
 /// Whether this module answers a tool.
 pub(super) fn answers(name: &str) -> bool {
-    [TAPES, RUN, READ, STOP].contains(&name)
+    [TAPES, RUN, READ, STOP, SEARCH].contains(&name)
 }
 
 /// Take what a call needs of the sessions, on the thread that owns them, and answer it off that
@@ -137,40 +143,68 @@ pub(super) fn request(
             plan::list(&file, &scope, &asked)
         }));
     }
-    let asked: Ask = serde_json::from_value(args)?;
-    let calculated_on = asked.calculate_on.as_ref().map(ids::parse).transpose()?;
-    let by_core = match (&shared.host.backtest, calculated_on) {
-        (Calculated::Here(_), None) => None,
-        (Calculated::Here(_), Some(_)) => {
-            anyhow::bail!("this host calculates by itself; omit calculate_on")
-        }
-        (Calculated::ByCore, on) => {
-            let on = on.unwrap_or(core);
-            who.check(shared, Scope::Read, &[on])?;
-            Some((on, session.automation_calculator(on)?))
-        }
-    };
-    let before = (asked.same_tapes_as.as_deref())
-        .map(|id| shared.backtests.find(who, id))
-        .transpose()?;
-    if let Some(before) = &before {
-        let earlier = (&before.scope.exchange_key, &before.scope.currency);
-        ensure!(
-            earlier == (&scope.exchange_key, &scope.currency),
-            "the tapes of that run are of another exchange or currency than this core's"
-        );
+    if name == SEARCH {
+        let asked: search::Ask = serde_json::from_value(args)?;
+        let schema = (session.store().core(core))
+            .and_then(|core| core.schema.clone())
+            .context("the core has not sent its strategy schema yet; retry shortly")?;
+        let means = Means::of(
+            session,
+            shared,
+            who,
+            &scope,
+            &asked.calculate_on,
+            &asked.same_tapes_as,
+        )?;
+        let Means {
+            engine,
+            before,
+            peers,
+            calculator,
+            cores,
+        } = means;
+        let (weak, reader, needed) = (Arc::downgrade(shared), who.clone(), cores.clone());
+        let work = move |handle: &SearchHandle| {
+            // The library is a file: it is opened on the search's own thread.
+            let host = weak.upgrade().context("the service is closing")?;
+            let engine = engine.open(&host)?;
+            drop(host);
+            let search = Search {
+                asked,
+                file,
+                scope,
+                peers,
+                before,
+                schema,
+                engine,
+                who: reader,
+                cores: needed,
+                shared: weak,
+            };
+            search.run(handle)
+        };
+        let begun = searches::start(shared, who, SEARCH, cores.clone(), calculator, work)?;
+        return Ok(OwnerReply::ScopedValue {
+            cores,
+            value: begun,
+        });
     }
-    let readable: Vec<u64> = (who.access(shared, Scope::Read, &[])?.iter())
-        .map(|access| access.core)
-        .collect();
-    let peers = session.automation_backtest_peers(&scope, &readable);
-    let calculator = shared.backtests.calculator.clone().try_acquire_owned();
-    let calculator = calculator.map_err(|_| {
-        anyhow::anyhow!("another backtest is being calculated; read or stop it, or retry later")
-    })?;
-    let cores = by_core
-        .as_ref()
-        .map_or_else(|| vec![core], |(on, _)| vec![core, *on]);
+    let asked: Ask = serde_json::from_value(args)?;
+    let means = Means::of(
+        session,
+        shared,
+        who,
+        &scope,
+        &asked.calculate_on,
+        &asked.same_tapes_as,
+    )?;
+    let Means {
+        engine,
+        before,
+        peers,
+        calculator,
+        cores,
+    } = means;
     let (runner, shared_by_run) = (who.clone(), Arc::downgrade(shared));
     let host = shared.clone();
     Ok(report(shared, who, cores.clone(), move || {
@@ -180,20 +214,101 @@ pub(super) fn request(
             &asked,
             before.as_deref().map(|run| &run.plan),
         )?;
-        let engine = match (by_core, &host.host.backtest) {
-            (Some((on, core)), _) => Engine::Core(on, core),
-            (None, Calculated::Here(open)) => {
-                let library = open().map_err(|cause| no_library(&cause))?;
-                Engine::Here(library)
-            }
-            (None, Calculated::ByCore) => unreachable!("a core was taken for it above"),
-        };
+        let engine = engine.open(&host)?;
         let run = Arc::new(Run::new(runner.identity(), cores, plan, scope, engine)?);
         let ground = inputs::Ground::new(file, peers, (host.host.candles)());
         host.backtests.keep(run.clone());
         run::start(run.clone(), ground, calculator, runner, shared_by_run)?;
         Ok(view::started(&run))
     }))
+}
+
+/// Who calculates, before the library is opened: that reads a file.
+enum Chosen {
+    Here,
+    Core(u64, moon_core::automation::backtest::Calculator),
+}
+
+impl Chosen {
+    fn open(self, shared: &Shared) -> Result<Engine> {
+        match (self, &shared.host.backtest) {
+            (Self::Core(on, core), _) => Ok(Engine::Core(on, core)),
+            (Self::Here, Calculated::Here(open)) => {
+                let library = open().map_err(|cause| no_library(&cause))?;
+                Ok(Engine::Here(library))
+            }
+            (Self::Here, Calculated::ByCore) => unreachable!("a core was taken for it"),
+        }
+    }
+}
+
+/// What a calculation takes of the host and of the sessions, whatever it is of.
+struct Means {
+    engine: Chosen,
+    /// The run whose tapes are asked for again.
+    before: Option<Arc<Run>>,
+    /// The cores whose trades may be read, all of one exchange.
+    peers: Vec<u64>,
+    /// Held for as long as it calculates.
+    calculator: OwnedSemaphorePermit,
+    /// The cores a reader of the answer needs: the strategies' own first.
+    cores: Vec<u64>,
+}
+
+impl Means {
+    /// Take them, on the thread that owns the sessions.
+    fn of(
+        session: &SessionManager,
+        shared: &Shared,
+        who: &Caller,
+        scope: &moon_core::automation::backtest::Scope,
+        calculate_on: &Option<Value>,
+        same_tapes_as: &Option<String>,
+    ) -> Result<Self> {
+        let calculated_on = calculate_on.as_ref().map(ids::parse).transpose()?;
+        let engine = match (&shared.host.backtest, calculated_on) {
+            (Calculated::Here(_), None) => Chosen::Here,
+            (Calculated::Here(_), Some(_)) => {
+                anyhow::bail!("this host calculates by itself; omit calculate_on")
+            }
+            (Calculated::ByCore, on) => {
+                let on = on.unwrap_or(scope.core);
+                who.check(shared, Scope::Read, &[on])?;
+                Chosen::Core(on, session.automation_calculator(on)?)
+            }
+        };
+        let before = (same_tapes_as.as_deref())
+            .map(|id| shared.backtests.find(who, id))
+            .transpose()?;
+        if let Some(before) = &before {
+            let earlier = (&before.scope.exchange_key, &before.scope.currency);
+            ensure!(
+                earlier == (&scope.exchange_key, &scope.currency),
+                "the tapes of that run are of another exchange or currency than this core's"
+            );
+        }
+        let readable: Vec<u64> = (who.access(shared, Scope::Read, &[])?.iter())
+            .map(|access| access.core)
+            .collect();
+        let peers = session.automation_backtest_peers(scope, &readable);
+        let calculator = shared.backtests.calculator.clone().try_acquire_owned();
+        let calculator = calculator.map_err(|_| {
+            anyhow::anyhow!(
+                "another backtest or backtest_search is being calculated; read or stop it, or retry later"
+            )
+        })?;
+        let cores = match &engine {
+            Chosen::Here => vec![scope.core],
+            Chosen::Core(on, _) => vec![scope.core, *on],
+        };
+        Ok(Self {
+            engine,
+            before,
+            peers,
+            calculator,
+            cores,
+        })
+    }
 }
 
 /// What to do about a library that is not there, in words for the user.
@@ -229,7 +344,7 @@ fn report(
 pub(super) fn schemas(
     core: &Value,
     offset: &Value,
-) -> [(&'static str, &'static str, Value, &'static [&'static str]); 4] {
+) -> [(&'static str, &'static str, Value, &'static [&'static str]); 5] {
     let ms = json!({"type":"integer","minimum":0,"maximum":9007199254740991_i64});
     let market = json!({"type":"string","minLength":1,"maxLength":128});
     let run = json!({"type":"string","pattern":"^[A-Za-z0-9_-]{16}$"});
@@ -271,6 +386,12 @@ pub(super) fn schemas(
             "Stop a backtest under way. What it has calculated can still be read.",
             json!({"run":run}),
             &["run"],
+        ),
+        (
+            SEARCH,
+            "Search better values for up to 24 fields of one saved strategy over recorded tapes, as the terminal's Backtest page does with Pick. It calculates hundreds to thousands of variants with MoonBacktest and answers a handle at once: poll search_read, end it with search_stop. Choose the tapes as for backtest_run, by select or same_tapes_as; at least twenty are needed. Name fields by exact strategy_schema names. A number is searched over the range the live strategies of its kind hold unless from, to and step say another; switches and choices take no range. steps (default 20) is how many values a range is cut into. The later tapes, holdout_pct of them (default 30), are held back to check the answer. metric counts results in money (default) or percent. restarts (default 20) and passes (default 16) set how hard it looks. The answer has the values beside the saved ones, train and holdout against the strategy as saved, and trust: how many of the strategy's own trades on these tapes the library repeats. It changes no strategy. It takes the calculator of backtest_run, so neither starts while the other goes. On MoonStation a core calculates one tape at a time and gets each tape sent again for every batch: start with few fields and tapes.",
+            search::schema(core, &select, &run),
+            &["core", "strategy_id", "fields"],
         ),
     ]
 }

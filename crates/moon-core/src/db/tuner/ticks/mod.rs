@@ -4,6 +4,7 @@ pub use moon_tape_model::ticks::*;
 
 pub mod deals;
 pub mod deltas;
+pub mod known_fields;
 pub mod quotes;
 pub mod tapes;
 

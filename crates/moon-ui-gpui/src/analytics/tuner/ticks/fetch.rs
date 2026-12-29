@@ -18,6 +18,7 @@ use gpui::*;
 use super::super::super::AnalyticsView;
 use super::state::{DealKey, RowAddress, RowEdit, TapeStatus};
 use crate::Backend;
+use moon_core::db::tuner::ticks::known_fields::schema_defaults;
 use moon_core::db::tuner::ticks::{Deal, model_window};
 use moon_core::market::MarketDataSource;
 use moon_core::market::trade_replay::trade_cache::TradeCache;
@@ -235,64 +236,13 @@ fn archived_market(
 /// Strategy-field defaults off the first core schema — what the model fills a field the
 /// strategy leaves at default with, and what the tuner's filter marks factory bounds by.
 /// Lowercase field names to values: numbers as themselves, switches as 1/0, and zero for a
-/// field the schema sends no default for ([`schema_default`]).
+/// field the schema sends no default for ([`schema_defaults`]).
 pub(in crate::analytics::tuner) fn strategy_field_defaults(
     backend: &Backend,
 ) -> HashMap<String, f64> {
-    let store = backend.session.store();
-    let mut defaults = HashMap::new();
-    for (_, core) in store.cores() {
-        let Some(schema) = core.schema.as_ref() else {
-            continue;
-        };
-        for kind in &schema.kinds {
-            for section in &kind.sections {
-                for field in &section.fields {
-                    if let Some(value) = schema_default(&field.type_name, field.default.as_deref())
-                    {
-                        defaults
-                            .entry(field.name.to_ascii_lowercase())
-                            .or_insert(value);
-                    }
-                }
-            }
-        }
-        break;
-    }
-    defaults
-}
-
-/// One schema field's default as the table keeps it: a number as itself, a switch as 1 or 0.
-///
-/// moonproto sends a default only when it is not zero (`FLAG_DEFAULT_NZ` in its
-/// `strategy_schema.rs`), so a number or switch field without one defaults to ZERO — a value,
-/// not "no data" (`moon_strategy_ops::fields::zero_for_type` supplies the typed zero).
-/// Read as no default, a field every strategy leaves out had no value at all. The search turned
-/// `UseSecondStop` on and left `PriceToSwitch2Stop` unwritten, and the model scored it at its own fallback. A
-/// switch's default arrives spelled `Yes`/`No` (`fmt_field`), which no number parse reads.
-///
-/// Args:
-///     type_name: The schema type (`SchemaField::type_name`).
-///     default: The formatted default, `None` when the schema sends none.
-///
-/// Returns:
-///     The default, or `None` for a text field or a type the terminal does not know.
-fn schema_default(type_name: &str, default: Option<&str>) -> Option<f64> {
-    let numeric = moon_core::db::tuner::ticks::params::schema::is_numeric(type_name);
-    match default {
-        None => (numeric || type_name == "Bool").then_some(0.0),
-        Some(text) if type_name == "Bool" => {
-            moon_core::feed::strategy_deps::as_bool(text).map(|on| if on { 1.0 } else { 0.0 })
-        }
-        Some(text) if numeric => text
-            .trim()
-            .trim_end_matches('%')
-            .replace(',', ".")
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite()),
-        Some(_) => None,
-    }
+    let mut cores = backend.session.store().cores();
+    let schema = cores.find_map(|(_, core)| core.schema.as_ref());
+    schema.map(schema_defaults).unwrap_or_default()
 }
 
 impl AnalyticsView {

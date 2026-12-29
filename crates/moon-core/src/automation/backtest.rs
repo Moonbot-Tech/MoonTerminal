@@ -200,6 +200,11 @@ pub fn facts(
     ))
 }
 
+/// Every field one saved strategy holds or held. Blocks.
+pub fn field_names_of(core: CoreId, strategy: u64) -> Vec<String> {
+    (field_names([(strategy as i64, core)]).into_iter()).collect()
+}
+
 /// The saved strategies of a core by their IDs, each with every field it holds, in the order asked.
 /// Blocks.
 pub fn strategies(core: CoreId, ids: &[u64]) -> Result<Vec<(HeadRow, HashMap<String, String>)>> {

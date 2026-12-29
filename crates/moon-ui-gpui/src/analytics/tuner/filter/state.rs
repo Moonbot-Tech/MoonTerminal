@@ -46,10 +46,11 @@ fn edge_options_upto(max: usize) -> &'static [usize] {
 ///
 /// Must be one of [`edge_options`] on every machine, or the dropdown would open showing a value
 /// none of its items is marked as.
-pub(super) const DEFAULT_EDGES: usize = 32;
+pub(super) const DEFAULT_EDGES: usize = moon_core::db::tuner::threshold_search::EDGES_DEFAULT;
 
 /// Restarts used when the box is empty or unparseable.
-pub(in crate::analytics::tuner) const DEFAULT_ITERS: usize = 100;
+pub(in crate::analytics::tuner) const DEFAULT_ITERS: usize =
+    moon_core::db::tuner::threshold_search::RESTARTS_DEFAULT;
 
 /// Convert raw "restarts" text to the count used by both the search and persistence.
 ///

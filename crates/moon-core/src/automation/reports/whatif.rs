@@ -6,12 +6,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Scope;
 use super::filter::{Reason, TradeFilter};
+use super::run_sample::RunSample;
 use super::stats::{self, Stats};
 use super::trade::{self, Trade, Want};
 
@@ -151,7 +152,8 @@ fn removal_view(
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlacklistArgs {
-    pub filter: TradeFilter,
+    /// The trades to search in; absent when a backtest is the sample.
+    pub filter: Option<TradeFilter>,
     #[serde(default = "default_min_trades")]
     pub min_trades: u32,
     #[serde(default = "default_holdout")]
@@ -178,11 +180,20 @@ fn default_min_trades() -> u32 {
 ///
 /// Errors:
 ///     A bad argument, a read failure or a time-out.
-pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
+pub fn coins(scope: &Scope, run: Option<&RunSample>, args: BlacklistArgs) -> Result<Value> {
     ensure!(args.holdout_pct <= 90, "holdout_pct must be 0..90");
     ensure!(args.min_trades >= 1, "min_trades must be at least 1");
-    let want = Want::default();
-    let (loaded, lists) = trade::load(scope, &args.filter, &want, conn_lists)?;
+    let (loaded, lists) = match (&args.filter, run) {
+        (Some(filter), None) => trade::load(scope, filter, &Want::default(), conn_lists)?,
+        (None, Some(run)) => {
+            let loaded = run.loaded(&[]);
+            let conn = crate::db::open_reader().map_err(super::read_error)?;
+            let lists = conn_lists(&conn, &loaded.trades)?;
+            (loaded, lists)
+        }
+        (None, None) => bail!("supply filter, or backtest to search in a finished run"),
+        (Some(_), Some(_)) => bail!("supply either filter or backtest"),
+    };
     let mut keyed = Vec::new();
     let mut unvalued = 0;
     let mut funding = 0;
@@ -259,6 +270,7 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
     };
     Ok(json!({
         "list": list,
+        "sample": run.map(RunSample::told),
         "strategies": strategies,
         "total_strategies": total,
         "unvalued_trades_left_out": unvalued, "funding_rows_left_out":funding,

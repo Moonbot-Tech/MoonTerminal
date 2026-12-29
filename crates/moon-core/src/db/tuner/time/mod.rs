@@ -3,7 +3,7 @@
 mod evaluation;
 mod parse;
 mod search;
-pub(crate) use evaluation::{Money, suggest_time_usdt_on};
+pub(crate) use evaluation::{Money, suggest_time_from_rows, suggest_time_usdt_on};
 pub use evaluation::{TimeEvaluation, suggest_time_checked};
 pub use parse::{parse_minute_of_hour, parse_time_of_day, parse_week_endpoint};
 pub(crate) use parse::{parse_week_span, parse_working_time};

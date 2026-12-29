@@ -2,6 +2,10 @@ moon-ai/src/mcp/backtest/plan.rs | !names.contains(&variant.name),"two variants 
 moon-ai/src/mcp/backtest/plan.rs | "strategy \"{}\" is of kind {}, which acts on what no tape holds",head.name,head.kind | Backtest strategy validation returned to the MCP caller.
 moon-ai/src/mcp/backtest/plan.rs | asked.contains(&id),"variant \"{}\" changes strategy {id}, which is not in the run",variant.name | Backtest variant validation returned to the MCP caller.
 moon-ai/src/mcp/backtest/plan.rs | out.insert(id,fields).is_none(),"variant \"{}\" names strategy {id} twice",variant.name | Backtest variant validation returned to the MCP caller.
+moon-ai/src/mcp/backtest/search.rs | "{} is named twice",field.name | Strategy field key of the live schema.
+moon-ai/src/mcp/backtest/search.rs | "{kind} has no field {}",field.name | Strategy kind and field key returned to the MCP caller.
+moon-ai/src/mcp/backtest/search.rs | "{} is no number, switch or choice that changes a run",field.name | Strategy field key of the live schema.
+moon-ai/src/mcp/backtest/search.rs | "{} is a switch or a choice and takes no range",field.name | Strategy field key of the live schema.
 moon-ai/src/mcp/http.rs | "missing {name}" | Required HTTP parameter key.
 moon-ai/src/mcp/knowledge.rs | i>=group_fields||item["available"]==true,"MoonDoc tab contains an unavailable or ambiguous para | MoonDoc field identifier.
 moon-ai/src/mcp/local/stdio.rs | "usage: {} mcp-stdio [--socket PATH]",program.name | Standalone CLI program name.
@@ -21,6 +25,8 @@ moon-core/src/ai_clients/apps.rs | "the server was added, but {} then held: {oth
 moon-core/src/ai_clients/config_file.rs | "write {}: {e}",path.display() | Desktop integration failure for the settings window under the home or data root.
 moon-core/src/ai_clients/desktop.rs | "write {}: {e:#}",path.display() | Desktop integration failure for the settings window under the home or data root.
 moon-core/src/automation/reports/aggregate.rs | "unknown time zone {name}" | IANA time zone.
+moon-core/src/automation/reports/filters.rs | "{name} is not a tuner field" | Report schema and metric names.
+moon-core/src/automation/reports/filters.rs | "{name} is not known of these trades" | Report schema and metric names.
 moon-core/src/automation/reports/rows.rs | "unknown field {field}; known: {}, {}, or a tuner entry field",DEFAULT_FIELDS.join(", "),OPTIONAL_FIELDS.iter().cop | Report schema and metric names.
 moon-core/src/automation/reports/stats.rs | "unknown metric {name}; known: {}, native_profit, native_totals",known.join(", ") | Report schema and metric names.
 moon-core/src/automation/reports/stats.rs | "{name} is per currency and cannot be compared; use profit_usdt_sum" | Report schema and metric names.

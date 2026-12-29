@@ -23,6 +23,13 @@ use std::sync::Arc;
 /// Minimum accepted restart count. Shared with the UI so displayed and executed counts agree.
 pub const RESTARTS_MIN: usize = 1;
 
+/// Restarts of a search nobody chose a count for: the page's own and an AI client's.
+pub const RESTARTS_DEFAULT: usize = 100;
+
+/// Quantile edges per field of a search nobody chose a depth for. One of the depths offered on every
+/// machine.
+pub const EDGES_DEFAULT: usize = 32;
+
 /// Maximum accepted restart count on a machine that clears [`HEAVY_SEARCH_MIN_CORES`].
 ///
 /// Restarts run across a worker pool, report their progress, and stop on request, so the ceiling

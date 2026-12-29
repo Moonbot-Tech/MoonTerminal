@@ -1,5 +1,6 @@
 //! Many runs over the library: how variants are gathered into its batches, and how long that takes.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use moon_tape_model::threshold_search::SearchHandle;
@@ -8,16 +9,16 @@ use moon_tape_model::ticks::batch_search::{Changes, GROUP};
 use super::Refused;
 use super::pace::{self, Pace};
 use crate::library::Library;
-use crate::pool::{self, Job};
+use crate::pool::{self, Job, Runner};
 use crate::reply::Report;
 
 /// The most threads that pay: past twelve the library's runs wait for memory, not for a core
 /// (measured 2026-12-23 on 24 threads).
 const MAX_THREADS: usize = 12;
 
-/// The library, how many of its runs go at once, and how fast they go here.
+/// What runs the jobs, how many of them go at once, and how fast they go here.
 pub(super) struct Engine {
-    library: Library,
+    runner: Arc<Runner>,
     threads: usize,
     pace: Pace,
 }
@@ -25,8 +26,17 @@ pub(super) struct Engine {
 impl Engine {
     pub(super) fn new(library: Library) -> Self {
         Self {
-            library,
+            runner: pool::here(library),
             threads: moon_tape_model::threshold_search::search_threads().min(MAX_THREADS),
+            pace: Pace::default(),
+        }
+    }
+
+    /// Over whoever has the library elsewhere, one run at a time.
+    pub(super) fn by(runner: Arc<Runner>) -> Self {
+        Self {
+            runner,
+            threads: 1,
             pace: Pace::default(),
         }
     }
@@ -46,7 +56,7 @@ impl Engine {
         read: impl Fn(&I, C, &Report) -> T + Sync,
     ) -> Vec<Result<T, Refused>> {
         let answers = pool::run(
-            self.library,
+            &*self.runner,
             items.len(),
             self.threads,
             control,
@@ -90,7 +100,7 @@ impl Engine {
         let control = SearchHandle::new();
         let started = Instant::now();
         let answers = pool::run(
-            self.library,
+            &*self.runner,
             items.len() * groups.len(),
             self.threads,
             &control,

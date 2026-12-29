@@ -24,6 +24,10 @@ pub struct Job {
     pub variants: Arc<[Variant]>,
 }
 
+/// What makes one run: the library in this process, or whoever has it elsewhere. Asked from many
+/// threads at once; the second argument says whether to go on.
+pub type Runner = dyn Fn(&Job, &mut dyn FnMut() -> bool) -> Result<Answers, RunError> + Send + Sync;
+
 /// What one job answers: a report or a refusal of its own for each variant, in their order.
 pub type Answers = Vec<Result<Report, Refusal>>;
 
@@ -33,7 +37,7 @@ pub type Answers = Vec<Result<Report, Refusal>>;
 /// the tapes of a report do not fit in memory at once.
 ///
 /// Args:
-///     library: The library.
+///     runner: Makes the runs.
 ///     jobs: How many jobs there are.
 ///     threads: How many run at once; at least one does.
 ///     control: Its [`SearchHandle::cancel`] or [`SearchHandle::finish`] stops the pool: jobs
@@ -48,7 +52,7 @@ pub type Answers = Vec<Result<Report, Refusal>>;
 ///     What was read of each job, in the order of their numbers. A job that could not be built or
 ///     run fails alone.
 pub fn run<E, C, T>(
-    library: Library,
+    runner: &Runner,
     jobs: usize,
     threads: usize,
     control: &SearchHandle,
@@ -61,7 +65,7 @@ where
 {
     spread(jobs, threads, control, |index| {
         let (job, known) = build(index)?;
-        match run_job(library, &job, control) {
+        match runner(&job, &mut || !control.is_cancelled()) {
             Ok(answers) => Ok(read(index, known, answers)),
             Err(cause) => {
                 if matches!(cause, RunError::Cancelled) {
@@ -124,14 +128,16 @@ where
         .collect()
 }
 
-/// Run one job in a context of its own.
-fn run_job(library: Library, job: &Job, control: &SearchHandle) -> Result<Answers, RunError> {
-    Session::new(library).run_batch(
-        History::Sources(&job.sources),
-        &job.setup,
-        &job.variants.iter().collect::<Vec<_>>(),
-        &mut |_| !control.is_cancelled(),
-    )
+/// The library in this process, each job in a context of its own.
+pub fn here(library: Library) -> Arc<Runner> {
+    Arc::new(move |job, go_on| {
+        Session::new(library).run_batch(
+            History::Sources(&job.sources),
+            &job.setup,
+            &job.variants.iter().collect::<Vec<_>>(),
+            &mut |_| go_on(),
+        )
+    })
 }
 
 #[cfg(test)]
