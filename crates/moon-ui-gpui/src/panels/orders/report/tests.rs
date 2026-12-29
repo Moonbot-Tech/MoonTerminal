@@ -23,7 +23,7 @@ impl Filters<'_> {
                 }
             }
         } else {
-            Hidden::outside(id, Some(rows), Filter::Group, facts);
+            Hidden::outside(id, Some(rows), Filter::Group, self, kind, facts);
             return;
         }
         hidden.compare(id, &shown, Some(rows), facts);
@@ -291,6 +291,37 @@ fn filters_overlap_without_merging_cores() {
     assert_eq!(facts.table.rows[1].hidden, Some(1));
     assert_eq!(facts.table.rows[1].uid, 2);
     assert!(facts.table.rows[1].hidden_by.is_none());
+    for reason in [Filter::Group, Filter::Cores] {
+        let mut outside = PanelFacts {
+            table: Default::default(),
+            filters: vec![],
+        };
+        let filters = Filters {
+            ids: &[],
+            coin: "ZZ",
+            strategy: &mask,
+            ..base
+        };
+        Hidden::outside(
+            2,
+            Some(&rows),
+            reason,
+            &filters,
+            OrderKind::Real,
+            &mut outside,
+        );
+        assert!(
+            outside.filters
+                == [
+                    (2, reason, 1),
+                    (2, Filter::Coin, 1),
+                    (2, Filter::Strategy, 1),
+                    (2, Filter::Kind(input::OrderKind::Real), 1)
+                ]
+        );
+        assert_eq!(outside.table.rows[0].hidden, Some(1));
+        assert!(outside.table.rows[0].hidden_by.is_none());
+    }
 }
 
 /// Change a hidden core and finish a visible order without publishing another panel frame.

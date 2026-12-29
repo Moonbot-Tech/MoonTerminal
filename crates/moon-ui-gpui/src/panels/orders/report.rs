@@ -129,20 +129,30 @@ struct Rejected {
 }
 
 impl Hidden {
-    /// Only in-scope cores participate in cache invalidation. An excluded core has no
-    /// comparable publication, so report its live rejection count without retaining ids.
-    fn outside(id: CoreId, rows: Option<&[OrderRow]>, reason: Filter, facts: &mut PanelFacts) {
-        let hidden = rows.map(|rows| rows.iter().filter(|row| !row.job_is_done).count());
-        if let Some(n) = hidden.filter(|n| *n != 0) {
-            facts.filters.push((id, reason, n));
+    /// An excluded core has no cached publication. Count all live predicates without
+    /// comparing the rows to a publication or counting group exclusion twice.
+    fn outside(
+        id: CoreId,
+        rows: Option<&[OrderRow]>,
+        reason: Filter,
+        filters: &Filters<'_>,
+        kind: OrderKind,
+        facts: &mut PanelFacts,
+    ) {
+        let Some(rows) = rows else {
+            facts.table.rows.push(TableRow {
+                uid: id,
+                shown: Some(0),
+                ..Default::default()
+            });
+            return;
+        };
+        let mut hidden = Self::default();
+        for row in rows.iter().filter(|r| !r.job_is_done) {
+            let other = filters.rejections(id, row).filter(|f| *f != Filter::Cores);
+            hidden.record(id, row, kind, std::iter::once(reason).chain(other));
         }
-        facts.table.rows.push(TableRow {
-            uid: id,
-            shown: Some(0),
-            hidden,
-            hidden_by: hidden.filter(|n| *n != 0).map(|_| reason),
-            ..Default::default()
-        });
+        hidden.compare(id, &[], None, facts);
     }
 
     /// Return the original pre-kind decision and count each hidden task exactly once.
@@ -306,6 +316,7 @@ impl OrdersPanel {
                     shown.entry(entry.core).or_default().push(entry.row.uid);
                 }
                 let store = backend.session.store();
+                let filters = Filters::new(panel, &scope, view, panel.current_market(backend));
                 for s in &backend.config.servers {
                     let rows = store
                         .core(s.id)
@@ -317,7 +328,7 @@ impl OrdersPanel {
                         } else {
                             Filter::Group
                         };
-                        Hidden::outside(s.id, rows, reason, &mut facts);
+                        Hidden::outside(s.id, rows, reason, &filters, view.kind, &mut facts);
                         continue;
                     }
                     panel.cached_hidden.compare(
