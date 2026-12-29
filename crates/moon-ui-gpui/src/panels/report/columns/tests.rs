@@ -14,6 +14,195 @@ use moon_ui::MoonPalette;
 use rusqlite::types::Value;
 use std::collections::{HashMap, HashSet};
 
+thread_local! {
+    static STAMPS: std::cell::RefCell<[Option<gpui::TextLayout>; 2]> = const {
+        std::cell::RefCell::new([None, None])
+    };
+}
+
+/// Keep the actual GPUI layouts so the assertions see truncation as well as the chosen form.
+pub(super) fn track_stamp(col: &str, text: gpui::SharedString) -> gpui::StyledText {
+    let label = gpui::StyledText::new(text);
+    if let Some(ix) = super::SECOND_DATE_COLUMNS
+        .iter()
+        .position(|key| *key == col)
+    {
+        STAMPS.with_borrow_mut(|layouts| layouts[ix] = Some(label.layout().clone()));
+    }
+    label
+}
+
+/// Keep the production Report table mounted while changing only its slot and synthetic page.
+struct DateTable {
+    panel: gpui::Entity<super::ReportPanel>,
+    data: std::sync::Arc<super::ReportData>,
+    width: f32,
+    draws: usize,
+}
+
+impl gpui::Render for DateTable {
+    /// Catch synchronous invalidation loops before they can hang the test dispatcher.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        self.draws += 1;
+        assert!(self.draws <= 8, "Report table never settled");
+        STAMPS.set([None, None]);
+        let table = self.panel.update(cx, |panel, cx| {
+            panel.table_el(self.data.clone(), &[0, 1], MoonPalette::active(cx), cx)
+        });
+        moon_ui::v_flex()
+            .w(gpui::px(self.width))
+            .h_full()
+            .child(table)
+    }
+}
+
+/// A stored-width decision hides seconds after expansion. A clip-based decision hides them
+/// during horizontal scrolling. Repeated width notifications keep the idle window rendering.
+#[test]
+fn dates_follow_drawn_width_and_stop_redrawing() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext as _, FontWeight, VisualTestContext, point, px, size};
+    use std::sync::Arc;
+
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::dates_follow_drawn_width_and_stop_redrawing"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                let page = |rows: Vec<Vec<Value>>| {
+                    Arc::new(super::ReportData {
+                        filter: Default::default(),
+                        core_uids: vec![1; rows.len()],
+                        row_keys: vec![None; rows.len()],
+                        rows,
+                        epochs: Default::default(),
+                        open: Default::default(),
+                        totals: Default::default(),
+                        valuation: Default::default(),
+                        full_summary: false,
+                        enabled_filter_bypassed: false,
+                    })
+                };
+                let handle = app.open_window(size(px(900.), px(180.)), |w, cx| {
+                    let panel =
+                        cx.new(|cx| super::ReportPanel::new(backend, "UNIT_01".into(), w, cx));
+                    panel.update(cx, |p, _| {
+                        p.cols = std::rc::Rc::new(vec!["buydate".into(), "closedate".into()]);
+                        p.axis = Arc::new(ReportAxis::identity_core_local());
+                    });
+                    DateTable {
+                        panel,
+                        data: page(Vec::new()),
+                        width: 800.,
+                        draws: 0,
+                    }
+                });
+                let host = handle.root(&mut app).expect("date table");
+                let mut view = VisualTestContext::from_window(handle.into(), &app);
+                view.run_until_parked();
+                assert!(STAMPS.take().iter().all(Option::is_none));
+                let state = host.update(&mut view, |host, cx| {
+                    host.data = page(vec![vec![
+                        Value::Integer(1_700_000_000),
+                        Value::Integer(1_700_000_061),
+                    ]]);
+                    let data = &host.data;
+                    host.panel.update(cx, |p, _| {
+                        p.natural_widths.publish(
+                            super::widths::row_identities(&data.rows, &data.core_uids),
+                            true,
+                        );
+                        p.table_state.clone()
+                    })
+                });
+                let scroll = state.read_with(&view, |s, _| s.horizontal_scroll_handle());
+                let full = ["2023-11-14 22:13:20", "2023-11-14 22:14:21"];
+                let short = ["2023-11-14 22:13", "2023-11-14 22:14"];
+                for locale in ["en", "ru", "es", "uk", "tr", "pt", "vi", "zh"] {
+                    let _locale = crate::test_locale::force(locale);
+                    let narrow = view.update(|_, cx| {
+                        let delta = if locale == "ru" { 6. } else { 0. };
+                        moon_ui::MoonTheme::install_config(
+                            crate::startup::moon_theme_config_for_presentation(
+                                moon_core::config::UiThemeMode::Light,
+                                1.,
+                            )
+                            .with_font_delta(crate::design::DESIGN_FONT_DELTA + delta),
+                            cx,
+                        );
+                        let mut measure = crate::design::MonoBodyTextMeasurer::new(cx);
+                        measure.text_width(short[0], FontWeight::NORMAL).ceil() + 24.
+                    });
+                    let wide = narrow + 80.;
+                    for (width, saved, offset, expected) in [
+                        (800., Some([narrow, narrow]), 0., full),
+                        (2. * narrow, Some([narrow, narrow]), 0., short),
+                        (narrow, Some([wide, narrow]), 0., [full[0], short[1]]),
+                        (narrow, Some([wide, narrow]), wide, [full[0], short[1]]),
+                        (narrow, Some([narrow, wide]), 0., [short[0], full[1]]),
+                        (narrow, None, 0., full),
+                    ] {
+                        host.update(&mut view, |host, cx| {
+                            host.width = width;
+                            host.draws = 0;
+                            state.update(cx, |s, _| {
+                                s.column_widths = saved
+                                    .map(|[a, b]| {
+                                        HashMap::from([
+                                            ("buydate".into(), a),
+                                            ("closedate".into(), b),
+                                        ])
+                                    })
+                                    .unwrap_or_default();
+                            });
+                            scroll.set_offset(point(px(-offset), px(0.)));
+                            cx.notify();
+                        });
+                        view.run_until_parked();
+                        assert_eq!(scroll.offset().x, px(-offset));
+                        let draws = host.read_with(&view, |host, _| host.draws);
+                        assert!((1..=2).contains(&draws), "{draws} draws at {width}");
+                        let requests = view.frame_request_count(handle.into());
+                        for _ in 0..3 {
+                            view.simulate_frame();
+                        }
+                        assert_eq!(view.frame_request_count(handle.into()), requests);
+                        assert_eq!(host.read_with(&view, |host, _| host.draws), draws);
+                        let layouts = STAMPS.take().map(|layout| layout.expect("drawn date"));
+                        for (ix, selector) in
+                            ["moon-table-cell-0-0-content", "moon-table-cell-0-1-content"]
+                                .into_iter()
+                                .enumerate()
+                        {
+                            let cell = view.debug_bounds(selector).expect("date content");
+                            let text = layouts[ix].bounds();
+                            assert_eq!(
+                                layouts[ix].text(),
+                                expected[ix],
+                                "{locale} {width} {cell:?}"
+                            );
+                            assert!(
+                                cell.left() <= text.left() && text.right() <= cell.right(),
+                                "{text:?} in {cell:?}"
+                            );
+                        }
+                    }
+                }
+            });
+        },
+    );
+}
+
 /// Missing closes stay blank before offset conversion, while real closes keep their local time.
 #[test]
 fn open_position_close_is_blank_in_grid_and_exports_before_clock_projection() {
