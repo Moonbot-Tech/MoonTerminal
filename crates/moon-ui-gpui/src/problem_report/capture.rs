@@ -8,14 +8,14 @@ use std::{
 #[cfg(windows)]
 use windows::Win32::Foundation::HWND;
 
-use super::{covers::FrameNumbers, frame};
+use super::{covers::FrameNumbers, frame, model::NoPicture};
 #[cfg(windows)]
 use crate::panels::chart::shot::win::own::capture_own_window;
 
 #[cfg(target_os = "macos")]
 pub use crate::panels::chart::shot::client_request;
 
-const BUDGET: Duration = Duration::from_millis(250);
+pub(super) const BUDGET: Duration = Duration::from_millis(250);
 
 /// Accept only a nonblank picture whose stamp is covered by the caller's frame union.
 fn verify(mut image: RgbImage, scale: f32, covered: &impl Fn(u32) -> bool) -> Option<RgbImage> {
@@ -26,22 +26,44 @@ fn verify(mut image: RgbImage, scale: f32, covered: &impl Fn(u32) -> bool) -> Op
     Some(image)
 }
 
+/// Split only the wait for paint and retries. A native acquisition already in
+/// flight is still judged against the shared deadline of the original press.
+#[derive(Clone, Copy)]
+struct Turn {
+    pressed: Instant,
+    retry_until: Instant,
+}
+
+impl Turn {
+    /// An early success leaves its unused time to the remaining clients.
+    fn share(pressed: Instant, now: Instant, remaining: usize) -> Self {
+        let end = pressed + BUDGET;
+        let count = u32::try_from(remaining).unwrap_or(u32::MAX).max(1);
+        let retry_until = now.min(end) + end.saturating_duration_since(now) / count;
+        Self {
+            pressed,
+            retry_until,
+        }
+    }
+}
+
 /// The worker leases the reader once for the click, including retries and subsequent windows.
 pub struct Job {
     _reader: MutexGuard<'static, ()>,
-    pressed: Instant,
+    turn: Turn,
 }
 
 /// Read a lazy sequence of window requests on one worker. Return each result to the UI
 /// immediately, so that window's guard can be consumed before obtaining the next request.
-pub fn pictures<T>(
+pub fn pictures<T, R>(
     pressed: Instant,
-    requests: impl IntoIterator<Item = T>,
-    mut read: impl FnMut(&mut Job, &T) -> Option<RgbImage>,
-    mut finish: impl FnMut(T, Option<RgbImage>),
+    mut requests: impl ExactSizeIterator<Item = T>,
+    mut read: impl FnMut(&mut Job, &T) -> R,
+    mut finish: impl FnMut(T, R),
 ) -> Result<(), super::covers::Refusal> {
     let mut job = Job::start(pressed).ok_or(super::covers::Refusal::Busy)?;
-    for request in requests {
+    while let Some(request) = requests.next() {
+        job.turn = Turn::share(pressed, Instant::now(), requests.len() + 1);
         let image = read(&mut job, &request);
         finish(request, image);
     }
@@ -63,99 +85,155 @@ impl Job {
         static ACTIVE: Mutex<()> = Mutex::new(());
         Some(Self {
             _reader: lease(&ACTIVE)?,
-            pressed,
+            turn: Turn::share(pressed, pressed, 1),
         })
     }
 
-    /// Print the current physical client and verify its stamp after repacking the padded rows.
+    /// Give the newly painted client one composition before the first print.
     #[cfg(windows)]
-    pub fn picture(
+    pub(crate) fn picture(
         &mut self,
         handle: isize,
         scale: f32,
         frames: &FrameNumbers,
-    ) -> Option<RgbImage> {
+    ) -> Result<RawShot, NoPicture> {
+        let mut first = true;
         capture(
-            scale,
-            self.pressed,
+            self.turn,
             frames,
             || {
-                let read = capture_own_window(HWND(handle as *mut _)).ok();
-                #[cfg(test)]
-                if std::env::var_os("MOON_REPORT_FOUR_DIR").is_some() {
-                    let obtained = read.as_ref().map(|(at, _)| at.duration_since(self.pressed));
-                    eprintln!("native acquisition after press: {obtained:?}");
+                if std::mem::take(&mut first) {
+                    // SAFETY: the compositor fence takes no pointers or application locks.
+                    let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
                 }
-                read
+                capture_own_window(HWND(handle as *mut _)).map_err(|_| NoPicture::NotReadable)
             },
-            |dib| RgbImage::from_raw(dib.width, dib.height, dib.to_rgb_top_down()),
+            |dib| {
+                #[cfg(test)]
+                super::work::tests::four::observe(&dib);
+                RawShot::new(dib, scale, frames)
+            },
         )
     }
 
-    /// The callback first acknowledges the native still, then passes owned raw client bytes.
+    /// AppKit timestamps the still before it sends the owned client bytes.
     #[cfg(target_os = "macos")]
-    pub fn picture(
+    pub(crate) fn picture(
         &mut self,
         request: impl Fn(StillSender),
         scale: f32,
         frames: &FrameNumbers,
-    ) -> Option<RgbImage> {
+    ) -> Result<RawShot, NoPicture> {
         capture(
-            scale,
-            self.pressed,
+            self.turn,
             frames,
             || {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 request(sender);
-                receiver
-                    .recv_timeout(BUDGET.checked_sub(self.pressed.elapsed())?)
-                    .ok()?
-                    .ok()
+                let (at, pixels) = receiver
+                    .recv_timeout(
+                        self.turn
+                            .retry_until
+                            .saturating_duration_since(Instant::now()),
+                    )
+                    .map_err(|_| NoPicture::OutOfTime)?
+                    .map_err(|_| NoPicture::NotReadable)?;
+                Ok((at, pixels))
             },
-            |pixels| pixels.recv().ok()?.ok()?.rgb(),
+            |pixels| RawShot::new(pixels.recv().ok()?.ok()?, scale, frames),
         )
     }
 }
 
-/// Wait within the original budget for a painted stamp, then pace stale presentations until the deadline.
-fn capture<T>(
+#[cfg(windows)]
+type Surface = crate::panels::chart::shot::win::DibImage;
+#[cfg(target_os = "macos")]
+type Surface = RawClient;
+
+/// Native bytes whose mark belonged to this window while its guard was armed.
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) struct RawShot {
+    pixels: Surface,
     scale: f32,
-    pressed: Instant,
+    number: u32,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl RawShot {
+    /// Check just the stamp here. The union is consumed immediately after this read.
+    fn new(pixels: Surface, scale: f32, frames: &FrameNumbers) -> Option<Self> {
+        let number = frame::read(scale, |x, y| pixels.pixel(x, y))?;
+        frames.contains(number).then_some(Self {
+            pixels,
+            scale,
+            number,
+        })
+    }
+
+    /// Recheck the converted bytes, erase the mark and reject blank content after all reads.
+    pub(crate) fn finish(self) -> Option<RgbImage> {
+        #[cfg(windows)]
+        let image = RgbImage::from_raw(
+            self.pixels.width,
+            self.pixels.height,
+            self.pixels.to_rgb_top_down(),
+        )?;
+        #[cfg(target_os = "macos")]
+        let image = self.pixels.rgb()?;
+        verify(image, self.scale, &|n| n == self.number)
+    }
+}
+
+/// Wait within the original budget for a painted stamp, then pace stale presentations.
+fn capture<T, R>(
+    turn: Turn,
     frames: &FrameNumbers,
-    read: impl FnMut() -> Option<(Instant, T)>,
-    convert: impl Fn(T) -> Option<RgbImage>,
-) -> Option<RgbImage> {
-    capture_with_pause(scale, pressed, frames, read, convert, std::thread::sleep)
+    read: impl FnMut() -> Result<(Instant, T), NoPicture>,
+    accept: impl Fn(T) -> Option<R>,
+) -> Result<R, NoPicture> {
+    capture_with_pause(turn, frames, read, accept, Instant::now, std::thread::sleep)
 }
 
 /// Poll only the UI verdict before paint. Native reads can block the very draw we need.
-fn capture_with_pause<T>(
-    scale: f32,
-    pressed: Instant,
+fn capture_with_pause<T, R>(
+    turn: Turn,
     frames: &FrameNumbers,
-    mut read: impl FnMut() -> Option<(Instant, T)>,
-    convert: impl Fn(T) -> Option<RgbImage>,
+    mut read: impl FnMut() -> Result<(Instant, T), NoPicture>,
+    accept: impl Fn(T) -> Option<R>,
+    now: impl Fn() -> Instant,
     mut pause: impl FnMut(Duration),
-) -> Option<RgbImage> {
-    while frames.is_empty() {
-        if frames.refusal().is_some() || pressed.elapsed() >= BUDGET {
-            return None;
+) -> Result<R, NoPicture> {
+    let mut reason = NoPicture::OutOfTime;
+    while let Some(left) = turn
+        .retry_until
+        .checked_duration_since(now())
+        .filter(|d| !d.is_zero())
+    {
+        if frames.refusal().is_some() {
+            return Err(NoPicture::NotReadable);
         }
-        pause(Duration::from_millis(1));
-    }
-    loop {
-        if frames.refusal().is_some() || pressed.elapsed() >= BUDGET {
-            return None;
+        if frames.is_empty() {
+            pause(Duration::from_millis(1).min(left));
+            continue;
         }
         let (obtained, raw) = read()?;
-        if frames.refusal().is_some() || obtained.checked_duration_since(pressed)? >= BUDGET {
-            return None;
+        if frames.refusal().is_some() {
+            return Err(NoPicture::NotReadable);
         }
-        if let Some(result) = verify(convert(raw)?, scale, &|n| frames.contains(n)) {
-            return Some(result);
+        if obtained
+            .checked_duration_since(turn.pressed)
+            .is_none_or(|elapsed| elapsed >= BUDGET)
+        {
+            return Err(NoPicture::OutOfTime);
         }
-        pause(Duration::from_millis(3).min(BUDGET.checked_sub(pressed.elapsed())?));
+        if let Some(result) = accept(raw) {
+            return Ok(result);
+        }
+        reason = NoPicture::Stale;
+        let left = turn.retry_until.saturating_duration_since(now());
+        pause(Duration::from_millis(3).min(left));
     }
+    Err(reason)
 }
 
 /// Signal the timestamp before copying the native bitmap into owned storage.
@@ -178,6 +256,17 @@ pub struct RawClient {
 
 #[cfg(any(target_os = "macos", test))]
 impl RawClient {
+    /// Read one top-down RGB sample without allocating a second client buffer.
+    fn pixel(&self, x: u32, y: u32) -> Option<[u8; 3]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let offset = (y as usize * self.width as usize + x as usize) * 4;
+        let px = self.rows.get(offset..offset + 4)?;
+        let [r, g, b] = self.rgb_indices;
+        Some([*px.get(r)?, *px.get(g)?, *px.get(b)?])
+    }
+
     /// Drop alpha after the deadline and reject a partial native buffer.
     fn rgb(self) -> Option<RgbImage> {
         let pixels = (self.width as usize).checked_mul(self.height as usize)?;

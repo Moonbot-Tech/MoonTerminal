@@ -62,6 +62,16 @@ impl DibImage {
         self.rows.len() == self.stride().saturating_mul(self.height as usize)
     }
 
+    /// Sample a client coordinate without converting the rest of the bottom-up bitmap.
+    pub(crate) fn pixel(&self, x: u32, y: u32) -> Option<[u8; 3]> {
+        if x >= self.width || y >= self.height || !self.is_consistent() {
+            return None;
+        }
+        let offset = (self.height - 1 - y) as usize * self.stride() + x as usize * 3;
+        let bgr = self.rows.get(offset..offset + 3)?;
+        Some([bgr[2], bgr[1], bgr[0]])
+    }
+
     /// Repack to the top-down, unpadded, RGB form every image encoder expects.
     ///
     /// Three separate differences, all of them silent if missed: DIB rows run bottom-up, they are

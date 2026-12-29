@@ -49,6 +49,23 @@ pub(super) fn readable(scale: f32) -> bool {
     scale.is_finite() && CELL * scale >= 3.
 }
 
+/// Sample just the cell centres, including on an unconverted native surface.
+pub(super) fn read(scale: f32, pixel: impl Fn(u32, u32) -> Option<[u8; 3]>) -> Option<u32> {
+    if !readable(scale) {
+        return None;
+    }
+    let at = |i: f32| ((INSET + i * CELL) * scale) as u32;
+    let mut cells = [false; CELLS];
+    for (i, cell) in cells.iter_mut().enumerate() {
+        *cell = match pixel(at(i as f32 + 0.5), at(0.5))? {
+            [0..=32, 0..=32, 0..=32] => false,
+            [223..=255, 223..=255, 223..=255] => true,
+            _ => return None,
+        };
+    }
+    decode(cells)
+}
+
 /// Read the cell centres in physical pixels, then replace the entire mark with adjacent background.
 pub fn read_and_erase(image: &mut RgbImage, scale: f32) -> Option<u32> {
     if !readable(scale) {
@@ -62,16 +79,7 @@ pub fn read_and_erase(image: &mut RgbImage, scale: f32) -> Option<u32> {
     if end > image.width() || bottom >= image.height() {
         return None;
     }
-    let mut cells = [false; CELLS];
-    for (i, cell) in cells.iter_mut().enumerate() {
-        let pixel = image.get_pixel(at(i as f32 + 0.5) as u32, at(0.5) as u32);
-        *cell = match pixel.0 {
-            [0..=32, 0..=32, 0..=32] => false,
-            [223..=255, 223..=255, 223..=255] => true,
-            _ => return None,
-        };
-    }
-    let number = decode(cells)?;
+    let number = read(scale, |x, y| image.get_pixel_checked(x, y).map(|p| p.0))?;
     let background = *image.get_pixel(start, bottom);
     for y in margin..bottom {
         for x in margin..end {

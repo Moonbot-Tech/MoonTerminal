@@ -159,8 +159,13 @@ fn arm(
             let _ = tx.send(request);
         });
     });
-    let left = std::time::Duration::from_millis(250).saturating_sub(pressed.elapsed());
-    rx.recv_timeout(left).unwrap_or(Err(NoPicture::NotReadable))
+    let left = capture::BUDGET.saturating_sub(pressed.elapsed());
+    rx.recv_timeout(left).unwrap_or_else(|e| {
+        Err(match e {
+            std::sync::mpsc::RecvTimeoutError::Timeout => NoPicture::OutOfTime,
+            std::sync::mpsc::RecvTimeoutError::Disconnected => NoPicture::NotReadable,
+        })
+    })
 }
 
 /// Hand raw results back one by one. Encoding must not consume another window's budget.
@@ -171,10 +176,15 @@ fn read(
     pressed: Instant,
 ) -> Vec<Result<(image::RgbImage, covers::CoverMap), NoPicture>> {
     let mut results = Vec::new();
-    let requests = windows.iter().filter(|w| w.refusal.is_none()).map(|w| {
+    // Count only readable clients. The lazy map still arms one client at a time.
+    let eligible = windows
+        .iter()
+        .filter(|w| w.refusal.is_none())
+        .collect::<Vec<_>>();
+    let requests = eligible.into_iter().map(|w| {
         let handle = w.handle;
-        let armed = if pressed.elapsed() >= std::time::Duration::from_millis(250) {
-            Err(NoPicture::NotReadable)
+        let armed = if pressed.elapsed() >= capture::BUDGET {
+            Err(NoPicture::OutOfTime)
         } else {
             arm(ui, handle, pressed)
         };
@@ -184,8 +194,9 @@ fn read(
         pressed,
         requests,
         |job, (_, armed)| {
-            let (native, scale, numbers) = armed.as_ref().ok()?;
-            super::attempt(|| adapter::picture(job, native, *scale, numbers)).flatten()
+            let (native, scale, numbers) = armed.as_ref().map_err(Clone::clone)?;
+            super::attempt(|| adapter::picture(job, native, *scale, numbers))
+                .unwrap_or(Err(NoPicture::NotReadable))
         },
         |(handle, armed), image| {
             let union = ui.read(move |local, cx| {
@@ -194,11 +205,22 @@ fn read(
                     .update(cx, |_, window, cx| adapter::finish(guard, window, cx))
                     .map_err(|_| NoPicture::NotReadable)?
             });
-            results.push(armed.and_then(|_| {
-                let map = union.ok_or(NoPicture::NotReadable)??;
-                Ok((image.ok_or(NoPicture::NotReadable)?, map))
+            results.push(armed.and_then(|_| match union {
+                Some(Ok(map)) => image.map(|pixels| (pixels, map)),
+                Some(Err(NoPicture::NotReadable)) => {
+                    Err(image.err().unwrap_or(NoPicture::NotReadable))
+                }
+                Some(Err(reason)) => Err(reason),
+                None => Err(NoPicture::NotReadable),
             }));
         },
     );
     results
+        .into_iter()
+        .map(|result| {
+            let (pixels, map) = result?;
+            let image = pixels.finish().ok_or(NoPicture::NotReadable)?;
+            Ok((image, map))
+        })
+        .collect()
 }

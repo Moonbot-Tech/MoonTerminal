@@ -69,7 +69,11 @@ pub enum NoPicture {
     OldSystem,
     /// Device pixels cannot carry a verifiable stamp at this zoom.
     SmallScale,
-    /// Hidden, minimised, or its frame did not come in time.
+    /// No native image was obtained in the shared acquisition budget.
+    OutOfTime,
+    /// The compositor only returned unmarked or earlier frames.
+    Stale,
+    /// Hidden, minimised or otherwise unavailable.
     NotReadable,
     /// An open menu, list, dialog or notification could not be covered.
     OpenLayer,

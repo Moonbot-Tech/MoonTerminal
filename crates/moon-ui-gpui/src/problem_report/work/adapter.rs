@@ -66,7 +66,7 @@ mod supported {
         native: &Native,
         scale: f32,
         numbers: &covers::FrameNumbers,
-    ) -> Option<image::RgbImage> {
+    ) -> Result<capture::RawShot, NoPicture> {
         #[cfg(windows)]
         let native = *native;
         job.picture(native, scale, numbers)

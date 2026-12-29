@@ -202,7 +202,12 @@ fn measure(handle: isize, scale: f32, minimized: bool, path: PathBuf) -> anyhow:
         let start = Instant::now();
         let result = super::capture::Job::start(start)
             .expect("one worker")
-            .picture(handle, scale, &super::covers::FrameNumbers::stamped(ARMED));
+            .picture(handle, scale, &super::covers::FrameNumbers::stamped(ARMED))
+            .ok();
+        let acquired = start.elapsed();
+        let converted = Instant::now();
+        let result = result.and_then(|raw| raw.finish());
+        eprintln!("acquired={acquired:?} conversion={:?}", converted.elapsed());
         eprintln!(
             "picture {}x{} at {scale}: {} us accepted={}",
             rect.right,

@@ -2,7 +2,7 @@
 use super::*;
 
 #[cfg(windows)]
-pub(super) mod four;
+pub(in crate::problem_report) mod four;
 #[cfg(any(windows, target_os = "macos"))]
 mod joined;
 

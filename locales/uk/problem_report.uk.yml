@@ -15,6 +15,8 @@ problem_report.unsupported: "У цій системі знімок недост�
 problem_report.old: "У цій версії macOS знімок недоступний"
 problem_report.linux: "У Linux знімок недоступний"
 problem_report.small_scale: "Масштаб вікна замалий для знімка"
+problem_report.out_of_time: "Не встигли зробити знімок цього вікна"
+problem_report.stale: "Вікно не оновилося перед знімком"
 problem_report.covered: "Вікно згорнуте або недоступне"
 problem_report.layer: "У вікні було відкрито меню або сповіщення"
 problem_report.unproven: "Не вдалося приховати особисті дані"

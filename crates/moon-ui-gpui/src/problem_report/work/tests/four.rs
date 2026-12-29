@@ -14,6 +14,18 @@ use windows::Win32::{
     UI::{Shell::SetWindowSubclass, WindowsAndMessaging::*},
 };
 
+/// Only a locked session that kept the unarmed colour may skip the native proof.
+static OBSERVED: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+
+/// Observe only known synthetic client pixels in the isolated probe process.
+pub(in crate::problem_report) fn observe(dib: &crate::panels::chart::shot::win::DibImage) {
+    if std::env::var_os("MOON_REPORT_FOUR_DIR").is_some() {
+        let mut counts = OBSERVED.lock().unwrap();
+        counts.0 += 1;
+        counts.1 += usize::from(dib.pixel(317, 142) == Some([36, 48, 64]));
+    }
+}
+
 /// A minimal panel exercises registration, paint, coverage and native verification.
 struct Panel(Entity<crate::Backend>);
 
@@ -23,7 +35,7 @@ impl Render for Panel {
         div()
             .relative()
             .size_full()
-            .bg(rgb(0x243040))
+            .bg(rgb(if covers::active() { 0x444444 } else { 0x243040 }))
             .child(div().w(px(100.)).h(px(100.)).bg(rgb(0x547068)))
             .children(covers::host_stamp(
                 &self.0,
@@ -97,6 +109,9 @@ fn four_windows() {
         std::fs::remove_dir_all(path).unwrap();
         let receipt = String::from_utf8_lossy(&result.stderr);
         eprint!("{receipt}");
+        if result.status.code() == Some(77) && receipt.contains("SKIPPED locked") {
+            std::process::exit(77);
+        }
         assert!(
             result.status.success()
                 && receipt.contains("1440p offered=4")
@@ -114,6 +129,7 @@ fn four_windows() {
             let backend = fixtures::backend(Vec::new(), app);
             let display = app.primary_display().expect("display");
             let bounds = Bounds::new(display.bounds().origin, size(px(500.), px(300.)));
+            let mut front = None;
             for i in 0..4 {
                 let mut opts = windowing::detached_panel_window_options(
                     "Capture",
@@ -139,6 +155,7 @@ fn four_windows() {
                         cx.new(|cx| windowing::frame(Root::new(panel, window, cx).bordered(false)))
                     })
                     .unwrap();
+                front = Some(gpui::AnyWindowHandle::from(handle));
                 backend.update(app, |b, _| {
                     b.detached_panel_windows
                         .insert((format!("UNIT_{i}"), "Orders".into()), handle);
@@ -151,17 +168,33 @@ fn four_windows() {
                     .await;
                 let (start, windows) = cx.update(|app| {
                     let started = Instant::now();
-                    (started, ui::inventory(&backend, None, app).0)
+                    let windows = ui::inventory(&backend, front, app).0;
+                    assert_eq!(windows.first().map(|w| w.handle), front);
+                    (started, windows)
                 });
                 let counts = cx
                     .background_spawn(async move {
                         let shots = shots::capture_all(&ui, windows, start, 0);
+                        for shot in &shots {
+                            assert_eq!(shot.body.is_some(), shot.offer.picture.is_ok());
+                        }
                         let accepted = shots.iter().filter(|s| s.body.is_some()).count();
                         (shots.len(), accepted, start.elapsed())
                     })
                     .await;
                 let (offered, accepted, elapsed) = counts;
                 eprintln!("1440p offered={offered} accepted={accepted} elapsed={elapsed:?}");
+                let (reads, old) = *OBSERVED.lock().unwrap();
+                eprintln!("reads={reads} old={old}");
+                if offered == 4
+                    && accepted == 0
+                    && reads > 0
+                    && old == reads
+                    && std::env::var("MOON_REPORT_LOCKED").as_deref() == Ok("1")
+                {
+                    eprintln!("SKIPPED locked session retained only unarmed frames");
+                    std::process::exit(77);
+                }
                 if offered != 4 || accepted == 0 {
                     std::process::exit(1);
                 }
