@@ -23,7 +23,7 @@ pub(crate) fn window(
         let core = format!("CORE_{suffix}");
         let amount = if suffix == 'A' { 41.25 } else { 42.25 };
         let percent = case.ends_with("-pct");
-        let profit = if percent { 7.25 } else { amount };
+        let profit = if percent { amount - 34. } else { amount };
         let unit = if percent {
             ProfitUnit::Percent
         } else {
@@ -111,7 +111,7 @@ pub(crate) fn window(
                     totals: CellTotals {
                         profit,
                         trades: 4,
-                        wins: 3,
+                        wins: if suffix == 'A' { 3 } else { 2 },
                         fee_trades: 4,
                         duration_secs: 120,
                         fee: (!percent).then_some(amount + 10.),
@@ -143,7 +143,7 @@ pub(crate) fn window(
     }
 }
 
-/// Scale both buckets together so the curve, win rate and recovery factor stay constant.
+/// Vary the result, its comparison and the plotted series while keeping public counts stable.
 fn summary_data(core: String, suffix: char, profit: f64, fold: bool) -> Summary {
     let trade = TopTrade {
         closedate: 172800,
@@ -158,12 +158,12 @@ fn summary_data(core: String, suffix: char, profit: f64, fold: bool) -> Summary 
     };
     let cur = PeriodStats {
         n: 4,
-        wins: 3,
-        losses: 1,
+        wins: if suffix == 'A' { 3 } else { 2 },
+        losses: if suffix == 'A' { 1 } else { 2 },
         profit,
         avg: profit / 4.,
-        pf: 2.,
-        max_dd: profit,
+        pf: if suffix == 'A' { 2.37 } else { 2.49 },
+        max_dd: profit / if suffix == 'A' { 1.31 } else { 1.32 },
         ..Default::default()
     };
     Summary {
@@ -172,6 +172,9 @@ fn summary_data(core: String, suffix: char, profit: f64, fold: bool) -> Summary 
         bucket_secs: 86400,
         prev: Some(PeriodStats {
             profit: profit / 2.,
+            pf: if suffix == 'A' { 1.15 } else { 1.16 },
+            wins: 1,
+            losses: 3,
             ..cur.clone()
         }),
         cur,
@@ -181,7 +184,8 @@ fn summary_data(core: String, suffix: char, profit: f64, fold: bool) -> Summary 
             name: format!("LEAD_{suffix}"),
             key: "17@1".into(),
             n: 4,
-            profit,
+            wins: if suffix == 'A' { 3 } else { 2 },
+            profit: profit * if suffix == 'A' { 0.72 } else { 0.73 },
             ..Default::default()
         }],
         coins: vec![GroupStat {
@@ -208,7 +212,9 @@ fn summary_data(core: String, suffix: char, profit: f64, fold: bool) -> Summary 
                 uid,
                 name: format!("{core}_{uid}"),
                 trades: 4,
-                wins: 3,
+                wins: if suffix == 'A' { 3 } else { 2 },
+                win_sum: if suffix == 'A' { 2.52 } else { 2.54 },
+                loss_sum: 1.,
                 total: profit,
                 per_bucket: vec![profit * 2., -profit],
                 per_bucket_trades: vec![3, 1],

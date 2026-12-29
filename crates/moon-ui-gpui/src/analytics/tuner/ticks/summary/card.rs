@@ -297,11 +297,10 @@ fn check_row(row: &CheckRow, id: &'static str, p: MoonPalette, cx: &App) -> Stat
                 .font_family(design::ui_font())
                 .text_size(design::t_body(cx))
                 .text_color(moon(color))
-                .child(mark),
+                .child(covers::covered_whole(mark)),
         )
         .child(label(row.label.clone(), p.text, cx))
-        .child(covers::covered_if(
-            covers::active() && id == "an-ticks-sum-best",
+        .child(covers::covered_whole(
             prose(row.value.clone(), p.text_soft, cx).flex_1(),
         ))
 }
@@ -357,7 +356,11 @@ fn confirmation(
 
 /// The verdict: its tag and its sentence, as one line with the whole sentence in the tooltip where
 /// it is pinned above the fields.
-fn verdict_el(m: &SummaryModel, p: MoonPalette, cx: &App) -> Div {
+fn verdict_el(m: &SummaryModel, p: MoonPalette, cx: &App) -> AnyElement {
+    let private = matches!(
+        m.verdict,
+        Verdict::Apply | Verdict::DontApply(_) | Verdict::NoBetter
+    );
     let (tag, color) = match &m.verdict {
         Verdict::Apply => (MoonTag::positive(), p.green),
         Verdict::DontApply(_) => (MoonTag::warning(), p.amber),
@@ -378,28 +381,34 @@ fn verdict_el(m: &SummaryModel, p: MoonPalette, cx: &App) -> Div {
         .rounded(design::r_container(cx))
         .bg(moon_alpha(color, 0.1));
     if m.pinned {
-        return row.items_center().child(tag.flex_none()).child(
-            div()
-                .id("an-ticks-sum-line")
-                .debug_selector(|| "an-ticks-sum-line".to_string())
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(design::t_caption(cx))
-                .tooltip(crate::panels::common::text_tooltip(m.sentence.clone()))
-                .child(covers::covered_if(
-                    matches!(m.verdict, Verdict::Cannot(_)),
-                    m.sentence.clone(),
-                )),
+        return covers::covered_if(
+            private,
+            row.items_center().child(tag.flex_none()).child(
+                div()
+                    .id("an-ticks-sum-line")
+                    .debug_selector(|| "an-ticks-sum-line".to_string())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(design::t_caption(cx))
+                    .tooltip(crate::panels::common::text_tooltip(m.sentence.clone()))
+                    .child(covers::covered_if(
+                        matches!(m.verdict, Verdict::Cannot(_)),
+                        m.sentence.clone(),
+                    )),
+            ),
         );
     }
-    row.flex_wrap()
-        .items_start()
-        .child(tag)
-        .child(covers::covered_if(
-            matches!(m.verdict, Verdict::Cannot(_)),
-            prose(m.sentence.clone(), p.text, cx).flex_1(),
-        ))
+    covers::covered_if(
+        private,
+        row.flex_wrap()
+            .items_start()
+            .child(tag)
+            .child(covers::covered_if(
+                matches!(m.verdict, Verdict::Cannot(_)),
+                prose(m.sentence.clone(), p.text, cx).flex_1(),
+            )),
+    )
 }
 
 /// The verdict of a finished search where it is pinned above the fields. Its height is one for every

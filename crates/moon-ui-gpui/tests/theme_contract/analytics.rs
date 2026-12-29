@@ -597,7 +597,7 @@ fn summary_side_column_keeps_insight_why_lines_and_one_trades_table() {
     let value = chain_between(
         &ins,
         "format!(\"sum-ins-value-{i}\")",
-        ".child(if it.tag == InsightTag::Quality {",
+        ".child(it.value.clone())",
         "insight value cell",
     );
     let line = chain_between(
@@ -618,22 +618,16 @@ fn summary_side_column_keeps_insight_why_lines_and_one_trades_table() {
         line.contains(".min_w_0()") && line.contains(".truncate()"),
         "the category, subject and reason lines must end in an ellipsis instead of wrapping"
     );
-    // The paint-only wrappers delegate layout. Keep checking both branches of the value cells.
+    // The paint-only wrappers delegate layout. Keep checking all three protected lines.
     let compact: String = ins.split_whitespace().collect();
     let renders = |child: &str| compact.contains(&child.split_whitespace().collect::<String>());
     assert!(
         ins.contains("line(\"what\")")
             && renders(
-                ".child(covers::covered_if(it.tag == InsightTag::Leader, it.what.clone(),))"
+                ".child(covers::covered_if(matches!(it.tag, InsightTag::Leader | InsightTag::Quality), it.what.clone(),))"
             )
             && ins.contains("line(\"why\")")
-            && renders(
-                ".child(if it.tag == InsightTag::Minus {
-                crate::analytics::covered_pnl(why.clone())
-            } else {
-                why.clone().into_any_element()
-            })"
-            ),
+            && renders(".child(crate::analytics::covered_pnl(why.clone()))"),
         "an insight must draw its subject and, when it has one, its reason line"
     );
     assert!(
@@ -642,12 +636,9 @@ fn summary_side_column_keeps_insight_why_lines_and_one_trades_table() {
             && value.contains(".border_l_1()")
             && !value.contains(".truncate()")
             && renders(
-                ".child(if it.tag == InsightTag::Quality {
-                it.value.clone().into_any_element()
-            } else {
-                crate::analytics::covered_pnl(it.value.clone())
-            })"
-            ),
+                ".child(crate::analytics::covered_pnl(h_flex().debug_selector(move || format!(\"sum-ins-value-{i}\"))"
+            )
+            && renders(".child(it.value.clone()),))"),
         "the insight value must keep its full text in one shared column behind a rule"
     );
     assert!(

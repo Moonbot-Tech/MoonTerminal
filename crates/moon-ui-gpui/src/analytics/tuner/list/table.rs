@@ -1303,7 +1303,7 @@ pub(in crate::analytics::tuner) fn auto_cell_el(
                 .rounded(design::ui_px(cx, 3.0))
                 .bg(moon_alpha(bg, alpha));
         }
-        cell = cell.child(el);
+        cell = cell.child(covers::covered_if(chip, el));
         if tip.is_none() {
             cell = cell.tooltip(crate::panels::common::text_tooltip_value(text));
         }

@@ -378,7 +378,12 @@ fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
                         .child(r.unit.clone()),
                 ),
         )
-        .child(sparkline(r.spark.clone(), r.profit, p, cx));
+        .child(crate::analytics::covered_pnl(sparkline(
+            r.spark.clone(),
+            r.profit,
+            p,
+            cx,
+        )));
     v_flex()
         .gap(design::ui_px(cx, 8.0))
         .child(hero)
@@ -526,13 +531,13 @@ fn tile(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(moon(metric.color))
                 .child(metric.value.clone());
-            if matches!(name, "dd" | "avg") {
+            if name != "tr" {
                 crate::analytics::covered_figure(figure)
             } else {
                 figure.into_any_element()
             }
         })
-        .children(meter)
+        .children(meter.map(crate::analytics::covered_pnl))
         .children(delta.map(|d| d.0.mt_auto().pt(design::ui_px(cx, 2.0))))
 }
 
@@ -540,19 +545,24 @@ fn tile(
 fn meter_el(m: &KpiBand, p: MoonPalette, cx: &App) -> Option<AnyElement> {
     let wr = m.quality.winrate;
     wr.is_finite().then(|| {
-        let tick = m.quality.wr_prev.filter(|v| v.is_finite()).map(|prev| {
-            div()
-                .id("sum-wr-prev")
-                .absolute()
-                .left(gpui::relative((prev / 100.0).clamp(0.0, 1.0) as f32))
-                .top(design::ui_px(cx, -3.0))
-                .w(px(2.0))
-                .h(design::ui_px(cx, 10.0))
-                .bg(moon(p.text_muted))
-                .tooltip(crate::panels::common::text_tooltip(
-                    t!("analytics.sum.meter_tip").to_string(),
-                ))
-        });
+        let tick = m
+            .quality
+            .wr_prev
+            .filter(|_| !crate::problem_report::covers::active())
+            .filter(|v| v.is_finite())
+            .map(|prev| {
+                div()
+                    .id("sum-wr-prev")
+                    .absolute()
+                    .left(gpui::relative((prev / 100.0).clamp(0.0, 1.0) as f32))
+                    .top(design::ui_px(cx, -3.0))
+                    .w(px(2.0))
+                    .h(design::ui_px(cx, 10.0))
+                    .bg(moon(p.text_muted))
+                    .tooltip(crate::panels::common::text_tooltip(
+                        t!("analytics.sum.meter_tip").to_string(),
+                    ))
+            });
         div()
             .relative()
             .w_full()
@@ -602,11 +612,13 @@ fn delta_el(
             .debug_selector(move || layout::kpi_delta_part(name, k))
             .whitespace_nowrap()
             .text_color(moon(color))
-            .child(if line.absolute_drawdown && k == 0 {
-                crate::analytics::covered_pnl(text)
-            } else {
-                text.into_any_element()
-            })
+            .child(
+                if name != "tr" && !(name == "avg" && k == 1 && line.prev_text.is_none()) {
+                    crate::analytics::covered_pnl(text)
+                } else {
+                    text.into_any_element()
+                },
+            )
     };
     Some((
         v_flex()
@@ -628,7 +640,10 @@ fn muted_line(name: &'static str, text: String, p: MoonPalette, cx: &App) -> Div
         .font_family(design::mono())
         .text_size(design::t_caption(cx))
         .text_color(moon(p.text_soft))
-        .child(text)
+        .child(crate::problem_report::covers::covered_if(
+            name == "dd",
+            text,
+        ))
 }
 
 #[cfg(test)]

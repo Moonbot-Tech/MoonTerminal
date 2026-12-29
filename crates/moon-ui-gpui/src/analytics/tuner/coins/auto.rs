@@ -579,7 +579,9 @@ fn result_el(
                 .py(design::ui_px(cx, 8.0))
                 .rounded(design::ui_px(cx, 5.0))
                 .bg(moon_alpha(
-                    if r.useful {
+                    if crate::problem_report::covers::active() {
+                        p.border
+                    } else if r.useful {
                         p.green
                     } else if has_pick {
                         p.red
@@ -643,7 +645,9 @@ fn result_el(
             let token = c.token.clone();
             let action = acts.on_exclude.clone();
             let id = format!("an-suggestion-{black}-{}", c.token);
-            let (bg, fg) = if black {
+            let (bg, fg) = if crate::problem_report::covers::active() {
+                (p.border, p.text)
+            } else if black {
                 (p.red, p.red_text)
             } else {
                 (p.green, p.green_text)

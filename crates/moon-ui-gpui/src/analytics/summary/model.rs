@@ -84,8 +84,6 @@ pub(in crate::analytics) enum DeltaFmt {
 /// One rendered comparison line of a KPI.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::analytics) struct DeltaLine {
-    /// With a zero baseline drawdown shows the full loss instead of a relative change.
-    pub(in crate::analytics) absolute_drawdown: bool,
     /// The change itself, arrow included where the format has one.
     pub(in crate::analytics) text: String,
     /// Meaning of the change.
@@ -171,7 +169,6 @@ pub(in crate::analytics) fn delta_line(
             _ => t!("analytics.sum.was", v = "0").to_string(),
         };
         return Some(DeltaLine {
-            absolute_drawdown: matches!(kind, DeltaFmt::Drawdown),
             text,
             tone: rule.tone(sign),
             prev_text: None,
@@ -217,7 +214,6 @@ pub(in crate::analytics) fn delta_line(
         }
     };
     Some(DeltaLine {
-        absolute_drawdown: false,
         text,
         tone: rule.tone(sign),
         prev_text,

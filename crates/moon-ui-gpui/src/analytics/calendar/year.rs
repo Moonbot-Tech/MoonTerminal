@@ -149,7 +149,7 @@ impl AnalyticsView {
         // total above still carries that money — so emptiness follows the figures, not the count.
         let empty = future || (trades == 0 && profit == 0.0);
         let bg = if future { moon(p.shell) } else { moon(p.panel) };
-        let border = if empty {
+        let border = if empty || crate::problem_report::covers::active() {
             moon_alpha(p.border, 0.35)
         } else {
             moon_alpha(sign_color(p, profit), 0.5)

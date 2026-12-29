@@ -451,7 +451,7 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
                 .flex_none()
                 .items_center()
                 .gap(px(inner))
-                .child(dot(moon(sign_color(p, total))))
+                .child(covers::covered_whole(dot(moon(sign_color(p, total)))))
                 .child(crate::analytics::covered_pnl(total_text)),
         );
 
@@ -858,7 +858,7 @@ fn plot_el(
                 .w_full()
                 .flex_1()
                 .min_h(px(full_h))
-                .child(chart)
+                .child(covers::covered_whole(chart))
                 .child(
                     div()
                         .debug_selector(|| "sum-chart-pane".into())

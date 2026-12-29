@@ -1212,7 +1212,9 @@ impl AnalyticsView {
                                 .min_w_0()
                                 .font_family(design::ui_font())
                                 .text_color(moon(p.orange))
-                                .child(t!("analytics.tuner.split_below_fact").to_string()),
+                                .child(crate::analytics::covered_pnl(
+                                    t!("analytics.tuner.split_below_fact").to_string(),
+                                )),
                         )
                     },
                 )

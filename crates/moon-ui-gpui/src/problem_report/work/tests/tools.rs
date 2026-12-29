@@ -36,6 +36,8 @@ fn tool(name: &str, window: &mut Window, cx: &mut App) -> (AnyView, Entity<crate
         "screener" => screener::window(screener::Scene::Single, 'A', backend.clone(), window, cx),
         "monitor" => monitor::window(monitor::Scene::Core, 'A', backend.clone(), window, cx),
         "analytics" => analytics::window(backend.clone(), "summary", 'A', window, cx),
+        "calendar" => analytics::window(backend.clone(), "month", 'A', window, cx),
+        "tuner" => analytics::window(backend.clone(), "filter", 'A', window, cx),
         _ => panic!("unknown client"),
     };
     (view, backend)
@@ -86,7 +88,7 @@ fn covered_tool() {
                 .open_window(opts, |window, cx| {
                     let (w, h) = match name.as_str() {
                         "monitor" => (780, 500),
-                        "analytics" => (1480, 960),
+                        "analytics" | "calendar" | "tuner" => (1480, 960),
                         "strategies" => (1580, 900),
                         _ => (1340, 640),
                     };

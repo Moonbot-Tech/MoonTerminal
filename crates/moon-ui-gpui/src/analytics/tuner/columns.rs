@@ -53,14 +53,14 @@ pub(super) struct MetricCol {
 }
 
 impl MetricCol {
-    /// A table can still show the previous unit while its new rows load.
-    fn private_amount(&self) -> bool {
-        covers::active() && (self.key == COL_AVG_ORDER.key || self.total == TotalRule::Money)
+    /// Only trade and list counts are independent of the trader's results.
+    fn private_result(&self) -> bool {
+        covers::active() && ![COL_TRADES.key, COL_BL.key, COL_WL.key].contains(&self.key)
     }
 
     /// The table and its totals must agree on which metrics are public.
     pub(in crate::analytics::tuner) fn display(&self, text: String) -> AnyElement {
-        if self.private_amount() {
+        if self.private_result() {
             covers::covered_sum(text)
         } else {
             text.into_any_element()

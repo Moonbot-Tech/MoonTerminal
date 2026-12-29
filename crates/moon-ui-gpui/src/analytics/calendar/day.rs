@@ -388,7 +388,10 @@ fn hour_cell(
         // Keep this self-highlight in element state. The stable id persists that state between
         // frames; `calendar_hover_is_element_state_not_view_state` guards the full contract.
         .hover(move |s| s.border_color(moon(p.text)))
-        .children(tint.map(|tc| div().absolute().inset_0().rounded(r).bg(tc)))
+        .children(
+            tint.filter(|_| !crate::problem_report::covers::active())
+                .map(|tc| div().absolute().inset_0().rounded(r).bg(tc)),
+        )
         .child(
             div()
                 .absolute()

@@ -839,7 +839,7 @@ pub(super) fn kpi_matrix_body_with(
                 .child(
                     div()
                         .debug_selector(|| "kpi-sample-note-content".to_string())
-                        .child(note),
+                        .child(crate::analytics::covered_pnl(note)),
                 ),
         );
     }
@@ -910,9 +910,7 @@ pub(super) fn kpi_matrix_body_with(
                 .font_family(design::mono())
                 .text_color(moon(color))
                 .child(match kind {
-                    MetricKind::Trades | MetricKind::Winrate | MetricKind::ProfitFactor => {
-                        figure.text.display.into_any_element()
-                    }
+                    MetricKind::Trades => figure.text.display.into_any_element(),
                     _ => crate::analytics::covered_pnl(figure.text.display),
                 });
             if let Some(tooltip) = figure.text.tooltip {

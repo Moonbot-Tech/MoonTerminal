@@ -365,16 +365,16 @@ fn core_row_el(
             .debug_selector(move || format!("sum-cores-wr-{k}"))
             .font_family(design::mono())
             .text_color(moon(p.text_soft))
-            .child(r.winrate.clone()),
+            .child(crate::analytics::covered_pnl(r.winrate.clone())),
     )
     .child(
         num_cell(cols.pf)
             .debug_selector(move || format!("sum-cores-pf-{k}"))
             .font_family(design::mono())
             .text_color(moon(if r.pf_low { p.orange } else { p.text_soft }))
-            .child(r.pf.clone()),
+            .child(crate::analytics::covered_pnl(r.pf.clone())),
     )
-    .child(contrib)
+    .child(covers::covered_whole(contrib))
     .child(
         num_cell(cols.profit)
             .debug_selector(move || format!("sum-cores-profit-{k}"))
@@ -522,8 +522,8 @@ fn concentration_el(
         .tooltip(crate::panels::common::text_tooltip(
             t!("analytics.sum.cores.conc.tip").to_string(),
         ))
-        .child(bar)
-        .child(caption)
+        .child(covers::covered_whole(bar))
+        .child(covers::covered_whole(caption))
 }
 
 /// Caption beside the card title: net profit of every core, the sum of the gaining cores, and

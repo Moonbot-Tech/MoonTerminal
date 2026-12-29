@@ -27,6 +27,17 @@ fn picture(case: &str, suffix: char) -> Result<Draw, Refusal> {
             map
         })
         .expect("draw Analytics")?;
+    if case == "summary" {
+        // Only the plot spans most of the main column and both 250 + 100 px panes.
+        // Removing its one plate must leave the entire painted curve unprotected.
+        let plot = |p: &Plate| {
+            p.right - p.left > result.width / 2 && p.bottom - p.top >= (350. * result.scale) as u32
+        };
+        let mut plates = result.plates.clone();
+        let index = plates.iter().position(plot).expect("profit plot");
+        plates.remove(index);
+        assert!(!plates.iter().any(plot), "duplicate plot cover");
+    }
     assert!(!result.frames.is_empty());
     Ok(Draw {
         glyphs: glyphs.take(),
@@ -56,6 +67,16 @@ fn compare(case: &str, here: &Draw, other: &Draw, required: &[&str], public: &[&
         .map(|g| (&g.text, g.edges[1], g.edges[3]))
         .collect();
     assert!(exposed.is_empty(), "{case} exposed runs: {exposed:?}");
+    if case == "summary" {
+        // Both factors are above two, so this private verdict is identical in the pair.
+        let mut verdict = here
+            .glyphs
+            .iter()
+            .filter(|g| g.text.contains("excellent"))
+            .peekable();
+        assert!(verdict.peek().is_some(), "missing PF verdict");
+        assert!(verdict.all(|g| here.covers(g)), "exposed PF verdict");
+    }
     // The title occurs in both the parameter grid and the separate change card.
     if case == "schema" {
         let headings: HashSet<_> = changed
@@ -129,8 +150,17 @@ fn analytics_private_values_never_reach_a_picture() {
                 let cases: &[(&str, &[&str], &[&str])] = &[
                     (
                         "summary",
-                        &["RULE_", "CORE_", "total +", ".25"],
-                        &["XALPHA", "75"],
+                        &[
+                            "RULE_",
+                            "CORE_",
+                            "total +",
+                            ".25",
+                            "winrate",
+                            "Profit factor",
+                            "was 1.",
+                            ".0%",
+                        ],
+                        &["XALPHA", "Winrate", "PF"],
                     ),
                     ("new-loss", &["CORE_", ".25"], &["XALPHA"]),
                     ("summary-pct", &["RULE_", "CORE_"], &["XALPHA"]),
@@ -142,12 +172,16 @@ fn analytics_private_values_never_reach_a_picture() {
                     ("busy", &["FILE_"], &[]),
                     ("error", &["FILE_", "DRIVER_", "WRITE_"], &[]),
                     ("split", &[".25"], &[]),
-                    ("day", &[".25"], &["75"]),
-                    ("month", &[".25"], &["75"]),
+                    ("day", &[".25", ".0%"], &["Winrate"]),
+                    ("month", &[".25", ".0% ("], &["Winrate"]),
                     ("year", &[".25"], &[]),
                     ("month-pct", &["MASK_"], &[]),
                     ("previous-error", &["FILE_", "DRIVER_"], &[]),
-                    ("filter", &["RULE_", "NODE_", "PICK_", ".25"], &["MoonShot"]),
+                    (
+                        "filter",
+                        &["RULE_", "NODE_", "PICK_", ".25", "2.6", "2.7"],
+                        &["MoonShot"],
+                    ),
                     ("folded", &["RULE_"], &["MoonShot"]),
                     ("coins", &["RULE_", "LIST_", ".25"], &["XALPHA"]),
                     ("auto", &["RULE_", ".25"], &["XALPHA"]),

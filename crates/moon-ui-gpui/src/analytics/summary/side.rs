@@ -198,7 +198,7 @@ pub(in crate::analytics) fn insights_el(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(moon(p.text))
                     .child(covers::covered_if(
-                        it.tag == InsightTag::Leader,
+                        matches!(it.tag, InsightTag::Leader | InsightTag::Quality),
                         it.what.clone(),
                     )),
             )
@@ -207,11 +207,7 @@ pub(in crate::analytics) fn insights_el(
                     .font_family(design::ui_font())
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_muted))
-                    .child(if it.tag == InsightTag::Minus {
-                        crate::analytics::covered_pnl(why.clone())
-                    } else {
-                        why.clone().into_any_element()
-                    })
+                    .child(crate::analytics::covered_pnl(why.clone()))
             }));
         let mut row = h_flex()
             .debug_selector(move || format!("sum-ins-row-{i}"))
@@ -228,7 +224,7 @@ pub(in crate::analytics) fn insights_el(
                     .bg(moon(tone)),
             )
             .child(text)
-            .child(
+            .child(crate::analytics::covered_pnl(
                 h_flex()
                     .debug_selector(move || format!("sum-ins-value-{i}"))
                     .flex_none()
@@ -243,12 +239,8 @@ pub(in crate::analytics) fn insights_el(
                     .text_size(design::t_body(cx))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(moon(tone_color(it.value_tone, p)))
-                    .child(if it.tag == InsightTag::Quality {
-                        it.value.clone().into_any_element()
-                    } else {
-                        crate::analytics::covered_pnl(it.value.clone())
-                    }),
-            );
+                    .child(it.value.clone()),
+            ));
         if i + 1 < items.len() {
             row = row.border_b_1().border_color(moon(p.border_soft));
         }

@@ -51,11 +51,12 @@ impl AnalyticsView {
             core: format!("NODE_{suffix}"),
             kind: "MoonShot".into(),
             n: 4,
-            wins: 3,
+            wins: if suffix == 'A' { 3 } else { 2 },
+            pf: if suffix == 'A' { 2.61 } else { 2.63 },
             alive: Some(1),
             cores_n: 1,
             profit,
-            avg_order: amount * 2.,
+            avg_order: amount * if suffix == 'A' { 2. } else { 2.5 },
             raw_profit: amount,
             quote: QuoteScope::Single(QuoteCurrency::usdt()),
             best: profit * 2.,
@@ -92,13 +93,13 @@ impl AnalyticsView {
         self.strat_search = "RULE".into();
         let stats = VarStats {
             n: 4,
-            wins: 3,
+            wins: if suffix == 'A' { 3 } else { 2 },
             profit,
             avg: profit / 4.,
             avg_win: profit,
             avg_loss: profit,
             max_dd: profit,
-            pf: 2.,
+            pf: if suffix == 'A' { 2.71 } else { 2.73 },
             ..Default::default()
         };
         match self.strat_mode {
@@ -110,7 +111,7 @@ impl AnalyticsView {
                     n: 4,
                     wins: 3,
                     wsum: profit,
-                    lsum: 0.,
+                    lsum: if suffix == 'A' { 8. } else { 12. },
                 }]));
                 self.tuner.last_pick = Some(format!("PICK_{suffix}"));
                 self.tuner.sugg_cfg_open = case == "popover";

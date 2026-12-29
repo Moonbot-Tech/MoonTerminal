@@ -536,7 +536,7 @@ fn hour_column(
         })
         // Fixed-height bar area: the center tick + the bar up/down (px, not a relative
         // height — that one is unreliable inside a flex context).
-        .child(
+        .child(covers::covered_whole(
             div()
                 .relative()
                 .w_full()
@@ -575,7 +575,7 @@ fn hour_column(
                             .bg(moon(bar_color)),
                     )
                 }),
-        )
+        ))
         // Hour (at the bottom).
         .child(
             div()

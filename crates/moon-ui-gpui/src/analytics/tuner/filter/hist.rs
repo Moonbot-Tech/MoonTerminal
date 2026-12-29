@@ -105,7 +105,7 @@ impl AnalyticsView {
                             .items_center()
                             .gap(px(2.0))
                             // Wins (up from the axis).
-                            .child(
+                            .child(crate::problem_report::covers::covered_whole(
                                 div()
                                     .w_full()
                                     .h(half)
@@ -123,9 +123,9 @@ impl AnalyticsView {
                                             .rounded_t(px(2.0))
                                             .bg(moon(p.green)),
                                     ),
-                            )
+                            ))
                             // Losses (down from the axis).
-                            .child(
+                            .child(crate::problem_report::covers::covered_whole(
                                 div()
                                     .w_full()
                                     .h(half)
@@ -145,7 +145,7 @@ impl AnalyticsView {
                                             .rounded_b(px(2.0))
                                             .bg(moon(p.orange)),
                                     ),
-                            )
+                            ))
                             .child(
                                 div()
                                     .text_size(design::t_caption(cx))
