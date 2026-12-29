@@ -131,12 +131,12 @@ fn a_first_start_fits_the_columns_to_the_tab(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Widths set by hand are drawn and kept as they are through the same first frames.
+/// Spare space must follow the saved proportions without overwriting them on either resize.
 #[gpui::test]
 fn a_first_start_keeps_the_widths_set_by_hand(cx: &mut gpui::TestAppContext) {
     let _locale = crate::test_locale::force("en");
     let mut columns = OrdCol::ALL.map(column_def).to_vec();
-    // The fill column takes what is left by design; the others are the user's.
+    // Hide the dedicated filler so every saved column shares the extra space.
     columns.pop();
     let set = columns
         .iter()
@@ -147,6 +147,7 @@ fn a_first_start_keeps_the_widths_set_by_hand(cx: &mut gpui::TestAppContext) {
         cx,
         columns,
         &set,
-        &[1_902.0, 1_552.0, 1_700.0],
+        // The middle tab is narrower than the saved total, still above every Fit floor.
+        &[1_902.0, 900.0, 1_700.0],
     );
 }
