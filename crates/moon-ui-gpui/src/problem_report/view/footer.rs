@@ -10,9 +10,16 @@ pub(super) fn location(d: &Draft) -> Option<String> {
     ))
 }
 
-/// The Linux fallback is usable in the file manager without revealing the home directory.
-pub(super) fn portable_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+/// Explorer expands the profile variable, while Unix file managers accept the home shorthand.
+pub(super) fn portable_path(
+    path: &std::path::Path,
+    home: Option<&std::path::Path>,
+    platform: Platform,
+) -> String {
     if let Some(tail) = home.and_then(|home| path.strip_prefix(home).ok()) {
+        if platform == Platform::Windows {
+            return format!(r"%USERPROFILE%\{}", tail.to_string_lossy().replace('/', "\\"));
+        }
         return format!(
             "~/{}",
             tail.to_string_lossy()
@@ -208,7 +215,7 @@ impl Report {
         } else if d.outcome == Outcome::NoFolder
             && let Some((_, file)) = &d.saved
         {
-            let path = portable_path(file, std::env::home_dir().as_deref());
+            let path = portable_path(file, std::env::home_dir().as_deref(), self.platform);
             let copied = self.copied_path.as_ref() == Some(&path);
             status = status.child(
                 div()

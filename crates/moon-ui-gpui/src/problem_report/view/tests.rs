@@ -74,6 +74,7 @@ const STATES: &[&str] = &[
     "mac",
     "macold",
     "nofolder",
+    "nofolder_win",
 ];
 
 /// Mount editor inputs under the same focus and overlay root as a production report.
@@ -395,18 +396,24 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
         "busy" => Outcome::Busy,
         "refused" => Outcome::Refused,
         "full" => Outcome::Full,
-        "nofolder" => Outcome::NoFolder,
+        "nofolder" | "nofolder_win" => Outcome::NoFolder,
         "shown" => Outcome::Shown,
         _ => Outcome::Editing,
     };
-    if matches!(name, "nofolder" | "copy_folder_failed") {
+    if matches!(name, "nofolder" | "nofolder_win" | "copy_folder_failed") {
         d.folder_failed = name == "copy_folder_failed";
         let home = std::env::home_dir().expect("synthetic host home");
-        d.saved = Some((7, home.join("reports/7/report.txt")));
+        let relative = if name == "nofolder_win" {
+            "MoonTerminal/UNIT_01/UNIT_02/UNIT_03/UNIT_04/reports/7/report.txt"
+        } else {
+            "reports/7/report.txt"
+        };
+        d.saved = Some((7, home.join(relative)));
         assert_eq!(
             footer::portable_path(
                 std::path::Path::new("/elsewhere/report.txt"),
-                Some(std::path::Path::new("/home/test"))
+                Some(std::path::Path::new("/home/test")),
+                Platform::Linux,
             ),
             "/elsewhere/report.txt"
         );
@@ -518,7 +525,7 @@ fn assert_text(name: &str, report: &Report) {
         "full" => t!("problem_report.full"),
         "busy" => t!("problem_report.busy"),
         "refused" => t!("problem_report.refused"),
-        "nofolder" => t!("problem_report.folder_failed"),
+        "nofolder" | "nofolder_win" => t!("problem_report.folder_failed"),
         "mac" | "copied" | "copy_folder_failed" => t!("problem_report.copied"),
         "linux" | "shown" => t!("problem_report.drag"),
         "team" | "collect" | "wait" => t!("problem_report.collect", done = 1, total = 2),
@@ -622,7 +629,7 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         "{context}"
                     );
                 }
-                if matches!(case, "copy_folder_failed" | "nofolder") {
+                if matches!(case, "copy_folder_failed" | "nofolder" | "nofolder_win") {
                     let location = visual
                         .debug_bounds("report-location")
                         .expect("visible path");
@@ -637,10 +644,12 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         cx.read_from_clipboard()
                             .and_then(|item| item.text())
                             .as_deref(),
-                        Some(if case == "nofolder" {
-                            "~/reports/7/report.txt"
-                        } else {
-                            "UNIT_01"
+                        Some(match case {
+                            "nofolder" => "~/reports/7/report.txt",
+                            "nofolder_win" => {
+                                r"%USERPROFILE%\MoonTerminal\UNIT_01\UNIT_02\UNIT_03\UNIT_04\reports\7\report.txt"
+                            }
+                            _ => "UNIT_01",
                         }),
                         "{context}: {location:?}"
                     );
@@ -657,6 +666,10 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                     assert!(footer.bottom() <= px(height + 1.), "{context}: {footer:?}");
                     let action = visual.debug_bounds("report-action").expect("action");
                     let status = visual.debug_bounds("report-status").expect("status");
+                    if case == "nofolder_win" {
+                        let path = visual.debug_bounds("report-location").expect("path");
+                        assert!(path.right() <= action.left(), "{context}: {path:?}");
+                    }
                     assert!(
                         action.left() >= status.right()
                             && action.right() <= footer.right()
