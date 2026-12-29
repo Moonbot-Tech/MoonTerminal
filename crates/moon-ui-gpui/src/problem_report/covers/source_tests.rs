@@ -228,6 +228,16 @@ fn every_reviewed_sink_rejects_a_missing_cover() {
 
 /// Each distinct private value has its own check, including both update row factories.
 const REQUIRED: &[(&str, &str, usize)] = &[
+    (
+        "panels/instance.rs",
+        "twin_label::title(&self.cx.group,&self.cx.name,cx)",
+        3,
+    ),
+    (
+        "panels/instance/twin_label.rs",
+        "ifcrate::problem_report::covers::active(){lettitle=panel_meta::panel_title(name);returnSome(matchcopy_number(group,name,app)",
+        1,
+    ),
     ("trade_window/render.rs", "covered_whole(title_el)", 1),
     (
         "trade_window/render.rs",

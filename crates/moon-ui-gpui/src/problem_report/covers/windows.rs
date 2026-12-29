@@ -106,6 +106,7 @@ pub(super) const PROVEN_PANELS: &[&str] = &[
 
 /// Never put a user-supplied persistence string into a public refusal.
 fn unproven(name: &str) -> Option<Refusal> {
+    let name = crate::persistence::panel_meta::base(name);
     (!PROVEN_PANELS.contains(&name)).then(|| {
         let public = crate::panels::registry::find(name).map_or("UnknownPanel", |panel| panel.name);
         Refusal::UnverifiedSurface(public)

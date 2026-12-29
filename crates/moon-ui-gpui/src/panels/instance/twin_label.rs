@@ -30,10 +30,15 @@ pub(crate) fn sync(
     backend: &Entity<Backend>,
     app: &mut App,
 ) {
-    /// Only strips with copies need additional labels.
+    /// Keep the bare panel even in a different split so reports can number the whole window.
     fn collect(node: &DockTopologyNode, strips: &mut Vec<Vec<String>>) {
         match node {
-            DockTopologyNode::Tabs { names } if names.iter().any(|n| is_copy(n)) => {
+            DockTopologyNode::Empty => {}
+            DockTopologyNode::Panel { name } => strips.push(vec![name.clone()]),
+            DockTopologyNode::Tiles { names, .. } => {
+                strips.extend(names.iter().map(|name| vec![name.clone()]));
+            }
+            DockTopologyNode::Tabs { names } => {
                 strips.push(names.clone());
             }
             DockTopologyNode::Split { items, .. } => {
@@ -41,7 +46,6 @@ pub(crate) fn sync(
                     collect(item, strips);
                 }
             }
-            _ => {}
         }
     }
     let mut strips = Vec::new();
@@ -53,15 +57,34 @@ pub(crate) fn sync(
         collect(&side.item, &mut strips);
     }
     let groups = &mut app.default_global::<Strips>().0;
-    if strips.is_empty() {
+    if !strips.iter().flatten().any(|name| is_copy(name)) {
         groups.remove(group);
     } else {
         groups.insert(group.into(), (backend.downgrade(), strips));
     }
 }
 
-/// A missing suffix keeps the inner panel's usual title, including custom chrome.
+/// Number peers in dock traversal order without exposing their persistence keys.
+pub(crate) fn copy_number(group: &str, name: &str, app: &App) -> Option<usize> {
+    let (_, strips) = app.try_global::<Strips>()?.0.get(group)?;
+    let kind = kind_of(name)?;
+    let mut peers = strips.iter().flatten().filter(|n| kind_of(n) == Some(kind));
+    if peers.clone().nth(1).is_none() {
+        return None;
+    }
+    peers.position(|n| n == name).map(|i| i + 1)
+}
+
+/// MoonUI paints the tab and overflow strings itself. Substitute the public ordinal
+/// before either string can enter an armed frame, even for an inactive tab.
 pub(crate) fn title(group: &str, name: &str, app: &App) -> Option<SharedString> {
+    if crate::problem_report::covers::active() {
+        let title = panel_meta::panel_title(name);
+        return Some(match copy_number(group, name, app) {
+            Some(n) => format!("{title} · {n}").into(),
+            None => title,
+        });
+    }
     let (backend, strips) = app.try_global::<Strips>()?.0.get(group)?;
     let names = strips
         .iter()
