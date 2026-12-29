@@ -162,6 +162,8 @@ fn core_block(uid: u64) -> LogBlock {
             at_ms: at(11, 18, 0),
             text: "ok".into(),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         }],
         notes: logs::Notes {
             offset_secs: Some(0),
@@ -346,6 +348,8 @@ fn long_status_never_evicts_the_newest_record() {
             at_ms: CLICK - 1000,
             text: "\t".repeat(size - 1),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         });
         left -= size;
     }
@@ -353,6 +357,8 @@ fn long_status_never_evicts_the_newest_record() {
         at_ms: CLICK,
         text: tail.into(),
         dropped_bytes: 0,
+        memory: false,
+        receipt: false,
     });
     let report = compose(&i, &mut cleaner, std::slice::from_ref(&block));
     preview(&report);

@@ -503,6 +503,8 @@ pub(super) fn draft(input: &ReportInput) -> Vec<LogBlock> {
                 at_ms: request.until_utc_ms,
                 text: String::new(),
                 dropped_bytes: 0,
+                memory: false,
+                receipt: false,
             }],
         })
         .collect()

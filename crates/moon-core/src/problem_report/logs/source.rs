@@ -693,9 +693,6 @@ pub(in crate::problem_report) fn collect_in(
     let mut last_preview = None;
     for (mut block, rows) in raw {
         let rows = rows.clean(&mut block, budget, &mut clean);
-        if block.state == CoverageState::Whole && block.notes.cleaner_drops != 0 {
-            block.state = CoverageState::Cut;
-        }
         blocks.push((block, rows));
         limit::fit(&mut blocks, budget);
         // Later sources can change earlier cuts. Never publish the pre-fit records.

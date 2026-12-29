@@ -220,6 +220,8 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
             at_ms: at,
             text: "11:00:00.000\tINFO\tapp\tfinished section SilverFinch size=<сумма>".into(),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         }],
     };
     let retained = partial.clone();
@@ -248,7 +250,36 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     let updated = &draft.preview.as_ref().unwrap().text;
     assert!(!updated.contains("SilverFinch"));
     assert!(updated.contains("finished section Стратегия 7 size=<сумма>"));
-    draft.accept_logs(vec![retained], &mut cleaner).unwrap();
+    draft.accept_logs(vec![retained.clone()], &mut cleaner);
     draft.compose(&mut cleaner, &[]).unwrap();
     assert!(!draft.preview.as_ref().unwrap().text.contains("SilverFinch"));
+
+    // Simulate a returning prefix whose last memory row no longer passes inspection.
+    let mut prefix = retained;
+    prefix.notes.memory_lines = 1;
+    prefix.notes.memory_is_tail = true;
+    prefix.notes.receipt_rows = 1;
+    prefix.notes.last_ms = Some(at + 1);
+    prefix.records.push(CleanRecord {
+        at_ms: at + 1,
+        text: "11:00:00.001\tINFO\tapp\tlogin password hunter2!".into(),
+        dropped_bytes: 0,
+        memory: true,
+        receipt: true,
+    });
+    draft.accept_logs(vec![prefix], &mut cleaner);
+    draft
+        .compose(&mut cleaner, &[])
+        .expect("other evidence stays available");
+    let block = &draft.logs[0];
+    assert_eq!(block.state, CoverageState::Cut);
+    assert_eq!(block.notes.cleaner_drops, 1);
+    assert_eq!((block.notes.memory_lines, block.notes.receipt_rows), (0, 0));
+    assert!(!block.notes.memory_is_tail);
+    assert_eq!(block.notes.last_ms, Some(at + 1));
+    assert_eq!(block.records.len(), 1);
+    assert_eq!(block.records[0].at_ms, at);
+    let text = &draft.preview.as_ref().expect("preview after refresh").text;
+    assert!(text.contains("finished section") && !text.contains("hunter2"));
+    assert!(text.contains("убрано 1 строка, похожая на секрет"));
 }

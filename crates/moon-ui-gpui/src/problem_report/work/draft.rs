@@ -209,30 +209,26 @@ impl Draft<'_> {
         let blocks = collected
             .and_then(Result::ok)
             .unwrap_or_else(|| unavailable(&sources));
-        self.accept_logs(blocks, *cleaner.borrow_mut())?;
+        self.accept_logs(blocks, *cleaner.borrow_mut());
         self.drain()
     }
 
     /// Recheck returning prefixes as well as the final collection, including rows
     /// that the collector cleaned before the latest vocabulary change.
-    fn accept_logs(&mut self, blocks: Vec<LogBlock>, cleaner: &mut Cleaner) -> Option<()> {
+    fn accept_logs(&mut self, blocks: Vec<LogBlock>, cleaner: &mut Cleaner) {
         self.logs = blocks;
         self.edits.dirty = true;
         if self.refreshed {
-            self.clean_logs(cleaner)?;
+            self.clean_logs(cleaner);
         }
-        Some(())
     }
 
-    /// Keep timestamps and omission metadata intact. If a cleaned row no longer
-    /// passes inspection, fail the draft instead of publishing inaccurate coverage.
-    fn clean_logs(&mut self, cleaner: &mut Cleaner) -> Option<()> {
+    /// Reinspect each cached row and let the collector account for individual refusals.
+    fn clean_logs(&mut self, cleaner: &mut Cleaner) {
         for block in &mut self.logs {
-            for row in &mut block.records {
-                row.text = compose::clean_record(cleaner, block.source, &row.text)?;
-            }
+            let source = block.source;
+            block.recheck(|text| compose::clean_record(cleaner, source, text));
         }
-        Some(())
     }
 
     /// A source leaves pending only when its cleaned records have entered this composition.
@@ -244,7 +240,7 @@ impl Draft<'_> {
         capture: &mut Camera<'_>,
     ) -> Option<()> {
         if let Some(blocks) = partial {
-            self.accept_logs(blocks, cleaner)?;
+            self.accept_logs(blocks, cleaner);
         }
         self.progress(cleaner, &sources[self.logs.len()..], capture)
     }
@@ -422,7 +418,7 @@ impl Draft<'_> {
             history::include(known, changed);
             cleaner.refresh(known.clone()).ok()?;
             self.refreshed = true;
-            self.clean_logs(cleaner)?;
+            self.clean_logs(cleaner);
             self.edits.dirty = true;
         }
         let snap = self.snapshot.as_mut()?;

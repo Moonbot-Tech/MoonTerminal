@@ -734,6 +734,8 @@ fn edited_words_keep_all_sources() {
                 at_ms: CLICK,
                 text: format!("{index}:{row:04} {}", "я".repeat(996)),
                 dropped_bytes: 0,
+                memory: false,
+                receipt: false,
             })
             .collect();
         LogBlock {
@@ -911,6 +913,8 @@ fn previous_run_with_core_log() {
         at_ms: at(11, 17, 58),
         text: "started".into(),
         dropped_bytes: 0,
+        memory: false,
+        receipt: false,
     });
     let report = compose(&i, &mut cleaner, &[block]);
     assert!(
@@ -1076,6 +1080,8 @@ fn log_times_cross_midnight() {
             at_ms: last,
             text: "ok".into(),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         }],
     };
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
@@ -1110,6 +1116,8 @@ fn coverage_explains_clock_and_owner_gaps() {
             at_ms: CLICK,
             text: "ok".into(),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         }],
     };
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
