@@ -57,7 +57,7 @@ pub(in crate::problem_report::work) fn native_handle(window: &Window) -> Option<
 }
 
 /// Keep the clients inactive below existing windows, compensating for native resize margins.
-fn show(window: &Window) {
+pub(super) fn show(window: &Window, width: i32, height: i32) {
     let hwnd = HWND(native_handle(window).expect("native client") as *mut _);
     // SAFETY: this test owns the live HWND and borrows only local, writable rectangles.
     unsafe {
@@ -75,13 +75,13 @@ fn show(window: &Window) {
             Some(HWND_BOTTOM),
             0,
             0,
-            2560 + frame.right - frame.left - client.right,
-            1440 + frame.bottom - frame.top - client.bottom,
+            width + frame.right - frame.left - client.right,
+            height + frame.bottom - frame.top - client.bottom,
             SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE,
         )
         .unwrap();
         GetClientRect(hwnd, &mut client).unwrap();
-        assert_eq!((client.right, client.bottom), (2560, 1440));
+        assert_eq!((client.right, client.bottom), (width, height));
     }
 }
 
@@ -142,7 +142,7 @@ fn four_windows() {
                 let owner = backend.clone();
                 let handle = app
                     .open_window(opts, move |window, cx| {
-                        show(window);
+                        show(window, 2560, 1440);
                         // The native resize happened inside open_window, before GPUI
                         // could deliver WM_SIZE to the new handle. The map and DIB
                         // must describe the same client before we start the clock.

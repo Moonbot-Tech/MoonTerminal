@@ -17,7 +17,7 @@ fn capture(scene: Scene, suffix: char, zoom: f32) -> Result<Draw, Refusal> {
     };
     let handle = app
         .open_window(size(px(width * zoom), px(1100. * zoom)), |window, cx| {
-            let view = StrategiesView::report_fixture(scene, suffix, window, cx);
+            let (view, _) = StrategiesView::report_fixture(scene, suffix, window, cx);
             cx.new(|cx| {
                 crate::window::windowing::frame(Root::new(view, window, cx).bordered(false))
             })

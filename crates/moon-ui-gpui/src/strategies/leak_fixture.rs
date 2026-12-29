@@ -168,7 +168,7 @@ impl StrategiesView {
         suffix: char,
         window: &mut Window,
         cx: &mut App,
-    ) -> Entity<Self> {
+    ) -> (Entity<Self>, Entity<Backend>) {
         use self::Scene::*;
         let count = if scene == Blocks { 4 } else { 1 };
         let backend = fixtures::backend_with_cores(count, cx);
@@ -218,8 +218,8 @@ impl StrategiesView {
                 }
             }
         });
-        cx.new(|cx| {
-            let mut view = Self::new(backend, window, cx);
+        let view = cx.new(|cx| {
+            let mut view = Self::new(backend.clone(), window, cx);
             view.deleted_gen = moon_core::strat_db::generation();
             view.deleted_inflight = true;
             view.deleted_loaded = true;
@@ -323,7 +323,8 @@ impl StrategiesView {
                 _ => {}
             }
             view
-        })
+        });
+        (view, backend)
     }
 }
 
