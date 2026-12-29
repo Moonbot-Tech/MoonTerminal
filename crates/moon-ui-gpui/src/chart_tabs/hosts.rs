@@ -237,13 +237,13 @@ impl ChartHosts {
 }
 
 impl ChartTabs {
-    /// A single counter covers all hosts, including numbers reserved by detached or parked tabs.
+    /// Reserve a custom number across all hosts, ignoring Add tabs even when detached.
     pub(super) fn issue_custom(&self, cx: &mut Context<Self>) -> Option<u32> {
         self.backend.update(cx, |b, _| {
             let taken = || {
                 b.chart_specs
                     .iter()
-                    .filter(|s| s.group == self.group && s.num >= CUSTOM_NUM_BASE)
+                    .filter(|s| s.group == self.group)
                     .map(|s| s.num)
                     .chain(super::blocks::declared_sets(b, &self.group))
                     .chain(
@@ -258,6 +258,7 @@ impl ChartTabs {
                         Tab::Custom(num, _) => Some(*num),
                         _ => None,
                     }))
+                    .filter(|&n| n >= CUSTOM_NUM_BASE)
             };
             let next = taken().max().unwrap_or(CUSTOM_NUM_BASE - 1).checked_add(1);
             let floor = b

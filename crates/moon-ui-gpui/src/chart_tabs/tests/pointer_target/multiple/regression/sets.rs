@@ -238,6 +238,21 @@ fn sequence(name: &str, prefix: &'static [Step], mut seed: u32) {
     );
 }
 
+/// Counting detached Add tabs as sets gives the first comparison an invalid number.
+#[test]
+fn first_comparison_after_detaching_add() {
+    run("sets::first_comparison_after_detaching_add", |s| {
+        s.add_tab(7, &[THIRD]);
+        s.tabs(|t, c| t.detach(Tab::Add(7, ChartBucket::Shared), None, c));
+        s.tabs(|t, c| {
+            assert_eq!(t.detached[0].0, 7);
+            t.open_compare_with(key(FIRST), key(SECOND), c);
+            assert_eq!(t.active, Tab::Custom(100_000, ChartBucket::Shared));
+        });
+        close_windows(s);
+    });
+}
+
 /// Returning a detached projection must not recursively lease its lender.
 #[test]
 fn detached_return() {
