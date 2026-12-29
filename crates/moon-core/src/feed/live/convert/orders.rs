@@ -894,7 +894,7 @@ fn diag_order_batch(server_id: u64, snap: &moonproto::MoonStateSnapshot, rows: &
         // trade, so print them beside the state that produced them.
         crate::order_diag::line(&format!(
             "{} uid={} market={} status={} pending={} cond={:?} buy={} filled={} short={} \
-             size={} remaining={} t_create={} t_sell_create={} t_entry_fill={}",
+             size={} remaining_size={} t_create={} t_sell_create={} t_entry_fill={}",
             crate::feed::core_label(server_id),
             r.uid,
             r.market,

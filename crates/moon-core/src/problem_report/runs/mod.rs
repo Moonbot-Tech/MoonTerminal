@@ -3,7 +3,7 @@
 mod crash;
 mod record;
 mod verdict;
-pub use verdict::{Assessment, Verdict, newest_unseen, verdict};
+pub use verdict::{Assessment, Kind, Verdict, newest_unseen, verdict};
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub use crash::{CrashLog, CrashRecord, Incident, catch_unwind, catching};
-pub use record::{Fact, Facts, OpenFreeze, RunRecord, State};
+pub use record::{Fact, Facts, OpenFreeze, RunRecord, State, WriterHistory};
 
 use crate::config::paths;
 use crate::util::now_unix_ms_i64;
@@ -34,6 +34,28 @@ static CURRENT: OnceLock<Current> = OnceLock::new();
 struct Current {
     crash: CrashLog,
     facts: Mutex<Facts>,
+    logging: Mutex<record::Logging>,
+}
+
+/// Keep transitions in memory until the watchdog publishes them, without I/O on the UI.
+pub(crate) fn note_logging(now: i64, enabled: bool) {
+    if let Some(mut log) = CURRENT
+        .get()
+        .and_then(|current| current.logging.lock().ok())
+    {
+        log.changed(now, enabled);
+        LOG_REVISION.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// The live report and the watchdog must see the same history between checkpoints.
+pub(super) fn capture_logging(run: &mut RunRecord) {
+    if let Some(log) = CURRENT
+        .get()
+        .and_then(|current| current.logging.lock().ok())
+    {
+        log.copy_to(run);
+    }
 }
 
 /// An independent crash header can survive damage to both run slots.
@@ -126,6 +148,7 @@ impl RunOwner {
             .set(Current {
                 crash,
                 facts: Mutex::default(),
+                logging: Mutex::default(),
             })
             .map_err(|_| io::Error::other("run already open"))?;
         Ok(Self { writer })
@@ -152,7 +175,7 @@ impl RunOwner {
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
         run.last_alive = now;
         run.freeze = freeze;
-        run.disk_logging = crate::applog::file_logging_enabled();
+        capture_logging(run);
         self.writer
             .save(facts.then(|| snapshot(now)).flatten(), recovered != 0)?;
         if let Some(log) = crash_log().filter(|_| recovered != 0) {
@@ -182,9 +205,9 @@ impl RunOwner {
         let previous = run.clone();
         run.state = state;
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
-        run.disk_logging = crate::applog::file_logging_enabled();
         run.last_alive = now;
         run.quitting_at.get_or_insert(now);
+        capture_logging(run);
         run.freeze = None;
         let mut result = self.writer.save(facts, true);
         if clean && result.is_err() {
@@ -210,6 +233,11 @@ fn snapshot(now: i64) -> Option<Facts> {
     Some(facts)
 }
 
+/// Pair the live writer intervals with this launch, even before the next facts checkpoint.
+pub fn current_facts() -> Option<(&'static str, Facts)> {
+    Some((crash_log()?.native_file().0, snapshot(now_unix_ms_i64())?))
+}
+
 /// Append one observation without holding a lock across I/O.
 pub fn note(fact: Fact) {
     if let Some(mut facts) = CURRENT.get().and_then(|c| c.facts.lock().ok()) {
@@ -223,7 +251,10 @@ fn set_link_drops(facts: &mut Facts, snapshots: Vec<(u64, super::link_drops::Dro
         .entries
         .retain(|f| !matches!(f, Fact::LinkDrop { .. }));
     for (uid, snapshot) in snapshots {
-        facts.omitted |= snapshot.count > snapshot.drops.len() as u64;
+        if snapshot.count > snapshot.drops.len() as u64 && !facts.omitted {
+            facts.writers = Some(WriterHistory::Complete);
+            facts.omitted = true;
+        }
         for drop in snapshot.drops {
             facts.push(Fact::LinkDrop {
                 uid,

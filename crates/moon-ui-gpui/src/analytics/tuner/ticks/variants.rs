@@ -921,7 +921,7 @@ impl AnalyticsView {
                     started.elapsed().as_millis(),
                     match &result {
                         Ok(found) => format!(
-                            "found {:?}, train {:.4} vs base {:?} vs fact {:.4}, holdout {:?} vs base {:?} vs fact {:?}, holdout_loses {}",
+                            "found {:?}, train_profit={:.4} vs base_profit={:?} vs fact_profit={:.4}, holdout_profit={:?} vs base_profit={:?} vs fact_profit={:?}, holdout_loses {}",
                             found.values,
                             found.train.profit,
                             found.base_train.as_ref().map(|b| b.profit),

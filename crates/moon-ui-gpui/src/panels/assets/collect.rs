@@ -325,7 +325,7 @@ impl AssetsView {
                 );
                 for r in &cd.assets.rows {
                     log::error!(
-                        "[assets_diag]   market={} coin={} pos_size={} qty={} qty_full={} value={:.2} min_lot={:.2} price={}",
+                        "[assets_diag]   market={} coin={} pos_size={} qty={} qty_full={} value={:.2} min_lot_usd={:.2} price={}",
                         r.market,
                         r.coin,
                         r.pos_size,

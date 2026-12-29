@@ -1342,12 +1342,12 @@ impl MarketDataSource {
             .flatten();
         let min_order_usd = super::min_order_floor(unit, min_qty, min_lot_value, quote_rate);
         // Printed because the figures this decision rests on are otherwise invisible from the
-        // outside, and getting it wrong sizes a REAL order. `min_lot` rides along beside the floor
-        // so an absent floor says WHICH absence it was — no price tick yet (`min_lot=0`) against a
+        // outside, and getting it wrong sizes a REAL order. The lot value beside the floor
+        // distinguishes a missing price tick (zero lot value) from a
         // quote this core cannot price (a lot value with no floor beside it). Called once per
         // order, never per frame.
         log::info!(
-            "{} market {market} order size rules: {unit:?} min_qty={min_qty} min_order={min_order_usd:?} (quote={quote:?}, contract_size={contract_size}, min_lot={min_lot_value}, futures_type={settlement})",
+            "{} market {market} order size rules: {unit:?} min_qty={min_qty} min_order_usd={min_order_usd:?} (quote={quote:?}, contract_size={contract_size}, min_lot_value={min_lot_value}, futures_type={settlement})",
             crate::feed::core_label(core)
         );
         Some(OrderSizeRules {

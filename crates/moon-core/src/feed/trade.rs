@@ -84,10 +84,10 @@ fn order_side(short: bool) -> OrderSide {
     }
 }
 
-/// An absent manual strategy differs from an unresolved strategy id.
+/// A manual order has no strategy field that could absorb its failure message.
 pub(super) fn order_strategy(id: Option<u64>) -> impl std::fmt::Display {
     std::fmt::from_fn(move |f| match id {
-        None => f.write_str("strat=none"),
+        None => f.write_str("manual"),
         Some(_) => write!(f, "{}", crate::feed::strat_label(id, "")),
     })
 }

@@ -73,6 +73,7 @@ env_logger = "0.11"
 # installed once, so a runtime-swappable filter cannot come from it. Already in the tree as
 # env_logger's own dependency, so this direct edge adds no crate and no build time.
 env_filter = "2"
+regex.workspace = true
 
 # Language based on the system locale (config/lang.rs::from_system).
 sys-locale = "0.3"

@@ -1,0 +1,184 @@
+//! Field vocabulary shared by the credential and ordinary value passes.
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Key,
+    Core,
+    Strategy,
+    Group,
+    Preset,
+    Name,
+    Address,
+    Path,
+    Id,
+    Sum,
+}
+
+/// Field names are split into lower-case components before looking up their class.
+pub(super) fn kind(part: &str) -> Option<Kind> {
+    Some(match part {
+        "key" | "token" | "secret" | "password" | "passwd" | "pass" | "pwd" | "auth"
+        | "authorization" | "bearer" | "seed" | "cookie" | "пароль" | "ключ" | "токен"
+        | "секрет" | "apikey" | "apisecret" | "passphrase" | "mnemonic" | "credential"
+        | "credentials" | "privatekey" | "signature" | "sign" | "jwt" | "session" | "пасс"
+        | "пассворд" | "пароля" | "паролем" | "паролю" | "пароли" | "паролей" | "ключа"
+        | "ключом" | "ключу" | "ключи" | "ключей" | "секрета" | "секретом" | "секреты"
+        | "секретов" | "токена" | "токеном" | "токены" | "токенов" => {
+            Kind::Key
+        }
+        "core" | "server" | "srv" | "ядро" | "сервер" => Kind::Core,
+        "strat" | "strategy" | "стратегия" => Kind::Strategy,
+        "group" | "workspace" | "группа" => Kind::Group,
+        "preset" | "пресет" => Kind::Preset,
+        "name" | "login" | "account" | "acc" | "email" | "имя" | "логин" | "аккаунт" => {
+            Kind::Name
+        }
+        "host" | "hostname" | "ip" | "addr" | "address" | "endpoint" | "url" | "адрес" | "хост" => {
+            Kind::Address
+        }
+        "path" | "dir" | "folder" | "file" | "путь" | "папка" | "файл" => Kind::Path,
+        "chat" | "user" | "username" | "usr" | "чат" => Kind::Id,
+        "size" | "qty" | "amount" | "usd" | "usdt" | "balance" | "equity" | "pnl" | "profit"
+        | "margin" | "notional" | "total" | "value" | "tp" | "размер" | "баланс" | "сумма"
+        | "прибыль" | "объём" => Kind::Sum,
+        _ => return None,
+    })
+}
+
+pub(super) const SUFFIXES: &[&str] = &[
+    "id", "name", "label", "title", "value", "total", "base", "str",
+];
+
+/// Abbreviated monetary fields in market diagnostics.
+pub(super) const TURNOVER: &[&str] = &["tp_b", "tp_l", "tp_s"];
+
+/// Common prose, durations and diagnostics which also occur in ticker inventories.
+pub(super) const ORDINARY_UNITS: &[&str] = &[
+    "ms", "s", "m", "h", "d", "not", "one", "in", "id", "me", "on", "for", "any", "all", "open",
+    "and", "the", "out", "now", "new", "off", "low", "high", "next", "over", "per", "day", "min",
+    "sec", "time", "from", "with", "left", "sent", "last", "first", "more", "near", "back", "up",
+];
+
+/// Report aliases and sink markers that angle brackets cannot turn into strategies.
+pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+)>";
+
+/// Only paths rooted at workspace crates have diagnostic provenance in ordinary text.
+pub(super) const CRATES: &[&str] = &[
+    "moonterminal",
+    "moon_core",
+    "moon_app",
+    "moon_chart",
+    "moon_ai",
+    "moon_backtest",
+    "moon_core_settings",
+    "moon_market_record",
+    "moon_remote",
+    "moon_report_model",
+    "moon_strategy_ops",
+    "moon_tape_model",
+    "moon_tg",
+    "moon_station",
+];
+
+/// File suffixes that would otherwise look like top-level domains.
+pub(super) const EXTENSIONS: &[&str] = &[
+    "txt", "log", "dll", "exe", "toml", "png", "dmp", "rs", "sqlite", "json", "enc", "db", "yml",
+    "yaml", "zip", "html",
+];
+
+/// Diagnostic counters that use the same colon separator as a port.
+pub(super) const COUNTERS: &[&str] = &[
+    "code", "line", "column", "col", "status", "error", "errno", "http", "pid", "tid", "order",
+    "id",
+];
+
+/// Exact stream names in subscription diagnostics.
+pub(super) const STREAMS: &[&str] = &[
+    "aggtrade",
+    "trade",
+    "bookticker",
+    "ticker",
+    "miniticker",
+    "depth",
+    "markprice",
+    "forceorder",
+];
+
+/// The entire suffix of a resolved value must consist of errors. Trading terms can be names.
+pub(super) fn error_word(word: &str) -> bool {
+    matches!(
+        word,
+        "lost"
+            | "failed"
+            | "timeout"
+            | "denied"
+            | "refused"
+            | "reset"
+            | "closed"
+            | "connection"
+            | "connected"
+            | "disconnected"
+            | "stopped"
+            | "not"
+            | "found"
+            | "unknown"
+            | "error"
+            | "code"
+            | "os"
+            | "busy"
+            | "missing"
+            | "unavailable"
+            | "offline"
+            | "rejected"
+            | "ошибка"
+            | "отказ"
+            | "отключено"
+            | "недоступно"
+            | "недоступна"
+            | "остановлена"
+    )
+}
+
+/// A case-folded collision with a trading term or log heading alone is weak evidence of a name.
+pub(super) fn diagnostic_word(word: &str) -> bool {
+    COUNTERS.contains(&word)
+        || error_word(word)
+        || matches!(
+            word,
+            "long"
+                | "short"
+                | "buy"
+                | "sell"
+                | "stop"
+                | "live"
+                | "side"
+                | "limit"
+                | "market"
+                | "price"
+                | "position"
+                | "trade"
+                | "cancel"
+                | "open"
+                | "close"
+                | "fill"
+                | "filled"
+                | "pending"
+                | "started"
+                | "restarted"
+                | "sent"
+                | "opened"
+                | "online"
+                | "запущена"
+                | "info"
+                | "warn"
+                | "warning"
+                | "debug"
+                | "trace"
+                | "panic"
+                | "feed"
+                | "candle"
+                | "true"
+                | "false"
+                | "none"
+        )
+}

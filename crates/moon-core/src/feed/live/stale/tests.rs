@@ -33,7 +33,7 @@ fn drop_details_exclude_private_payloads() {
     };
     assert_eq!(
         command_detail(&pending),
-        "PlacePendingOrder market=UNIT side=short trigger=42 size=2.5 strat=none"
+        "PlacePendingOrder market=UNIT side=short trigger=42 size=2.5 manual"
     );
     for (start, expected) in [
         (true, "StrategiesAction Start"),
@@ -49,7 +49,7 @@ fn drop_details_exclude_private_payloads() {
     }
     assert_eq!(
         crate::feed::trade::order_strategy(None).to_string(),
-        "strat=none"
+        "manual"
     );
     assert_eq!(
         crate::feed::trade::order_strategy(Some(0)).to_string(),

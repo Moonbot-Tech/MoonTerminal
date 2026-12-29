@@ -9,6 +9,7 @@ moon-ai/src/mcp/recorded_archive.rs | self.view!=WindowView::Spans||(self.offset
 moon-ai/src/mcp/recorded_archive.rs | self.view==WindowView::Spans||self.view==detail,"allowed views for this source: spans, {name}" | Archive view keyword.
 moon-ai/src/mcp/tools.rs | tool_available(&name,can_act(&access)),auth::Denied("action requires a scope absent from this a | Tool identifier tested for authorization, absent from the message.
 moon-ai/src/mcp/tunnel.rs | "mcp tunnel: command headers {:?}, subject={}",headers.keys().collect::<Vec<_>>(),subject.is_some() | Reports subject presence as a boolean.
+moon-app/src/manual_trading/sizing.rs | exit.take_profit_mode | The take-profit mode is an enum, not a profit amount.
 moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::MissingStrategy(name.to_string()) | Typed refusal shown to the trader.
 moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::QuoteMismatch{core,account:account.unwrap_or_default().trim().to_string(),m | Market quote currency in a typed order refusal.
 moon-backtest/src/library.rs | InstallError::Damaged(path) | Backtest library under the masked application data root.
@@ -83,6 +84,7 @@ moon-core/src/db/reader_open.rs | read_fail::io_fail(ctx,path,&e) | Application 
 moon-core/src/db/reader_open.rs | |error|{ReadFail::failed(FailKind::ReplicaAccessDenied,error.to_string(),&path,"reports: access after reade | Application database or recovery file under the masked data root.
 moon-core/src/db/reader_open.rs | |error|{ReadFail::failed(FailKind::ReplicaAccessDenied,error.to_string(),&path,"reports: access",FailCode::None,)} | Application database or recovery file under the masked data root.
 moon-core/src/db/reader_open.rs | |e|read_fail::read_fail_at("отчёты(reader)",&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/db/rep.rs | done.page_count,done.total_rows,done.epoch | Count of replicated rows.
 moon-core/src/db/rep.rs | "reports(rep): added column '{name}' {sql_spec} for core schema {core_uid}" | Database column name from schema.
 moon-core/src/db/rep.rs | "reports(rep): replica index {} built in {index_took:?} (one-off)",index.name | Replica schema index name.
 moon-core/src/db/rep.rs | rusqlite::Error::InvalidParameterName(name) | SQLite schema identifier.
@@ -134,6 +136,7 @@ moon-core/src/moonbot_windows.rs | "create {}",dir.display() | Installer window 
 moon-core/src/moonbot_windows.rs | "read {}",dir.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
 moon-core/src/moonbot_windows.rs | "the archive entry {name:?} points outside its folder" | Installer archive entry or extraction error for the setup dialog.
 moon-core/src/moonbot_windows.rs | "write {}",path.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
+moon-core/src/problem_report/clean/labels.rs | "пресет «{name}»" | Shipped preset name in the finished report.
 moon-core/src/session/commands.rs | "the core already trades on deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.
 moon-core/src/session/commands.rs | "the core does not list deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.
 moon-core/src/strat_db/backup.rs | "strategy database source is not a file: {}",path.display() | Application database or recovery file under the masked data root.
@@ -271,8 +274,32 @@ moon-ui-gpui/src/strategies/distribution/edit_view.rs | "distribution: {name} of
 moon-ui-gpui/src/strategies/tree/dialogs.rs | t!("strat.rename_taken",name=name).to_string() | Localized strategy rename refusal for the dialog.
 moon-ui-gpui/src/strategies/triggers/matrix.rs | "{core_name}: {error}" | Strategy editor controls and notifications.
 moon-ui-gpui/src/update.rs | "missing update {label} argument" | Updater process or option identifier.
+moon-ui-gpui/src/backend/core_new.rs | check.mem_available_mb,check.mem_total_mb,check.ufw_active | Server memory capacity in MiB.
 moon-ui-gpui/src/update.rs | "timed out waiting for {label}" | Updater process or option identifier.
 moon-ui-gpui/src/update.rs | "{label} process exited with {status}" | Updater process or option identifier.
 moon-ui-gpui/src/window/detached.rs | "panel:{group}/{panel}" | Detached window key and title.
 moon-ui-gpui/src/window/detached.rs | "{} · {}",crate::persistence::panel_meta::panel_title(&self.panel),self.group | Detached window key and title.
 moon-ui-gpui/src/window/windowing.rs | "{APP_ID}.{group}" | Platform window id.
+moon-core/src/feed/live/archive_probe.rs | avg_trade_qty,trade_avg_price,size_if_base,size_if_base/avg_trade_qty,size_if_quote,size_if_quote/avg_trade_qty,mini_avg_price | Public exchange archive volumes used to infer candle units.
+moon-core/src/local_core/sys.rs | "{SETUP}: {} bytes",entry.size() | Installer entry length in bytes.
+moon-core/src/market/trade_replay/settings.rs | cfg.trade_replay.margin_s,cfg.trade_replay.long_position_min | Recording window duration.
+moon-market-record/src/price/mod.rs | points*std::mem::size_of::<ring::Point>()/1_000_000 | Memory occupied by the price history.
+moon-market-record/src/store/trade/mod.rs | report.spans_total,report.bytes_dropped,report.bytes_total | Cache span and byte counts.
+moon-remote/src/station.rs | applied.margin_s,applied.long_position_min | Applied tape window duration.
+moon-report-model/src/valuation/resolver.rs | "invalid two-leg rate {rate_usdt}" | Public conversion rate.
+moon-station/src/cores.rs | "[terminal] version {value} is not a release tag | Terminal version string.
+moon-station/src/main.rs | "status: {ready}/{total} cores ready" | Connected core count.
+moon-station/src/main.rs | "status: {ready}/{total} cores ready; not ready: {}" | Connected core count with failures.
+moon-station/src/main.rs | moon_core::market::trade_replay::margin_ms()/1_000 | Recording window duration.
+moon-station/src/storage.rs | disk.free_bytes/1_000_000,disk.total_bytes/1_000_000,reserve(disk.total_bytes)/1_000_000 | Disk capacity in MB.
+moon-ui-gpui/src/analytics/tuner/ticks/fetch/autoload.rs | ticks autoload pass {attempt}: {total} deal(s) considered | Number of deals considered for download.
+moon-ui-gpui/src/analytics/tuner/ticks/fetch/job.rs | st.done,st.total,position+1,answered.as_millis() | Fetch progress counters.
+moon-ui-gpui/src/analytics/tuner/ticks/state.rs | ticks search: stopped by Stop at {}/{total} restart(s) | Restart count on manual stop.
+moon-ui-gpui/src/analytics/tuner/ticks/state.rs | ticks search: stopped by {} at {}/{total} restart(s) | Restart count on interrupted search.
+moon-ui-gpui/src/analytics/tuner/ticks/variants/probe.rs | ticks search probe: #{seq} {done}/{total} restart(s) done | Restart count in the progress probe.
+moon-ui-gpui/src/backend/station/strategies_sync.rs | "{} strategies failed, the rest went through",failures.total | Failed strategy count.
+moon-ui-gpui/src/backend/station/strategies_sync.rs | count.differed,count.taken,count.sent,failures.total,count.unmatched | Strategy synchronization counts.
+moon-ui-gpui/src/gpu_cli.rs | "--present-mode {value}: unknown mode | GPU presentation mode.
+moon-ui-gpui/src/settings/layout_probe.rs | f32::from(b.size.width) | Settings control bounds in pixels.
+moon-ui-gpui/src/settings/storage/trades_cleanup.rs | report.spans_dropped,report.spans_cut,report.prints_dropped,report.bytes_dropped,report.bytes_total | Deleted spans, prints and bytes.
+moon-ui-gpui/src/settings/storage/trades_cleanup/startup.rs | preview.report.prints_dropped,preview.report.bytes_dropped,preview.report.bytes_total | Startup cleanup print and byte counts.

@@ -75,10 +75,21 @@ impl Fact {
     }
 }
 
+/// Only discarded writers can make a labelled line ambiguous.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum WriterHistory {
+    Complete,
+    LostThrough(i64),
+    OpenLost,
+}
+
 /// The bounded, infrequently written portion of a checkpoint.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Facts {
     pub omitted: bool,
+    /// Old pages with only an omission flag cannot prove which facts were discarded.
+    #[serde(default)]
+    pub writers: Option<WriterHistory>,
     pub entries: Vec<Fact>,
 }
 
@@ -95,25 +106,52 @@ impl Facts {
         });
     }
 
-    /// Keep observations in display order, evicting only the earliest completion.
+    /// Keep independent count limits so link churn cannot displace a writer.
     pub(super) fn push(&mut self, fact: Fact) {
         self.expire(fact.time());
+        let writer = matches!(fact, Fact::LogFile { .. });
         let index = self
             .entries
             .partition_point(|old| old.time() <= fact.time());
         self.entries.insert(index, fact);
-        if self.entries.len() > 1024 {
-            if let Some((index, _)) = self
-                .entries
-                .iter()
-                .enumerate()
-                .filter_map(|(i, f)| Some((i, f.end()?)))
-                .min_by_key(|&(_, end)| end)
-            {
-                self.entries.remove(index);
-                self.omitted = true;
-            }
+        if self.entries.len() <= 1024 {
+            return;
         }
+        let group = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| matches!(f, Fact::LogFile { .. }) == writer);
+        if group.clone().count() <= 1024 {
+            return;
+        }
+        if let Some((index, _)) = group
+            .filter(|(_, f)| !writer || f.end().is_some())
+            .min_by_key(|(_, f)| (f.end().is_none(), f.end()))
+        {
+            let lost = self.entries.remove(index);
+            self.note_loss(&lost);
+        }
+    }
+
+    /// An older reader sees the conservative aggregate flag even on a writer-only loss.
+    fn note_loss(&mut self, fact: &Fact) {
+        let history = if self.omitted {
+            self.writers.unwrap_or(WriterHistory::OpenLost)
+        } else {
+            WriterHistory::Complete
+        };
+        self.omitted = true;
+        self.writers = Some(match (fact, history) {
+            (Fact::LogFile { to: None, .. }, _) => WriterHistory::OpenLost,
+            (Fact::LogFile { to: Some(end), .. }, WriterHistory::Complete) => {
+                WriterHistory::LostThrough(*end)
+            }
+            (Fact::LogFile { to: Some(end), .. }, WriterHistory::LostThrough(old)) => {
+                WriterHistory::LostThrough(old.max(*end))
+            }
+            _ => history,
+        });
     }
 
     /// A retry can bridge an idle gap only while it belongs to a single core.
@@ -130,7 +168,8 @@ impl Facts {
                 && !self.entries.iter().any(|f| {
                     matches!(f,
                 Fact::LogFile { uid: other, file: name, from, to }
-                if *other != uid && *name == file && *from <= now && to.is_none_or(|t| t >= end))
+                if ((*other != uid && *name == file) || (*other == uid && *name != file))
+                    && *from <= now && to.is_none_or(|t| t >= end))
                 })
         });
         if let Some(Fact::LogFile { from, to, .. }) = reusable.and_then(|i| self.entries.get_mut(i))
@@ -156,29 +195,29 @@ impl Facts {
         }
     }
 
-    /// Fit escaped bytes by completion, then restore chronological display order.
+    /// Shrink only the checkpoint copy. Even an oversized set of open writers must fit.
     fn encode(&mut self) -> io::Result<Vec<u8>> {
         let bytes = serde_json::to_vec(self)?;
         if bytes.len() <= LIMIT {
             return Ok(bytes);
         }
-        self.entries
-            .sort_by_key(|fact| (fact.end().is_none(), fact.end()));
+        self.entries.sort_by_key(|fact| {
+            (
+                matches!(fact, Fact::LogFile { .. }),
+                fact.end().is_none(),
+                fact.end(),
+            )
+        });
         let mut size = bytes.len();
-        let mut count = 0;
-        for fact in &self.entries {
-            if fact.end().is_none() {
-                return Err(io::Error::other("open run intervals exceed the fact page"));
-            }
-            size -= serde_json::to_vec(fact)?.len() + 1;
-            count += 1;
-            if size <= LIMIT {
-                break;
-            }
+        let mut entries = std::mem::take(&mut self.entries).into_iter();
+        // Reserve room for the omission flag and the longest serialized loss timestamp.
+        while size.saturating_add(64) > LIMIT {
+            let Some(fact) = entries.next() else { break };
+            size = size.saturating_sub(serde_json::to_vec(&fact)?.len() + 1);
+            self.note_loss(&fact);
         }
-        self.entries.drain(..count);
+        self.entries = entries.collect();
         self.entries.sort_by_key(Fact::time);
-        self.omitted = true;
         Ok(serde_json::to_vec(self)?)
     }
 }
@@ -203,6 +242,9 @@ pub struct RunRecord {
     pub opening_report: bool,
     pub seen: bool,
     pub disk_logging: bool,
+    /// Last sixteen observed changes, in UTC milliseconds, with the new setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_changes: Option<Vec<(i64, bool)>>,
     #[serde(skip)]
     pub facts: Facts,
 }
@@ -227,7 +269,32 @@ impl RunRecord {
             opening_report: false,
             seen: false,
             disk_logging: crate::applog::file_logging_enabled(),
+            disk_changes: Some(Vec::new()),
             facts: Facts::default(),
+        }
+    }
+}
+
+/// Launch-local transitions shared by reports and heartbeat headers.
+#[derive(Default)]
+pub(super) struct Logging {
+    changes: Vec<(i64, bool)>,
+}
+
+impl Logging {
+    /// Only actual transitions reach this point. Bound the serialized header.
+    pub(super) fn changed(&mut self, now: i64, enabled: bool) {
+        self.changes.push((now, enabled));
+        self.changes.drain(..self.changes.len().saturating_sub(16));
+    }
+
+    /// Replace the previous snapshot, preserving the initial setting until the first switch.
+    pub(super) fn copy_to(&self, run: &mut RunRecord) {
+        if let Some(&(_, enabled)) = self.changes.last() {
+            run.disk_logging = enabled;
+            run.disk_changes
+                .get_or_insert_default()
+                .clone_from(&self.changes);
         }
     }
 }
@@ -239,6 +306,9 @@ struct Slot {
     page: u8,
     length: u32,
     checksum: u32,
+    /// An older page remains readable after an I/O failure but cannot prove ownership.
+    #[serde(default)]
+    stale: bool,
     run: RunRecord,
 }
 
@@ -258,6 +328,7 @@ impl Writer {
                 page: 1,
                 length: 0,
                 checksum: 0,
+                stale: false,
                 run,
             },
         };
@@ -270,26 +341,45 @@ impl Writer {
         &mut self.slot.run
     }
 
-    /// Write changed facts before publishing their reference, preserving the previous slot on failure.
+    /// Keep publishing liveness even when a new fact page would exceed the disk quota.
     pub(super) fn save(&mut self, facts: Option<Facts>, sync: bool) -> io::Result<()> {
+        self.save_with(facts, sync, |file, bytes| file.write_all(bytes))
+    }
+
+    /// Publish the new reference only after the entire page is written. A failed page
+    /// leaves the last committed checksum intact so an identical retry still writes.
+    pub(super) fn save_with(
+        &mut self,
+        facts: Option<Facts>,
+        sync: bool,
+        write_page: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut next = Slot {
             sequence: self.slot.sequence + 1,
             page: self.slot.page,
             length: self.slot.length,
             checksum: self.slot.checksum,
+            stale: self.slot.stale,
             run: self.slot.run.clone(),
         };
-        if let Some(mut facts) = facts {
+        let page_result = (|| -> io::Result<()> {
+            let Some(mut facts) = facts else {
+                return Ok(());
+            };
+            next.stale = true;
             let bytes = facts.encode()?;
             let checksum = crc32fast::hash(&bytes);
             if checksum != next.checksum || bytes.len() != next.length as usize {
-                next.page ^= 1;
+                let page = next.page ^ 1;
+                self.file.seek(SeekFrom::Start(page_offset(page)))?;
+                write_page(&mut self.file, &bytes)?;
+                next.page = page;
                 next.length = bytes.len() as u32;
                 next.checksum = checksum;
-                self.file.seek(SeekFrom::Start(page_offset(next.page)))?;
-                self.file.write_all(&bytes)?;
             }
-        }
+            next.stale = false;
+            Ok(())
+        })();
         let bytes = serde_json::to_vec(&next)?;
         if bytes.len() + 8 > HEADER as usize {
             return Err(io::Error::other("run header too large"));
@@ -304,7 +394,7 @@ impl Writer {
             self.file.sync_data()?;
         }
         self.slot = next;
-        Ok(())
+        page_result
     }
 }
 
@@ -339,6 +429,10 @@ fn read_slot(file: &mut File, index: u64, id: &str) -> Option<Slot> {
         return None;
     }
     slot.run.facts = serde_json::from_slice(&bytes).ok()?;
+    if slot.stale {
+        slot.run.facts.omitted = true;
+        slot.run.facts.writers = Some(WriterHistory::OpenLost);
+    }
     Some(slot)
 }
 

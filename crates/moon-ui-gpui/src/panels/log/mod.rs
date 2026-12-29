@@ -444,7 +444,7 @@ impl LogPanel {
     /// Reads the current selection in full, for the first load and after any change of source.
     ///
     /// Live reads the local ring, one core ring, every scoped core, or the selected exchange's
-    /// current membership. Named takes at most `VIEW_LIMIT` rows from the prepared page.
+    /// current membership. Named corrects at most `VIEW_LIMIT` disk rows on the report clock.
     ///
     /// Args:
     ///     b: Backend providing live core stores and file-independent source state.
@@ -492,27 +492,11 @@ impl LogPanel {
             LogFile::Named(_) => {
                 let mut lines = self.named_page.page.lines().to_vec();
                 if let Some((uid, axis)) = &mut self.named_page.page.clock {
-                    if let LogSource::Core(id) = source
-                        && let Some(core) = b.session.store().core(*id)
-                        && let Some(offset_secs) = core.time_offset.offset_secs
-                    {
-                        axis.observe(
-                            *uid,
-                            moon_core::db::OffsetSegment {
-                                from_utc: core.time_offset.observed_at_utc.div_euclid(1000),
-                                offset_secs,
-                            },
-                        );
-                    }
-                    for line in &mut lines {
-                        if let Some(stamp) =
-                            jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S%.f", &line.ts)
-                                .ok()
-                                .and_then(moon_core::util::display_time::wall_millis)
-                        {
-                            line.ts = applog::ts_from_unix_ms(axis.to_utc_ms(stamp, *uid));
-                        }
-                    }
+                    let clock = match source {
+                        LogSource::Core(id) => b.session.store().core(*id).map(|c| c.time_offset),
+                        _ => None,
+                    };
+                    applog::clock::correct_disk_lines(axis, *uid, clock, &mut lines);
                 }
                 lines
             }
