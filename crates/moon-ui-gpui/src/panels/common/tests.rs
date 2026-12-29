@@ -242,12 +242,12 @@ impl gpui::Render for FirstStartDock {
 }
 
 /// Lay a table out as the first start does: at `widths[0]`, then at each next width, with no other
-/// repaint. After every width the columns must fill it exactly, or stand at `set` when given.
+/// repaint. The columns must reach the right edge without changing the saved widths.
 ///
 /// Args:
 ///     columns: The table's own column definitions, in source order.
 ///     set: Widths set by hand, by column key. Empty for a new profile. When given, every column has
-///         one and they fit into each of `widths`.
+///         one, none is a filler and the tab leaves every scaled width above its Fit floor.
 ///     widths: Widths of the tab, first frames first.
 pub(in crate::panels) fn assert_first_start(
     cx: &mut gpui::TestAppContext,
@@ -258,6 +258,7 @@ pub(in crate::panels) fn assert_first_start(
     use gpui::AppContext as _;
     cx.update(moon_ui::init);
     let keys: Vec<String> = columns.iter().map(|c| c.key.to_string()).collect();
+    let total: f32 = set.values().sum();
     let drawn = DrawnCells::new(vec![[0.0; 2]; keys.len()].into());
     let state = cx.new(|_| {
         let mut state = moon_ui::MoonDataTableState::new();
@@ -284,16 +285,20 @@ pub(in crate::panels) fn assert_first_start(
         });
         visual.run_until_parked();
         let drawn = drawn.borrow();
-        if set.is_empty() {
-            let right = drawn.last().expect("column")[1];
-            assert!(
-                (right - width).abs() <= 1.0,
-                "the columns end at {right} in a tab {width} wide"
-            );
-        } else {
+        let right = drawn.last().expect("column")[1];
+        assert!(
+            (right - width).abs() <= 1.0,
+            "the columns end at {right} in a tab {width} wide"
+        );
+        if !set.is_empty() {
+            // Fit also scales down on overflow. Either edge can round by half a pixel.
             for (key, cell) in keys.iter().zip(drawn.iter()) {
                 let shown = cell[1] - cell[0];
-                assert!((shown - set[key]).abs() <= 0.5, "{key} is {shown} wide");
+                let expected = width * set[key] / total;
+                assert!(
+                    (shown - expected).abs() <= 1.0,
+                    "{key} is {shown} wide, expected {expected} in a tab {width} wide"
+                );
             }
         }
         assert_eq!(
