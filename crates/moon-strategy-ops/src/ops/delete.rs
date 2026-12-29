@@ -105,7 +105,8 @@ impl DeleteTarget {
     }
 }
 
-/// Automation has already checked its own full preview before deleting this single row.
+/// Queue a delete by ID after checking only that the row is stopped and unchecked.
+/// Use [`DeleteTarget::submit`] to guard a prior selection against edits and moves.
 pub fn delete_stopped(wire: &impl StrategyWire, id: u64) -> Result<(), DeleteRefused> {
     delete(wire, id, None, "")
 }
