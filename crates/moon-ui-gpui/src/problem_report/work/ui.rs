@@ -18,7 +18,7 @@ use std::{
 /// All native guards remain on their owning thread.
 pub(super) struct Local {
     pub backend: Entity<Backend>,
-    pub vocabulary: super::known::Vocabulary,
+    pub seen: u64,
     #[cfg(any(windows, target_os = "macos"))]
     pub armed: Option<covers::Armed>,
 }
@@ -26,6 +26,7 @@ type Request = Box<dyn FnOnce(&mut Local, &mut App) + Send>;
 
 /// One producer per draft. Registering the waker and checking the queue are atomic.
 pub(super) struct Ui {
+    pub removed: moon_core::problem_report::clean::RemovedCores,
     send: Option<mpsc::Sender<Request>>,
     wake: Arc<Mutex<Option<Waker>>>,
 }
@@ -36,11 +37,11 @@ impl Ui {
         let (send, recv) = mpsc::channel::<Request>();
         let wake = Arc::new(Mutex::new(None));
         let shared = wake.clone();
-        let vocabulary = super::known::vocabulary(backend.read(cx));
+        let removed = super::history::attach(&backend, cx);
         cx.spawn(async move |cx| {
             let mut local = Local {
                 backend,
-                vocabulary,
+                seen: 0,
                 #[cfg(any(windows, target_os = "macos"))]
                 armed: None,
             };
@@ -64,6 +65,7 @@ impl Ui {
         })
         .detach();
         Self {
+            removed,
             send: Some(send),
             wake,
         }

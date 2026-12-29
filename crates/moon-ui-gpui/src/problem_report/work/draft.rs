@@ -45,6 +45,7 @@ impl Edits {
         match cmd {
             Command::Words(_, words) => {
                 self.words = words;
+                self.check_words = true;
                 self.quiet = Some(Instant::now() + Duration::from_millis(150));
                 self.repaint = true;
             }
@@ -361,17 +362,16 @@ impl Draft<'_> {
     /// Recheck transferred words even when an incident already had the same text.
     /// A settings change before save also invalidates the caption and file together.
     fn check_words(&mut self, cleaner: &mut Cleaner) -> Option<()> {
-        if !std::mem::take(&mut self.edits.check_words) || self.edits.words.is_empty() {
+        if !std::mem::take(&mut self.edits.check_words) {
             return Some(());
         }
         let snap = self.snapshot.as_mut()?;
-        if let Some(current) = self.current {
-            let Some(changed) = current()? else {
-                return Some(());
-            };
-            let mut values = snap.known.clone();
-            values.include(changed);
-            cleaner.refresh(values).ok()?;
+        if let Some(current) = self.current
+            && let Some(changed) = current()?
+        {
+            history::include(&mut snap.known, changed);
+            cleaner.refresh(snap.known.clone()).ok()?;
+            self.edits.dirty = true;
         }
         snap.input.words.clone_from(&self.edits.words);
         let next = compose::clean_words(&snap.input, cleaner);

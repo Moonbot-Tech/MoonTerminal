@@ -2,6 +2,97 @@
 use super::*;
 use moon_core::problem_report::logs::CleanRecord;
 
+/// A rename while typing must be hidden in the partial preview and stay hidden through
+/// another rename, a save and the transfer of the original words to another incident.
+#[test]
+fn session_names_survive_rechecks_and_replacement() {
+    use crate::problem_report::state;
+    use crate::test_support::fixtures;
+    use moon_core::problem_report::input::Origin;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::session_names_survive_rechecks_and_replacement"
+        ),
+        1,
+        |backend, cx| {
+            let make = |cx: &mut gpui::App| {
+                let press = Press {
+                    at: 100,
+                    pressed: Instant::now(),
+                    core: None,
+                    coin: None,
+                    from: None,
+                    origin: Origin::StatusBar,
+                };
+                let (_, visible) = ui::inventory(&backend, None, cx);
+                let snap = facts::snapshot(press, backend.read(cx), visible, cx);
+                let removed = history::attach(&backend, cx);
+                let cleaner = Cleaner::with_removed(snap.known.clone(), removed).unwrap();
+                let (commands, recv) = std::sync::mpsc::channel();
+                let (send, updates) = updates();
+                let mut worker = Draft::new(recv, send, vec![]);
+                worker.snapshot = Some(snap);
+                let mut editor = state::Draft::new(100, None, false, Work { commands, updates });
+                worker.initial_offers().unwrap();
+                let offers = editor.work.updates.try_recv().unwrap();
+                editor.update(offers);
+                (worker, editor, cleaner)
+            };
+            backend.update(cx, |b, _| b.config.servers[0].name = "CORE_A".into());
+            let (mut worker, editor, mut cleaner) = make(cx);
+            let mut state = state::State::new(editor);
+            let revision = std::cell::Cell::new(0);
+            let changes = std::cell::RefCell::new(None);
+            let current = || Some(changes.borrow_mut().take());
+            worker.current = Some(&current);
+            let refresh = |cx: &gpui::App| {
+                let mut seen = revision.get();
+                changes.replace(history::current(backend.read(cx), &mut seen, cx).map(|p| p.0));
+                revision.set(seen);
+            };
+            let receive = |state: &mut state::State| {
+                while let Ok(update) = state.draft.work.updates.try_recv() {
+                    state.draft.update(update);
+                }
+                let file = &state.draft.preview.as_ref().unwrap().text;
+                assert!(file.contains("stopped"));
+                assert!(!file.contains("CORE_A") && !file.contains("CORE_B"));
+            };
+            backend.update(cx, |b, _| b.config.servers[0].name = "CORE_B".into());
+            state.edit("CORE_A CORE_B stopped");
+            worker.drain().unwrap();
+            refresh(cx);
+            worker.compose(&mut cleaner, &[Source::Terminal]).unwrap();
+            receive(&mut state);
+            state.resume_words();
+            worker.drain().unwrap();
+            worker.compose(&mut cleaner, &[]).unwrap();
+            receive(&mut state);
+            backend.update(cx, |b, _| b.config.servers[0].name = "CORE_C".into());
+            state.draft.request();
+            worker.drain().unwrap();
+            assert!(worker.edits.save);
+            refresh(cx);
+            worker.compose(&mut cleaner, &[]).unwrap();
+            receive(&mut state);
+            backend.update(cx, |b, _| b.config.servers.clear());
+            let (mut next, editor, mut other) = make(cx);
+            state.replace(editor);
+            next.current = Some(&current);
+            revision.set(0);
+            refresh(cx);
+            next.drain().unwrap();
+            next.compose(&mut other, &[]).unwrap();
+            receive(&mut state);
+            state.swap();
+            worker.drain().unwrap();
+            worker.compose(&mut cleaner, &[]).unwrap();
+            receive(&mut state);
+        },
+    );
+}
+
 /// The first cleaned section must be readable before the next core finishes.
 pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     let (_commands, recv) = std::sync::mpsc::channel();

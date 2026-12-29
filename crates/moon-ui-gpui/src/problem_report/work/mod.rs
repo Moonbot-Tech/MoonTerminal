@@ -1,6 +1,7 @@
 //! One worker owns a draft, its cleaner, covered bodies and retained log records.
 mod adapter;
 mod draft;
+mod history;
 mod shots;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -57,7 +58,6 @@ fn collect_press(
 
 /// Defer to the end of the event so the initiating panel and its root are readable.
 pub fn begin(press: Press, cx: &mut App) -> Work {
-    log::info!(target:"moonterminal::problem_report","opened from {}",entry(&press.origin));
     let (commands, recv) = mpsc::channel();
     let (send, updates) = updates();
     cx.defer(move |cx| {
@@ -74,14 +74,20 @@ pub fn begin(press: Press, cx: &mut App) -> Work {
             .name("problem-report".into())
             .stack_size(8 << 20)
             .spawn(move || {
+                log::info!(
+                    target: "moonterminal::problem_report",
+                    "opened from {}",
+                    entry(&snapshot.input.origin)
+                );
                 serve(
                     snapshot,
                     &ui,
                     recv,
                     send,
                     || {
-                        let Some((mut values, keys)) =
-                            ui.read(|local, cx| local.vocabulary.refresh(local.backend.read(cx)))?
+                        let Some((mut values, keys)) = ui.read(|local, cx| {
+                            history::current(local.backend.read(cx), &mut local.seen, cx)
+                        })?
                         else {
                             return Some(None);
                         };
@@ -186,7 +192,12 @@ fn prepare(
     }
     known::include_keys(&mut snapshot.known, std::mem::take(&mut snapshot.keys))?;
     let _ = attempt(|| known::complete(&mut snapshot.known, &snapshot.markets));
-    let mut cleaner = Cleaner::new(snapshot.known.clone()).ok()?;
+    if let Some(current) = draft.current
+        && let Some(values) = current()?
+    {
+        history::include(&mut snapshot.known, values);
+    }
+    let mut cleaner = Cleaner::with_removed(snapshot.known.clone(), ui.removed.clone()).ok()?;
     draft.collect(snapshot, &mut cleaner, retake)?;
     Some(cleaner)
 }
