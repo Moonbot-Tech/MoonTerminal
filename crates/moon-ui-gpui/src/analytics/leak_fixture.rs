@@ -218,7 +218,6 @@ fn summary_data(core: String, suffix: char, profit: f64, fold: bool) -> Summary 
                 total: profit,
                 per_bucket: vec![profit * 2., -profit],
                 per_bucket_trades: vec![3, 1],
-                ..Default::default()
             })
             .collect(),
         ..Default::default()
