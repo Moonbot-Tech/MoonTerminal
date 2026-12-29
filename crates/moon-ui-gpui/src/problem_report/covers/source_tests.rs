@@ -244,6 +244,12 @@ const REQUIRED: &[(&str, &str, usize)] = &[
     ("panels/log/view.rs", "covered_whole(panel)", 1),
     ("panels/assets/balances.rs", "covered_sum(text)", 1),
     ("panels/assets/table.rs", "pinned_core(", 1),
+    (
+        "screener/table.rs",
+        "private_cell(Kind::Name(Alias::Core(r.core)),e.core_name.clone()",
+        1,
+    ),
+    ("screener/table.rs", "private_cell(Kind::Sum,", 3),
     ("panels/report/controls.rs", "pinned_core(", 1),
     (
         "panels/report/controls.rs",

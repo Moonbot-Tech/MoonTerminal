@@ -60,13 +60,19 @@ impl gpui::GpuCanvasDriver for Probe {
                 .any(|r| r.cover == Some(Kind::Name(Alias::Core(7))))
         );
         assert!(first.iter().any(|r| r.text == "10%" && r.cover.is_none()));
+        for setup in ["3x", "cross"] {
+            assert!(
+                first.iter().any(|r| r.text == setup && r.cover.is_none()),
+                "{first:?}"
+            );
+        }
         assert!(first.iter().any(|r| r.text == "420" && r.cover.is_none()));
         assert!(
             first
                 .iter()
                 .any(|r| r.text == "731" && r.cover == Some(Kind::Sum))
         );
-        for amount in ["71.25", "82.25"] {
+        for amount in ["71.25", "82.25", "63.25"] {
             assert!(
                 first
                     .iter()
@@ -108,6 +114,9 @@ fn collect(ctx: &mut GpuCanvasTextContext<'_>, second: bool) -> anyhow::Result<V
         (Field::OpenPnlMoney, "12.11", "12.12"),
         (Field::CoinBalance, "44.71", "44.72"),
         (Field::SessionProfit, "55.31", "55.32"),
+        (Field::LiqPrice, "63.25", "63.26"),
+        (Field::Leverage, "3x", "3x"),
+        (Field::MarginMode, "cross", "cross"),
         (Field::OpenPnlPct, "10%", "10%"),
         (Field::LastPrice, "150", "150"),
     ];

@@ -14,26 +14,52 @@ impl DetectsPanel {
         super::super::strip::render(&[item].into(), &[0], 1., cx, |_| |_, _, _| {})
     }
 
-    /// Use the real chip layout including the core badge and fitted strategy name.
+    /// Keep the shipped and user-defined badge paths in the same card.
     pub(crate) fn identity_fixture(name: String, strategy: String, cx: &App) -> gpui::Div {
         let mut item = detect_item(Some(1), "XALPHA", 0., 1);
+        item.kind = 2;
+        let mut badges = moon_core::config::BadgesConfig::default();
+        let custom = badges
+            .entries
+            .iter_mut()
+            .find(|e| e.ordinal == item.kind)
+            .unwrap();
+        custom.code = if name.ends_with('A') { "ZXA" } else { "ZXB" }.into();
         item.core_name = name;
         item.strat_name = strategy;
         let p = MoonPalette::active(cx);
-        moon_ui::h_flex().children([DetectField::Core, DetectField::Strategy].map(|field| {
-            chip(
-                field,
-                false,
-                &item,
-                59,
-                160.,
-                2,
-                &Default::default(),
-                p,
-                p.is_light(),
-                cx,
+        moon_ui::h_flex()
+            .children(
+                [DetectField::Core, DetectField::Strategy, DetectField::Badge].map(|field| {
+                    chip(
+                        field,
+                        false,
+                        &item,
+                        59,
+                        160.,
+                        2,
+                        &badges,
+                        p,
+                        p.is_light(),
+                        cx,
+                    )
+                    .expect("visible field")
+                }),
             )
-            .expect("visible field")
-        }))
+            .child(
+                chip(
+                    DetectField::Badge,
+                    false,
+                    &item,
+                    59,
+                    160.,
+                    2,
+                    &Default::default(),
+                    p,
+                    p.is_light(),
+                    cx,
+                )
+                .expect("shipped badge"),
+            )
     }
 }

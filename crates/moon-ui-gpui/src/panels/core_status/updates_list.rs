@@ -10,14 +10,16 @@ use std::rc::Rc;
 
 use moon_core::feed::{UpdateTarget, named_build_label};
 use moon_core::session::CoreId;
-use moon_core::session::core_update::{CoreUpdateOutcome, CoreUpdatePhase, CoreUpdateRecord};
+use moon_core::session::core_update::{
+    CoreUpdateOutcome, CoreUpdatePhase, CoreUpdateRecord, UpdateFailure,
+};
 use moon_ui::{MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonProgress};
 
 use super::model::CoreStatusRow;
 use super::presentation::{BuildParts, build_key, build_parts, update_tooltip};
 use super::*;
 use crate::controls::core_update::{self, OfferCounts};
-use crate::problem_report::covers::{Alias, Kind, private_cell};
+use crate::problem_report::covers::{Alias, Kind, covered_whole, private_cell};
 
 /// Updates column ids in source order. A dragged order is stored under these ids.
 pub(super) const ORDER_KEYS: &[&str] = &[
@@ -130,7 +132,7 @@ fn live_row(
         .unwrap_or_else(|| "—".to_string());
     let core = private_cell(Kind::Name(Alias::Core(row.id)), row.name.clone());
     let Some(phase) = row.update.as_ref() else {
-        return cells(ix, "—", core, server, "—", "—", "—", "—", None);
+        return cells(ix, "—", core, server, "—", None, "—", "—", None);
     };
     match phase {
         CoreUpdatePhase::Sent {
@@ -152,7 +154,7 @@ fn live_row(
             core,
             server,
             live_from_to(*from, from_suffix.as_deref()),
-            target_text(target),
+            Some(target),
             phase,
             crate::panels::common::warn_duration_text(
                 0,
@@ -164,7 +166,7 @@ fn live_row(
         // actually sends something. See the `CoreUpdatePhase` shape in
         // `crates/moon-core/src/session/core_update.rs`.
         CoreUpdatePhase::Queued { .. } | CoreUpdatePhase::Done(_) => {
-            steps_row(ix, "—", core, server, "—", "—", phase, "—")
+            steps_row(ix, "—", core, server, "—", None, phase, "—")
         }
     }
 }
@@ -209,6 +211,28 @@ fn outcome_cell(ix: usize, phase: &CoreUpdatePhase) -> AnyElement {
         .into_any_element()
 }
 
+/// A free-form test build must never reach the picture through either target column.
+fn target_cell(target: Option<&UpdateTarget>) -> MoonDataCell {
+    match target {
+        Some(target @ UpdateTarget::Named(_)) => private_cell(Kind::Whole, target_text(target)),
+        Some(target) => MoonDataCell::text(target_text(target)),
+        None => MoonDataCell::text("—"),
+    }
+}
+
+/// Keep plain version numbers visible. A suffix or an appended typed target can contain a name.
+fn build_cell(ix: usize, text: SharedString, private: bool) -> MoonDataCell {
+    let host = div()
+        .id(SharedString::from(format!("cs-update-from-to-{ix}")))
+        .child(text.clone())
+        .tooltip(crate::panels::common::text_tooltip_value(text));
+    MoonDataCell::element(if private {
+        covered_whole(host)
+    } else {
+        host.into_any_element()
+    })
+}
+
 /// A live row whose outcome cell shows phase progress, with the existing phase sentence as hover.
 fn steps_row(
     ix: usize,
@@ -216,22 +240,17 @@ fn steps_row(
     core: MoonDataCell,
     server: impl Into<SharedString>,
     from_to: impl Into<SharedString>,
-    target: impl Into<SharedString>,
+    target: Option<&UpdateTarget>,
     phase: &CoreUpdatePhase,
     duration: impl Into<SharedString>,
 ) -> MoonDataRow {
-    let from_to: SharedString = from_to.into();
+    let named = matches!(phase, CoreUpdatePhase::Sent { from_suffix: Some(s), .. } | CoreUpdatePhase::Waiting { from_suffix: Some(s), .. } if !s.trim().is_empty());
     MoonDataRow::new([
         MoonDataCell::text(time),
         core,
         private_cell(Kind::Whole, server),
-        MoonDataCell::element(
-            div()
-                .id(SharedString::from(format!("cs-update-from-to-{ix}")))
-                .child(from_to.clone())
-                .tooltip(crate::panels::common::text_tooltip_value(from_to)),
-        ),
-        MoonDataCell::text(target),
+        build_cell(ix, from_to.into(), named),
+        target_cell(target),
         MoonDataCell::element(outcome_cell(ix, phase)),
         MoonDataCell::text(duration),
     ])
@@ -288,7 +307,7 @@ fn history_row(
             matches!(record.outcome, CoreUpdateOutcome::Succeeded { .. }),
             &record.target,
         ),
-        target_text(&record.target),
+        Some(record),
         outcome,
         duration,
         if offer_history_retry(record, is_newest, phase) {
@@ -369,13 +388,33 @@ fn cells(
     core: MoonDataCell,
     server: impl Into<SharedString>,
     from_to: impl Into<SharedString>,
-    target: impl Into<SharedString>,
+    record: Option<&CoreUpdateRecord>,
     outcome: impl Into<SharedString>,
     duration: impl Into<SharedString>,
     retry: Option<(SharedString, AnyElement)>,
 ) -> MoonDataRow {
     let outcome: SharedString = outcome.into();
-    let from_to: SharedString = from_to.into();
+    let named = record.is_some_and(|r| matches!(r.target, UpdateTarget::Named(_)));
+    let suffix = record
+        .and_then(|r| reported_to_suffix(&r.outcome))
+        .is_some_and(|s| !s.trim().is_empty());
+    let private_build = suffix
+        || record.is_some_and(|r| {
+            r.from_suffix
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                || (named && matches!(r.outcome, CoreUpdateOutcome::Succeeded { .. }))
+        });
+    let private_outcome = record.is_some_and(|r| match &r.outcome {
+        CoreUpdateOutcome::Failed(failure) => matches!(
+            failure,
+            UpdateFailure::CoreError(_) | UpdateFailure::VersionNotFound { .. }
+        ),
+        CoreUpdateOutcome::Unchanged { .. } => named && reported_to_suffix(&r.outcome).is_some(),
+        CoreUpdateOutcome::Succeeded { .. } => suffix,
+        CoreUpdateOutcome::Unverified(_) => false,
+    });
+    let message = div().min_w_0().flex_1().truncate().child(outcome.clone());
     let mut outcome_host = div()
         .id(SharedString::from(format!("cs-update-outcome-{ix}")))
         .flex()
@@ -383,7 +422,11 @@ fn cells(
         .min_w_0()
         .gap_1()
         .overflow_hidden()
-        .child(div().min_w_0().flex_1().truncate().child(outcome.clone()))
+        .child(if private_outcome {
+            covered_whole(message)
+        } else {
+            message.into_any_element()
+        })
         .tooltip(crate::panels::common::text_tooltip(outcome));
     if let Some((group, button)) = retry {
         outcome_host = outcome_host.group(group).child(button);
@@ -392,13 +435,8 @@ fn cells(
         MoonDataCell::text(time),
         core,
         private_cell(Kind::Whole, server),
-        MoonDataCell::element(
-            div()
-                .id(SharedString::from(format!("cs-update-from-to-{ix}")))
-                .child(from_to.clone())
-                .tooltip(crate::panels::common::text_tooltip_value(from_to)),
-        ),
-        MoonDataCell::text(target),
+        build_cell(ix, from_to.into(), private_build),
+        target_cell(record.map(|r| &r.target)),
         MoonDataCell::element(outcome_host),
         MoonDataCell::text(duration),
     ])

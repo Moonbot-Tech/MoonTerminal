@@ -352,6 +352,7 @@ where
             tabs.as_ref()
                 .map(|cfg| tabs::render_tab_strip(id, cfg, p, cx)),
         )
-        .child(list)
+        // Inline results are outside the root menu registry, including their sole-core heading.
+        .child(crate::problem_report::covers::guarded_layer(list))
         .children(footer)
 }

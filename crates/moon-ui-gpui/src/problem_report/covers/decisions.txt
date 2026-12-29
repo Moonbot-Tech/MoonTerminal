@@ -548,7 +548,6 @@ screener/table.rs core_cell tip other-window
 screener/table.rs exchange_cell .child(label other-window
 screener/table.rs market_cell .child(label other-window
 screener/table.rs market_cell .child(name other-window
-screener/table.rs market_row MoonDataCell::text(core_name other-window
 screener/view.rs choice_rows keyed-item other-window
 screener/view.rs choice_rows keyed-item other-window
 screener/view.rs columns_menu keyed-item other-window

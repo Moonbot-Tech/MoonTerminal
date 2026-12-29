@@ -2,6 +2,7 @@
 
 mod alerts;
 mod assets;
+mod coins;
 mod core_status;
 mod detached;
 mod dock;
@@ -194,6 +195,8 @@ fn sample(
     use crate::panels::{AssetsView, BtcMiniPanel, ChartPanel, CoreStatusView, DetectsPanel};
     let core = format!("CORE_{suffix}");
     match name {
+        "CoinCells" => coins::row(suffix, cx),
+        "Ceiling" => coins::ceiling(suffix, cx),
         "FaultCard" => CoreStatusView::fault_fixture(suffix, cx),
         "updates" => CoreStatusView::history_fixture(backend.clone(), window, cx),
         "Dust" => AssetsView::dust_fixture(1, core, cx).into_any_element(),
@@ -271,7 +274,7 @@ fn panel(name: &'static str, scale: f32, second: bool) -> Draw {
                 ));
             }
             "FaultCard" | "Dust" | "Trade" | "WarningCard" | "Detects" | "DetectsStrip"
-            | "Warnings" | "Queued" | "Tooltip" | "updates" => {
+            | "Warnings" | "Queued" | "Tooltip" | "updates" | "CoinCells" | "Ceiling" => {
                 return Surface::Sample(name, suffix, backend);
             }
             _ => name,
@@ -448,6 +451,8 @@ fn no_private_glyph_survives_outside_the_covers() {
                 scrolled_report();
                 let mut failed = Vec::new();
                 let extra = [
+                    "CoinCells",
+                    "Ceiling",
                     "AutoCore",
                     "AutoServer",
                     "Dust",
@@ -583,15 +588,19 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>
         ],
         "AutoCore" => &["CORE_", "FIND_"],
         "AutoServer" => &["CORE_", "HOST_", "FIND_"],
-        "Alerts" | "Detects" => &["CORE_", "RULE_"],
+        "Alerts" => &["CORE_", "RULE_"],
+        "Detects" => &["CORE_", "RULE_", "ZX"],
+        "CoinCells" => &["CORE_", "71.", "72.", "73."],
+        "Ceiling" => &["74"],
         "Log" => &["LINE_"],
-        "by-ip" => &["HOST_", "192.0.2.", "CORE_"],
-        "updates" => &["HOST_", "PAST_"],
-        "Warnings" | "Queued" => &["HOST_", "CORE_"],
+        "by-ip" => &["HOST_", "192.0.2.", "CORE_", "LINUX_"],
+        "updates" => &["HOST_", "PAST_", "ERR_", "B_"],
+        "Queued" => &["HOST_", "CORE_", "Q_"],
+        "Warnings" => &["HOST_", "CORE_"],
         "FaultCard" => &["CORE_", "STAGE_"],
         "WarningCard" => &["NODE_", "CORE_"],
         "ExchangeBooks" => &["C0"],
-        "Wallet" => &[".25"],
+        "Wallet" => &[".25", "COMPACT_", "78"],
         "Trade" => &["CORE_", "50%", "USDT"],
         "TradeWindow" => &["CORE_", "RULE_", ".25 USDT"],
         "DetachedPanel" => &["GROUP_"],
@@ -603,6 +612,53 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>
         assert!(
             private.iter().any(|g| g.text.contains(token)),
             "{name} at {scale} missing {token}: {:?}",
+            runs()
+        );
+    }
+    let public = match name {
+        "Detects" => Some("DRP"),
+        "Ceiling" => Some("888"),
+        "updates" => Some("7.70"),
+        _ => None,
+    };
+    if let Some(token) = public {
+        assert!(
+            here.glyphs
+                .iter()
+                .any(|g| g.text.contains(token) && !here.covers(g)),
+            "{name} hid public {token}: {:?}",
+            runs()
+        );
+    }
+    if name == "CoinCells" {
+        assert!(
+            here.plates
+                .iter()
+                .any(|p| p.kind == Kind::Name(Alias::Core(7)))
+        );
+    }
+    if name == "Wallet" {
+        assert!(
+            private
+                .iter()
+                .any(|g| g.text.contains("61.25") || g.text.contains("62.25")),
+            "wallet amount missing: {:?}",
+            runs()
+        );
+    }
+    if name == "updates" {
+        assert!(
+            private
+                .iter()
+                .any(|g| g.text.contains("7.71") && g.text.contains("B_")),
+            "named build missing from the version column: {:?}",
+            runs()
+        );
+        assert!(
+            private
+                .iter()
+                .any(|g| g.text.contains("B_") && !g.text.contains("7.71")),
+            "named build missing from the target column: {:?}",
             runs()
         );
     }
@@ -642,6 +698,13 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>
         trade::check_mutations(here, private);
     }
     if name == "ExchangeBooks" {
+        assert!(
+            private
+                .iter()
+                .any(|g| g.text.contains("623") || g.text.contains("624")),
+            "missing header size: {:?}",
+            runs()
+        );
         assert!(
             private
                 .iter()

@@ -140,6 +140,7 @@ pub(super) fn caption(field: Option<Field>, core: Option<u64>) -> Option<Kind> {
             | Field::Exposure
             | Field::PosSize
             | Field::ExchPosSize
+            | Field::LiqPrice
             | Field::SessionPnl
             | Field::SessionProfit
             | Field::CoinBalance,
@@ -192,7 +193,6 @@ pub(super) fn caption(field: Option<Field>, core: Option<u64>) -> Option<Kind> {
             | Field::WindowSpanName
             | Field::MaxLeverage
             | Field::MaxOrder
-            | Field::LiqPrice
             | Field::Leverage
             | Field::MarginMode
             | Field::ArbColumn

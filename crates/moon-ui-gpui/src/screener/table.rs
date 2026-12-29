@@ -18,6 +18,7 @@ use crate::design;
 use crate::display_text::{flatten_lines, plural_key};
 use crate::panels::common::text_tooltip_with_detail;
 use crate::panels::num;
+use crate::problem_report::covers::{Alias, Kind, private_cell};
 
 use super::grouped::{LevSummary, Mode, aggregate};
 use super::prepared::{Prepared, SelectedRow, account};
@@ -637,7 +638,7 @@ fn day_move_tip() -> String {
 /// prints the dash.
 fn money_cell(v: f64) -> MoonDataCell {
     match fmt::signed_fixed(v, 2) {
-        Some((text, sign)) => MoonDataCell::text(format!("{text}$")).tone(sign.pick(
+        Some((text, sign)) => private_cell(Kind::Sum, format!("{text}$")).tone(sign.pick(
             MoonTone::Positive,
             MoonTone::Danger,
             MoonTone::Muted,
@@ -950,7 +951,8 @@ fn market_row(
             },
             "core" => match screener {
                 Some((row, prepared, _, p, _)) => core_cell(e, row, prepared, p),
-                None => MoonDataCell::text(e.core_name.clone()).tone(MoonTone::Muted),
+                None => private_cell(Kind::Name(Alias::Core(r.core)), e.core_name.clone())
+                    .tone(MoonTone::Muted),
             },
             EXCHANGE_KEY => match e.venue.label.is_empty() {
                 true => MoonDataCell::text("—").tone(MoonTone::Muted),
@@ -1050,9 +1052,9 @@ fn market_row(
             },
             "pos" => {
                 if acct.pos != 0.0 {
-                    MoonDataCell::text(num(acct.pos))
+                    private_cell(Kind::Sum, num(acct.pos))
                 } else {
-                    MoonDataCell::text("0").tone(MoonTone::Muted)
+                    private_cell(Kind::Sum, "0").tone(MoonTone::Muted)
                 }
             }
             _ => MoonDataCell::text(""),

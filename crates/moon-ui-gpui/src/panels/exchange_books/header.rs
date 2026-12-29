@@ -138,7 +138,7 @@ impl Header {
                 )
             })
             .when_some(amount.clone(), |row, text| {
-                row.child(
+                row.child(crate::problem_report::covers::covered_sum(
                     div()
                         .id("books-order-size")
                         .debug_selector(|| "books-order-size".into())
@@ -148,7 +148,7 @@ impl Header {
                         .text_color(rgb(p.text_soft))
                         .tooltip(text_tooltip(self.tip.clone()))
                         .child(text),
-                )
+                ))
             })
     }
 

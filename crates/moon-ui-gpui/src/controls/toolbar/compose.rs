@@ -8,6 +8,18 @@ mod tests;
 #[cfg(test)]
 pub(crate) use tests::size_rejection;
 
+impl MaxCeiling {
+    /// Only a binding account cap is private. The exchange's own maximum is public.
+    pub(crate) fn toolbar_readout(self, text: String, color: u32, cx: &App) -> AnyElement {
+        let value = strip_text(text, color, cx);
+        if matches!(self, Self::CapBinds { .. }) {
+            crate::problem_report::covers::covered_sum(value)
+        } else {
+            value.into_any_element()
+        }
+    }
+}
+
 /// The toolbar strip: an ordinary `Shell` child between the header and the dock, not a dock panel.
 /// It reads size and exit state from the window group, plus leverage and manual strategy from the
 /// active core. While a chart is hovered, manual-strategy applicability follows that chart's core
@@ -351,7 +363,7 @@ pub fn toolbar(
                                     div()
                                         .id("toolbar-max-order")
                                         .flex_none()
-                                        .child(strip_text(
+                                        .child(max_order.toolbar_readout(
                                             max_order_value.clone(),
                                             design::readout_color(p, max_order.value().is_some()),
                                             cx,

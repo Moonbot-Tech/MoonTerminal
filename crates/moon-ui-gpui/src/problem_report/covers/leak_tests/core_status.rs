@@ -4,7 +4,7 @@ use crate::backend::core_warn::{WarnAxis, WarnEpisode};
 use crate::panels::CoreStatusView;
 use gpui::{AnyElement, App, Window};
 use moon_core::feed::{CoreEndpoint, CoreProblem, CoreProblemCategory, UpdateTarget};
-use moon_core::session::core_update::{CoreUpdateOutcome, CoreUpdateRecord};
+use moon_core::session::core_update::{CoreUpdateOutcome, CoreUpdateRecord, UpdateFailure};
 
 /// Use reserved documentation addresses with identical lengths.
 fn endpoint(suffix: char) -> CoreEndpoint {
@@ -14,7 +14,7 @@ fn endpoint(suffix: char) -> CoreEndpoint {
     }
 }
 
-/// Restore a real dock mode with a supported core and one retained history record.
+/// Restore a real dock mode with a Linux refusal and separate named and failed updates.
 pub(super) fn seed(b: &mut crate::Backend, mode: &str, suffix: char) {
     let endpoint = endpoint(suffix);
     let id = crate::persistence::table_persist::ctx_id("core-status-mode", false);
@@ -24,6 +24,28 @@ pub(super) fn seed(b: &mut crate::Backend, mode: &str, suffix: char) {
         .insert(endpoint.address.to_string(), format!("HOST_{suffix}"));
     let core = b.session.store_mut().core_mut(1).expect("fixture");
     core.endpoint = Some(endpoint);
+    if mode == "by-ip" {
+        use moon_core::feed::{FeedMsg, LinuxUpdatePhase, LinuxUpdateSeverity, LinuxUpdateState};
+        core.apply(FeedMsg::LinuxUpdate(Some(std::sync::Arc::new(
+            LinuxUpdateState {
+                host_id: "UNIT_01".into(),
+                host: "UNIT_01".into(),
+                revision: 1,
+                phase: LinuxUpdatePhase::parse("idle"),
+                available: Some(2),
+                severity: LinuxUpdateSeverity::Noncritical,
+                checked_utc: None,
+                check_error: String::new(),
+                severity_error: String::new(),
+                detail: String::new(),
+                cores: vec![],
+                progress_percent: String::new(),
+                progress_message: String::new(),
+                events: vec![],
+            },
+        ))));
+        core.linux_update_error = Some(format!("LINUX_{suffix}"));
+    }
     core.problems.supported = true;
     core.problems.items.push(CoreProblem {
         kind: 1,
@@ -36,7 +58,7 @@ pub(super) fn seed(b: &mut crate::Backend, mode: &str, suffix: char) {
         confirmed_ms: Some(1_700_000_000_000),
         confirmations: 1,
     });
-    b.session.seed_core_update_history(vec![CoreUpdateRecord {
+    let success = CoreUpdateRecord {
         core: 1,
         core_name: format!("PAST_{suffix}"),
         lane_addr: endpoint.address,
@@ -44,13 +66,19 @@ pub(super) fn seed(b: &mut crate::Backend, mode: &str, suffix: char) {
         from_suffix: None,
         started_ms: 1_700_000_000_000,
         ended_ms: 1_700_000_001_000,
-        target: UpdateTarget::Release,
+        target: UpdateTarget::Named(format!("B_{suffix}")),
         outcome: CoreUpdateOutcome::Succeeded {
             from: Some(770),
             to: 771,
             to_suffix: None,
         },
-    }]);
+    };
+    let failed = CoreUpdateRecord {
+        target: UpdateTarget::Release,
+        outcome: CoreUpdateOutcome::Failed(UpdateFailure::CoreError(format!("ERR_{suffix}"))),
+        ..success.clone()
+    };
+    b.session.seed_core_update_history(vec![success, failed]);
 }
 
 /// Queued updates and warnings have their own production row builders.

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 /// Position every trigger at the origin so clicks never depend on translated widths.
 enum Trigger {
+    Coins,
     Native,
     Button,
     Dropdown(bool),
@@ -21,6 +22,23 @@ impl Render for Trigger {
     /// Use the same last-child marker as the Shell.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self {
+            Self::Coins => crate::controls::coin_search::render_popup(
+                "report-coins",
+                crate::controls::coin_search::CoinResults::Query(Vec::new()),
+                &HashSet::new(),
+                &HashSet::new(),
+                false,
+                Some(1),
+                Some("CORE_A".into()),
+                None,
+                moon_ui::MoonPalette::active(cx),
+                cx,
+                |_, _, _, _| {},
+                |_, _, _| {},
+                |_, _| {},
+                |_, _| {},
+            )
+            .into_any_element(),
             Self::Native => div()
                 .id("native")
                 .w(px(100.))
@@ -72,6 +90,21 @@ fn capture(app: &mut HeadlessAppContext, handle: AnyWindowHandle) -> Result<Cove
         .expect("draw");
     app.update_window(handle, |_, window, cx| capture.take_union(window, cx))
         .expect("union")
+}
+
+/// A sole-core heading sits outside the root's menu registry. Its inline layer must refuse.
+#[test]
+fn inline_coin_results_refuse_even_without_hits() {
+    fixtures::on_visual_stack(|| {
+        crate::test_locale::warm();
+        let (mut app, glyphs) = recorder(1.);
+        let handle = open(&mut app, |_, _| Trigger::Coins);
+        assert_eq!(
+            capture(&mut app, handle).unwrap_err(),
+            Refusal::UnwrappedLayer
+        );
+        assert!(glyphs.borrow().iter().any(|g| g.text.contains("CORE_A")));
+    });
 }
 
 /// Check the actual ink before and during capture, including restoration of the native tip.

@@ -17,7 +17,7 @@ impl CoreStatusView {
         let view = cx.new(|cx| Self::new(backend, "UNIT_01".into(), false, window, cx));
         view.update(cx, |panel, cx| {
             let model = panel.frame_updates(panel.backend.read(cx));
-            assert_eq!(model.history.len(), 1);
+            assert_eq!(model.history.len(), 2);
             moon_ui::v_flex()
                 .size_full()
                 .child(updates_table(
@@ -37,7 +37,7 @@ impl CoreStatusView {
         })
     }
 
-    /// Give the queued update a stable endpoint without starting an update campaign.
+    /// Render a typed in-flight target beside the queued row without starting an update.
     pub(crate) fn queued_fixture(
         endpoint: CoreEndpoint,
         server: String,
@@ -53,13 +53,30 @@ impl CoreStatusView {
             not_ready_since: None,
         });
         let servers = std::collections::HashMap::from([(endpoint.address, server)]);
-        MoonDataTable::new("queued-fixture", 1, move |_, _, _| {
+        let now = std::time::Instant::now();
+        let mut sent = row.clone();
+        sent.update = Some(CoreUpdatePhase::Sent {
+            target: moon_core::feed::UpdateTarget::Named(format!(
+                "Q_{}",
+                name.chars().last().unwrap()
+            )),
+            from: Some(770),
+            from_suffix: None,
+            epoch0: 1,
+            sent_at: moon_core::session::core_update::UpdateTime {
+                unix_ms: 1_700_000_000_000,
+                instant: now,
+            },
+            rejects0: 0,
+            addressed: None,
+        });
+        MoonDataTable::new("queued-fixture", 2, move |ix, _, _| {
             live_row(
-                0,
-                &row,
+                ix,
+                if ix == 0 { &row } else { &sent },
                 &servers,
                 &jiff::tz::TimeZone::UTC,
-                std::time::Instant::now(),
+                now,
             )
         })
         .columns(columns())

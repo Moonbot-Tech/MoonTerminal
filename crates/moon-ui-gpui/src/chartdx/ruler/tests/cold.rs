@@ -41,6 +41,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::covers::leak_tests::layers::dropdown_refusal_is_scoped_to_its_window",
     "problem_report::covers::leak_tests::layers::a_new_button_tooltip_invalidates_an_earlier_stamp",
     "problem_report::covers::leak_tests::layers::open_report_strategy_list_refuses_the_picture",
+    "problem_report::covers::leak_tests::layers::inline_coin_results_refuse_even_without_hits",
     "problem_report::work::tests::joined::broken_caption_still_saves_text",
     "problem_report::work::tests::backend_to_saved_folder",
     "problem_report::work::draft::tests::session_names_survive_rechecks_and_replacement",

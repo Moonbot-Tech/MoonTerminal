@@ -588,9 +588,18 @@ fn chip(
         DetectField::None => return None,
         DetectField::Coin => coin_text(it, p, cx).render().into_any_element(),
         DetectField::Time => muted(format!("{secs}s"), p, cx).render().into_any_element(),
-        DetectField::Badge => type_badge(it, badges, is_light)?
-            .render()
-            .into_any_element(),
+        DetectField::Badge => {
+            let badge = type_badge(it, badges, is_light)?.render();
+            static SHIPPED: std::sync::LazyLock<BadgesConfig> =
+                std::sync::LazyLock::new(BadgesConfig::default);
+            if crate::problem_report::covers::active()
+                && badges.code(it.kind, it.is_short) != SHIPPED.code(it.kind, it.is_short)
+            {
+                crate::problem_report::covers::covered_whole(badge)
+            } else {
+                badge.into_any_element()
+            }
+        }
         DetectField::Core => {
             let badge = core_badge(it, super::crowd::rail_color(it, p)).render();
             match it.core() {

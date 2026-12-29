@@ -467,7 +467,7 @@ impl AssetsView {
                         Some(440.0),
                     )(window, cx)
                 })
-                .child(
+                .child(crate::problem_report::covers::covered_whole(
                     crate::panels::footer_caption(
                         t!("assets.compact_note", cores = cores).to_string(),
                         p,
@@ -475,7 +475,7 @@ impl AssetsView {
                     )
                     .min_w(px(0.0))
                     .truncate(),
-                )
+                ))
                 .into_any_element(),
         )
     }
