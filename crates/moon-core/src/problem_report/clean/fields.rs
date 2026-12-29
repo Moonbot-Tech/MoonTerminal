@@ -283,7 +283,19 @@ fn spans<'a>(
                     }
                     fields.next();
                 }
-                end = from + text[from..end].trim_end().len();
+                // A wrapped credential owns its padding. Leave one separating space
+                // before the next diagnostic, and preserve line and TSV boundaries.
+                let value = &text[from..end];
+                if keys
+                    && value.ends_with(' ')
+                    && fields
+                        .peek()
+                        .is_some_and(|next| next.start == end && next.assignment)
+                {
+                    end -= 1;
+                } else {
+                    end = from + value.trim_end().len();
+                }
             }
             if end > from && (!h.spaced_file || looks_like_path(&text[from..end])) {
                 return Some((kind, from..end));
