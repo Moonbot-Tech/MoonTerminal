@@ -376,6 +376,19 @@ fn selected(d: &Draft, shot: Shot) -> Option<std::sync::Arc<RenderImage>> {
         .map(|p| p.shown.clone())
 }
 
+/// Mount the real image viewer directly in a nonactivating snapshot client.
+#[cfg(all(test, windows))]
+pub(super) fn snapshot_viewer(session: Session, shot: Shot, app: &mut App) -> AnyView {
+    let image = selected(&session.borrow().draft, shot).expect("included test shot");
+    app.new(|cx| Enlargement {
+        focus: cx.focus_handle(),
+        image,
+        session,
+        shot,
+    })
+    .into()
+}
+
 /// The image stays in the editor's atlas lease for as long as it remains current.
 struct Enlargement {
     focus: FocusHandle,

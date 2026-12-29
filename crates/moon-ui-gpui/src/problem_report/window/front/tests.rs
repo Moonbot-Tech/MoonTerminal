@@ -95,13 +95,15 @@ fn report_remaps_do_not_steal_copy_cut_or_paste(cx: &mut gpui::TestAppContext) {
     cx.update(|app| {
         app.intercept_keystrokes(move |ev, w, app| {
             let keys = moon_core::config::HotkeysConfig {
-                report_problem: if ev.keystroke.key == "f9" {
-                    "ctrl-shift-f9".to_string()
-                } else {
-                    ev.keystroke.to_string()
-                },
+                // Display capitalizes letters and uses platform glyphs. Bind the
+                // configured spelling so the typing guard really has a match to reject.
+                report_problem: ev.keystroke.unparse(),
                 ..Default::default()
             };
+            if ev.keystroke.key == "v" {
+                assert!(panel_key(ReportWindow::Panel, &ev.keystroke, &keys, false));
+                assert!(w.is_text_input_active());
+            }
             if panel_key(
                 ReportWindow::Panel,
                 &ev.keystroke,

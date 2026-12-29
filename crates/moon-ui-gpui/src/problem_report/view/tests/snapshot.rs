@@ -1,5 +1,5 @@
 //! Read the synthetic report's own client pixels without capturing the desktop.
-use super::{STATES, fixture};
+use super::{STATES, Shot, attachments, design, fixture, preview};
 use crate::panels::chart::shot::win::own::capture_own_window;
 use gpui::{AppContext as _, Bounds, WindowBounds, px, size};
 use moon_core::config::UiThemeMode;
@@ -57,7 +57,9 @@ fn capture() {
                 crate::startup::moon_theme_config_for_presentation(mode, zoom),
                 app,
             );
-            let viewport = if zoom == 2. {
+            let viewport = if matches!(name, "team" | "picture") {
+                size(px(1094.), px(606.))
+            } else if zoom == 2. {
                 size(px(1094.), px(544.))
             } else {
                 size(px(620.), px(if name == "min" { 568. } else { 700. }))
@@ -76,7 +78,27 @@ fn capture() {
             app.open_window(opts, move |window, app| {
                 window.resize(viewport);
                 window.set_content_zoom(zoom, app);
-                let report = app.new(|cx| fixture(name, window, cx));
+                let report = app.new(|cx| {
+                    let mut report = fixture(name, window, cx);
+                    if name == "team" {
+                        // Snapshot the indexed preview with one pending source, without
+                        // racing the first asynchronous text measurement.
+                        let state = report.session.borrow();
+                        let text = state.draft.preview.as_ref().unwrap().text.clone();
+                        report.lines = Some(preview::Lines::new(
+                            text,
+                            cx.text_system().clone(),
+                            design::t_body_step_px(cx, -2.),
+                        ));
+                    }
+                    report
+                });
+                let content = if name == "picture" {
+                    let session = report.read(app).session.clone();
+                    attachments::snapshot_viewer(session, Shot(0), app)
+                } else {
+                    report.into()
+                };
                 let RawWindowHandle::Win32(client) =
                     HasWindowHandle::window_handle(window).unwrap().as_raw()
                 else {
@@ -114,7 +136,7 @@ fn capture() {
                     cx.update(|app| app.quit());
                 })
                 .detach();
-                app.new(|cx| crate::window::windowing::frame(Root::new(report, window, cx)))
+                app.new(|cx| crate::window::windowing::frame(Root::new(content, window, cx)))
             })
             .expect("fixture window");
         });
