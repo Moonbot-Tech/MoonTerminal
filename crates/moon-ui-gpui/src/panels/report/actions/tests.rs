@@ -194,3 +194,77 @@ fn table_copy_report_ban_recipients() {
         },
     );
 }
+
+/// Local history may have the same numeric id as a replicated deal on the same core.
+#[test]
+fn published_deal_uses_replica_identity_and_measured_clock() {
+    use moon_core::db::{OffsetSegment, ReportAxis};
+    use rusqlite::types::Value;
+    let axis = ReportAxis::from_measured(
+        [(
+            7,
+            vec![OffsetSegment {
+                from_utc: 1,
+                offset_secs: 3600,
+            }],
+        )]
+        .into(),
+        jiff::tz::TimeZone::UTC,
+    );
+    let columns = ["buydate", "closedate", "taskid", "reportuid", "isshort"].map(String::from);
+    let values = [
+        Value::Integer(7200),
+        Value::Integer(7300),
+        Value::Text("71".into()),
+        Value::Integer(21),
+        Value::Integer(1),
+    ];
+    for (key, expected) in [
+        (row_key(82), Some(82)),
+        (
+            ReportRowKey::Legacy {
+                core_uid: 7,
+                db_id: 82,
+            },
+            None,
+        ),
+    ] {
+        let detail = super::published_details(&columns, &values, 7, Some(key), &axis);
+        let opened = crate::trade_window::open_record::RecordKey::Published(82, detail)
+            .details()
+            .unwrap();
+        assert_eq!((opened.newrecid, opened.task), (expected, Some(71)));
+        assert_eq!(detail.newrecid, expected);
+        assert_eq!(
+            (detail.task, detail.report_uid, detail.short),
+            (Some(71), Some(21), Some(true))
+        );
+        assert_eq!(
+            (detail.opened, detail.closed, detail.offset_secs),
+            (Some(3_600_000), Some(3_700_000), Some(3600))
+        );
+    }
+    let mut invalid = values;
+    invalid[4] = Value::Integer(-1);
+    let raw = super::published_details(&columns, &invalid, 7, None, &ReportAxis::default());
+    assert_eq!(
+        (raw.opened, raw.closed, raw.offset_secs, raw.short),
+        (Some(7_200_000), Some(7_300_000), None, None)
+    );
+    let zero = ReportAxis::from_measured(
+        [(
+            7,
+            vec![OffsetSegment {
+                from_utc: 1,
+                offset_secs: 0,
+            }],
+        )]
+        .into(),
+        jiff::tz::TimeZone::UTC,
+    );
+    let measured = super::published_details(&columns, &invalid, 7, None, &zero);
+    assert_eq!(
+        (measured.opened, measured.closed, measured.offset_secs),
+        (Some(7_200_000), Some(7_300_000), Some(0))
+    );
+}

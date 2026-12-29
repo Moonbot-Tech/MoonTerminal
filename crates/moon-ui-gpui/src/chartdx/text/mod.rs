@@ -768,6 +768,7 @@ pub(in crate::chartdx) use ladder::format_ladder_labels;
 pub(crate) use ladder::ladder_highlight;
 mod prepare;
 mod price_level_caption;
+pub(super) mod report;
 mod ruler;
 mod runs;
 mod tick_volume;

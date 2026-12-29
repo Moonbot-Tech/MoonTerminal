@@ -21,6 +21,9 @@ use moon_core::config::{
 };
 
 use super::DetectItem;
+
+#[cfg(test)]
+mod leak_fixture;
 use crate::design;
 
 /// Fraction of a medium card's width allocated to the chart between the text columns.
@@ -519,7 +522,14 @@ fn strategy_chip(it: &DetectItem, name_w: f32, p: MoonPalette, cx: &App) -> Opti
         .text_size(design::t_caption(cx))
         .line_height(design::line_px(cx, 11.0))
         .text_color(rgb(p.text_soft))
-        .child(full.to_string());
+        .child(
+            if it.crowd().is_none() && !it.strat_name.trim().is_empty() {
+                // DetectRow carries the name but no strategy id.
+                crate::problem_report::covers::covered_whole(full.to_string())
+            } else {
+                full.to_string().into_any_element()
+            },
+        );
     // Only a name at risk of being cut carries a tooltip, and only then does the chip need an id:
     // a tooltip adds a hitbox plus window mouse listeners that every mouse move walks, and there
     // can be 48 cards on screen.
@@ -581,9 +591,16 @@ fn chip(
         DetectField::Badge => type_badge(it, badges, is_light)?
             .render()
             .into_any_element(),
-        DetectField::Core => core_badge(it, super::crowd::rail_color(it, p))
-            .render()
-            .into_any_element(),
+        DetectField::Core => {
+            let badge = core_badge(it, super::crowd::rail_color(it, p)).render();
+            match it.core() {
+                Some(id) => crate::problem_report::covers::covered_name(
+                    crate::problem_report::covers::Alias::Core(id),
+                    badge,
+                ),
+                None => badge.into_any_element(),
+            }
+        }
         DetectField::Vol24h => {
             volume_text(super::popup::field_key(field), it.snapshot.vol_24h, p, cx)
                 .into_any_element()

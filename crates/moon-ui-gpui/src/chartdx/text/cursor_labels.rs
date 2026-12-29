@@ -149,7 +149,7 @@ impl RenderState {
                 (frame.cy - frame.gap - offset, 1.0)
             };
             let m = self.draw_label_text(ctx, text, x, y, ax, ay, frame.color)?;
-            placed.push(PlacedLabel {
+            let placement = PlacedLabel {
                 x,
                 y,
                 ax,
@@ -157,7 +157,12 @@ impl RenderState {
                 w: m.width.as_f32(),
                 h: m.line_height.as_f32(),
                 solid: true,
-            });
+            };
+            if self.report_text.recording() {
+                self.report_text
+                    .label(ctx, text, &placement, report::cursor(slot.label));
+            }
+            placed.push(placement);
         }
         Ok(())
     }

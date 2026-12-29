@@ -722,7 +722,12 @@ fn problem_row(
         .unwrap_or_else(|| "—".to_string());
     MoonDataRow::new([
         MoonDataCell::text(time),
-        MoonDataCell::text(core),
+        crate::problem_report::covers::private_cell(
+            crate::problem_report::covers::Kind::Name(crate::problem_report::covers::Alias::Core(
+                row.core,
+            )),
+            core,
+        ),
         MoonDataCell::text(category_label(row.problem.category)),
         // The core's own stable key, shown verbatim. It is the one field in the row that does NOT
         // move with the core's language, which is what makes it the thing to search for and to
@@ -743,7 +748,10 @@ fn problem_row(
                 // Fills the cell rather than the text: the column was widened so the hover could
                 // carry the body, and a content-sized host leaves most of that width dead.
                 .w_full()
-                .child(row.problem.title.clone())
+                // A known name in a wire heading says nothing about the remaining text.
+                .child(crate::problem_report::covers::covered_whole(
+                    row.problem.title.clone(),
+                ))
                 .when_some(details_text(&row.problem), |this, text| {
                     this.tooltip(crate::panels::common::text_tooltip(text))
                 }),

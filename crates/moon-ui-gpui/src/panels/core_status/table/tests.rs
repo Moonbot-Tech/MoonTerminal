@@ -63,6 +63,18 @@ fn visible_column_keys_drops_uniform_keys_and_keeps_them_when_none_are_uniform()
     );
 }
 
+/// Both undiagnosed states carry a stable public reason, even before a localized view exists.
+#[test]
+fn report_reason_distinguishes_restart_from_an_outage() {
+    let mut row = sample_row(ConnStatus::Disconnected);
+    assert_eq!(super::fault_key(&row, None), "core_run.status_offline");
+    row.restarting = true;
+    assert_eq!(super::fault_key(&row, None), "core_status.restart.status");
+    row.restarting = false;
+    row.status = ConnStatus::Connecting;
+    assert_eq!(super::fault_key(&row, None), "status.connecting");
+}
+
 /// A checked API column is drawn whatever the fleet reports: every key perpetual, no core
 /// answered, every core on the same dated key, no quota anywhere. Unchecking it in the Columns
 /// menu is the one way to take it off. Breaks when a data rule or the same-for-all line hides
@@ -1329,4 +1341,88 @@ fn a_saved_layout_wider_than_the_window_shrinks_instead_of_hiding(cx: &mut gpui:
         room + SCROLLBAR_SLACK + 1.0 >= super::column_minimum(last, &floors),
         "{last} has {room} px left, under its minimum"
     );
+}
+
+/// Render the same controlled card at the bottom of a short viewport with overflowing facts.
+struct FaultHost(Rc<std::cell::Cell<usize>>);
+
+impl Render for FaultHost {
+    /// Count activations without opening a collector or contacting a core.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let calls = self.0.clone();
+        let facts = [crate::conn_diag::FaultFact {
+            label: rust_i18n::t!("core_status.fault.f.reason").to_string(),
+            value: "UNIT_01 ".repeat(200),
+        }];
+        div()
+            .size_full()
+            .flex()
+            .items_end()
+            .child(super::FaultCard {
+                uid: 1,
+                trigger: div()
+                    .id("test-reason")
+                    .tab_stop(true)
+                    .w(px(100.))
+                    .h(px(26.)),
+                body: super::fault_body(
+                    1,
+                    "UNIT_01".into(),
+                    rust_i18n::t!("core_status.fault.short.no_response").to_string(),
+                    MoonPalette::active(cx).red_text,
+                    &facts,
+                    cx,
+                )
+                .into_any_element(),
+                report: Box::new(move |_, _| calls.set(calls.get() + 1)),
+            })
+    }
+}
+
+/// Closing on mouse-down removes the target before mouse-up can issue a single report.
+#[gpui::test]
+fn keyboard_fault_card_survives_a_held_click(cx: &mut gpui::TestAppContext) {
+    let _locale = crate::test_locale::force("es");
+    cx.update(moon_ui::init);
+    for key in ["enter", "space"] {
+        let calls = Rc::new(std::cell::Cell::new(0));
+        let handle = cx.open_window(gpui::size(px(547.), px(303.)), |_, _| {
+            FaultHost(calls.clone())
+        });
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+        let draw = |v: &mut gpui::VisualTestContext| {
+            v.update(|w, app| {
+                let _ = w.draw(app);
+            })
+        };
+        draw(&mut visual);
+        visual.update(|w, app| w.focus_next(app));
+        draw(&mut visual);
+        visual.simulate_keystrokes(key);
+        draw(&mut visual);
+        draw(&mut visual);
+        let popup = visual
+            .debug_bounds("core-status-fault-1:popup")
+            .expect("open card");
+        assert_eq!(popup.size.width, px(430.));
+        let action = visual.debug_bounds("fault-report-action").expect("action");
+        assert!(
+            action.top() >= px(0.) && action.bottom() <= px(303.) && action.right() <= px(547.)
+        );
+        visual.simulate_mouse_down(
+            action.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        draw(&mut visual);
+        assert_eq!(calls.get(), 0);
+        assert!(visual.debug_bounds("fault-report-action").is_some());
+        visual.simulate_mouse_up(
+            action.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        assert_eq!(calls.get(), 1);
+        visual.update(|w, _| w.remove_window());
+    }
 }

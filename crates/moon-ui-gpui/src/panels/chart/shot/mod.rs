@@ -47,6 +47,8 @@ mod resize;
 #[cfg(target_os = "macos")]
 mod capture_mac;
 #[cfg(target_os = "macos")]
+pub use capture_mac::client_request;
+#[cfg(target_os = "macos")]
 mod mac;
 #[cfg(any(target_os = "macos", test))]
 mod mac_policy;
@@ -58,9 +60,15 @@ mod caption;
 #[cfg(windows)]
 mod clipboard_win;
 #[cfg(windows)]
-mod paint_win;
+pub(crate) mod native_clipboard;
 #[cfg(windows)]
-mod win;
+mod paint_win;
+#[cfg(target_os = "macos")]
+pub(crate) use paint_mac::report_text;
+#[cfg(windows)]
+pub(crate) use paint_win::report_text;
+#[cfg(windows)]
+pub(crate) mod win;
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod unsupported;

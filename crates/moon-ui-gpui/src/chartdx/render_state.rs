@@ -44,6 +44,8 @@ pub(in crate::chartdx) struct RenderState {
     pub(in crate::chartdx) camera_shift_count: u32,
     pub(in crate::chartdx) camera_shift_hz: f32,
     pub(in crate::chartdx) last_gpu_prepare_generation: u64,
+    /// Anonymous geometry for a capture includes text retained between two GPUI draws.
+    pub(in crate::chartdx) report_text: text::report::ReportText,
     pub(in crate::chartdx) text_runs: Vec<GpuCanvasTextRun>,
     pub(in crate::chartdx) text_run_cursor: usize,
     /// Retained runs for the configured captions, addressed by

@@ -1,0 +1,834 @@
+//! Report editor and its keyboard-accessible secondary surfaces.
+use super::{
+    model::{NoPicture, Shot},
+    state::{Draft, Layer, MAX_WORDS, Outcome, Stage},
+    window::{self, Session},
+};
+use crate::design::{self, moon};
+use gpui::{prelude::FluentBuilder as _, *};
+use moon_core::problem_report::{
+    input::{OrderState, Origin, Side},
+    logs::{CoverageState, Source},
+};
+use moon_ui::{
+    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonPalette, MoonTextArea,
+    MoonTextAreaEvent, MoonTextAreaSize, MoonTextAreaState, MoonTone,
+};
+use rust_i18n::t;
+
+mod attachments;
+mod footer;
+mod preview;
+#[cfg(test)]
+mod tests;
+
+/// UTC on the title and incident card comes from the press, never the latest repaint.
+fn clock(at: i64) -> String {
+    let seconds = at.div_euclid(1000).rem_euclid(86400);
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+/// Only public diagnosis labels may enter the card. Never echo a transport error.
+fn fault(reason: Option<&str>) -> String {
+    if let Some(reason) = reason {
+        if matches!(
+            reason,
+            "core_status.restart.status" | "core_run.status_offline" | "status.connecting"
+        ) {
+            return t!(reason).to_string();
+        }
+        for suffix in [
+            "no_response",
+            "unparsed",
+            "access",
+            "unidentified",
+            "syncing",
+            "stalled",
+            "aborted",
+            "key_empty",
+            "key_unparsable",
+            "endpoint_invalid",
+            "endpoint_unresolved",
+            "local_port",
+        ] {
+            let key = format!("core_status.fault.short.{suffix}");
+            let label = t!(key.as_str()).to_string();
+            if reason == key || reason == label {
+                return label;
+            }
+        }
+    }
+    t!("core_status.fault.short.unknown").to_string()
+}
+
+/// Only sections actually appended to the file count as log coverage.
+fn has_log(preview: &super::model::Preview, source: Source) -> bool {
+    match source {
+        Source::Terminal => preview.sections.iter().any(|s| s.title == "Лог терминала"),
+        Source::Core(uid) => {
+            let title = format!("Лог ядра {uid}");
+            preview.sections.iter().any(|s| s.title == title)
+        }
+    }
+}
+
+/// A missing or partial source must not promise a full log.
+fn inside(d: &Draft) -> String {
+    let Some(preview) = &d.preview else {
+        return t!("problem_report.preparing").to_string();
+    };
+    let terminal = has_log(preview, Source::Terminal);
+    let cores = preview
+        .sections
+        .iter()
+        .any(|s| s.title.starts_with("Лог ядра "));
+    let any = terminal || cores;
+    match (d.automatic, d.frozen, any) {
+        (true, true, false) => t!("problem_report.freeze_no_log"),
+        (true, true, true) => t!("problem_report.freeze"),
+        (true, false, false) => t!("problem_report.incident_no_log"),
+        (true, false, true) => t!("problem_report.incident"),
+        _ if !any && d.cores.is_empty() => t!("problem_report.version_only"),
+        _ if !any => t!("problem_report.without_logs"),
+        _ if d.cores.is_empty() => t!("problem_report.terminal_only"),
+        _ if !cores => t!("problem_report.no_log"),
+        _ if !terminal || !preview.incomplete.is_empty() || !preview.pending.is_empty() => {
+            t!("problem_report.partial")
+        }
+        _ => t!("problem_report.inside"),
+    }
+    .to_string()
+}
+
+/// Use the trading vocabulary common to all interface languages.
+fn side_name(side: Option<Side>) -> &'static str {
+    match side {
+        Some(Side::Buy) => "BUY",
+        Some(Side::Sell) => "SELL",
+        Some(Side::Long) => "LONG",
+        Some(Side::Short) => "SHORT",
+        None => "",
+    }
+}
+
+/// Translate frozen facts at render time so a retained draft follows the interface language.
+fn object(d: &Draft) -> Option<(String, String)> {
+    let press = d.source.as_ref()?;
+    let coin = press.coin.as_deref().unwrap_or_default();
+    let core = |uid| {
+        d.cores
+            .iter()
+            .find(|c| c.uid == uid)
+            .map(|c| crate::display_text::flatten_lines(&c.name))
+            .unwrap_or_else(|| t!("problem_report.core", uid = uid).to_string())
+    };
+    Some(match &press.origin {
+        Origin::Ticker | Origin::StatusBar | Origin::Hotkey { .. } => return None,
+        Origin::Crash { at } | Origin::AttachedCrash { at, .. } => (
+            t!("problem_report.crash", time = clock(*at)).to_string(),
+            String::new(),
+        ),
+        Origin::Frozen { since, .. } => (
+            t!("problem_report.frozen", time = clock(*since)).to_string(),
+            String::new(),
+        ),
+        Origin::CoreFault { uid, reason, .. } => {
+            let detail = d.local_fault.as_ref();
+            let name = detail.map_or_else(
+                || core(*uid),
+                |f| crate::display_text::flatten_lines(&f.name),
+            );
+            let mut line = Vec::new();
+            if let Some(ms) = detail.and_then(|f| f.elapsed_ms) {
+                line.push(
+                    t!("core_status.startup.secs", t = crate::conn_diag::secs(ms)).to_string(),
+                );
+            }
+            if detail.is_some_and(|f| f.retrying) {
+                line.push(t!("core_status.fault.retrying").to_string());
+            }
+            (
+                format!("{name} · {}", fault(reason.as_deref())),
+                line.join(" · "),
+            )
+        }
+        Origin::OrderRow {
+            order,
+            price,
+            state,
+        } => {
+            let mut details = vec![side_name(order.side).to_owned()];
+            if let Some(v) = price {
+                details.push(v.to_string());
+            }
+            if let Some(state) = state {
+                details.push(
+                    match state {
+                        OrderState::Unfilled => t!("problem_report.unfilled"),
+                        OrderState::PartlyFilled => t!("problem_report.partly"),
+                        OrderState::PositionOpen => t!("problem_report.position"),
+                        OrderState::Entry { percent, .. } => t!(
+                            "problem_report.entry_fill",
+                            pct = moon_core::util::fmt::fixed_trimmed(f64::from(*percent), 1)
+                        ),
+                    }
+                    .to_string(),
+                );
+            }
+            details.retain(|v| !v.is_empty());
+            (
+                format!(
+                    "{} · {}",
+                    t!("problem_report.order", coin = coin),
+                    core(order.uid)
+                ),
+                details.join(" · "),
+            )
+        }
+        Origin::Deal { trade, .. } | Origin::TradeRow(trade) => {
+            let mut details = vec![side_name(trade.order.side).to_owned()];
+            if let Some(time) = trade
+                .closed
+                .and_then(moon_core::util::display_time::wall_from_millis)
+            {
+                details.push(time.strftime("%d.%m %H:%M:%S UTC").to_string());
+            }
+            if let Origin::Deal { display, .. } = &press.origin
+                && let Some(message) = &display.local_screen
+            {
+                details.push(message.clone());
+            }
+            details.retain(|v| !v.is_empty());
+            (
+                format!(
+                    "{} · {}",
+                    t!("problem_report.deal", coin = coin),
+                    core(trade.order.uid)
+                ),
+                details.join(" · "),
+            )
+        }
+    })
+}
+
+/// Ordinary trades and orders use a chart glyph. Incidents and failed replays use a warning.
+fn warning(d: &Draft) -> bool {
+    d.automatic
+        || d.source.as_ref().is_some_and(|press| match &press.origin {
+            Origin::CoreFault { .. } => true,
+            Origin::Deal { display, .. } => display.failure.is_some() || display.screen.is_some(),
+            _ => false,
+        })
+}
+
+/// The platform editor owns selection, composition and native copy/cut bindings.
+pub(super) struct Report {
+    pub session: Session,
+    input: Entity<MoonTextAreaState>,
+    focus: FocusHandle,
+    lines: Option<preview::Lines>,
+    indexing: Option<(std::sync::Arc<str>, Task<()>)>,
+    images: Vec<std::sync::Arc<RenderImage>>,
+    scroll: UniformListScrollHandle,
+    first_line: std::rc::Rc<std::cell::Cell<usize>>,
+    platform: Platform,
+    title: String,
+    expanded: bool,
+    editor_scroll: ScrollHandle,
+    names_scroll: ScrollHandle,
+    enlargement: Option<AnyWindowHandle>,
+}
+
+/// The footer depends on the platform's file transfer mechanism.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Platform {
+    Windows,
+    Mac,
+    Linux,
+}
+
+impl Report {
+    /// Clear the input only when the trader explicitly starts a new report.
+    pub(super) fn clear_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.lines = None;
+        self.layer(Layer::Editor, window, cx);
+    }
+
+    /// Start observing a new native window without restarting the retained collection.
+    pub fn new(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = Self::editor(session, window, cx);
+        this.watch(window, cx);
+        this
+    }
+
+    /// Build the same editor for a native host or an isolated fixture.
+    fn editor(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| {
+            MoonTextAreaState::new(window, cx)
+                .auto_grow(2, 5)
+                .submit_on_enter(false)
+                .placeholder(t!("problem_report.placeholder").to_string())
+                .default_value(session.borrow().words.clone())
+                .validate(|v, _| v.chars().count() <= MAX_WORDS)
+        });
+        cx.subscribe(&input, |this, field, event, cx| {
+            if matches!(event, MoonTextAreaEvent::Change) {
+                this.session.borrow_mut().edit(&field.read(cx).value());
+                cx.notify();
+            }
+        })
+        .detach();
+        input.update(cx, |field, cx| field.focus(window, cx));
+        Self {
+            session,
+            input,
+            focus: cx.focus_handle(),
+            lines: None,
+            indexing: None,
+            images: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
+            first_line: Default::default(),
+            title: String::new(),
+            expanded: false,
+            editor_scroll: ScrollHandle::new(),
+            names_scroll: ScrollHandle::new(),
+            enlargement: None,
+            platform: if cfg!(windows) {
+                Platform::Windows
+            } else if cfg!(target_os = "macos") {
+                Platform::Mac
+            } else {
+                Platform::Linux
+            },
+        }
+    }
+
+    /// Focus the mounted surface so typing cannot change a hidden draft.
+    fn layer(&mut self, layer: Layer, window: &mut Window, cx: &mut Context<Self>) {
+        if let Layer::Picture(shot) | Layer::PreviewPicture(shot) = layer
+            && !self.enlarge(shot, window, cx)
+        {
+            return;
+        }
+        if layer == Layer::Preview && !window.is_fullscreen() && !self.expanded {
+            self.expanded = true;
+            window.toggle_fullscreen();
+        }
+        self.session.borrow_mut().layer = layer;
+        if layer == Layer::Editor {
+            self.input.update(cx, |field, cx| field.focus(window, cx));
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Escape and the title-bar close button dismiss the same topmost surface.
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.borrow_mut().escape() {
+            window.remove_window();
+            return;
+        }
+        let next = self.session.borrow().layer;
+        self.layer(next, window, cx);
+    }
+
+    /// Observe the clipboard after MoonUI has processed keyboard or context-menu copy and cut.
+    fn changed_clipboard(&self, cx: &mut Context<Self>) {
+        cx.defer(window::check);
+    }
+
+    /// Keep close handling ahead of the editor's Escape binding.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if key.key == "escape" {
+            cx.stop_propagation();
+            self.dismiss(window, cx);
+        }
+    }
+
+    /// Keep a full number/name pair for every row in the two-column list.
+    fn facts(&self, d: &Draft, width: f32, height: f32, cx: &Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .text_size(design::t_body_step_px(cx, -1.5))
+            .line_height(px(18.))
+            .text_color(moon(readable(p.text_muted, p.window)));
+        if let Some(preview) = &d.preview {
+            for &(source, reason) in &preview.incomplete {
+                let label = match reason {
+                    CoverageState::Whole => continue,
+                    CoverageState::DiskOff => t!("problem_report.disk_off"),
+                    CoverageState::Busy => t!("problem_report.log_busy"),
+                    CoverageState::StreamOff => t!("problem_report.stream_off"),
+                    CoverageState::Cut => t!("problem_report.cut"),
+                    CoverageState::NoLines | CoverageState::NotTaken(_) => {
+                        t!("problem_report.missing")
+                    }
+                };
+                let label = if matches!(reason, CoverageState::DiskOff | CoverageState::Busy)
+                    && has_log(preview, source)
+                {
+                    format!("{label} · {}", t!("problem_report.tail"))
+                } else {
+                    label.to_string()
+                };
+                col = col.child(
+                    row()
+                        .gap(px(8.))
+                        .text_color(moon(p.text))
+                        .child(icon("icons/triangle-alert.svg", p.amber))
+                        .child(format!("{} · {label}", source_name(source))),
+                );
+            }
+        }
+        let inside = inside(d);
+        col = col.child(t!("problem_report.privacy").to_string()).child(
+            row()
+                .justify_between()
+                .child(div().min_w_0().child(inside))
+                .child(
+                    link(
+                        "report-preview",
+                        t!("problem_report.preview").to_string(),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, w, cx| this.layer(Layer::Preview, w, cx)))
+                    .render(),
+                ),
+        );
+        if !d.cores.is_empty() {
+            let all = d
+                .cores
+                .iter()
+                .take(4)
+                .map(|c| format!("{} {}", c.uid, crate::display_text::flatten_lines(&c.name)))
+                .collect::<Vec<_>>()
+                .join("    ");
+            let full = format!("{}: {all}", t!("problem_report.names"));
+            let many = d.cores.len() > 4
+                || design::ui_text_width_zoomed(cx, &full, 12.5, 400., false) > width - 40.;
+            let label = if many {
+                let representative = d
+                    .source
+                    .as_ref()
+                    .and_then(|press| press.core)
+                    .and_then(|uid| d.cores.iter().find(|c| c.uid == uid))
+                    .unwrap_or(&d.cores[0]);
+                let more = if d.cores.len() > 1 {
+                    t!("problem_report.more", count = d.cores.len() - 1).to_string()
+                } else {
+                    String::new()
+                };
+                let prefix = format!("{}: {} ", t!("problem_report.names"), representative.uid);
+                let reserved = format!("{prefix}  {more} {}", t!("problem_report.show"));
+                let budget =
+                    (width - 72. - design::ui_body_text_width(cx, &reserved, 500.)).max(16.);
+                let name = design::fit_text(
+                    &crate::display_text::flatten_lines(&representative.name),
+                    budget,
+                    |s| design::ui_text_width_zoomed(cx, s, 12.5, 400., false),
+                )
+                .0;
+                format!("{prefix}{name}  {more}")
+            } else {
+                full
+            };
+            col = col.child(
+                row()
+                    .justify_between()
+                    .child(div().min_w_0().truncate().child(label))
+                    .when(many, |r| {
+                        let view = cx.weak_entity();
+                        let trigger = div()
+                            .id("report-names")
+                            .debug_selector(|| "report-names-trigger".into())
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .text_color(moon(readable(p.accent, p.window)))
+                            .hover(|s| s.underline())
+                            .focus_visible(|s| s.underline())
+                            .child(t!("problem_report.show").to_string())
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+                                if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                                    && !event.is_held
+                                {
+                                    this.layer(Layer::Names, w, cx);
+                                    cx.stop_propagation();
+                                }
+                            }));
+                        let rows = ((height - 72.) / 26.).floor().clamp(1., 10.) as usize;
+                        r.child(
+                            moon_ui::MoonPopover::new("report-names-popup")
+                                .placement(moon_ui::MoonPopoverPlacement::TopEnd)
+                                .content_width((width - 64.).max(1.))
+                                .open(self.session.borrow().layer == Layer::Names)
+                                .on_open_change(move |open, w, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.layer(
+                                            if open { Layer::Names } else { Layer::Editor },
+                                            w,
+                                            cx,
+                                        )
+                                    });
+                                })
+                                .trigger(trigger)
+                                .content(self.names(d, rows, cx)),
+                        )
+                    }),
+            );
+        }
+        col
+    }
+
+    /// Only the middle column scrolls. A long message never displaces the primary action.
+    fn body(
+        &self,
+        state: &super::state::State,
+        width: f32,
+        height: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let d = &state.draft;
+        let p = MoonPalette::active(cx);
+        let mut body = div()
+            .id("report-body")
+            .track_scroll(&self.editor_scroll)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(20.))
+            .py(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(16.));
+        let card = object(d);
+        if card.is_some() || state.previous.is_some() {
+            let (title, details) = card.unwrap_or_else(|| {
+                (
+                    d.offers.first().map_or_else(
+                        || t!("problem_report.title").to_string(),
+                        |o| o.title.clone(),
+                    ),
+                    clock(d.at),
+                )
+            });
+            body = body.child(
+                row()
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .gap(px(10.))
+                    .rounded(px(7.))
+                    .bg(moon(p.card))
+                    .border_1()
+                    .border_color(moon(p.border))
+                    .child(icon(
+                        if warning(d) {
+                            "icons/triangle-alert.svg"
+                        } else {
+                            "icons/chart-candlestick.svg"
+                        },
+                        if warning(d) { p.amber } else { p.text_muted },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .when(!details.is_empty(), |r| {
+                                r.child(
+                                    div()
+                                        .text_color(moon(readable(p.text_soft, p.card)))
+                                        .child(details),
+                                )
+                            }),
+                    )
+                    .when(state.previous.is_some(), |r| {
+                        r.child(
+                            link("report-swap", t!("problem_report.swap").to_string(), cx)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.session.borrow_mut().swap();
+                                    this.lines = None;
+                                    cx.notify();
+                                }))
+                                .render(),
+                        )
+                    }),
+            );
+        }
+        let label = if d.automatic {
+            t!("problem_report.before")
+        } else {
+            t!("problem_report.what")
+        };
+        body.child(
+            div().flex_none().child(caption(label.to_string())).child(
+                MoonTextArea::new("report-message")
+                    .state(&self.input)
+                    .auto_grow(2, 5)
+                    .mono(false)
+                    .tone(MoonTone::Accent)
+                    .clean_on_escape_enabled(false)
+                    .size(MoonTextAreaSize::Custom {
+                        height: message_height(&state.words, width, cx),
+                        font_size: design::body_font_base(cx, 0.),
+                        line_height: 17.,
+                        pad_x: 12.,
+                        pad_y: 9.,
+                        radius: 7.,
+                    }),
+            ),
+        )
+        .child(self.attachments(d, width, cx))
+        .child(div().flex_none().child(self.facts(d, width, height, cx)))
+    }
+}
+
+impl Render for Report {
+    /// Keep the editor mounted under the lookup and preserve its scroll across file navigation.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let title = t!("problem_report.title").to_string();
+        if self.title != title {
+            window.set_window_title(&title);
+            self.title = title;
+            self.input.update(cx, |field, cx| {
+                field.sync_placeholder(t!("problem_report.placeholder").to_string(), cx)
+            });
+        }
+        let width = f32::from(window.viewport_size().width);
+        let session = self.session.clone();
+        let state = session.borrow();
+        let d = &state.draft;
+        let height = f32::from(window.viewport_size().height);
+        let layer = match state.layer {
+            Layer::Picture(_) => Layer::Editor,
+            Layer::PreviewPicture(_) => Layer::Preview,
+            other => other,
+        };
+        if self.expanded && layer != Layer::Preview {
+            self.expanded = false;
+            window.toggle_fullscreen();
+        }
+        if let Some(handle) = self.enlargement {
+            let visible = matches!(state.layer, Layer::Picture(_) | Layer::PreviewPicture(_));
+            if !visible {
+                self.enlargement = None;
+            }
+            cx.defer(move |app| {
+                let _ = handle.update(app, |_, w, _| {
+                    if visible {
+                        w.refresh();
+                    } else {
+                        w.remove_window();
+                    }
+                });
+            });
+        }
+        self.sync_images(d, window);
+        let title = if layer == Layer::Preview {
+            t!("problem_report.outgoing")
+        } else {
+            t!("problem_report.title")
+        };
+        let mut root =
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .track_focus(&self.focus)
+                .capture_key_down(cx.listener(Self::key))
+                .capture_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| {
+                    this.changed_clipboard(cx)
+                }))
+                .capture_action(cx.listener(|this, _: &gpui_component::input::Cut, _, cx| {
+                    this.changed_clipboard(cx)
+                }))
+                .bg(moon(p.window))
+                .text_color(moon(p.text))
+                .font_family(design::ui_font())
+                .text_size(design::t_body_step_px(cx, -1.))
+                .line_height(px(19.))
+                .child(
+                    row()
+                        .flex_none()
+                        .h(px(38.))
+                        .pl(px(20.))
+                        .pr(px(12.))
+                        .gap(px(8.))
+                        .bg(moon(p.shell_high))
+                        .border_b_1()
+                        .border_color(moon(p.border_soft))
+                        .debug_selector(|| "report-header".into())
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(design::t_body_step_px(cx, -0.5))
+                                .debug_selector(|| "report-heading".into())
+                                .child(title.to_string()),
+                        )
+                        .when(
+                            matches!(layer, Layer::Editor | Layer::Names) && !d.automatic,
+                            |r| {
+                                r.child(
+                                    div()
+                                        .font_family(design::mono())
+                                        .ml(px(4.))
+                                        .text_size(design::t_body_step_px(cx, -2.))
+                                        .debug_selector(|| "report-clock".into())
+                                        .text_color(moon(readable(p.text_muted, p.shell_high)))
+                                        .child(clock(d.at)),
+                                )
+                            },
+                        )
+                        .child(div().flex_1())
+                        .when(layer == Layer::Preview, |r| {
+                            r.child(
+                                div().debug_selector(|| "report-back".into()).child(
+                                    link("report-back", t!("problem_report.back").to_string(), cx)
+                                        .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx)))
+                                        .render(),
+                                ),
+                            )
+                        })
+                        .child(
+                            MoonButton::new("report-close")
+                                .ghost()
+                                .small()
+                                .tab_stop(true)
+                                .icon("icons/close.svg")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dismiss(window, cx);
+                                }))
+                                .render(),
+                        ),
+                );
+        match layer {
+            Layer::Editor | Layer::Names | Layer::Picture(_) => {
+                root = root
+                    .child(self.body(&state, width, height, cx))
+                    .when(d.folder_failed && d.outcome != Outcome::NoFolder, |root| {
+                        root.child(
+                            row()
+                                .flex_none()
+                                .px(px(20.))
+                                .gap(px(8.))
+                                .child(t!("problem_report.folder_failed").to_string())
+                                .child(
+                                    div()
+                                        .font_family(design::mono())
+                                        .text_size(design::t_body_step_px(cx, -2.))
+                                        .debug_selector(|| "report-location".into())
+                                        .children(footer::location(d)),
+                                ),
+                        )
+                    })
+                    .child(self.footer(d, width, cx));
+            }
+            Layer::Preview | Layer::PreviewPicture(_) => {
+                root = root.child(self.preview(d, width, cx))
+            }
+        }
+        root
+    }
+}
+
+/// The editor has a fixed outer height. Count soft wraps as well as explicit line breaks.
+fn message_height(words: &str, width: f32, cx: &App) -> f32 {
+    let mut wrapper = cx
+        .text_system()
+        .line_wrapper(font(design::mono()), design::t_body(cx));
+    let mut rows = 0;
+    for text in words.split('\n') {
+        rows += 1 + wrapper
+            .wrap_line(&[LineFragment::Text { text }], px((width - 66.).max(1.)))
+            .take(4)
+            .count();
+        if rows >= 5 {
+            break;
+        }
+    }
+    20. + 20. * rows.clamp(2, 5) as f32
+}
+
+/// Preserve the palette hue while ensuring small text is readable on its actual surface.
+fn readable(color: u32, surface: u32) -> u32 {
+    design::rgb_to_u32(crate::contrast::lift_to_contrast(
+        design::u32_to_rgb(color),
+        design::u32_to_rgb(surface),
+        4.5,
+    ))
+}
+
+/// Custom buttons keep their padding when the theme raises the line height.
+fn button_height(cx: &App, target: f32, line: f32) -> f32 {
+    target - (design::fit_h_value(cx, line, line, 0.) - line).max(0.)
+}
+
+/// A common baseline for labels and controls.
+fn row() -> Div {
+    div().flex().items_center()
+}
+
+/// Use the same small, focusable action for every secondary link.
+fn link(id: impl Into<ElementId>, label: String, cx: &App) -> MoonButton {
+    MoonButton::new(id)
+        .ghost()
+        .mono(false)
+        .tab_stop(true)
+        .padding_x(6.)
+        .size(MoonButtonSize::Custom {
+            height: button_height(cx, 20., 14.),
+            radius: 4.,
+            font_size: design::body_font_base(cx, -1.),
+            line_height: 14.,
+            gap: 4.,
+        })
+        .text_segment(
+            label,
+            readable(
+                MoonPalette::active(cx).accent,
+                MoonPalette::active(cx).window,
+            ),
+            500.,
+        )
+}
+
+/// Align the two editor labels and their adjacent links.
+fn caption(text: String) -> Div {
+    row()
+        .h(px(20.))
+        .mb(px(6.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
+}
+
+/// A fixed-size glyph cannot yield to a long translated label.
+fn icon(path: &'static str, color: u32) -> impl IntoElement {
+    svg()
+        .path(path)
+        .size(px(16.))
+        .flex_none()
+        .text_color(moon(color))
+}
+
+/// Log labels never include paths or private names.
+fn source_name(source: Source) -> String {
+    match source {
+        Source::Terminal => t!("problem_report.terminal").to_string(),
+        Source::Core(uid) => t!("problem_report.core", uid = uid).to_string(),
+    }
+}

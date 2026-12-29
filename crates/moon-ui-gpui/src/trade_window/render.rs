@@ -198,7 +198,7 @@ fn trade_header(
         .border_b_1()
         .border_color(moon(p.border))
         .bg(moon(p.shell_high))
-        .child(title_el)
+        .child(crate::problem_report::covers::covered_whole(title_el))
         .child(design::chrome_section(cx).child(focus))
         .child(design::chrome_section(cx).child(settings))
         .child(design::chrome_divider(cx, p))
@@ -267,9 +267,14 @@ impl Render for TradeWindowView {
         // is also what keeps a stray second mount from silently sharing element ids.
         let body = self.chart_area(p, cx);
         // Built once per render and placed in whichever of the two rail positions is live.
-        let mut strategy = self
-            .strategy_block(cx)
-            .map(|block| strategy::render_block(&block, &cx.entity(), p, cx));
+        let mut strategy = self.strategy_block(cx).map(|block| {
+            crate::problem_report::covers::covered_whole(strategy::render_block(
+                &block,
+                &cx.entity(),
+                p,
+                cx,
+            ))
+        });
         // The orders block closes the rail; built once per render like the strategy block, and
         // for the same reason — it carries a click onto the view.
         let mut orders = Some(traces::render_block(
@@ -350,13 +355,44 @@ impl Render for TradeWindowView {
                     }),
             )
             .when(!embedded, |el| el.child(modifier_hook))
+            .when(!embedded, |el| {
+                el.children(crate::problem_report::covers::host_stamp(
+                    &self.backend,
+                    crate::problem_report::covers::Host::Trade,
+                    window,
+                    cx,
+                ))
+            })
     }
 }
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod leak_fixture;
+
 impl TradeWindowView {
+    /// Capture the replay itself and its public overlay when a report is opened from another window.
+    pub(crate) fn report_object(
+        &self,
+        cx: &App,
+    ) -> Option<(
+        moon_core::problem_report::input::Trade,
+        moon_core::problem_report::input::DealDisplay,
+    )> {
+        if self.ticker.is_some() {
+            return None;
+        }
+        let axis = super::display_axis(self.backend.read(cx));
+        let trade = super::report::trade(&self.record, self.report_details, &axis);
+        let mut display = super::report::display(&self.state);
+        display.local_screen = self
+            .overlays_chart()
+            .then(|| self.overlay_message(MoonPalette::active(cx)).0);
+        Some((trade, display))
+    }
+
     /// The chart, or the overlay that stands in for it.
     ///
     /// Args:
@@ -553,13 +589,52 @@ impl TradeWindowView {
                         .child(note),
                 )
             })
-            .when(self.state.retryable(), |el| {
+            .when(self.state.reportable(), |el| {
                 el.child(
-                    MoonButton::new("trade-window-retry")
-                        .outline()
-                        .label(t!("trade_window.retry").to_string())
-                        .on_click(cx.listener(|this, _, _window, cx| this.retry(cx)))
-                        .render(),
+                    h_flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(design::ui_px(cx, 8.0))
+                        .when(self.state.retryable(), |row| {
+                            row.child(
+                                MoonButton::new("trade-window-retry")
+                                    .outline()
+                                    .label(t!("trade_window.retry").to_string())
+                                    .on_click(cx.listener(|this, _, _window, cx| this.retry(cx)))
+                                    .render(),
+                            )
+                        })
+                        .child(
+                            MoonButton::new("trade-window-report")
+                                .primary()
+                                .icon(crate::problem_report::REPORT_ICON)
+                                .label(t!("problem_report.report").to_string())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some((trade, display)) = this.report_object(cx) {
+                                        let uid = trade.order.uid;
+                                        let coin = trade.order.coin.clone();
+                                        crate::problem_report::report_object(
+                                            moon_core::problem_report::input::Origin::Deal {
+                                                trade,
+                                                display,
+                                            },
+                                            Some(uid),
+                                            coin,
+                                            window,
+                                            cx,
+                                        );
+                                    } else {
+                                        crate::problem_report::report_object(
+                                            moon_core::problem_report::input::Origin::Ticker,
+                                            None,
+                                            None,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .render(),
+                        ),
                 )
             })
             .into_any_element()

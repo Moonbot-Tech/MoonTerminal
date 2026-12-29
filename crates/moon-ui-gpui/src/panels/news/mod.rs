@@ -1175,11 +1175,14 @@ impl Render for NewsView {
             )
             .child(
                 div().w(design::font_w_px(cx, 150.0)).flex_none().child(
-                    MoonInput::new("news-search")
-                        .state(&self.query)
-                        .placeholder(t!("news.search").to_string())
-                        .size(design::INPUT_SIZE)
-                        .cleanable(true),
+                    crate::problem_report::covers::covered_input(
+                        &self.query,
+                        MoonInput::new("news-search")
+                            .state(&self.query)
+                            .placeholder(t!("news.search").to_string())
+                            .size(design::INPUT_SIZE)
+                            .cleanable(true),
+                    ),
                 ),
             )
             .child(div().flex_1())

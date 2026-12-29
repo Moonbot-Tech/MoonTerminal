@@ -307,3 +307,13 @@ pub(crate) struct Shell {
     /// the chart tab strip and the gaps between chart tiles are unfilled and show it.
     ground: crate::design::FacetGround,
 }
+
+impl Shell {
+    /// Read only the host and the already sampled frame rate for a problem report.
+    pub(crate) fn report_host(&self) -> (Entity<Backend>, Option<u32>) {
+        (
+            self.backend.clone(),
+            (self.fps.is_finite() && self.fps > 0.).then(|| self.fps.round() as u32),
+        )
+    }
+}

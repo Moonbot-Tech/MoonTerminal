@@ -25,6 +25,8 @@ use crate::test_support::fixtures::PanelFixture;
 
 mod copies;
 pub(super) mod keys;
+
+mod leak_fixture;
 #[cfg(windows)]
 mod snapshot;
 

@@ -96,6 +96,7 @@ impl Render for HeaderHarness {
         let boxes = self.boxes.clone();
         div().w(px(self.width)).child(
             core_header(
+                7,
                 "CORE_A".into(),
                 "Binance Spot".into(),
                 dust_button(7, "BNB"),

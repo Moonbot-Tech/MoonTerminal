@@ -294,6 +294,7 @@ fn build_rows() -> Vec<Row> {
         key(G::Chart, KeySlot::CenterChart),
         key(G::Chart, KeySlot::ToggleLive),
         key(G::Chart, KeySlot::ChartShot),
+        key(G::Chart, KeySlot::ReportProblem),
         Row::LabelScroll,
         Row::RulerDrag,
         key(G::Draw, KeySlot::SwitchFigure),

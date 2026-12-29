@@ -1,0 +1,298 @@
+//! A sleeping foreground task services occasional native-window and log-tail requests.
+#[cfg(any(windows, target_os = "macos"))]
+use super::super::covers;
+use super::super::{
+    facts::{self, ChartAtPress, Visible},
+    model::{NoPicture, Shot},
+};
+use crate::{Backend, shell::Shell, window::windowing};
+use gpui::{AnyWindowHandle, App, Entity};
+use moon_core::problem_report::input::{self, Screen, SystemFacts};
+use moon_ui::Root;
+use std::{
+    future::poll_fn,
+    sync::{Arc, Mutex, mpsc},
+    task::{Poll, Waker},
+};
+
+/// All native guards remain on their owning thread.
+pub(super) struct Local {
+    pub backend: Entity<Backend>,
+    #[cfg(any(windows, target_os = "macos"))]
+    pub armed: Option<covers::Armed>,
+}
+type Request = Box<dyn FnOnce(&mut Local, &mut App) + Send>;
+
+/// One producer per draft. Registering the waker and checking the queue are atomic.
+pub(super) struct Ui {
+    send: Option<mpsc::Sender<Request>>,
+    wake: Arc<Mutex<Option<Waker>>>,
+}
+
+impl Ui {
+    /// Wake only for an actual request, even when a draft stays open for hours.
+    pub fn new(backend: Entity<Backend>, cx: &mut App) -> Self {
+        let (send, recv) = mpsc::channel::<Request>();
+        let wake = Arc::new(Mutex::new(None));
+        let shared = wake.clone();
+        cx.spawn(async move |cx| {
+            let mut local = Local {
+                backend,
+                #[cfg(any(windows, target_os = "macos"))]
+                armed: None,
+            };
+            while let Some(request) = poll_fn(|task| {
+                let Ok(mut slot) = shared.lock() else {
+                    return Poll::Ready(None);
+                };
+                match recv.try_recv() {
+                    Ok(request) => Poll::Ready(Some(request)),
+                    Err(mpsc::TryRecvError::Disconnected) => Poll::Ready(None),
+                    Err(mpsc::TryRecvError::Empty) => {
+                        *slot = Some(task.waker().clone());
+                        Poll::Pending
+                    }
+                }
+            })
+            .await
+            {
+                cx.update(|app| request(&mut local, app));
+            }
+        })
+        .detach();
+        Self {
+            send: Some(send),
+            wake,
+        }
+    }
+
+    /// Take the waker before invoking it to permit immediate rescheduling.
+    fn notify(&self) {
+        let next = self.wake.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(waker) = next {
+            waker.wake();
+        }
+    }
+
+    /// A vanished client drops its reply channel, unblocking the worker.
+    pub fn post(&self, request: impl FnOnce(&mut Local, &mut App) + Send + 'static) {
+        if let Some(sender) = &self.send {
+            let _ = sender.send(Box::new(request));
+            self.notify();
+        }
+    }
+
+    /// Wait on the worker only. Never hold the backend across this call.
+    pub fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Local, &mut App) -> T + Send + 'static,
+    ) -> Option<T> {
+        let (send, recv) = mpsc::channel();
+        self.post(move |local, cx| {
+            let _ = send.send(f(local, cx));
+        });
+        recv.recv().ok()
+    }
+}
+
+impl Drop for Ui {
+    /// Close before waking so the foreground can release its last guard.
+    fn drop(&mut self) {
+        self.send.take();
+        self.notify();
+    }
+}
+
+/// Resolve the real shared backend after the initiating entity's lease has ended.
+pub(super) fn host(cx: &App) -> Option<(Entity<Backend>, Option<u32>)> {
+    cx.windows().into_iter().find_map(|h| {
+        let root = h.downcast::<Root>()?.read(cx).ok()?;
+        let shell = root.view().clone().downcast::<Shell>().ok()?;
+        Some(shell.read(cx).report_host())
+    })
+}
+
+/// Before a retake even the set of windows must be read afresh.
+pub(super) struct Candidate {
+    pub handle: AnyWindowHandle,
+    pub shot: Shot,
+    pub title: String,
+    pub strip: super::super::picture::Strip,
+    pub chart: Option<ChartAtPress>,
+    pub refusal: Option<NoPicture>,
+}
+
+/// Inspect only the terminal's own registered surfaces, without activating any of them.
+pub(super) fn inventory(
+    backend: &Entity<Backend>,
+    front: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> (Vec<Candidate>, Visible) {
+    let mut system = SystemFacts::default();
+    let mut seen = std::collections::HashSet::new();
+    let mut candidates = Vec::new();
+    let mut visible = Vec::new();
+    let mut windows = cx.windows();
+    windows.sort_by_key(|w| Some(*w) != front);
+    let mut scales = std::collections::HashMap::new();
+    let mut main = None;
+    let mut picked = None;
+    let mut target = None;
+    for handle in windows {
+        let Some(eligible) = super::adapter::eligibility(backend.read(cx), handle) else {
+            continue;
+        };
+        let Ok((title, geometry)) = handle.update(cx, |_, window, cx| {
+            if windowing::minimized_state(window) == Some(true)
+                || windowing::most_covered_display_id(window.bounds(), cx).is_none()
+            {
+                return (window.window_title(), None);
+            }
+            (
+                window.window_title(),
+                Some((
+                    window.display(cx).map(|d| d.id()),
+                    native_scale(window.scale_factor(), window.content_zoom()),
+                    !moon_ui::MoonPalette::active(cx).is_light(),
+                )),
+            )
+        }) else {
+            continue;
+        };
+        let Some((display, scale, dark)) = geometry else {
+            candidates.push(Candidate {
+                handle,
+                shot: Shot(handle.window_id().as_u64()),
+                title,
+                strip: super::super::picture::Strip {
+                    core: None,
+                    exchange: None,
+                    dark: false,
+                    taken_ms: 0,
+                },
+                chart: None,
+                refusal: Some(NoPicture::NotReadable),
+            });
+            continue;
+        };
+        visible.push(handle.window_id());
+        if let (Some(id), Some(scale)) = (display, scale) {
+            scales.insert(id, scale);
+        }
+        let b = backend.read(cx);
+        let id = handle.window_id();
+        let own = b
+            .trade_windows
+            .iter()
+            .find(|(_, w)| w.window_id() == id)
+            .map(|((uid, _), _)| *uid);
+        let mut chart = None;
+        let public =
+            if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
+                if main.is_none() {
+                    main = display;
+                }
+                if !b.is_auto_overview_scope(group) {
+                    chart = b
+                        .preset_charts
+                        .get(group)
+                        .and_then(|tabs| tabs.upgrade())
+                        .and_then(|tabs| tabs.read(cx).report_market(cx))
+                        .and_then(|market| facts::chart(b, market));
+                }
+                if Some(handle) == front {
+                    picked = b.scoped_trade_core(group);
+                }
+                facts::window_source(b, id)
+            } else if let Some((group, w)) = b
+                .detached_chart_windows
+                .iter()
+                .find(|(_, w)| w.window_id() == id)
+            {
+                if !b.is_auto_overview_scope(group) {
+                    chart = w
+                        .read(cx)
+                        .ok()
+                        .and_then(|root| {
+                            root.view()
+                                .clone()
+                                .downcast::<crate::chart_tabs::DetachedChartHost>()
+                                .ok()
+                        })
+                        .and_then(|view| view.read(cx).report_market(cx))
+                        .and_then(|market| facts::chart(b, market));
+                    if Some(handle) == front {
+                        picked = b.scoped_trade_core(group);
+                    }
+                }
+                input::Window::Other
+            } else if let Some((_, w)) = b.trade_windows.iter().find(|(_, w)| w.window_id() == id) {
+                w.read(cx)
+                    .ok()
+                    .and_then(|root| {
+                        root.view()
+                            .clone()
+                            .downcast::<crate::trade_window::TradeWindowView>()
+                            .ok()
+                    })
+                    .map_or(input::Window::Other, |view| input::Window::Deal {
+                        coin: view.read(cx).report_coin(),
+                    })
+            } else {
+                facts::window_source(b, id)
+            };
+        system.windows.push(public);
+        let shown = picture_core(own, chart.as_ref());
+        if Some(handle) == front {
+            target = chart.as_ref().map(|c| c.core);
+        }
+        seen.extend(shown);
+        let refusal = eligible.err();
+        candidates.push(Candidate {
+            handle,
+            title,
+            strip: super::super::picture::Strip {
+                core: shown,
+                exchange: shown.and_then(|id| facts::exchange(b, id)),
+                dark,
+                taken_ms: 0,
+            },
+            shot: Shot(id.as_u64()),
+            chart,
+            refusal,
+        });
+    }
+    for display in cx.displays() {
+        let scale = scales.get(&display.id()).copied();
+        let pixels = scale.map(|scale| {
+            let size = display.bounds().size.to_device_pixels(scale);
+            (size.width.0 as u32, size.height.0 as u32)
+        });
+        system.screens.push(Screen {
+            pixels,
+            scale,
+            main: main.map(|id| id == display.id()),
+        });
+    }
+    (
+        candidates,
+        Visible {
+            windows: visible,
+            seen,
+            picked,
+            front: target,
+            system,
+        },
+    )
+}
+
+/// Only evidence inside this window may identify its caption, including on retake.
+pub(super) fn picture_core(own: Option<u64>, chart: Option<&ChartAtPress>) -> Option<u64> {
+    own.or_else(|| chart.map(|c| c.core))
+}
+
+/// A content zoom changes glyph size, never the monitor's backing scale.
+pub(super) fn native_scale(combined: f32, zoom: f32) -> Option<f32> {
+    let scale = combined / zoom;
+    (scale.is_finite() && scale > 0.).then_some(scale)
+}

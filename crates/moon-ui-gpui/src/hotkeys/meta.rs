@@ -239,6 +239,7 @@ pub fn key_slot_meta(slot: KeySlot) -> SlotMeta {
         // Shoots the last chart the pointer visited IN THIS WINDOW (`panels::chart::shot`), so it is
         // window-bounded and pointer-chosen at once.
         S::ChartShot => meta(Shared, AIMED),
+        S::ReportProblem => meta(Local, Scope::APP),
         // Arms a tool in the application-wide figure state; the core reconciles the key.
         S::SwitchFigure => meta(Shared, Scope::APP),
         // The core's own slot for this ordinal is "Fit sells to orderbook", a different action from

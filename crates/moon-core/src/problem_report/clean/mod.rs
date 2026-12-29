@@ -70,6 +70,14 @@ impl Cleaner {
         })
     }
 
+    /// Renew private spellings without renumbering historical log aliases.
+    pub fn refresh(&mut self, values: KnownValues) -> Result<(), &'static str> {
+        let mut next = Self::new(values)?;
+        next.gone = std::mem::take(&mut self.gone);
+        *self = next;
+        Ok(())
+    }
+
     /// Keep the trader's text readable, visibly marking suspicious fragments.
     pub fn words(&mut self, text: &str) -> String {
         self.clean(text, None, false, true)

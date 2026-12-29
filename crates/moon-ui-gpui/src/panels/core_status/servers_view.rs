@@ -18,6 +18,7 @@ use rust_i18n::t;
 use crate::controls::core_update;
 use crate::controls::row_selection::RowSelection;
 use crate::design;
+use crate::problem_report::covers::{Alias, covered_name, covered_whole};
 
 use super::CoreStatusView;
 use super::chart::paint_series;
@@ -378,7 +379,7 @@ fn server_card(
                 .items_center()
                 .gap(design::ui_px(cx, 8.0))
                 .child(design::status_dot_sized(worst_dot(group, p), 8.0, cx))
-                .child(server_name(
+                .child(covered_whole(server_name(
                     key,
                     &name,
                     editing_this,
@@ -386,7 +387,7 @@ fn server_card(
                     &rename_view,
                     p,
                     cx,
-                ))
+                )))
                 .child(
                     div()
                         .id(SharedString::from(format!(
@@ -403,7 +404,7 @@ fn server_card(
                                 t!("core_status.ip_unknown").to_string(),
                             ))
                         })
-                        .child(ip_label),
+                        .child(covered_whole(ip_label)),
                 ),
         )
         .child(metric_row(
@@ -626,8 +627,13 @@ fn core_chips(
                 });
             })
             .child(
-                tag.mono(true)
-                    .child(div().max_w_full().overflow_hidden().truncate().child(name)),
+                tag.mono(true).child(
+                    div()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .truncate()
+                        .child(covered_name(Alias::Core(id), name)),
+                ),
             )
     });
     div()

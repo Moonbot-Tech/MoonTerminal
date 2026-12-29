@@ -22,6 +22,13 @@ pub(super) fn stack_target(stack: &AddChartStack, cx: &App) -> WindowTarget {
 }
 
 impl ChartTabs {
+    /// Only consult the active stack while the dock actually shows the chart host.
+    pub(crate) fn report_market(&self, cx: &App) -> Option<(CoreId, String)> {
+        self.host_visible
+            .then(|| self.screen_target(cx).market())
+            .flatten()
+    }
+
     /// Resolve the target of the tab on screen. Main covered by another tab never supplies one.
     ///
     /// Args:

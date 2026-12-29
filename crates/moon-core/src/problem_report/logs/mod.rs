@@ -102,7 +102,7 @@ pub enum Reason {
 }
 
 /// Evidence for the coverage section, independent of how the composer words it.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Notes {
     pub offset_secs: Option<i32>,
     pub memory_lines: usize,
@@ -142,6 +142,7 @@ pub struct Notes {
 }
 
 /// Records in writer order, with the original time in milliseconds on the reported clock.
+#[derive(Clone)]
 pub struct LogBlock {
     pub source: Source,
     pub state: CoverageState,
@@ -157,12 +158,12 @@ impl LogBlock {
 }
 
 /// Blocking collection. The cleaner sees complete TSV records and returns None to omit a line.
-/// Notify the caller after each source in both passes. A failed run directory read aborts collection.
+/// Raw boundaries allow command handling. Clean boundaries include the provisional, fitted prefix.
 pub fn collect(
     request: &LogRequest,
     budget: usize,
     clean: impl FnMut(Source, &str) -> Option<String>,
-    progress: impl FnMut(usize, usize),
+    progress: impl FnMut(usize, usize, Option<Vec<LogBlock>>),
 ) -> std::io::Result<Vec<LogBlock>> {
     let mut runs = runs::previous_runs(&paths::runs_dir())?;
     let live = runs::current_facts().and_then(|(id, facts)| {

@@ -104,7 +104,10 @@ pub(super) fn render(s: &SystemFacts, at: Option<i64>, cleaner: &mut Cleaner) ->
         } else {
             ""
         };
-        format!("{}x{} x{scale}{main}", d.width, d.height)
+        let size = d
+            .pixels
+            .map_or_else(|| UNKNOWN.into(), |(w, h)| format!("{w}x{h}"));
+        format!("{size} x{scale}{main}")
     }));
     let rss = s
         .rss_mb

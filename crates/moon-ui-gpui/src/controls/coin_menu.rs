@@ -47,9 +47,22 @@ pub enum OrderSide {
     Sell,
 }
 
+/// Public values copied from the exact published report row before opening its menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct ReportDetails {
+    pub(crate) newrecid: Option<i64>,
+    pub(crate) report_uid: Option<i64>,
+    pub(crate) task: Option<i64>,
+    pub(crate) short: Option<bool>,
+    pub(crate) opened: Option<i64>,
+    pub(crate) closed: Option<i64>,
+    pub(crate) offset_secs: Option<i32>,
+}
+
 /// Actions captured from one Report row before a later publication can change its index.
 #[derive(Clone)]
 pub(crate) struct ReportRowMenu {
+    pub(crate) details: ReportDetails,
     pub(crate) trade_window: MoonMenuItem,
     pub(crate) trade_log: Result<MoonMenuItem, &'static str>,
     pub(crate) filter: Option<MoonMenuItem>,
@@ -101,6 +114,19 @@ pub struct CoinMenuCtx {
 }
 
 impl CoinMenuCtx {
+    /// Keep the painted subject independent of the live target used by trading actions.
+    pub(crate) fn open_order(
+        self,
+        row: &moon_core::feed::OrderRow,
+        backend: &Entity<Backend>,
+        pos: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let items = build_items(self, backend, cx, Some(row));
+        open_menu_items("coin-context-menu", pos, items, window, cx);
+    }
+
     /// Return the coin as the clicked surface prints it, trimmed.
     ///
     /// A Report row carries its stored coin column in [`Self::history`]; that is what the
@@ -124,7 +150,7 @@ pub fn open_coin_menu(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let items = build_items(ctx, &backend, cx);
+    let items = build_items(ctx, &backend, cx, None);
     if items.is_empty() {
         return;
     }
@@ -150,7 +176,12 @@ fn open_menu_items(
 }
 
 /// Capture the current row facts, plan its groups, and realize each slot with the shared backend.
-fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<MoonMenuItem> {
+fn build_items(
+    ctx: CoinMenuCtx,
+    backend: &Entity<Backend>,
+    cx: &App,
+    painted: Option<&moon_core::feed::OrderRow>,
+) -> Vec<MoonMenuItem> {
     let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "coin-menu");
     let b = backend.read(cx);
     let shown_coin = ctx.shown_coin().to_string();
@@ -160,11 +191,13 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
         has_market: !ctx.market.is_empty(),
         coin_shown: !shown_coin.is_empty(),
         strategy: ctx.strat_id,
-        order: uid.map(|uid| match ctx.side {
-            Some(OrderSide::Sell) => Order::Sell(uid),
-            Some(OrderSide::Buy) => Order::Buy(uid),
-            None => Order::Table(uid),
-        }),
+        order: uid
+            .map(|uid| match ctx.side {
+                Some(OrderSide::Sell) => Order::Sell(uid),
+                Some(OrderSide::Buy) => Order::Buy(uid),
+                None => Order::Table(uid),
+            })
+            .or(painted.map(|_| Order::Diagnostic)),
         // Use the settings draft when present, matching the split hotkey.
         split_n: b
             .preview
@@ -232,6 +265,7 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
             }
             Slot::ResetSession => session_reset::item(&ctx, backend, b),
             Slot::ServerHistory => server_history::item(&ctx, backend, b),
+            Slot::ReportProblem => problem::item(&ctx, b, painted),
             Slot::Sep => MoonMenuItem::separator(),
         };
         items.push(if emphasized {
@@ -348,6 +382,7 @@ mod own;
 mod places;
 mod places_dialog;
 mod plan;
+mod problem;
 mod server_history;
 mod session_reset;
 mod state;

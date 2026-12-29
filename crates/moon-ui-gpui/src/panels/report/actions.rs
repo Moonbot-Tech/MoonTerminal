@@ -14,6 +14,47 @@ use crate::controls::coin_menu::{
 };
 use crate::trade_window::open_record::RecordTarget;
 
+/// A local legacy id is never a replication id. Both clocks belong to the filter of this publication.
+fn published_details(
+    cols: &[String],
+    values: &[Value],
+    core: u64,
+    key: Option<ReportRowKey>,
+    axis: &moon_core::db::ReportAxis,
+) -> crate::controls::coin_menu::ReportDetails {
+    use crate::controls::coin_menu::ReportDetails;
+    let number = |name: &str| {
+        let value = values.get(cols.iter().position(|col| col == name)?)?;
+        match value {
+            Value::Text(text) => text.trim().parse::<i64>().ok(),
+            other => as_i64(other),
+        }
+    };
+    let open = number("buydate").filter(|s| *s > 0);
+    let close = number("closedate").filter(|s| *s > 0);
+    let offset_secs = close.or(open).and_then(|s| axis.offset_secs(core, s));
+    let stamp = |secs: i64| {
+        let offset = axis.offset_secs(core, secs).unwrap_or_default();
+        secs.checked_sub(i64::from(offset))?.checked_mul(1000)
+    };
+    ReportDetails {
+        newrecid: match key {
+            Some(ReportRowKey::Replicated { rec_id, .. }) => Some(rec_id),
+            _ => None,
+        },
+        report_uid: number("reportuid").filter(|n| *n != 0),
+        task: number("taskid").filter(|n| *n != 0),
+        short: match number("isshort") {
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            _ => None,
+        },
+        opened: open.and_then(stamp),
+        closed: close.and_then(stamp),
+        offset_secs,
+    }
+}
+
 /// Refuse the entire selection before queueing any core if one replica is still catching up.
 fn selection_sync_error(
     targets: &std::collections::HashMap<u64, Vec<i64>>,
@@ -902,6 +943,7 @@ impl ReportPanel {
         let Some(ctx) = self.row_menu_context(
             row,
             Some(ReportRowMenu {
+                details: self.report_details(row),
                 trade_window,
                 trade_log,
                 filter,
@@ -919,6 +961,24 @@ impl ReportPanel {
             window,
             cx,
         );
+    }
+
+    /// Keep the replication and archive keys separate. A legacy database id is neither.
+    pub(super) fn report_details(&self, row: usize) -> crate::controls::coin_menu::ReportDetails {
+        use crate::controls::coin_menu::ReportDetails;
+        let Some(data) = self.data.data() else {
+            return ReportDetails::default();
+        };
+        let (Some(values), Some(&core)) = (data.rows.get(row), data.core_uids.get(row)) else {
+            return ReportDetails::default();
+        };
+        published_details(
+            &self.cols,
+            values,
+            core,
+            data.row_keys.get(row).copied().flatten(),
+            &data.filter.axis,
+        )
     }
 
     /// Resolve a row against the filter that actually published it and the current workspace.

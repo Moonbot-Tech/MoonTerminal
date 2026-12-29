@@ -281,6 +281,7 @@ pub(crate) fn embedded_ticker_view(
         .read(cx)
         .report_axis(&crate::chartdx::axes::display_zone());
     let seed = TradeSeed {
+        report_details: None,
         record,
         meta: Default::default(),
         history: Vec::new(),

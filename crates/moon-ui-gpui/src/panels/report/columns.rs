@@ -4,6 +4,7 @@
 use super::*;
 use crate::controls::coin_menu::ReportRowMenu;
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
+use crate::problem_report::covers::{Alias, covered_name, covered_sum, covered_whole};
 use moon_core::db::{QuoteCurrency, ReportAxis, ValueDecode};
 use rust_i18n::t;
 
@@ -628,7 +629,7 @@ fn core_cell(
         .truncate()
         .cursor_pointer()
         .text_color(rgb(cell_color("core_name", p)))
-        .child(name)
+        .child(covered_name(Alias::Core(core_uid), name))
         .when(!tip.is_empty(), |d| {
             d.tooltip(crate::panels::common::text_tooltip(tip))
         })
@@ -784,7 +785,36 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
         .when(right, |d| d.justify_end())
         .text_color(rgb(color))
         .font_weight(cell_weight(col))
-        .child(display)
+        .child(match col {
+            "quantity"
+            | "boughtq"
+            | "spentbtc"
+            | "gainedbtc"
+            | "profitbtc"
+            | db::VALUATION_PROFIT_COLUMN => covered_sum(display),
+            "id"
+            | "taskid"
+            | "buydate"
+            | "closedate"
+            | "sellsetdate"
+            | "last_update_at"
+            | "buyprice"
+            | "sellprice"
+            | "lev"
+            | "emulator"
+            | "basecurrency"
+            | "hvol"
+            | "hvolf"
+            | "dvol"
+            | "takeprofitlag"
+            | db::PROFIT_PERCENT_COLUMN
+            | db::PROFIT_ABS_COLUMN
+            | db::VALUATION_RATE_COLUMN
+            | db::VALUATION_SOURCE_COLUMN => display.into_any_element(),
+            delta if is_delta_report_column(delta) => display.into_any_element(),
+            // Legacy replicas can append arbitrary columns, including new money fields.
+            _ => covered_whole(display),
+        })
         .when_some(tooltip, |cell, tip| {
             cell.tooltip(crate::panels::common::text_tooltip(tip))
         });

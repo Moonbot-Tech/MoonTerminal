@@ -326,6 +326,50 @@ fn prepared_trade_window_matches_synchronous_history() {
     });
 }
 
+/// A report opened from a deal must protect the same task as the original row.
+#[test]
+fn published_task_survives_without_promoting_a_legacy_id() {
+    use crate::{controls::coin_menu::ReportDetails, trade_window::report};
+    let row = period_history(&fixture(), 7, "BTC", &ReportFilter::default())
+        .unwrap()
+        .remove(0);
+    let raw = ReportAxis::default();
+    for replica in [Some(row.record_id), None] {
+        let key = RecordKey::Published(
+            row.record_id,
+            ReportDetails {
+                newrecid: replica,
+                task: Some(83),
+                opened: Some(20_000),
+                closed: Some(40_000),
+                ..Default::default()
+            },
+        );
+        assert!(key.matches(&row));
+        let trade = report::trade(&row, key.details(), &raw);
+        assert_eq!((trade.newrecid, trade.order.task), (replica, Some(83)));
+        assert!(trade.order.side.is_none());
+    }
+    let zero = ReportAxis::from_measured(
+        [(
+            7,
+            vec![OffsetSegment {
+                from_utc: 1,
+                offset_secs: 0,
+            }],
+        )]
+        .into(),
+        jiff::tz::TimeZone::UTC,
+    );
+    let local = report::trade(&row, None, &raw);
+    let measured = report::trade(&row, None, &zero);
+    assert_eq!(
+        (local.opened, local.closed),
+        (measured.opened, measured.closed)
+    );
+    assert_eq!((local.offset_secs, measured.offset_secs), (None, Some(0)));
+}
+
 /// Two distinct pending records can both open even if their reads finish out of order.
 #[test]
 fn distinct_pending_records_both_open() {

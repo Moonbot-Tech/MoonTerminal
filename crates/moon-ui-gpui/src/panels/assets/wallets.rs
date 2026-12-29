@@ -269,13 +269,13 @@ impl AssetsView {
                         div()
                             .flex_none()
                             .text_color(rgb(p.text_muted))
-                            .child(qty_txt),
+                            .child(crate::problem_report::covers::covered_sum(qty_txt)),
                     )
                     .child(
                         div()
                             .flex_none()
                             .text_color(rgb(p.text_soft))
-                            .child(value_txt),
+                            .child(crate::problem_report::covers::covered_sum(value_txt)),
                     )
                     .on_drag(drag, move |_d, _pos, _w, cx| {
                         cx.new(|_| AssetDragPreview {

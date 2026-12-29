@@ -341,7 +341,10 @@ fn warn_row(
                 .child(axis_label(episode.axis)),
         ),
         MoonDataCell::text(peak(episode)),
-        MoonDataCell::text(where_text(&server, &core)),
+        crate::problem_report::covers::private_cell(
+            crate::problem_report::covers::Kind::Whole,
+            where_text(&server, &core),
+        ),
     ])
 }
 
@@ -398,3 +401,6 @@ fn peak(episode: &WarnEpisode) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod leak_fixture;

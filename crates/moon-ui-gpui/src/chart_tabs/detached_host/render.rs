@@ -4,6 +4,9 @@
 //! tab strip through [`super::super::common`], and the header's group/divider structure mirrors
 //! that strip's.
 
+#[cfg(test)]
+mod leak_fixture;
+
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
@@ -123,13 +126,14 @@ impl Render for DetachedChartHost {
                         cx.stop_propagation();
                     }),
                 )
-                .child(
+                .child(crate::problem_report::covers::covered_input(
+                    self.coin_field(),
                     MoonInput::new("detached-coin-search")
                         .state(self.coin_field())
                         .placeholder(rust_i18n::t!("chart.coin.search").to_string())
                         .cleanable(true)
                         .size(design::INPUT_SIZE),
-                )
+                ))
                 .child(coin_spot.probe());
             lite.mark(LiteControl::ChartCoinSearch, field, cx)
         });
@@ -428,15 +432,16 @@ impl Render for DetachedChartHost {
                     })
                     .child(
                         div().flex_1().min_w_0().h_full().child(
-                            self.strip_room.lead(
-                                self.strip_room.title(
-                                    frame
-                                        .title_cluster(title, cx)
-                                        .size_full()
-                                        .min_w_0()
-                                        .items_center(),
-                                ),
-                            ),
+                            self.strip_room
+                                .lead(crate::problem_report::covers::covered_whole(
+                                    self.strip_room.title(
+                                        frame
+                                            .title_cluster(title, cx)
+                                            .size_full()
+                                            .min_w_0()
+                                            .items_center(),
+                                    ),
+                                )),
                         ),
                     )
                     .child(folding)
@@ -461,5 +466,11 @@ impl Render for DetachedChartHost {
             // The window-level modifier watch, installed when this is painted.
             .child(modifier_hook)
             .child(crate::panels::chart::watch_presses(&self.backend))
+            .children(crate::problem_report::covers::host_stamp(
+                &self.backend,
+                crate::problem_report::covers::Host::Chart,
+                window,
+                cx,
+            ))
     }
 }

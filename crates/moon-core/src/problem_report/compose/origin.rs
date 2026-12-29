@@ -129,10 +129,18 @@ pub(super) fn render(
     input: &ReportInput,
     attached: Option<&Crash<'_>>,
     cleaner: &mut Cleaner,
+    status_window: Option<&Window>,
 ) -> String {
     let mut lines = vec!["ОТКРЫТО ИЗ".into()];
     match &input.origin {
-        Origin::StatusBar => lines.push("  главное окно, без объекта".into()),
+        Origin::Ticker => lines.push("  окно графика, без сделки".into()),
+        Origin::StatusBar => match status_window {
+            Some(Window::Main { .. }) | None => lines.push("  главное окно, без объекта".into()),
+            Some(window) => lines.push(format!(
+                "  отдельное окно «{}», без объекта",
+                system::window(window, cleaner)
+            )),
+        },
         Origin::Hotkey { window } => lines.push(format!(
             "  {}, горячая клавиша",
             match window {
@@ -147,14 +155,13 @@ pub(super) fn render(
             last_line_ms,
         } => {
             lines.push(format!("  карточка сбоя, Ядро {uid}"));
-            lines.push(key("причина", quote(cleaner, reason.as_deref())));
-            lines.push(key(
-                "последнее",
-                last_line_ms.map_or_else(
-                    || UNKNOWN.into(),
-                    |at| format!("{}, строка лога ядра", moment(at, input.pressed_at)),
-                ),
-            ));
+            lines.push(key("причина", fault_reason(reason.as_deref())));
+            if let Some(at) = last_line_ms {
+                lines.push(key(
+                    "последнее",
+                    format!("{}, строка лога ядра", moment(*at, input.pressed_at)),
+                ));
+            }
         }
         Origin::OrderRow {
             order,
@@ -170,15 +177,18 @@ pub(super) fn render(
             lines.push(key("цена", number(price.filter(|v| v.is_finite()), "")));
             lines.push(key("размер", "<сумма>"));
             lines.push(strategy(order));
-            lines.push(key(
-                "состояние",
-                match state {
-                    Some(OrderState::Unfilled) => "открыт, не исполнен",
-                    Some(OrderState::PartlyFilled) => "исполнен частично, остаток ещё стоит",
-                    Some(OrderState::PositionOpen) => "позиция открыта",
-                    None => UNKNOWN,
-                },
-            ));
+            match state {
+                Some(OrderState::Entry { phase, percent }) => {
+                    lines.push(key("фаза", *phase));
+                    lines.push(format!("  {}", entry_fill(phase, *percent)));
+                }
+                Some(OrderState::Unfilled) => lines.push(key("состояние", "открыт, не исполнен")),
+                Some(OrderState::PartlyFilled) => {
+                    lines.push(key("состояние", "исполнен частично, остаток ещё стоит"))
+                }
+                Some(OrderState::PositionOpen) => lines.push(key("состояние", "позиция открыта")),
+                None => lines.push(key("состояние", UNKNOWN)),
+            }
         }
         Origin::TradeRow(trade) | Origin::Deal { trade, .. } => {
             let uid = trade.order.uid;
@@ -190,24 +200,26 @@ pub(super) fn render(
             });
             order_fields(&mut lines, &trade.order);
             lines.push(key(
-                "открыта",
-                trade
-                    .opened
-                    .map_or_else(|| UNKNOWN.into(), |at| moment(at, input.pressed_at)),
+                "newrecid",
+                number(trade.newrecid.filter(|n| *n > 0), ""),
             ));
-            let clock = trade.offset_secs.map_or_else(
-                || "часы ядра не сверены".into(),
-                |s| format!("часы ядра {s:+} с к UTC"),
-            );
             lines.push(key(
-                "закрыта",
-                format!(
-                    "{}, {clock}",
-                    trade
-                        .closed
-                        .map_or_else(|| UNKNOWN.into(), |at| moment(at, input.pressed_at))
-                ),
+                "report_uid",
+                number(trade.report_uid.filter(|n| *n != 0), ""),
             ));
+            let trade_time = |time: Option<i64>| match (time, trade.offset_secs) {
+                (Some(at), None) => {
+                    format!("{} по часам ядра, часы ядра не сверены", stamp(at, false))
+                }
+                (Some(at), Some(_)) => moment(at, input.pressed_at),
+                (None, _) => UNKNOWN.into(),
+            };
+            lines.push(key("открыта", trade_time(trade.opened)));
+            let mut closed = trade_time(trade.closed);
+            if let Some(offset) = trade.offset_secs {
+                closed.push_str(&format!(", часы ядра {offset:+} с к UTC"));
+            }
+            lines.push(key("закрыта", closed));
             lines.push(strategy(&trade.order));
             if let Origin::Deal { display: d, .. } = &input.origin {
                 lines.push(key("на экране", quote(cleaner, d.screen.as_deref())));
@@ -262,4 +274,26 @@ pub(super) fn render(
         }
     }
     lines.join("\n")
+}
+
+/// These diagnostic keys are public and have a fixed Russian spelling in the file.
+pub(super) fn fault_reason(reason: Option<&str>) -> &'static str {
+    match reason.unwrap_or_default() {
+        "core_status.restart.status" => "перезапуск",
+        "core_run.status_offline" => "нет связи с ядром",
+        "status.connecting" => "подключение",
+        "core_status.fault.short.no_response" => "нет ответа",
+        "core_status.fault.short.unparsed" => "UDP принят",
+        "core_status.fault.short.access" => "ключ / доступ",
+        "core_status.fault.short.unidentified" => "ядро не представилось",
+        "core_status.fault.short.syncing" => "синхронизация",
+        "core_status.fault.short.stalled" => "застряло на шаге",
+        "core_status.fault.short.aborted" => "остановлено",
+        "core_status.fault.short.key_empty" => "ключ не вставлен",
+        "core_status.fault.short.key_unparsable" => "не ключ ядра",
+        "core_status.fault.short.endpoint_invalid" => "неверный адрес",
+        "core_status.fault.short.endpoint_unresolved" => "имя не найдено",
+        "core_status.fault.short.local_port" => "локальный порт",
+        _ => UNKNOWN,
+    }
 }

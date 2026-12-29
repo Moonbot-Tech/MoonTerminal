@@ -299,6 +299,22 @@ fn publish_file(
     )
 }
 
+/// The preview and saved attachments share the press clock.
+fn stem(utc_ms: i64) -> String {
+    let stamp = utc_stamp_compact(utc_ms);
+    format!(
+        "MoonTerminal-{}-{}-{}",
+        &stamp[6..8],
+        &stamp[4..6],
+        &stamp[9..13]
+    )
+}
+
+/// Public attachment name, independent of the private directory reservation.
+pub fn file_name(utc_ms: i64) -> String {
+    format!("{}.txt", stem(utc_ms))
+}
+
 /// Use generated basenames only, so no picture can escape its reservation.
 fn save_in(
     root: &Path,
@@ -314,13 +330,7 @@ fn save_in(
     if report.len() > MAX_REPORT_BYTES {
         return Err(SaveError::Other);
     }
-    let stamp = utc_stamp_compact(utc_ms);
-    let name = format!(
-        "MoonTerminal-{}-{}-{}",
-        &stamp[6..8],
-        &stamp[4..6],
-        &stamp[9..13]
-    );
+    let name = stem(utc_ms);
     let (number, folder) = reserve(root)?;
     let text = folder.join(format!("{name}.txt"));
     let mut files = Vec::new();

@@ -583,11 +583,8 @@ pub(crate) fn auto_figures_popup_host<T: FigureSetHost>(
     let p = MoonPalette::active(cx);
     let cfg = this.figure_cfg(cx);
     let copy = copy_row(this, id_prefix, &cfg, p, cx);
-    popover = popover.content(
-        v_flex()
-            .gap_2()
-            .children(copy)
-            .child(render_popup(this, id_prefix, cfg, p, cx)),
-    );
+    popover = popover.content(v_flex().gap_2().children(copy).child(
+        crate::problem_report::covers::guarded_layer(render_popup(this, id_prefix, cfg, p, cx)),
+    ));
     popover
 }

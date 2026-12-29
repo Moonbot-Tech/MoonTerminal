@@ -1,0 +1,522 @@
+//! Lifecycle of the one non-modal report window and its retained draft.
+
+use super::{
+    model::Press,
+    state::{Draft, Outcome, State},
+    view::Report,
+};
+use crate::window::windowing;
+use gpui::*;
+use moon_core::problem_report::input::Origin;
+use moon_ui::{MoonBackgroundPolicy, Root};
+use rust_i18n::t;
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+pub(super) type Session = Rc<RefCell<State>>;
+
+/// A pending open occupies the same slot as a visible window.
+#[derive(Default)]
+struct Slot {
+    session: Option<Session>,
+    handle: Option<AnyWindowHandle>,
+    opening: bool,
+    deadline: Option<std::time::Instant>,
+    owner: Option<AnyWindowHandle>,
+    receipt: Option<(i64, u64)>,
+    issued: u64,
+    published: u64,
+    probing: Option<u64>,
+}
+impl Global for Slot {}
+
+impl Slot {
+    /// A valid handoff protects its folder even after closing the editor. Older notifications lose.
+    fn accept(&mut self, serial: u64, token: i64, number: u64) -> bool {
+        if serial <= self.published {
+            return false;
+        }
+        self.published = serial;
+        self.receipt = Some((token, number));
+        if let Some(session) = &self.session {
+            let state = session.borrow();
+            state.draft.pin(Some(number));
+            if let Some(old) = &state.previous {
+                old.pin(Some(number));
+            }
+        }
+        true
+    }
+
+    /// The clipboard may have been republished while the platform was answering.
+    fn checked(&mut self, serial: u64, ours: bool) -> bool {
+        if self.probing != Some(serial) {
+            return false;
+        }
+        self.probing = None;
+        if ours || self.published != serial {
+            return false;
+        }
+        self.receipt = None;
+        if let Some(session) = &self.session {
+            let mut state = session.borrow_mut();
+            state.draft.lost();
+            if let Some(old) = &state.previous {
+                old.pin(None);
+            }
+        }
+        true
+    }
+
+    /// Drop copied drafts on close. A native close and Escape have identical semantics.
+    fn closed(&mut self) {
+        self.handle = None;
+        self.opening = false;
+        self.deadline = None;
+        if let Some(session) = &self.session
+            && !session.borrow_mut().close()
+        {
+            self.session = None;
+        }
+    }
+}
+
+/// Keep the footer above the entry on the initiating monitor, including negative screen origins.
+fn place(
+    work: Bounds<Pixels>,
+    caller: Bounds<Pixels>,
+    automatic: bool,
+    zoom: f32,
+) -> Bounds<Pixels> {
+    let width = px(620. * zoom).min(work.size.width);
+    let floor = if automatic {
+        work.bottom()
+    } else {
+        (caller.bottom() - px(24. * zoom + 8.)).min(work.bottom())
+    };
+    // The title, prompt, minimum input and fixed action must fit even above a short caller.
+    let floor = if floor - work.top() < px(220. * zoom + 6.) {
+        work.bottom()
+    } else {
+        floor
+    };
+    let height = px(700. * zoom).min((floor - work.top() - px(6.)).max(px(1.)));
+    let x = (caller.right() - width - px(8.))
+        .max(work.left())
+        .min(work.right() - width);
+    let origin = if automatic {
+        work.center() - point(width / 2., height / 2.)
+    } else {
+        point(x, floor - height)
+    };
+    Bounds {
+        origin,
+        size: size(width, height),
+    }
+}
+
+/// Start gathering before opening the window so it cannot cover its own subject.
+pub(crate) fn open(press: Press, window: &mut Window, cx: &mut App) {
+    open_local(press, None, window, cx);
+}
+
+/// Keep private fault details on the window side of the worker boundary.
+fn open_local(
+    mut press: Press,
+    local_fault: Option<front::LocalFault>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !cx.has_global::<Slot>() {
+        cx.set_global(Slot::default());
+    }
+    let slot = cx.global::<Slot>();
+    let generic = matches!(press.origin, Origin::StatusBar | Origin::Hotkey { .. });
+    if generic {
+        if let Some(handle) = slot.handle {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            return;
+        }
+        if slot.opening {
+            return;
+        }
+    }
+    if let Some(session) = &slot.session
+        && slot.handle.is_none()
+        && !slot.opening
+    {
+        let mut state = session.borrow_mut();
+        while let Some(update) = state.draft.receive() {
+            state.draft.update(update);
+        }
+    }
+    let resume = generic
+        && slot
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.borrow().draft.failed);
+    if generic && !resume {
+        front::attach_deal(&mut press, window, cx);
+    }
+    let automatic = matches!(
+        press.origin,
+        Origin::Crash { .. } | Origin::Frozen { .. } | Origin::AttachedCrash { .. }
+    );
+    let start = press.pressed;
+    let session = slot.session.clone();
+    if resume && let Some(current) = &session {
+        current.borrow_mut().resume_words();
+    }
+    if !resume {
+        let at = press.at;
+        let frozen = matches!(press.origin, Origin::Frozen { .. });
+        let mut draft = Draft::new(
+            at,
+            local_fault,
+            automatic,
+            super::work::begin(press.clone(), window, cx),
+        );
+        draft.source = Some(press);
+        draft.frozen = frozen;
+        if let Some((_, number)) = cx.global::<Slot>().receipt {
+            draft.pin(Some(number));
+        }
+        if let Some(current) = session {
+            current.borrow_mut().replace(draft);
+        } else {
+            cx.global_mut::<Slot>().session = Some(Rc::new(RefCell::new(State::new(draft))));
+        }
+    }
+    let slot = cx.global_mut::<Slot>();
+    if let Some(handle) = slot.handle {
+        let _ = handle.update(cx, |_, window, _| {
+            window.activate_window();
+            window.refresh();
+        });
+        return;
+    }
+    slot.deadline = (!resume).then(|| start + Duration::from_millis(250));
+    slot.owner = Some(window.window_handle());
+    if slot.opening {
+        return;
+    }
+    slot.opening = true;
+    let Some(session) = slot.session.clone() else {
+        return;
+    };
+    cx.refresh_windows();
+    let owner = window.window_handle();
+    let caller = window.bounds();
+    let display = windowing::window_display_id(window, cx);
+    let area = display
+        .and_then(|id| cx.find_display(id))
+        .map_or(caller, |d| d.visible_bounds());
+    let bounds = place(area, caller, automatic, window.content_zoom());
+    cx.spawn(async move |cx| {
+        while cx.update(|cx| {
+            cx.global::<Slot>()
+                .deadline
+                .is_some_and(|end| std::time::Instant::now() < end)
+        }) {
+            {
+                let mut state = session.borrow_mut();
+                let d = &mut state.draft;
+                while let Some(update) = d.receive() {
+                    d.update(update);
+                }
+                if d.offered || d.failed {
+                    break;
+                }
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(10))
+                .await;
+        }
+        cx.update(|cx| {
+            let mut opts = windowing::tool_window_options(
+                t!("problem_report.title").to_string(),
+                WindowBounds::Windowed(bounds),
+                None,
+                Some(owner),
+            );
+            opts.display_id = display;
+            opts.is_resizable = false;
+            let opened = cx.open_window(opts, move |window, cx| {
+                #[cfg(windows)]
+                windowing::configure_dwm_window(window);
+                windowing::configure_shell_clear_color(window, cx);
+                let view = cx.new(|cx| Report::new(session, window, cx));
+                cx.new(|cx| {
+                    windowing::frame(
+                        Root::new(view, window, cx).background_policy(MoonBackgroundPolicy::Opaque),
+                    )
+                })
+            });
+            let slot = cx.global_mut::<Slot>();
+            slot.opening = false;
+            match opened {
+                Ok(handle) => slot.handle = Some(handle.into()),
+                Err(_) => {
+                    log::warn!("problem_report window unavailable");
+                    cx.refresh_windows();
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+/// Coalesce slow ownership probes and only apply the answer to the receipt that was queried.
+pub(super) fn check(cx: &mut App) {
+    let Some(slot) = cx.try_global::<Slot>() else {
+        return;
+    };
+    let Some((token, _)) = slot.receipt else {
+        return;
+    };
+    let serial = slot.published;
+    if slot.probing == Some(serial) {
+        return;
+    }
+    cx.global_mut::<Slot>().probing = Some(serial);
+    cx.spawn(async move |cx| {
+        let ours = cx
+            .background_executor()
+            .spawn(async move {
+                #[cfg(windows)]
+                {
+                    super::clipboard::still_ours(token as u32)
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    super::clipboard::still_ours(token as isize)
+                }
+                #[cfg(not(any(windows, target_os = "macos")))]
+                {
+                    let _ = token;
+                    false
+                }
+            })
+            .await;
+        cx.update(|cx| {
+            let slot = cx.global_mut::<Slot>();
+            if slot.checked(serial, ours)
+                && let Some(handle) = slot.handle
+            {
+                let _ = handle.update(cx, |_, window, _| window.refresh());
+            }
+        });
+    })
+    .detach();
+}
+
+/// Keep the original incident clock and attachment on retry, resetting only collection time.
+fn restart(
+    previous: &Draft,
+    retry: bool,
+    from: Option<AnyWindowHandle>,
+    begin: impl FnOnce(Press) -> super::model::Work,
+) -> Draft {
+    let at = moon_core::util::time::now_unix_ms_i64();
+    let mut press = if retry { previous.source.clone() } else { None }.unwrap_or_else(|| Press {
+        at,
+        pressed: std::time::Instant::now(),
+        origin: Origin::StatusBar,
+        core: None,
+        coin: None,
+        from,
+    });
+    press.at = at;
+    press.pressed = std::time::Instant::now();
+    let local_fault = retry.then(|| previous.local_fault.clone()).flatten();
+    let mut draft = Draft::new(
+        at,
+        local_fault,
+        retry && previous.automatic,
+        begin(press.clone()),
+    );
+    draft.frozen = retry && previous.frozen;
+    draft.source = Some(press);
+    draft
+}
+
+/// Publish a whole saved revision off the UI thread, then attach the receipt to that revision.
+impl Report {
+    /// A failed collector is never resumed. Retry through a surviving owner or another shell.
+    pub(super) fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>, retry: bool) {
+        let Some(slot) = cx.try_global::<Slot>() else {
+            return;
+        };
+        let owner = slot.owner;
+        let receipt = slot.receipt;
+        let from = owner
+            .filter(|h| cx.windows().contains(h))
+            .or_else(|| front::fallback(cx));
+        let fresh = restart(&self.session.borrow().draft, retry, from, |press| {
+            super::work::begin(press, window, cx)
+        });
+        if let Some((_, number)) = receipt {
+            fresh.pin(Some(number));
+        }
+        if retry {
+            let mut s = self.session.borrow_mut();
+            s.replace(fresh);
+            s.draft.request();
+        } else {
+            *self.session.borrow_mut() = State::new(fresh);
+            self.clear_words(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Poll only while this view is mounted. A retained draft keeps collecting in its channel.
+    pub(super) fn watch(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_release(|this, cx| {
+            this.close_enlargement(cx);
+            this.release_images(cx);
+            cx.global_mut::<Slot>().closed();
+            cx.refresh_windows();
+        })
+        .detach();
+        cx.observe_window_activation(window, |_, _, cx| check(cx))
+            .detach();
+        cx.spawn_in(window, async move |view, cx| {
+            let mut last = std::time::Instant::now();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                if view
+                    .update_in(cx, |this, window, cx| {
+                        if last.elapsed() >= Duration::from_secs(1) {
+                            last = std::time::Instant::now();
+                            check(cx);
+                        }
+                        let mut state = this.session.borrow_mut();
+                        let d = &mut state.draft;
+                        while let Some(update) = d.receive() {
+                            if let Some(delivery) = d.update(update) {
+                                Self::publish(delivery, d.work.commands.clone(), window, cx);
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The validity flag is revoked by edits, incident replacement and window closure.
+    fn publish(
+        delivery: super::state::Delivery,
+        commands: std::sync::mpsc::Sender<super::model::Command>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let slot = cx.global_mut::<Slot>();
+        slot.issued += 1;
+        let serial = slot.issued;
+        let super::state::Delivery {
+            number,
+            valid,
+            paths,
+        } = delivery;
+        #[cfg(windows)]
+        let hwnd = windowing::window_hwnd(window);
+        #[cfg(not(windows))]
+        let _ = window;
+        cx.spawn(async move |view, cx| {
+            let guard = valid.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // A revoked writer must not race a newer one between clear and transfer.
+                    #[cfg(any(windows, target_os = "macos"))]
+                    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                    #[cfg(any(windows, target_os = "macos"))]
+                    let _writer = WRITER
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if !guard.load(std::sync::atomic::Ordering::Acquire) {
+                        return None;
+                    }
+                    #[cfg(any(windows, target_os = "macos"))]
+                    let refs = paths.iter().map(|p| p.as_path()).collect::<Vec<_>>();
+                    #[cfg(windows)]
+                    let token = hwnd
+                        .ok_or(super::clipboard::CopyError::Failed)
+                        .and_then(|h| super::clipboard::copy(h, &refs, &guard))
+                        .map(i64::from);
+                    #[cfg(target_os = "macos")]
+                    let token = super::clipboard::copy(&refs, &guard).map(|n| n as i64);
+                    #[cfg(any(windows, target_os = "macos"))]
+                    {
+                        Some(match token {
+                            Ok(token) => (Outcome::Copied, Some(token)),
+                            Err(super::clipboard::CopyError::Busy) => (Outcome::Busy, None),
+                            Err(super::clipboard::CopyError::Failed) => (Outcome::Refused, None),
+                        })
+                    }
+                    #[cfg(not(any(windows, target_os = "macos")))]
+                    {
+                        let shown = paths
+                            .last()
+                            .and_then(|p| p.parent())
+                            .is_some_and(|p| super::clipboard::reveal(p).is_ok());
+                        Some((
+                            if shown {
+                                Outcome::Shown
+                            } else {
+                                Outcome::NoFolder
+                            },
+                            None::<i64>,
+                        ))
+                    }
+                })
+                .await;
+            if let Some((outcome, token)) = result {
+                if let Some(token) = token {
+                    let accepted =
+                        cx.update(|cx| cx.global_mut::<Slot>().accept(serial, token, number));
+                    if !accepted {
+                        return;
+                    }
+                    let _ = commands.send(super::model::Command::Pinned(Some(number)));
+                }
+                let _ = view.update(cx, |this, cx| {
+                    this.session.borrow_mut().draft.delivered(&valid, outcome);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Folder launch failures leave the report available for retry.
+    pub(super) fn reveal(&self, cx: &mut Context<Self>) {
+        let Some((number, text)) = self.session.borrow().draft.saved.clone() else {
+            return;
+        };
+        cx.spawn(async move |view, cx| {
+            let ok = cx
+                .background_executor()
+                .spawn(async move {
+                    text.parent()
+                        .is_some_and(|p| super::clipboard::reveal(p).is_ok())
+                })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.session.borrow_mut().draft.revealed(number, ok);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+pub(crate) mod front;
+#[cfg(test)]
+mod tests;

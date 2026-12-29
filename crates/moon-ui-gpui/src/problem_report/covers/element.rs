@@ -1,0 +1,247 @@
+//! Paint observers delegate to the original element, including its layout and identity.
+
+use gpui::{
+    AnyElement, App, AppContext, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, ParentElement, Pixels, Styled, Window, div,
+};
+
+use super::{Alias, Kind, map};
+
+/// Record an alias without keeping the original label.
+pub fn covered_name(alias: Alias, child: impl IntoElement) -> AnyElement {
+    covered(Kind::Name(alias), child)
+}
+
+/// Hide only the amount, leaving adjacent percentages and prices visible.
+pub fn covered_sum(child: impl IntoElement) -> AnyElement {
+    covered(Kind::Sum, child)
+}
+
+/// Hide an opaque surface such as the log, an address or free text.
+pub fn covered_whole(child: impl IntoElement) -> AnyElement {
+    covered(Kind::Whole, child)
+}
+
+/// Observe the same state that supplies the field. Empty placeholders remain useful in a picture.
+pub(crate) fn covered_input(
+    state: &gpui::Entity<moon_ui::MoonInputState>,
+    input: impl IntoElement,
+) -> AnyElement {
+    let child = input.into_any_element();
+    if !map::active() {
+        return child;
+    }
+    Covered {
+        child,
+        role: Role::Input(state.clone()),
+    }
+    .into_any_element()
+}
+
+/// Shipped preset labels are public. Resolve ownership only when taking a picture.
+pub(crate) fn preset(
+    backend: &gpui::Entity<crate::Backend>,
+    group: &str,
+    picker: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    if map::active() {
+        let b = backend.read(cx);
+        let id = b.presets.active(group, b.workspace_mode(group).into());
+        if b.presets.users.iter().any(|p| p.id == id) {
+            return covered_name(Alias::Preset, picker);
+        }
+    }
+    picker
+}
+
+/// Preserve the native text cell and its overflow tooltip outside a capture.
+pub(crate) fn private_cell(
+    kind: Kind,
+    text: impl Into<gpui::SharedString>,
+) -> moon_ui::MoonDataCell {
+    let text = text.into();
+    if !map::active() {
+        return moon_ui::MoonDataCell::text(text);
+    }
+    moon_ui::MoonDataCell::element(covered(kind, div().min_w_0().truncate().child(text)))
+}
+
+/// Observe the layer itself, which can paint after the trigger and outside its clip.
+pub(crate) fn guarded_layer(child: impl IntoElement) -> AnyElement {
+    Covered {
+        child: child.into_any_element(),
+        role: Role::Layer,
+    }
+    .into_any_element()
+}
+
+/// Keep the same shaped line on screen while covering just the indicated UTF-8 bytes.
+pub(crate) fn covered_span(kind: Kind, text: String, range: std::ops::Range<usize>) -> AnyElement {
+    if !map::active() || range.is_empty() {
+        return text.into_any_element();
+    }
+    if matches!(kind, Kind::Name(_)) {
+        let name = &text[range.clone()];
+        if text.find(name) != text.rfind(name) {
+            return covered_whole(text);
+        }
+    }
+    let line = gpui::StyledText::new(text);
+    let layout = line.layout().clone();
+    Covered {
+        child: line.into_any_element(),
+        role: Role::Span(kind, layout, range),
+    }
+    .into_any_element()
+}
+
+/// Keep public scope counts and the overview label visible.
+pub(crate) fn pinned_core(
+    label: crate::workspace::EffectiveScopeLabel,
+    chip: AnyElement,
+) -> AnyElement {
+    if let crate::workspace::EffectiveScopeLabel::Core(id) = label {
+        covered_name(Alias::Core(id), chip)
+    } else {
+        chip
+    }
+}
+
+/// Unarmed builds retain the original element. Arming forces cached views to rebuild.
+pub(crate) fn covered(kind: Kind, child: impl IntoElement) -> AnyElement {
+    let child = child.into_any_element();
+    if map::active() {
+        Covered {
+            child,
+            role: Role::Private(kind),
+        }
+        .into_any_element()
+    } else {
+        child
+    }
+}
+
+/// The stamp shares the same transparent forwarding as private content.
+enum Role {
+    Private(Kind),
+    Input(gpui::Entity<moon_ui::MoonInputState>),
+    Span(Kind, gpui::TextLayout, std::ops::Range<usize>),
+    Layer,
+    Stamp(u32),
+}
+
+/// Request the empty tooltip after ordinary widgets, without disturbing their hover state.
+pub(super) fn stamp(number: u32) -> AnyElement {
+    gpui::deferred(Covered {
+        child: crate::problem_report::frame::stamp(number).into_any_element(),
+        role: Role::Stamp(number),
+    })
+    .with_priority(usize::MAX)
+    .into_any_element()
+}
+
+/// Reuse the child's layout id so flex and clipping still act directly on it.
+struct Covered {
+    child: AnyElement,
+    role: Role,
+}
+
+impl IntoElement for Covered {
+    type Element = Self;
+
+    /// Keep the observer in the same element arena as the child.
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Covered {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    /// Preserve the child's existing id path.
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    /// The original child already owns its inspector metadata.
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    /// Forward layout without introducing a style or container.
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    /// GPUI tests visibility from the last request backwards and paints only one tooltip.
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Role::Stamp(number) = self.role {
+            map::begin(window, number);
+            window.set_tooltip(gpui::AnyTooltip {
+                view: cx.new(|_| gpui::EmptyView).into(),
+                mouse_position: window.mouse_position(),
+                check_visible_and_update: std::rc::Rc::new(|_, _, _| true),
+            });
+        }
+        self.child.prepaint(window, cx);
+    }
+
+    /// Use the paint-time mask so scrolled-off cells do not cover neighbouring panels.
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+        match self.role {
+            Role::Private(kind) => map::record(window, bounds, kind),
+            Role::Input(ref state) => {
+                if state.read(cx).text().len() != 0 {
+                    map::record(window, bounds, Kind::Whole);
+                }
+            }
+            Role::Layer => map::refuse(
+                window.window_handle().window_id(),
+                super::Refusal::UnwrappedLayer,
+            ),
+            Role::Span(kind, ref layout, ref range) => {
+                // A clipped, wrapped or reordered span has no safe single horizontal interval.
+                let rect = match (
+                    layout.position_for_index(range.start),
+                    layout.position_for_index(range.end),
+                ) {
+                    (Some(a), Some(b)) if a.y == b.y && a.x < b.x => {
+                        Bounds::new(a, gpui::size(b.x - a.x, layout.line_height()))
+                    }
+                    _ => bounds,
+                };
+                map::record(window, rect, kind);
+            }
+            Role::Stamp(number) => {
+                map::painted(window, number);
+                super::layers::check_popovers(window, cx);
+            }
+        }
+    }
+}

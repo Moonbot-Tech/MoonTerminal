@@ -604,6 +604,7 @@ impl Shell {
             HotkeyAction::ChartShot => {
                 crate::panels::shot::copy_active_chart(&self.backend, window, cx)
             }
+            HotkeyAction::ReportProblem => crate::problem_report::hotkey(&self.backend, window, cx),
             // Built-in Ctrl+Shift+F10 restores all windows to on-screen positions.
             HotkeyAction::ResetWindows => {
                 crate::window::windowing::reset_all_windows_onscreen(cx);

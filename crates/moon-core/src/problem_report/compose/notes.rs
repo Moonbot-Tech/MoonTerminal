@@ -99,6 +99,12 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
         let (Some(open), Some(shown), Some(hidden)) = (c.open, row.shown, row.hidden) else {
             continue;
         };
+        if !row.only_store.is_empty() || !row.only_panel.is_empty() {
+            out.push("!!", &format!("Ядро {}", c.uid), || {
+                format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, состав задач различается")
+            });
+            continue;
+        }
         let waiting = c.waiting.as_ref().map_or(0, Vec::len);
         let missing = open
             .saturating_sub(shown)
@@ -117,7 +123,7 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
                     format!(", ждут рынок: {waiting}")
                 };
                 format!(
-                    "открыто {open}, в таблице {shown}, скрыто {hidden}{queue}, {rest} неизвестно"
+                    "у терминала {open}, в таблице {shown}, скрыто {hidden}{queue}, {rest} неизвестно"
                 )
             });
         }
@@ -150,7 +156,7 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
                 let mut facts = Vec::new();
                 if let Some(n) = c.open {
                     facts.push(format!(
-                        "на ядре открыто {n} {}",
+                        "у терминала {n} {}",
                         plural(n as u64, ["ордер", "ордера", "ордеров"])
                     ));
                 }
@@ -333,6 +339,7 @@ pub(super) fn render(
     previous: Option<&runs::RunRecord>,
     last_at: Option<i64>,
     cleaner: &mut Cleaner,
+    other_panels: &[PanelFacts],
 ) -> String {
     let mut out = Notes::default();
     let heading = if failure(input).is_some() {
@@ -363,7 +370,7 @@ pub(super) fn render(
             })
         }
         Origin::CoreFault { uid, reason, .. } => out.push("!!", &format!("Ядро {uid}"), || {
-            quote(cleaner, reason.as_deref())
+            origin::fault_reason(reason.as_deref()).into()
         }),
         Origin::Crash { at } | Origin::AttachedCrash { at, .. } => {
             out.push("!!", "Падение", || cause(*at, click, attached))
@@ -378,6 +385,19 @@ pub(super) fn render(
     }
     if failure(input).is_none() {
         orders(&mut out, input, cleaner);
+        for (index, panel) in other_panels.iter().enumerate() {
+            for row in &panel.table.rows {
+                if let Some(n) = row.hidden.filter(|n| *n > 0) {
+                    out.push("!!", &format!("Ядро {}", row.uid), || {
+                        let by = row
+                            .hidden_by
+                            .map(orders::hidden_by)
+                            .unwrap_or_else(|| "несколько фильтров".into());
+                        format!("таблица {}: скрыто {n} ({by})", index + 2)
+                    });
+                }
+            }
+        }
         for c in &input.cores {
             history_notes(&mut out, c, click, cleaner);
         }

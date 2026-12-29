@@ -463,7 +463,17 @@ impl Render for CoinsPanel {
                 message(t!("dock.coins.loading").to_string(), p, cx).into_any_element()
             }
             CoinsState::Offline(name) => {
-                message(t!("dock.coins.offline", core = name).to_string(), p, cx).into_any_element()
+                let label = t!("dock.coins.offline", core = name).to_string();
+                use crate::problem_report::covers::{Alias, Kind, covered_span, covered_whole};
+                let text = match (core, label.find(name.as_str())) {
+                    (Some(id), Some(start)) => covered_span(
+                        Kind::Name(Alias::Core(id)),
+                        label,
+                        start..start + name.len(),
+                    ),
+                    _ => covered_whole(label),
+                };
+                message(text, p, cx).into_any_element()
             }
             CoinsState::Rows => {
                 let click_rows = rows.clone();

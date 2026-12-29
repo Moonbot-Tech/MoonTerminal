@@ -14,6 +14,8 @@ use moon_core::session::{CoreStartupStatus, CoreSysStatus};
 use crate::backend::core_warn::LatencySeverity;
 use crate::panels::core_status::model::{ApiKeyState, CoreStatusRow};
 
+mod leak_fixture;
+
 /// A named build shows as its short label; a name without the `MoonBot-` prefix stays whole.
 ///
 /// Breaks when the prefix compare becomes case-sensitive or the bare prefix is cut to nothing.

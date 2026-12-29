@@ -1,0 +1,190 @@
+//! One worker owns a draft, its cleaner, covered bodies and retained log records.
+mod adapter;
+mod draft;
+mod shots;
+#[cfg(test)]
+pub(crate) mod tests;
+mod ui;
+
+use super::{
+    facts::{self, Snapshot},
+    known,
+    model::*,
+};
+use draft::Draft;
+use gpui::{App, Window};
+use moon_core::problem_report::{
+    clean::{Cleaner, KnownValues},
+    compose,
+    logs::{self, CoverageState, LogBlock, Reason, Source},
+};
+use std::sync::mpsc;
+
+/// Independent sources may be missing without losing the rest of the draft.
+pub(super) fn attempt<T>(read: impl FnOnce() -> T) -> Option<T> {
+    moon_core::problem_report::runs::catch_unwind(std::panic::AssertUnwindSafe(read)).ok()
+}
+
+/// No object or title may become part of this diagnostic.
+fn entry(origin: &moon_core::problem_report::input::Origin) -> &'static str {
+    use moon_core::problem_report::input::Origin::*;
+    match origin {
+        StatusBar => "status bar",
+        Ticker => "ticker",
+        Hotkey { .. } => "hotkey",
+        OrderRow { .. } => "order",
+        TradeRow(_) => "trade",
+        Deal { .. } => "deal",
+        CoreFault { .. } => "core",
+        Crash { .. } | AttachedCrash { .. } => "crash",
+        Frozen { .. } => "frozen",
+    }
+}
+
+/// Defer to the end of the event so the initiating panel and its root are readable.
+pub fn begin(press: Press, _window: &mut Window, cx: &mut App) -> Work {
+    log::info!(target:"moonterminal::problem_report","opened from {}",entry(&press.origin));
+    let (commands, recv) = mpsc::channel();
+    let (send, updates) = updates();
+    cx.defer(move |cx| {
+        let Some((backend, fps)) = ui::host(cx) else {
+            let _ = send.send(Update::Failed);
+            return;
+        };
+        let front = press.from;
+        let pressed = press.pressed;
+        let (windows, mut visible) = ui::inventory(&backend, front, cx);
+        visible.system.fps = fps;
+        let snapshot = facts::snapshot(press, backend.read(cx), visible, cx);
+        let ui = ui::Ui::new(backend, cx);
+        let failed = send.clone();
+        let launch = std::thread::Builder::new()
+            .name("problem-report".into())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                serve(
+                    snapshot,
+                    &ui,
+                    recv,
+                    send,
+                    || {
+                        let (mut values, keys) =
+                            ui.read(|local, cx| known::collect(local.backend.read(cx)))?;
+                        known::include_keys(&mut values, keys)?;
+                        Some(values)
+                    },
+                    |at| shots::capture_all(&ui, windows, pressed, at),
+                    |known, shot| shots::retake(&ui, front, known, shot),
+                );
+            });
+        if launch.is_err() {
+            let _ = failed.send(Update::Failed);
+        }
+    });
+    Work { commands, updates }
+}
+
+/// Shared by the collection callbacks and the idle command loop.
+type Camera<'a> = dyn FnMut(&[shots::ShotBody], Option<Shot>) -> Option<(Option<Shot>, Vec<shots::ShotBody>)>
+    + 'a;
+
+/// An earlier incident has no current picture until an explicit retake.
+fn serve(
+    snapshot: Snapshot,
+    ui: &ui::Ui,
+    recv: mpsc::Receiver<Command>,
+    send: Publisher,
+    current: impl Fn() -> Option<KnownValues>,
+    first: impl FnOnce(i64) -> Vec<shots::ShotBody>,
+    mut retake: impl FnMut(
+        &[shots::ShotBody],
+        Option<Shot>,
+    ) -> Option<(Option<Shot>, Vec<shots::ShotBody>)>,
+) {
+    use moon_core::problem_report::input::Origin;
+    let result = attempt(|| {
+        let shots = match snapshot.input.origin {
+            Origin::Crash { .. } | Origin::AttachedCrash { .. } | Origin::Frozen { .. } => {
+                Vec::new()
+            }
+            _ => first(snapshot.input.pressed_at),
+        };
+        let mut draft = Draft::new(recv, send.clone(), shots);
+        draft.current = Some(&current);
+        let mut cleaner = prepare(snapshot, &mut draft, ui, &mut retake)?;
+        draft.run(&mut cleaner, retake)
+    });
+    if result.flatten().is_none() {
+        let _ = send.send(Update::Failed);
+    }
+}
+
+/// Complete the press once, after releasing every capture guard.
+fn prepare(
+    mut snapshot: Snapshot,
+    draft: &mut Draft<'_>,
+    ui: &ui::Ui,
+    retake: &mut Camera<'_>,
+) -> Option<Cleaner> {
+    let names = snapshot
+        .input
+        .cores
+        .iter()
+        .filter_map(|core| {
+            snapshot
+                .known
+                .cores
+                .iter()
+                .find(|(uid, _)| *uid == core.uid)
+                .map(|(uid, name)| CoreName {
+                    exchange: core.exchange.clone().unwrap_or_default(),
+                    uid: *uid,
+                    name: name.clone(),
+                })
+        })
+        .collect();
+    draft.send.send(Update::Cores(names)).ok()?;
+    draft.initial_offers()?;
+    snapshot.complete();
+    let ids: Vec<_> = snapshot
+        .input
+        .logs
+        .cores
+        .iter()
+        .filter(|s| s.stream_on)
+        .map(|s| s.uid)
+        .collect();
+    if !ids.is_empty()
+        && snapshot.input.logs.until_utc_ms == snapshot.input.pressed_at
+        && let Some(tails) = ui.read(move |local, cx| facts::tails(local.backend.read(cx), &ids))
+    {
+        for (src, tail) in snapshot
+            .input
+            .logs
+            .cores
+            .iter_mut()
+            .filter(|s| s.stream_on)
+            .zip(tails)
+        {
+            src.memory = tail;
+        }
+    }
+    known::include_keys(&mut snapshot.known, std::mem::take(&mut snapshot.keys))?;
+    let _ = attempt(|| known::complete(&mut snapshot.known, &snapshot.markets));
+    let mut cleaner = Cleaner::new(snapshot.known.clone()).ok()?;
+    draft.collect(snapshot, &mut cleaner, retake)?;
+    Some(cleaner)
+}
+
+/// Return a diagnostic block per requested source if the run index itself is unreadable.
+fn unavailable(sources: &[Source]) -> Vec<LogBlock> {
+    sources
+        .iter()
+        .map(|&source| LogBlock {
+            source,
+            state: CoverageState::NotTaken(Reason::ReadError),
+            notes: Default::default(),
+            records: Vec::new(),
+        })
+        .collect()
+}

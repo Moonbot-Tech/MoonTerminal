@@ -322,7 +322,10 @@ fn core_line(
     };
     line.px(design::ui_px(cx, pad))
         .gap(gap)
-        .child(identity)
+        .child(crate::problem_report::covers::covered_name(
+            crate::problem_report::covers::Alias::Core(core),
+            identity,
+        ))
         .when_some(suffix, |line, text| {
             line.child(
                 div()
@@ -334,7 +337,11 @@ fn core_line(
                     } else {
                         design::chrome_label_color(p)
                     }))
-                    .child(text),
+                    .child(if warning {
+                        text.into_any_element()
+                    } else {
+                        crate::problem_report::covers::covered_sum(text)
+                    }),
             )
         })
 }

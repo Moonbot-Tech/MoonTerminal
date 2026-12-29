@@ -265,6 +265,10 @@ pub(super) fn render_rail_item(
                 content = content.child(design::status_dot_sized(dot, dot_size, cx));
                 content = content.children(run_cell(&scope, &backend, p, cx));
             }
+            let name = crate::problem_report::covers::covered_name(
+                crate::problem_report::covers::Alias::Core(row.core),
+                name,
+            );
             content = content.child(div().flex_1().min_w_0().truncate().child(name));
             if workspace_status_label_visible(row.status, density) {
                 // The pill stays `Problem`-only, deliberately narrower than the dot above: it is
@@ -522,6 +526,11 @@ fn render_heading(
                     )
                 })
                 .when_some(label, |row, label| {
+                    let label = if level == HeadingLevel::Server {
+                        crate::problem_report::covers::covered_whole(label)
+                    } else {
+                        label.into_any_element()
+                    };
                     row.child(div().min_w_0().truncate().child(label))
                 })
                 .children(problem_dot),

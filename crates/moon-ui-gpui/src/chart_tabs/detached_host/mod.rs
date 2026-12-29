@@ -411,6 +411,11 @@ impl DetachedChartHost {
         stack_target(self.panel.read(cx), cx)
     }
 
+    /// The detached stack is independent of the chart leading the group header.
+    pub(crate) fn report_market(&self, cx: &App) -> Option<(CoreId, String)> {
+        self.window_target(cx).market()
+    }
+
     /// Handle a detached chart window hotkey through the single [`crate::hotkeys`] recognizer.
     ///
     /// Scale belongs to this window panel and is applied directly, without group revision routing.
@@ -551,6 +556,7 @@ impl DetachedChartHost {
             HotkeyAction::ChartShot => {
                 crate::panels::shot::copy_active_chart(&self.backend, window, cx)
             }
+            HotkeyAction::ReportProblem => crate::problem_report::hotkey(&self.backend, window, cx),
             // Built-in Ctrl+Shift+F10 resets every window position.
             HotkeyAction::ResetWindows => {
                 crate::window::windowing::reset_all_windows_onscreen(cx);

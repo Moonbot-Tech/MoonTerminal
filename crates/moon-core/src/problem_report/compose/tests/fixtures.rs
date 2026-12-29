@@ -50,6 +50,8 @@ fn core(uid: u64) -> CoreFacts {
 /// Distinguish an invalid time window from a recoverable exchange refusal.
 fn deal(bad_time: bool) -> Origin {
     let trade = Trade {
+        newrecid: Some(67291),
+        report_uid: (!bad_time).then_some(72345189067234),
         order: Order {
             uid: 3,
             coin: Some("SOL".into()),
@@ -74,6 +76,7 @@ fn deal(bad_time: bool) -> Origin {
         }
     } else {
         DealDisplay {
+            local_screen: None,
             failure: Some("биржа не отдала свечи, HTTP 503".into()),
             screen: Some("«Не удалось получить данные с биржи. Можно повторить.»".into()),
             candles: Some(
@@ -163,14 +166,12 @@ pub(super) fn case(name: &str) -> ReportInput {
         ram_mb: Some(32768),
         screens: vec![
             Screen {
-                width: 2560,
-                height: 1440,
+                pixels: Some((2560, 1440)),
                 scale: Some(1.25),
                 main: Some(true),
             },
             Screen {
-                width: 1920,
-                height: 1080,
+                pixels: Some((1920, 1080)),
                 scale: Some(1.0),
                 main: Some(false),
             },
@@ -257,7 +258,7 @@ pub(super) fn case(name: &str) -> ReportInput {
         "fault" => {
             i.origin = Origin::CoreFault {
                 uid: 4,
-                reason: Some("NoResponse: за 30.0 с ни пакета, переподключается".into()),
+                reason: Some("core_status.fault.short.no_response".into()),
                 last_line_ms: Some(at(11, 16, 2)),
             };
         }
@@ -374,6 +375,7 @@ pub(super) fn case(name: &str) -> ReportInput {
                     hidden: Some(2),
                     hidden_by: Some(Filter::Kind(OrderKind::Real)),
                     changed_ms: None,
+                    ..Default::default()
                 }],
                 all_cores: Some(true),
                 own_group: Some(true),
@@ -390,6 +392,9 @@ pub(super) fn case(name: &str) -> ReportInput {
                 i.system.windows.push(Window::Orders { grouped: true });
             } else {
                 i.charts.push(Chart {
+                    core: 3,
+                    retaken_ms: None,
+                    absent: vec![],
                     coin: Some("SOL".into()),
                     updated_ms: Some(at(11, 20, 2)),
                 });

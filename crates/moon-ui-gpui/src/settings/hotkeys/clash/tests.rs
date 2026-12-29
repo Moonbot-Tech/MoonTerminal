@@ -818,4 +818,11 @@ fn the_import_preview_names_only_the_rows_the_import_kills() {
     assert_eq!(dead[0].0, "New Long");
     assert!(dead[0].1.contains("Cancel Buy"), "{}", dead[0].1);
     assert!(super::newly_shadowed_keys(&before, &before).is_empty());
+
+    let before = HotkeysConfig::default();
+    let mut after = before.clone();
+    after.set_key(KeySlot::CancelBuy, "shift-ctrl-f9".into());
+    let dead = super::newly_shadowed_keys(&before, &after);
+    assert_eq!(dead.len(), 1, "{dead:?}");
+    assert_eq!(dead[0].0, "Report a problem");
 }

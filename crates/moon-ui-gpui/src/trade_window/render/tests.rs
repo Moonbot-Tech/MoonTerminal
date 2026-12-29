@@ -12,6 +12,22 @@ use moon_ui::{MoonButtonSegment, MoonDropdown, MoonPalette, MoonSize};
 
 use super::{focus_button, trade_header};
 
+/// The report glyph must resolve through the same asset source as MoonButton's other icons.
+#[test]
+fn report_action_resolves_its_own_symbol() {
+    use crate::problem_report::{REPORT_ICON, TerminalAssets};
+    use gpui::AssetSource;
+    let icon = TerminalAssets.load(REPORT_ICON).unwrap().unwrap();
+    assert!(icon.starts_with(b"<svg"));
+    assert!(
+        TerminalAssets
+            .list("icons/")
+            .unwrap()
+            .iter()
+            .any(|path| path.as_ref() == REPORT_ICON)
+    );
+}
+
 /// Supply inert settings/scale triggers to the real header, without a backend or trade fetch.
 struct HeaderHarness {
     width: f32,

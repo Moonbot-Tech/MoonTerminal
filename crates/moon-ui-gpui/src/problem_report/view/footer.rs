@@ -1,0 +1,238 @@
+//! Fixed-height action row shared by every stage of a report.
+use super::*;
+
+/// Show only the generated report number and basename. The parent can contain a login.
+pub(super) fn location(d: &Draft) -> Option<String> {
+    let (number, path) = d.saved.as_ref()?;
+    Some(format!(
+        "…/{number}/{}",
+        path.file_name()?.to_string_lossy()
+    ))
+}
+
+/// Decimal punctuation follows the interface locale, including in the outgoing viewer.
+pub(super) fn size_text(bytes: usize) -> String {
+    let mut size = format!("{:.1}", bytes as f64 / 1_000_000.);
+    if !matches!(rust_i18n::locale().as_ref(), "en" | "zh") {
+        size = size.replace('.', ",");
+    }
+    t!("problem_report.size", size = size).to_string()
+}
+
+/// Compute the transfer size from the bytes used by the preview.
+pub(super) fn contents(d: &Draft) -> String {
+    let n = d.included.len();
+    let label = match n {
+        0 => t!("problem_report.file"),
+        1 => t!("problem_report.pair"),
+        _ => t!("problem_report.multiple", count = n),
+    };
+    if d.outcome == Outcome::Copied {
+        return match n {
+            0 => t!("problem_report.chat_file"),
+            1 => t!("problem_report.chat_pair"),
+            _ => t!("problem_report.chat_many", count = n),
+        }
+        .to_string();
+    }
+    let bytes = d.preview.as_ref().map_or(0, |p| p.text.len())
+        + d.offers
+            .iter()
+            .filter(|o| d.included.contains(&o.shot))
+            .filter_map(|o| o.picture.as_ref().ok()?.as_ref())
+            .map(|p| p.png.len())
+            .sum::<usize>();
+    format!("{label} · {}", size_text(bytes))
+}
+
+/// Every outcome is described separately so a failed copy never reads as a busy clipboard.
+pub(super) fn status_text(d: &Draft, linux: bool) -> String {
+    match d.outcome {
+        Outcome::Full => t!("problem_report.full").to_string(),
+        Outcome::Failed | Outcome::Incomplete => t!("problem_report.failed").to_string(),
+        Outcome::Refused => t!("problem_report.refused").to_string(),
+        Outcome::Busy => t!("problem_report.busy").to_string(),
+        Outcome::NoFolder => t!("problem_report.folder_failed").to_string(),
+        Outcome::Copied => t!("problem_report.copied").to_string(),
+        _ if d.stage != Stage::Ready => match d.preview.as_ref() {
+            Some(v) if v.cores_total > 0 => t!(
+                "problem_report.collect",
+                done = v.cores_done,
+                total = v.cores_total
+            )
+            .to_string(),
+            _ => t!("problem_report.preparing").to_string(),
+        },
+        _ if linux => t!("problem_report.drag").to_string(),
+        _ => contents(d),
+    }
+}
+
+impl Report {
+    /// The primary button remains clickable while collection is in progress.
+    pub(super) fn footer(&self, d: &Draft, width: f32, cx: &Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let linux = self.platform == Platform::Linux;
+        let waiting = d.stage == Stage::Wait;
+        let mut bar = row()
+            .h(px(62.))
+            .flex_none()
+            .px(px(20.))
+            .gap(px(12.))
+            .bg(moon(p.panel_head))
+            .border_t_1()
+            .border_color(moon(p.border_soft))
+            .debug_selector(|| "report-footer".into());
+        let mut status = row()
+            .flex_1()
+            .min_w_0()
+            .gap(px(9.))
+            .text_color(moon(readable(p.text_muted, p.panel_head)))
+            .debug_selector(|| "report-status".into());
+        if d.stage != Stage::Ready {
+            status = status.child(moon_ui::MoonSpinner::new());
+        }
+        if d.outcome == Outcome::Copied {
+            let key = if self.platform == Platform::Mac {
+                "⌘V"
+            } else {
+                "Ctrl+V"
+            };
+            status = status
+                .child(
+                    svg()
+                        .path("icons/circle-check.svg")
+                        .size(px(20.))
+                        .flex_none()
+                        .text_color(moon(p.green_text)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            row()
+                                .gap(px(5.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(moon(p.text))
+                                .text_size(design::t_body_step_px(cx, 1.))
+                                .debug_selector(|| "report-paste".into())
+                                .child(status_text(d, linux))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_family(design::mono())
+                                        .text_size(design::t_body_step_px(cx, -1.))
+                                        .px(px(6.))
+                                        .border_1()
+                                        .border_color(moon(p.border_hover))
+                                        .rounded(px(5.))
+                                        .child(key),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(design::t_body_step_px(cx, -2.))
+                                .child(contents(d)),
+                        ),
+                );
+            return bar.child(status).child(
+                div()
+                    .flex_none()
+                    .debug_selector(|| "report-action".into())
+                    .child(
+                        link("report-folder", t!("backtest_files.show").to_string(), cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
+                            .render(),
+                    ),
+            );
+        }
+        let text = status_text(d, linux);
+        if d.outcome == Outcome::Refused && !d.folder_failed {
+            status = status.child(div().min_w_0().child(text)).child(
+                link(
+                    "report-saved-folder",
+                    t!("backtest_files.show").to_string(),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
+                .render(),
+            );
+        } else if d.outcome == Outcome::NoFolder {
+            status = status.child(
+                div().min_w_0().child(text).child(
+                    div()
+                        .font_family(design::mono())
+                        .text_size(design::t_body_step_px(cx, -2.))
+                        .debug_selector(|| "report-location".into())
+                        .children(location(d)),
+                ),
+            );
+        } else {
+            status = status
+                .when(
+                    matches!(
+                        d.outcome,
+                        Outcome::Busy | Outcome::Full | Outcome::Failed | Outcome::Incomplete
+                    ),
+                    |s| {
+                        s.child(icon("icons/triangle-alert.svg", p.amber))
+                            .text_color(moon(p.text))
+                    },
+                )
+                .when(d.outcome == Outcome::Shown, |s| {
+                    s.child(icon("icons/circle-check.svg", p.green))
+                })
+                .child(div().min_w_0().child(text));
+        }
+        if d.outcome == Outcome::Shown {
+            status = status.child(
+                link("report-new", t!("problem_report.new").to_string(), cx)
+                    .on_click(cx.listener(|this, _, w, cx| this.restart(w, cx, false)))
+                    .render(),
+            );
+        }
+        let action = match (linux, waiting) {
+            (true, true) => t!("problem_report.wait_show"),
+            (true, false) => t!("problem_report.show_file"),
+            (false, true) => t!("problem_report.wait"),
+            (false, false) => t!("problem_report.copy"),
+        };
+        let mut button = MoonButton::new("report-send")
+            .variant(MoonButtonVariant::Solid)
+            .tab_stop(true)
+            .mono(false)
+            .size(MoonButtonSize::Custom {
+                height: button_height(cx, 36., 17.),
+                radius: 7.,
+                font_size: design::body_font_base(cx, -0.5),
+                line_height: 17.,
+                gap: 7.,
+            })
+            .padding_x(if width < 580. { 12. } else { 18. })
+            .label(action.to_string())
+            .disabled(waiting);
+        if !linux && !waiting {
+            button = button.leading_icon(MoonButtonIconSlot::new("icons/copy.svg").size(15.));
+        }
+        bar = bar.child(status).child(
+            div()
+                .flex_none()
+                .debug_selector(|| "report-action".into())
+                .child(
+                    button
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            if this.session.borrow().draft.failed {
+                                this.restart(w, cx, true);
+                            } else if this.session.borrow().draft.outcome == Outcome::Shown {
+                                this.reveal(cx);
+                            } else {
+                                this.session.borrow_mut().draft.request();
+                            }
+                            cx.notify();
+                        }))
+                        .render(),
+                ),
+        );
+        bar
+    }
+}

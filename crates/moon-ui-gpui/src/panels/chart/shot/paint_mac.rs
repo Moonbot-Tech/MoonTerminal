@@ -4,7 +4,7 @@ use anyhow::{Context as _, ensure};
 use objc2::{AnyThread as _, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing as _, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace,
-    NSFont, NSFontAttributeName, NSFontWeightRegular, NSFontWeightSemibold,
+    NSFont, NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
     NSForegroundColorAttributeName, NSGraphicsContext,
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSString};
@@ -27,6 +27,57 @@ struct Field {
 
 /// Restore the previous AppKit drawing context on success, failure, and unwind.
 struct ContextGuard;
+
+/// Read one measured run using the chart's AppKit fonts and context guard.
+pub(crate) fn report_text(
+    text: &str,
+    px: u32,
+    bg: [u8; 3],
+    fg: [u8; 3],
+    semibold: bool,
+) -> anyhow::Result<image::RgbImage> {
+    objc2::rc::autoreleasepool(|_| {
+        let weight = unsafe {
+            if semibold {
+                NSFontWeightSemibold
+            } else {
+                NSFontWeightMedium
+            }
+        };
+        let run = measure_run(text, NSFont::systemFontOfSize_weight(px as f64, weight), fg);
+        let w = run.width as isize;
+        let h = run.text.size().height.ceil() as isize;
+        ensure!(w > 0 && h > 0, "invalid text extent");
+        let bitmap=unsafe{NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+        NSBitmapImageRep::alloc(),std::ptr::null_mut(),w,h,8,4,true,false,NSDeviceRGBColorSpace,w*4,32,
+    )}.context("no text bitmap")?;
+        let stride = usize::try_from(bitmap.bytesPerRow())?;
+        ensure!(
+            stride >= w as usize * 4 && !bitmap.bitmapData().is_null(),
+            "invalid text storage"
+        );
+        // AppKit owns the validated rows throughout the draw.
+        for pixel in
+            unsafe { std::slice::from_raw_parts_mut(bitmap.bitmapData(), stride * h as usize) }
+                .chunks_exact_mut(4)
+        {
+            pixel[..3].copy_from_slice(&bg);
+            pixel[3] = 255;
+        }
+        let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap)
+            .context("no text context")?;
+        NSGraphicsContext::saveGraphicsState_class();
+        let guard = ContextGuard;
+        NSGraphicsContext::setCurrentContext(Some(&context));
+        run.text.drawAtPoint(NSPoint::new(0., 0.));
+        drop(guard);
+        Ok(image::load_from_memory_with_format(
+            &capture_mac::png(&bitmap)?,
+            image::ImageFormat::Png,
+        )?
+        .to_rgb8())
+    })
+}
 
 impl Drop for ContextGuard {
     /// Pair the context save even when native encoding fails.
@@ -139,6 +190,26 @@ pub(super) fn compose(png: &[u8], inputs: &ShotInputs, when_ms: i64) -> anyhow::
     Ok(result.into_inner())
 }
 
+/// Shape one attributed string with the exact face and ink used for the final bitmap.
+fn measure_run(value: &str, font: Retained<NSFont>, colour: [u8; 3]) -> Run {
+    let colour = NSColor::colorWithSRGBRed_green_blue_alpha(
+        colour[0] as f64 / 255.0,
+        colour[1] as f64 / 255.0,
+        colour[2] as f64 / 255.0,
+        1.0,
+    );
+    let attributes = unsafe {
+        NSDictionary::from_slices(
+            &[NSFontAttributeName, NSForegroundColorAttributeName],
+            &[&*font as &AnyObject, &*colour as &AnyObject],
+        )
+    };
+    let text =
+        unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(value), &attributes) };
+    let width = text.size().width.ceil() as i32;
+    Run { text, font, width }
+}
+
 /// Measure complete fields with system font fallback, preserving shared role colours and weights.
 fn measure(fields: &[StripField], base: u32, palette: &ink::Palette) -> Vec<Field> {
     fields
@@ -158,26 +229,7 @@ fn measure(fields: &[StripField], base: u32, palette: &ink::Palette) -> Vec<Fiel
                         }
                     };
                     let font = NSFont::systemFontOfSize_weight(size as f64, weight);
-                    let colour = NSColor::colorWithSRGBRed_green_blue_alpha(
-                        colour[0] as f64 / 255.0,
-                        colour[1] as f64 / 255.0,
-                        colour[2] as f64 / 255.0,
-                        1.0,
-                    );
-                    let attributes = unsafe {
-                        NSDictionary::from_slices(
-                            &[NSFontAttributeName, NSForegroundColorAttributeName],
-                            &[&*font as &AnyObject, &*colour as &AnyObject],
-                        )
-                    };
-                    let text = unsafe {
-                        NSAttributedString::new_with_attributes(
-                            &NSString::from_str(&run.text),
-                            &attributes,
-                        )
-                    };
-                    let width = text.size().width.ceil() as i32;
-                    Run { text, font, width }
+                    measure_run(&run.text, font, colour)
                 })
                 .collect();
             let width = runs.iter().map(|run| run.width).sum();

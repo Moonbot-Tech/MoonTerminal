@@ -19,6 +19,7 @@ use rust_i18n::t;
 
 use super::AssetsView;
 use crate::design;
+use crate::problem_report::covers::{Alias, Kind, covered_span};
 
 /// Target supported by the pinned SDK's `emk_ConvertDustBNB` contract.
 /// Gate's GT behavior is not documented by that dependency, so it is deliberately not offered.
@@ -60,7 +61,13 @@ fn dust_button(core: CoreId, token: &str) -> MoonButton {
 }
 
 /// Core identity yields to the action at narrow widths; wrapping keeps the complete button visible.
-fn core_header(name: String, venue: String, button: MoonButton, cx: &App) -> gpui::Div {
+fn core_header(
+    core: CoreId,
+    name: String,
+    venue: String,
+    button: MoonButton,
+    cx: &App,
+) -> gpui::Div {
     let p = MoonPalette::active(cx);
     h_flex()
         .w_full()
@@ -78,7 +85,11 @@ fn core_header(name: String, venue: String, button: MoonButton, cx: &App) -> gpu
                 .overflow_hidden()
                 .text_size(design::t_caption(cx))
                 .text_color(rgb(p.text_muted))
-                .child(format!("{name} · {venue}")),
+                .child(covered_span(
+                    Kind::Name(Alias::Core(core)),
+                    format!("{name} · {venue}"),
+                    0..name.len(),
+                )),
         )
         .child(div().flex_none().child(button.render()))
 }
@@ -106,7 +117,7 @@ impl AssetsView {
                 .disabled(!ready)
                 .tooltip(t!("assets.dust.hint", token = token).to_string())
                 .on_click(move |_, window, app| open_confirmation(view.clone(), core, window, app));
-            rows = rows.child(core_header(name, venue_label, button, cx));
+            rows = rows.child(core_header(core, name, venue_label, button, cx));
             count += 1;
         }
         div()
@@ -211,3 +222,6 @@ fn open_confirmation(view: Entity<AssetsView>, core: CoreId, window: &mut Window
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod leak_fixture;

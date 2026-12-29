@@ -1,0 +1,799 @@
+//! Synthetic report states shared by the layout and native pixel checks.
+use super::super::{
+    model::{CoreName, Offer, Picture, Press, Preview, Update, Work},
+    state::State,
+};
+use super::*;
+use moon_core::{
+    config::{Language, UiThemeMode},
+    problem_report::compose::Section,
+};
+use moon_ui::MoonTheme;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, mpsc::channel},
+};
+
+#[cfg(windows)]
+mod snapshot;
+
+const STATES: &[&str] = &[
+    "default",
+    "empty",
+    "picture",
+    "copied",
+    "copy_folder_failed",
+    "missing_logs",
+    "no_sources",
+    "tail",
+    "trade",
+    "deal",
+    "core",
+    "order",
+    "crash",
+    "frozen",
+    "collect",
+    "wait",
+    "fail",
+    "linux",
+    "shown",
+    "capturing",
+    "refused",
+    "crash_nolog",
+    "freeze_nolog",
+    "cores60",
+    "one_core",
+    "long",
+    "es",
+    "min",
+    "two",
+    "wins",
+    "dropped",
+    "team",
+    "busy",
+    "second",
+    "nocores",
+    "nopicture",
+    "detached",
+    "full",
+    "nolog",
+    "badtime",
+    "mac",
+    "macold",
+    "nofolder",
+];
+
+/// An unmistakable striped surface gives the capture a top, bottom and both edges.
+fn offer(i: u64) -> Offer {
+    let mut pixels = vec![245; 410 * 240 * 4];
+    for (n, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+        let (x, y) = (n % 410, n / 410);
+        let color = if !(18..=217).contains(&y) || x.is_multiple_of(82) || y.is_multiple_of(41) {
+            [218, 209, 198, 255]
+        } else if x % 9 < 5
+            && y.abs_diff(80 + (x * 19 / 55) % 40 + (x / 9 * 37) % 29) < (x / 8) % 23
+        {
+            if x % 7 > 2 {
+                [115, 161, 39, 255]
+            } else {
+                [72, 76, 203, 255]
+            }
+        } else {
+            [249, 248, 247, 255]
+        };
+        pixel.copy_from_slice(&color);
+    }
+    Offer {
+        shot: Shot(i),
+        title: if i == 0 {
+            t!("problem_report.title").to_string()
+        } else {
+            format!("XALPHA {i} · UNIT_01")
+        },
+        picture: Ok(Some(Picture {
+            taken_at: 1234,
+            shown: crate::media::render_image_bgra(410, 240, pixels).expect("image"),
+            png: Arc::from([1]),
+        })),
+    }
+}
+
+/// A fake channel replaces all background and platform access in the fixture.
+fn draft() -> Draft {
+    Draft::new(
+        40936000,
+        None,
+        false,
+        Work {
+            commands: channel().0,
+            updates: crate::problem_report::model::updates().1,
+        },
+    )
+}
+
+/// Build typed input so fixture labels follow the same conversion as the trader's click.
+fn press(name: &str) -> Press {
+    use moon_core::problem_report::input::{DealDisplay, Order, Trade};
+    use moon_core::problem_report::runs::{RunRecord, State as RunState};
+    let order = Order {
+        uid: 2,
+        coin: Some("XALPHA".into()),
+        side: Some(Side::Buy),
+        ..Default::default()
+    };
+    let origin = match name {
+        "core" => Origin::CoreFault {
+            uid: 2,
+            reason: Some("core_status.fault.short.no_response".into()),
+            last_line_ms: None,
+        },
+        "order" => Origin::OrderRow {
+            order,
+            price: Some(12.34),
+            state: Some(OrderState::Unfilled),
+        },
+        "deal" | "badtime" | "second" | "trade" => {
+            let trade = Trade {
+                order: Order {
+                    side: Some(Side::Short),
+                    ..order
+                },
+                newrecid: None,
+                report_uid: None,
+                opened: Some(0),
+                closed: Some(60_000),
+                offset_secs: None,
+            };
+            if name == "trade" {
+                Origin::TradeRow(trade)
+            } else {
+                let message = if name == "badtime" {
+                    t!("trade_window.empty.bad_window")
+                } else {
+                    t!("trade_window.state.failed")
+                };
+                Origin::Deal {
+                    trade,
+                    display: DealDisplay {
+                        screen: Some(message.to_string()),
+                        ..Default::default()
+                    },
+                }
+            }
+        }
+        "crash" | "crash_nolog" => Origin::Crash { at: 40_740_000 },
+        "frozen" | "freeze_nolog" => Origin::Frozen {
+            since: 40_740_000,
+            run: Box::new(RunRecord {
+                version: 1,
+                id: "UNIT_01".into(),
+                pid: 1,
+                build: String::new(),
+                labels: 1,
+                start: 0,
+                state: RunState::Starting,
+                ui: None,
+                recovered: None,
+                last_alive: 0,
+                quitting_at: None,
+                freeze: None,
+                opening_report: false,
+                seen: false,
+                disk_logging: false,
+                disk_changes: None,
+                facts: Default::default(),
+            }),
+        },
+        _ => Origin::StatusBar,
+    };
+    Press {
+        at: 40936000,
+        pressed: std::time::Instant::now(),
+        origin,
+        core: Some(2),
+        coin: Some("XALPHA".into()),
+        from: None,
+    }
+}
+
+/// Render the actual editor; do not mock the controls or the layout.
+fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report {
+    let mut d = draft();
+    let mut offers = vec![offer(0)];
+    match name {
+        "wins" => offers.extend((1..10).map(offer)),
+        "two" | "dropped" => offers.push(offer(1)),
+        "macold" => {
+            offers[0].picture = Err(NoPicture::Unproven(None));
+            for (i, error) in [(1, NoPicture::NotReadable), (2, NoPicture::OldSystem)] {
+                offers.push(Offer {
+                    picture: Err(error),
+                    ..offer(i)
+                });
+            }
+        }
+        "nopicture" => offers[0].picture = Err(NoPicture::OpenLayer),
+        "crash" | "crash_nolog" | "freeze_nolog" | "frozen" | "linux" | "nofolder" | "shown" => {
+            offers.clear()
+        }
+        _ => {}
+    }
+    if name != "two" {
+        for o in offers.iter_mut().skip(1) {
+            if o.picture.is_ok() {
+                o.picture = Ok(None);
+            }
+        }
+    }
+    let included = offers
+        .first()
+        .filter(|o| o.picture.is_ok())
+        .map(|o| o.shot)
+        .into_iter()
+        .collect();
+    if name != "capturing" {
+        d.update(Update::Offers(0, offers, included));
+    }
+    let count = match name {
+        "cores60" => 60,
+        "one_core" => 1,
+        "nocores" | "no_sources" => 0,
+        _ => 4,
+    };
+    d.update(Update::Cores(
+        (1..=count)
+            .map(|uid| CoreName {
+                exchange: "EX-XX".to_string(),
+                uid,
+                name: if count == 1 {
+                    format!("UNIT_01_{}", "i".repeat(34))
+                } else if count > 4 {
+                    format!("UNIT_{uid}_{}", "W".repeat(80))
+                } else {
+                    format!("UNIT_{uid}")
+                },
+            })
+            .collect(),
+    ));
+    let mut s = State::new(d);
+    if name != "empty" {
+        s.words = if name == "long" {
+            "W".repeat(8000)
+        } else {
+            "XALPHA".to_string()
+        };
+    }
+    if name == "second" {
+        s.previous = Some(draft());
+    }
+    let d = &mut s.draft;
+    match name {
+        "picture" => s.layer = Layer::Picture(Shot(0)),
+        "cores60" => s.layer = Layer::Names,
+        "team" => s.layer = Layer::Preview,
+        "two" => d.included.push(Shot(1)),
+        "dropped" => {
+            d.current = None;
+            d.included.clear();
+            d.dropped = Some(Shot(0));
+        }
+        "crash" | "crash_nolog" | "freeze_nolog" | "frozen" => {
+            d.automatic = true;
+            d.frozen = matches!(name, "frozen" | "freeze_nolog");
+        }
+        "core" => {
+            d.local_fault = Some(crate::problem_report::front::LocalFault {
+                name: "UNIT_02".into(),
+                elapsed_ms: Some(30_000),
+                retrying: true,
+            });
+        }
+        "detached" => d.offers[0].title = t!("dock.tab.orders").to_string(),
+        _ => {}
+    }
+    d.source = Some(press(name));
+    let mut sections = vec![Section {
+        title: "Отчёт".into(),
+        range: 0..7,
+    }];
+    if !matches!(
+        name,
+        "missing_logs" | "no_sources" | "crash_nolog" | "freeze_nolog"
+    ) {
+        sections.push(Section {
+            title: "Лог терминала".into(),
+            range: 8..14,
+        });
+        if !matches!(name, "nocores" | "nolog") {
+            sections.push(Section {
+                title: "Лог ядра 3".into(),
+                range: 15..21,
+            });
+        }
+    }
+    d.update(Update::Preview(
+        0,
+        Preview {
+            file_name: "MoonTerminal-27-12-1122.txt".into(),
+            cores_total: if count == 0 { 0 } else { 2 },
+            cores_done: if count == 0 {
+                0
+            } else if matches!(name, "collect" | "wait" | "team") {
+                1
+            } else {
+                2
+            },
+            text: "UNIT_01\nXALPHA\nXBETA1\n".into(),
+            sections: sections.into(),
+            pending: if matches!(name, "collect" | "wait" | "team") {
+                vec![Source::Core(2)]
+            } else {
+                vec![]
+            },
+            incomplete: match name {
+                "fail" => vec![(Source::Core(3), CoverageState::Busy)],
+                "nolog" | "tail" | "crash_nolog" | "freeze_nolog" => {
+                    vec![(Source::Terminal, CoverageState::DiskOff)]
+                }
+                _ => vec![],
+            },
+        },
+    ));
+    if name == "wait" {
+        d.request();
+    }
+    d.outcome = match name {
+        "copied" | "mac" | "copy_folder_failed" => Outcome::Copied,
+        "busy" => Outcome::Busy,
+        "refused" => Outcome::Refused,
+        "full" => Outcome::Full,
+        "nofolder" => Outcome::NoFolder,
+        "shown" => Outcome::Shown,
+        _ => Outcome::Editing,
+    };
+    if matches!(name, "nofolder" | "copy_folder_failed") {
+        d.folder_failed = name == "copy_folder_failed";
+        d.saved = Some((7, "home/PRIVATE/7/report.txt".into()));
+        assert_eq!(footer::location(d).as_deref(), Some("…/7/report.txt"));
+    }
+    let mut report = Report::editor(Rc::new(RefCell::new(s)), window, cx);
+    report.platform = match name {
+        "linux" | "nofolder" | "shown" => Platform::Linux,
+        "mac" | "macold" => Platform::Mac,
+        _ => Platform::Windows,
+    };
+    assert_text(name, &report);
+    if name == "core" {
+        let access = t!("core_status.fault.short.access").to_string();
+        assert_eq!(fault(Some(&access)), access);
+        assert_eq!(
+            fault(Some("not a public reason")),
+            t!("core_status.fault.short.unknown").to_string()
+        );
+    }
+    report
+}
+
+/// Assert each fixture's visible summary and the state-specific caption selected by the real view.
+fn assert_text(name: &str, report: &Report) {
+    let state = report.session.borrow();
+    let d = &state.draft;
+    match name {
+        "core" => {
+            let (title, detail) = object(d).expect("fault");
+            assert!(
+                title.contains("UNIT_02")
+                    && title.contains(&*t!("core_status.fault.short.no_response"))
+            );
+            assert!(detail.contains("30.0") && detail.contains(&*t!("core_status.fault.retrying")));
+            assert!(warning(d));
+        }
+        "order" => {
+            let (title, detail) = object(d).expect("order");
+            assert!(title.contains("UNIT_02") && title.contains("XALPHA"));
+            assert!(
+                detail.contains("BUY")
+                    && detail.contains("12.34")
+                    && detail.contains(&*t!("problem_report.unfilled"))
+            );
+            assert!(!warning(d));
+        }
+        "trade" | "deal" | "badtime" => {
+            let (_, detail) = object(d).expect("trade");
+            assert!(detail.contains("SHORT") && detail.contains("01.01 00:01:00"));
+            assert_eq!(warning(d), name != "trade");
+        }
+        _ => {}
+    }
+    let summary = match name {
+        "crash" => "problem_report.incident",
+        "frozen" => "problem_report.freeze",
+        "freeze_nolog" => "problem_report.freeze_no_log",
+        "crash_nolog" => "problem_report.incident_no_log",
+        "nocores" => "problem_report.terminal_only",
+        "missing_logs" => "problem_report.without_logs",
+        "no_sources" => "problem_report.version_only",
+        "team" | "collect" | "wait" | "tail" | "fail" => "problem_report.partial",
+        "nolog" => "problem_report.no_log",
+        _ => "problem_report.inside",
+    };
+    assert_eq!(inside(d), t!(summary).to_string(), "{name}");
+    let status = footer::status_text(d, report.platform == Platform::Linux);
+    let expected = match name {
+        "full" => t!("problem_report.full"),
+        "busy" => t!("problem_report.busy"),
+        "refused" => t!("problem_report.refused"),
+        "nofolder" => t!("problem_report.folder_failed"),
+        "mac" | "copied" | "copy_folder_failed" => t!("problem_report.copied"),
+        "linux" | "shown" => t!("problem_report.drag"),
+        "team" | "collect" | "wait" => t!("problem_report.collect", done = 1, total = 2),
+        "capturing" => t!("problem_report.collect", done = 2, total = 2),
+        "two" => t!("problem_report.multiple", count = 2),
+        "crash" | "crash_nolog" | "frozen" | "freeze_nolog" | "nopicture" | "macold"
+        | "dropped" => t!("problem_report.file"),
+        _ => t!("problem_report.pair"),
+    };
+    assert!(status.starts_with(&*expected), "{name} {status}");
+    if d.outcome == Outcome::Copied {
+        assert_eq!(
+            footer::contents(d),
+            t!("problem_report.chat_pair").to_string()
+        );
+    }
+    if matches!(rust_i18n::locale().as_ref(), "ru" | "es") {
+        assert!(footer::size_text(1_200_000).contains("1,2"));
+    }
+    if let Some(key) = match name {
+        "linux" | "shown" | "nofolder" => Some("problem_report.linux"),
+        "crash" | "crash_nolog" => Some("problem_report.no_incident"),
+        "frozen" | "freeze_nolog" => Some("problem_report.no_freeze"),
+        "dropped" => Some("problem_report.none"),
+        "capturing" => Some("problem_report.preparing"),
+        "nopicture" => Some("problem_report.layer"),
+        "macold" => Some("problem_report.old"),
+        _ => None,
+    } {
+        assert_eq!(
+            attachments::missing_text(d, report.platform),
+            t!(key).to_string(),
+            "{name}"
+        );
+    }
+}
+
+/// Missing shrink constraints let the longest word or a chip push the action off the monitor.
+#[gpui::test]
+fn footer_and_picture_fit(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for zoom in [1_f32, 2.] {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, zoom),
+                app,
+            );
+        });
+        for language in Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for &case in STATES {
+                let width = if case == "team" {
+                    1094. / zoom
+                } else {
+                    (1094. / zoom).min(620.)
+                };
+                let height = (606. - 14.) / zoom - 24.;
+                let handle =
+                    cx.open_window(size(px(width * zoom), px(height * zoom)), |window, cx| {
+                        window.set_content_zoom(zoom, cx);
+                        fixture(case, window, cx)
+                    });
+                let mut visual = VisualTestContext::from_window(handle.into(), cx);
+                for _ in 0..3 {
+                    visual.update(|window, app| {
+                        let _ = window.draw(app);
+                    });
+                }
+                let context = format!("{} {case} {zoom}", language.code());
+                let header = visual.debug_bounds("report-header").expect("header");
+                assert_eq!(header.size.height, px(38.), "{context}");
+                let title = visual.debug_bounds("report-heading").expect("title");
+                assert!(
+                    title.left() >= header.left() && title.right() <= header.right(),
+                    "{context}"
+                );
+                if case == "one_core" {
+                    assert!(
+                        visual.debug_bounds("report-names-trigger").is_none(),
+                        "{context}"
+                    );
+                }
+                if case == "default" {
+                    let clock = visual.debug_bounds("report-clock").expect("press time");
+                    assert!(
+                        (f32::from(clock.left() - title.right()) - 12.).abs() <= 1.,
+                        "{context}"
+                    );
+                }
+                if matches!(case, "copy_folder_failed" | "nofolder") {
+                    let location = visual
+                        .debug_bounds("report-location")
+                        .expect("visible path");
+                    assert!(
+                        location.left() >= px(0.) && location.right() <= px(width),
+                        "{context}"
+                    );
+                    cx.write_to_clipboard(ClipboardItem::new_string("UNIT_01".into()));
+                    visual.simulate_click(location.center(), Modifiers::none());
+                    assert_eq!(
+                        cx.read_from_clipboard()
+                            .and_then(|item| item.text())
+                            .as_deref(),
+                        Some("UNIT_01")
+                    );
+                }
+                if case == "team" {
+                    assert!(visual.debug_bounds("report-back").is_some(), "{context}");
+                    assert!(
+                        visual.debug_bounds("report-file-card").is_some(),
+                        "{context}"
+                    );
+                } else {
+                    let footer = visual.debug_bounds("report-footer").expect("footer");
+                    assert_eq!(footer.size.height, px(62.), "{context}");
+                    assert!(footer.bottom() <= px(height + 1.), "{context}: {footer:?}");
+                    let action = visual.debug_bounds("report-action").expect("action");
+                    let status = visual.debug_bounds("report-status").expect("status");
+                    assert!(
+                        action.left() >= status.right()
+                            && action.right() <= footer.right()
+                            && action.bottom() <= footer.bottom()
+                            && action.top() >= footer.top()
+                            && status.top() >= footer.top()
+                            && status.bottom() <= footer.bottom(),
+                        "{context}: {status:?} {action:?} {footer:?}"
+                    );
+                    if matches!(case, "copied" | "mac" | "copy_folder_failed") {
+                        let paste = visual
+                            .debug_bounds("report-paste")
+                            .expect("paste instruction");
+                        assert!(
+                            paste.right() <= action.left() && paste.top() >= footer.top(),
+                            "{context}"
+                        );
+                    } else {
+                        assert_eq!(action.size.height, px(36.), "{context}");
+                    }
+                    if case == "wins" {
+                        let chip = visual.debug_bounds("report-chip").expect("chip");
+                        let frame = visual.debug_bounds("report-frame").expect("picture");
+                        assert!(chip.right() <= px(width));
+                        if zoom == 1. {
+                            assert!(chip.left() >= frame.right());
+                        } else {
+                            assert!(chip.top() >= frame.bottom());
+                        }
+                        assert_eq!(chip.size.height, px(28.));
+                        assert_eq!(frame.size, size(px(410.), px(240.)));
+                    }
+                    if case == "cores60" {
+                        let list = visual.debug_bounds("report-core-list").expect("core list");
+                        assert!(
+                            list.size.height <= px(260.) && f32::from(list.size.height) % 26. == 0.
+                        );
+                    }
+                }
+                visual.update(|w, _| w.remove_window());
+            }
+        }
+    }
+}
+
+/// A long ASCII line cannot determine the scroll extent when a shorter fallback line is wider.
+#[gpui::test]
+fn preview_width_uses_shaped_lines(cx: &mut TestAppContext) {
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        let text = format!("{}\n{}\n", "i".repeat(160), "界".repeat(145));
+        let size = design::t_body_step_px(app, -2.);
+        let lines = preview::Lines::new(text.clone().into(), app.text_system().clone(), size);
+        let width = |s: &str| {
+            let run = TextRun {
+                len: s.len(),
+                font: font(design::mono()),
+                ..Default::default()
+            };
+            WindowTextSystem::new(app.text_system().clone())
+                .shape_line(s.to_owned().into(), size, &[run], None)
+                .width
+        };
+        let row = text
+            .lines()
+            .nth(lines.widest.expect("measured line"))
+            .expect("row");
+        assert!(text.lines().all(|s| width(s) <= width(row)));
+        assert_eq!(lines.row(161), 1);
+        let preview = Preview {
+            text: text.clone().into(),
+            file_name: "report.txt".into(),
+            cores_total: 0,
+            cores_done: 0,
+            pending: vec![],
+            incomplete: vec![],
+            sections: Arc::from([
+                Section {
+                    title: "UNIT_01".into(),
+                    range: 0..160,
+                },
+                Section {
+                    title: "UNIT_02".into(),
+                    range: 161..text.len() - 1,
+                },
+            ]),
+        };
+        assert_eq!(lines.active(&preview, 0), 0);
+        assert_eq!(lines.active(&preview, 1), 1);
+    });
+}
+
+/// Changing the palette must not leave the disclosure or its links below normal text contrast.
+#[gpui::test]
+fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for mode in [
+        UiThemeMode::LightExperimental,
+        UiThemeMode::DarkExperimental,
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+    ] {
+        cx.update(|app| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.),
+                app,
+            );
+            let p = MoonPalette::active(app);
+            for color in [p.accent, p.text_muted] {
+                let ink = design::u32_to_rgb(readable(color, p.window));
+                assert!(crate::contrast::contrast_ratio(ink, design::u32_to_rgb(p.window)) >= 4.5);
+            }
+            for time in ["10:41:09", "11:06:27", "11:06:27.123"] {
+                let title = format!("MoonTerminal - SOL - 2026-12-27 {time}");
+                let label = attachments::chip_label(&title, app);
+                assert!(label.contains("SOL") && label.contains(&time[..8]));
+            }
+        });
+    }
+}
+
+/// Reopening a translated card must preserve both the typed draft and the collector's file bytes.
+#[gpui::test]
+fn language_change_preserves_draft_and_export(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    let handle = cx.open_window(size(px(620.), px(570.)), |w, cx| fixture("core", w, cx));
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    let mut previous = None;
+    for lang in ["en", "es"] {
+        rust_i18n::set_locale(lang);
+        visual.update(|w, app| {
+            w.refresh();
+            let _ = w.draw(app);
+        });
+        assert_eq!(
+            visual.window_title(),
+            Some(t!("problem_report.title").to_string())
+        );
+        handle
+            .update(cx, |report, _, app| {
+                let state = report.session.borrow();
+                assert_eq!(report.input.read(app).value().as_ref(), "XALPHA");
+                let title = object(&state.draft).expect("fault").0;
+                assert!(title.contains(&*t!("core_status.fault.short.no_response")));
+                let text = &state.draft.preview.as_ref().expect("preview").text;
+                if let Some((old_title, old_text)) = previous.take() {
+                    assert_ne!(title, old_title);
+                    assert!(Arc::ptr_eq(text, &old_text));
+                }
+                previous = Some((title, text.clone()));
+            })
+            .expect("report");
+    }
+    visual.update(|w, _| w.remove_window());
+}
+
+/// Zoom must own a display-sized window, leaving the editor or the outgoing preview underneath.
+#[gpui::test]
+fn enlarged_picture_returns_to_its_opener(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    for preview in [false, true] {
+        let handle = cx.open_window(size(px(620.), px(570.)), |w, cx| fixture("default", w, cx));
+        let (zoom, work) = handle
+            .update(cx, |report, w, cx| {
+                if preview {
+                    report.layer(Layer::Preview, w, cx);
+                }
+                let work = w.display(cx).expect("display").visible_bounds();
+                report.layer(
+                    if preview {
+                        Layer::PreviewPicture(Shot(0))
+                    } else {
+                        Layer::Picture(Shot(0))
+                    },
+                    w,
+                    cx,
+                );
+                (report.enlargement.expect("own window"), work)
+            })
+            .expect("report");
+        assert_ne!(zoom, AnyWindowHandle::from(handle));
+        let mut visual = VisualTestContext::from_window(zoom, cx);
+        visual.update(|w, app| {
+            assert_eq!(w.bounds().size, work.size);
+            let _ = w.draw(app);
+        });
+        let hint = visual.debug_bounds("report-zoom-hint").expect("close hint");
+        if preview {
+            visual.simulate_keystrokes("escape");
+        } else {
+            visual.simulate_click(hint.center(), Modifiers::none());
+        }
+        cx.run_until_parked();
+        assert!(!cx.windows().contains(&zoom));
+        handle
+            .update(cx, |report, w, cx| {
+                assert_eq!(
+                    report.session.borrow().layer,
+                    if preview {
+                        Layer::Preview
+                    } else {
+                        Layer::Editor
+                    }
+                );
+                assert!(report.enlargement.is_none());
+                if preview {
+                    report.dismiss(w, cx);
+                }
+                assert_eq!(report.session.borrow().words, "XALPHA");
+                w.remove_window();
+            })
+            .expect("report survives zoom");
+    }
+}
+
+/// A terminal plus two requested cores starts at zero and keeps both counters through Save.
+#[gpui::test]
+fn progress_counts_only_completed_cores(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    let handle = cx.open_window(size(px(620.), px(570.)), |w, cx| fixture("wait", w, cx));
+    handle
+        .update(cx, |report, w, _| {
+            let mut state = report.session.borrow_mut();
+            let d = &mut state.draft;
+            for (done, pending) in [
+                (0, vec![Source::Terminal, Source::Core(2), Source::Core(3)]),
+                (0, vec![Source::Core(2), Source::Core(3)]),
+                (1, vec![Source::Core(3)]),
+                (2, vec![]),
+            ] {
+                let p = d.preview.as_mut().expect("preview");
+                p.cores_done = done;
+                p.pending = pending;
+                assert_eq!(
+                    footer::status_text(d, false),
+                    format!("Collecting core logs: {done} of 2")
+                );
+            }
+            d.preview.as_mut().expect("preview").cores_total = 0;
+            assert_eq!(
+                footer::status_text(d, false),
+                t!("problem_report.preparing").to_string()
+            );
+            w.remove_window();
+        })
+        .expect("report");
+}

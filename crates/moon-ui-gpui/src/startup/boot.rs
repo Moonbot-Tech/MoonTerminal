@@ -528,6 +528,7 @@ pub(crate) fn new_backend(
         profit_monitor_window: None,
         profit_monitor_open_pending: None,
         report_window: None,
+        multi_coin_windows: Vec::new(),
         report_window_view: None,
         firetest: firetest_config.clone().map(firetest::Runtime::new),
         // A diagnostic run never persists: it drives the real app, so everything it does would

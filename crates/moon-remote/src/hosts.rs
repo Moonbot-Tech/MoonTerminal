@@ -79,6 +79,11 @@ impl Host {
 }
 
 impl Hosts {
+    /// Include pins without an active core and every login at the same address.
+    pub fn all(&self) -> &[Host] {
+        &self.hosts
+    }
+
     pub fn path() -> PathBuf {
         moon_core::config::paths::remote_dir().join("hosts.toml")
     }

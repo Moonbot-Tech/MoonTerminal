@@ -746,7 +746,16 @@ impl ReportPanel {
             } else {
                 px(full_w)
             };
-            crate::panels::pinned_scope_host("rep-core-tip", "rep-core", label, width, p, cx)
+            let chip =
+                crate::panels::pinned_scope_host("rep-core-tip", "rep-core", label, width, p, cx);
+            crate::problem_report::covers::pinned_core(
+                workspace_scope
+                    .as_ref()
+                    .map_or(crate::workspace::EffectiveScopeLabel::All, |scope| {
+                        scope.label()
+                    }),
+                chip,
+            )
         } else {
             let extras =
                 crate::controls::core_combo_extras(!workspace_owned, &view, &self.backend, cx);
@@ -811,14 +820,29 @@ impl ReportPanel {
                     t!("report.cores_n", n = summary.selected).to_string()
                 }
             });
-            div()
+            let trigger = div()
                 .id("rep-core-tip")
                 .flex_none()
                 .when_some(tooltip, |host, label| {
                     host.tooltip(crate::panels::common::text_tooltip(label))
                 })
                 .child(combo)
-                .into_any_element()
+                .into_any_element();
+            if crate::problem_report::covers::active()
+                && let Some(label) = &overview_label
+                && self
+                    .backend
+                    .read(cx)
+                    .config
+                    .core_groups
+                    .iter()
+                    .any(|group| &group.name == label)
+            {
+                use crate::problem_report::covers::{Alias, covered_name};
+                covered_name(Alias::Group, trigger)
+            } else {
+                trigger
+            }
         };
         (
             el,
@@ -848,13 +872,14 @@ impl ReportPanel {
                             "report.filter.strategy_mask_tip"
                         )),
                     ))
-                    .child(
+                    .child(crate::problem_report::covers::covered_input(
+                        &self.strategy_name_mask_input,
                         MoonInput::new("rep-strategy-mask")
                             .state(&self.strategy_name_mask_input)
                             .placeholder(t!("report.filter.strategy_mask_ph").to_string())
                             .size(design::INPUT_SIZE)
                             .cleanable(true),
-                    )
+                    ))
                     .into_any_element()
             })
     }
@@ -952,7 +977,11 @@ impl ReportPanel {
                     .appearance(true)
                     .menu_width(design::font_w_px(cx, 380.0))
                     .menu_max_h(design::ui_px(cx, 420.0))
-                    .render_trigger(move |_, _, _| {
+                    .render_trigger(move |trigger, window, _| {
+                        if trigger.open {
+                            use crate::problem_report::covers::{Refusal, refuse};
+                            refuse(window.window_handle().window_id(), Refusal::UnwrappedLayer);
+                        }
                         // Centred label plus caret, the way a MoonDropdown button draws its
                         // trigger: pushed apart by `justify_between` the same text reads as
                         // left-aligned next to those buttons.

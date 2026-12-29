@@ -17,6 +17,7 @@ use super::model::CoreStatusRow;
 use super::presentation::{BuildParts, build_key, build_parts, update_tooltip};
 use super::*;
 use crate::controls::core_update::{self, OfferCounts};
+use crate::problem_report::covers::{Alias, Kind, private_cell};
 
 /// Updates column ids in source order. A dragged order is stored under these ids.
 pub(super) const ORDER_KEYS: &[&str] = &[
@@ -127,7 +128,7 @@ fn live_row(
         .endpoint
         .and_then(|ep| server_names.get(&ep.address).cloned())
         .unwrap_or_else(|| "—".to_string());
-    let core = row.name.clone();
+    let core = private_cell(Kind::Name(Alias::Core(row.id)), row.name.clone());
     let Some(phase) = row.update.as_ref() else {
         return cells(ix, "—", core, server, "—", "—", "—", "—", None);
     };
@@ -212,7 +213,7 @@ fn outcome_cell(ix: usize, phase: &CoreUpdatePhase) -> AnyElement {
 fn steps_row(
     ix: usize,
     time: impl Into<SharedString>,
-    core: impl Into<SharedString>,
+    core: MoonDataCell,
     server: impl Into<SharedString>,
     from_to: impl Into<SharedString>,
     target: impl Into<SharedString>,
@@ -222,8 +223,8 @@ fn steps_row(
     let from_to: SharedString = from_to.into();
     MoonDataRow::new([
         MoonDataCell::text(time),
-        MoonDataCell::text(core),
-        MoonDataCell::text(server),
+        core,
+        private_cell(Kind::Whole, server),
         MoonDataCell::element(
             div()
                 .id(SharedString::from(format!("cs-update-from-to-{ix}")))
@@ -274,7 +275,10 @@ fn history_row(
     cells(
         ix,
         time_text(record.started_ms, zone),
-        record.core_name.clone(),
+        private_cell(
+            Kind::Name(Alias::Core(record.core)),
+            record.core_name.clone(),
+        ),
         server,
         from_to_text(
             record.from,
@@ -362,7 +366,7 @@ fn failed_retry(
 fn cells(
     ix: usize,
     time: impl Into<SharedString>,
-    core: impl Into<SharedString>,
+    core: MoonDataCell,
     server: impl Into<SharedString>,
     from_to: impl Into<SharedString>,
     target: impl Into<SharedString>,
@@ -386,8 +390,8 @@ fn cells(
     }
     MoonDataRow::new([
         MoonDataCell::text(time),
-        MoonDataCell::text(core),
-        MoonDataCell::text(server),
+        core,
+        private_cell(Kind::Whole, server),
         MoonDataCell::element(
             div()
                 .id(SharedString::from(format!("cs-update-from-to-{ix}")))

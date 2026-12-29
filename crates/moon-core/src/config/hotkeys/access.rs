@@ -39,6 +39,7 @@ impl HotkeysConfig {
             KeySlot::ToggleLive => &self.toggle_live,
             KeySlot::SwitchFigure => &self.switch_figure,
             KeySlot::ChartShot => &self.chart_shot,
+            KeySlot::ReportProblem => &self.report_problem,
             KeySlot::DrawHline => &self.draw_hline,
             KeySlot::DrawHorizontalRay => &self.draw_horizontal_ray,
             KeySlot::DrawSegment => &self.draw_segment,
@@ -58,6 +59,27 @@ impl HotkeysConfig {
     /// keystroke that re-selects what was already there. An index outside its family writes nothing
     /// and reports no change, matching [`Self::key`]'s reading of the same index.
     pub fn set_key(&mut self, slot: KeySlot, value: String) -> bool {
+        // The global report entry is also offered by tools without a modifier-event root.
+        if slot == KeySlot::ReportProblem
+            && matches!(
+                value.trim().to_ascii_lowercase().rsplit('-').next(),
+                Some(
+                    "ctrl"
+                        | "control"
+                        | "alt"
+                        | "shift"
+                        | "cmd"
+                        | "super"
+                        | "win"
+                        | "platform"
+                        | "fn"
+                        | "function"
+                        | "capslock"
+                )
+            )
+        {
+            return false;
+        }
         match self.key_mut(slot) {
             Some(target) => assign_if_changed(target, value),
             None => false,
@@ -96,6 +118,7 @@ impl HotkeysConfig {
             KeySlot::ToggleLive => &mut self.toggle_live,
             KeySlot::SwitchFigure => &mut self.switch_figure,
             KeySlot::ChartShot => &mut self.chart_shot,
+            KeySlot::ReportProblem => &mut self.report_problem,
             KeySlot::DrawHline => &mut self.draw_hline,
             KeySlot::DrawHorizontalRay => &mut self.draw_horizontal_ray,
             KeySlot::DrawSegment => &mut self.draw_segment,

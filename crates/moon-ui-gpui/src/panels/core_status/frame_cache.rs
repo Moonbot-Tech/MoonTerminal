@@ -174,6 +174,8 @@ pub(super) fn strip_model(
 
 /// Scope figures the toolbar reads: the picker's core list and the effective selection.
 pub(super) struct ScopeModel {
+    /// Keep the identity independent of the localized caption.
+    pub(super) label: crate::workspace::EffectiveScopeLabel,
     /// Group cores the active preset displays, in canonical order.
     pub(super) cores: OrderedCores,
     /// Whether the workspace owns the scope (Auto mode).
@@ -250,7 +252,24 @@ pub(super) struct ChartModel {
     pub(super) points: VecDeque<(u8, u8)>,
     pub(super) ping_points: VecDeque<u16>,
     pub(super) exch_points: VecDeque<u16>,
-    pub(super) title: String,
+    pub(super) title: ChartTitle,
+}
+
+/// A selected core has a stable alias. A server caption is opaque.
+#[derive(Clone)]
+pub(super) struct ChartTitle {
+    pub(super) text: String,
+    pub(super) cover: crate::problem_report::covers::Kind,
+}
+
+impl From<&str> for ChartTitle {
+    /// Server names have no public identifier in the report.
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            cover: crate::problem_report::covers::Kind::Whole,
+        }
+    }
 }
 
 /// Key of the Flat column projection: the inputs `projected_column_keys` reads besides rows.
@@ -388,6 +407,7 @@ impl CoreStatusView {
             })
         });
         let model = ScopeModel {
+            label: scope.label(),
             workspace_owned,
             effective_selection,
             owned_label,
@@ -495,7 +515,12 @@ impl CoreStatusView {
                     points,
                     ping_points,
                     exch_points,
-                    title: core.name.clone(),
+                    title: ChartTitle {
+                        text: core.name.clone(),
+                        cover: crate::problem_report::covers::Kind::Name(
+                            crate::problem_report::covers::Alias::Core(core.id),
+                        ),
+                    },
                 });
             }
             // An address-less (unknown-endpoint) server has no history ring to chart, so it must
@@ -509,7 +534,7 @@ impl CoreStatusView {
                 points: b.core_chart_hist.ring(ip).cloned().unwrap_or_default(),
                 ping_points: b.server_ping_hist.ring(ip).cloned().unwrap_or_default(),
                 exch_points: b.server_exch_hist.ring(ip).cloned().unwrap_or_default(),
-                title: target.display_name.clone(),
+                title: target.display_name.as_str().into(),
             })
         })
     }

@@ -1,0 +1,431 @@
+//! Exact rendered pictures, their inclusion order and recoverable omissions.
+use super::*;
+
+/// Translate only typed capture outcomes. A private implementation name must never be shown.
+fn reason(reason: &NoPicture) -> String {
+    match reason {
+        NoPicture::Unsupported => t!("problem_report.unsupported"),
+        NoPicture::OldSystem => t!("problem_report.old"),
+        NoPicture::NotReadable => t!("problem_report.covered"),
+        NoPicture::OpenLayer => t!("problem_report.layer"),
+        NoPicture::Unproven(_) => t!("problem_report.unproven"),
+    }
+    .to_string()
+}
+
+/// Preserve the caption and all four edges of the image at every size.
+pub(super) fn picture(d: &Draft, shot: Shot) -> Option<impl IntoElement> {
+    let image = selected(d, shot)?;
+    Some(img(image).object_fit(ObjectFit::Contain).size_full())
+}
+
+/// A platform refusal can follow a minimized or unproven first candidate.
+fn unsupported(d: &Draft) -> Option<&NoPicture> {
+    if d.offers.iter().any(|o| o.picture.is_ok()) {
+        return None;
+    }
+    d.offers
+        .iter()
+        .filter_map(|o| o.picture.as_ref().err())
+        .find(|e| matches!(e, NoPicture::OldSystem | NoPicture::Unsupported))
+}
+
+/// The trade window title ends in the closing timestamp. Reserve that suffix before fitting the coin.
+pub(super) fn chip_label(name: &str, cx: &App) -> String {
+    let measure = |s: &str| design::ui_text_width_zoomed(cx, s, 13., 500., false);
+    if let Some((coin, stamp)) = name
+        .strip_prefix("MoonTerminal - ")
+        .and_then(|s| s.rsplit_once(" - "))
+        && let Some((_, time)) = stamp.rsplit_once(' ')
+        && time.contains(':')
+    {
+        let time = if measure(&format!("{coin} · {time}")) > 116. {
+            time.split_once('.').map_or(time, |(seconds, _)| seconds)
+        } else {
+            time
+        };
+        let suffix = format!(" · {time}");
+        let (short, _) = design::fit_text(coin, (116. - measure(&suffix)).max(1.), measure);
+        return format!("{short}{suffix}");
+    }
+    design::fit_text(name, 116., measure).0
+}
+
+/// A previous-run incident cannot offer a screenshot of the current desktop by default.
+pub(super) fn missing_text(d: &Draft, platform: Platform) -> String {
+    if !d.offered && !d.failed || d.current.is_some() {
+        t!("problem_report.preparing").to_string()
+    } else if platform == Platform::Linux {
+        t!("problem_report.linux").to_string()
+    } else if let Some(error) = unsupported(d) {
+        reason(error)
+    } else if d.dropped.is_some() {
+        t!("problem_report.none").to_string()
+    } else if let Some(error) = d.offers.first().and_then(|o| o.picture.as_ref().err()) {
+        reason(error)
+    } else if d.frozen {
+        t!("problem_report.no_freeze").to_string()
+    } else if d.automatic {
+        t!("problem_report.no_incident").to_string()
+    } else {
+        t!("problem_report.none").to_string()
+    }
+}
+
+impl Report {
+    /// Equal images are resent on every preview. Evict only ids that left this window.
+    pub(super) fn sync_images(&mut self, d: &Draft, window: &mut Window) {
+        let next: Vec<_> = d
+            .offers
+            .iter()
+            .filter_map(|o| o.picture.as_ref().ok()?.as_ref().map(|p| p.shown.clone()))
+            .collect();
+        for prior in std::mem::replace(&mut self.images, next) {
+            if !self.images.iter().any(|image| image.id == prior.id) {
+                let _ = window.drop_image(prior);
+            }
+        }
+    }
+
+    /// Closing a draft retains CPU bytes but must not keep its GPU atlas entries.
+    pub(in crate::problem_report) fn release_images(&mut self, cx: &mut App) {
+        for image in self.images.drain(..) {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// Keep unavailable windows in place with their own reason.
+    fn chips(&self, d: &Draft, cx: &Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        div()
+            .id("report-chips")
+            .w(px(158.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .overflow_y_scroll()
+            .children(d.offers.iter().enumerate().map(|(i, o)| {
+                let shot = o.shot;
+                let included = d.included.contains(&shot);
+                let name = crate::display_text::flatten_lines(&o.title);
+                let label = chip_label(&name, cx);
+                let tip = match &o.picture {
+                    Ok(_) => name,
+                    Err(error) => format!("{name} · {}", reason(error)),
+                };
+                let glyph = if o.picture.is_err() {
+                    "icons/minus.svg"
+                } else if included {
+                    "icons/check.svg"
+                } else {
+                    "icons/plus.svg"
+                };
+                div()
+                    .flex_none()
+                    .h(px(28.))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .when(i == 0, |r| r.debug_selector(|| "report-chip".into()))
+                    .child(
+                        MoonButton::new(("report-shot", i))
+                            .full_width()
+                            .mono(false)
+                            .tab_stop(true)
+                            .size(MoonButtonSize::Custom {
+                                height: button_height(cx, 28., 16.),
+                                radius: 6.,
+                                font_size: design::body_font_base(cx, -1.),
+                                line_height: 16.,
+                                gap: 6.,
+                            })
+                            .padding_x(9.)
+                            .label(label)
+                            .tooltip(tip)
+                            .selected(d.included.len() > 1 && d.current == Some(shot))
+                            .disabled(o.picture.is_err())
+                            .leading_icon(
+                                MoonButtonIconSlot::new(glyph).size(14.).color(if included {
+                                    p.green_text
+                                } else {
+                                    p.text_muted
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.session.borrow_mut().draft.select(shot);
+                                cx.notify();
+                            }))
+                            .render(),
+                    )
+            }))
+    }
+
+    /// Keep the frame while another window is available, even after removing the last shot.
+    pub(super) fn attachments(
+        &self,
+        d: &Draft,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let unavailable = self.platform == Platform::Linux || unsupported(d).is_some();
+        let waiting =
+            (!d.offered && !d.failed) || d.current.is_some_and(|s| picture(d, s).is_none());
+        let frame = waiting || !unavailable && (d.current.is_some() || d.offers.len() > 1);
+        let heading = caption(t!("problem_report.picture").to_string())
+            .child(div().flex_1())
+            .when(d.current.is_some(), |r| {
+                r.child(
+                    link("report-retake", t!("problem_report.retake").to_string(), cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.session.borrow_mut().draft.retake();
+                            cx.notify();
+                        }))
+                        .render(),
+                )
+                .child(
+                    link("report-remove", t!("problem_report.remove").to_string(), cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.session.borrow_mut().draft.remove();
+                            cx.notify();
+                        }))
+                        .render(),
+                )
+            });
+        let stack = width < 40. + 410. + 12. + 158.;
+        let mut area = row().h(px(if frame { 240. } else { 40. })).gap(px(12.));
+        let mut hero = div()
+            .id("report-frame")
+            .h_full()
+            .when(frame, |hero| hero.w(px(410.)).flex_none())
+            .when(!frame, |hero| hero.flex_1())
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .bg(moon(p.gutter))
+            .overflow_hidden()
+            .debug_selector(|| "report-frame".into());
+        if waiting {
+            hero = hero
+                .gap(px(8.))
+                .child(moon_ui::MoonSpinner::new())
+                .child(missing_text(d, self.platform));
+        } else if let Some(shot) = d.current
+            && let Some(image) = picture(d, shot)
+        {
+            hero = hero
+                .relative()
+                .child(image)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(8.))
+                        .right(px(8.))
+                        .p(px(4.))
+                        .rounded(px(4.))
+                        .bg(moon(p.shell_high))
+                        .child(icon("icons/maximize.svg", p.text)),
+                )
+                .cursor_pointer()
+                .tab_index(0)
+                .focus_visible(|s| s.border_1().border_color(moon(p.accent)))
+                .on_click(
+                    cx.listener(move |this, _, w, cx| this.layer(Layer::Picture(shot), w, cx)),
+                )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                    if event.keystroke.key == "enter" {
+                        this.layer(Layer::Picture(shot), w, cx);
+                    }
+                }));
+        } else {
+            let message = missing_text(d, self.platform);
+            hero = hero
+                .px(px(10.))
+                .gap(px(10.))
+                .text_color(moon(readable(p.text_muted, p.gutter)))
+                .when(frame, |r| r.flex_col())
+                .child(div().min_w_0().child(message))
+                .when(!unavailable && d.offered, |r| {
+                    r.when(!frame, |r| r.child(div().flex_1())).child(
+                        MoonButton::new("report-restore")
+                            .small()
+                            .tab_stop(true)
+                            .label(
+                                if d.dropped.is_some() {
+                                    t!("problem_report.restore")
+                                } else {
+                                    t!("problem_report.take")
+                                }
+                                .to_string(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let mut state = this.session.borrow_mut();
+                                let draft = &mut state.draft;
+                                if let Some(shot) = draft.dropped {
+                                    draft.select(shot);
+                                } else {
+                                    draft.retake();
+                                }
+                                cx.notify();
+                            }))
+                            .render(),
+                    )
+                });
+        }
+        area = area.child(hero);
+        if frame && !stack && !d.offers.is_empty() {
+            area = area.child(self.chips(d, cx));
+        }
+        div().flex_none().child(heading).child(area).when(
+            stack && frame && !d.offers.is_empty(),
+            |r| {
+                r.child(
+                    div()
+                        .mt(px(6.))
+                        .h(px((d.offers.len().min(7) * 34 - 6) as f32))
+                        .child(self.chips(d, cx)),
+                )
+            },
+        )
+    }
+
+    /// An auxiliary image has no lifetime beyond the report that owns it.
+    pub(in crate::problem_report) fn close_enlargement(&mut self, cx: &mut App) {
+        if let Some(handle) = self.enlargement.take() {
+            let _ = handle.update(cx, |_, w, _| w.remove_window());
+        }
+    }
+
+    /// An owned, unregistered window can never appear in the report's capture inventory.
+    pub(super) fn enlarge(&mut self, shot: Shot, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.enlargement.is_some() {
+            return false;
+        }
+        let Some(display) = window.display(cx) else {
+            return false;
+        };
+        let session = self.session.clone();
+        let Some(image) = selected(&session.borrow().draft, shot) else {
+            return false;
+        };
+        let owner = window.window_handle();
+        let mut options = crate::window::windowing::tool_window_options(
+            t!("problem_report.picture").to_string(),
+            WindowBounds::Windowed(display.visible_bounds()),
+            None,
+            Some(owner),
+        );
+        options.titlebar = None;
+        options.display_id = Some(display.id());
+        options.is_resizable = false;
+        options.is_movable = false;
+        let editor = cx.weak_entity();
+        let opened = cx.open_window(options, move |w, app| {
+            app.new(|app| {
+                let focus = app.focus_handle();
+                w.focus(&focus, app);
+                let handle = w.window_handle();
+                app.on_release(move |_: &mut Enlargement, app| {
+                    app.defer(move |app| {
+                        let _ = owner.update(app, |_, w, app| {
+                            let _ = editor.update(app, |this, cx| {
+                                if this.enlargement != Some(handle) {
+                                    return;
+                                }
+                                this.enlargement = None;
+                                if matches!(
+                                    this.session.borrow().layer,
+                                    Layer::Picture(_) | Layer::PreviewPicture(_)
+                                ) {
+                                    this.dismiss(w, cx);
+                                }
+                            });
+                        });
+                    });
+                })
+                .detach();
+                Enlargement {
+                    focus,
+                    image,
+                    session,
+                    shot,
+                }
+            })
+        });
+        self.enlargement = opened.ok().map(Into::into);
+        self.enlargement.is_some()
+    }
+}
+
+/// Consult the authoritative inclusion list again on click, after the last painted frame.
+fn selected(d: &Draft, shot: Shot) -> Option<std::sync::Arc<RenderImage>> {
+    if !d.included.contains(&shot) {
+        return None;
+    }
+    d.offers
+        .iter()
+        .find(|o| o.shot == shot)?
+        .picture
+        .as_ref()
+        .ok()?
+        .as_ref()
+        .map(|p| p.shown.clone())
+}
+
+/// The image stays in the editor's atlas lease for as long as it remains current.
+struct Enlargement {
+    focus: FocusHandle,
+    image: std::sync::Arc<RenderImage>,
+    session: Session,
+    shot: Shot,
+}
+
+impl Render for Enlargement {
+    /// A click anywhere or Escape returns to the surface underneath.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let current = selected(&self.session.borrow().draft, self.shot)
+            .is_some_and(|im| im.id == self.image.id);
+        if !current {
+            window.defer(cx, |w, _| w.remove_window());
+        }
+        div()
+            .id("report-zoom")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .bg(moon(p.gutter))
+            .text_color(moon(p.text))
+            .cursor_pointer()
+            .p(px(16.))
+            .gap(px(8.))
+            .when(current, |r| {
+                r.child(
+                    div().flex_1().min_h_0().w_full().child(
+                        img(self.image.clone())
+                            .object_fit(ObjectFit::Contain)
+                            .size_full(),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .debug_selector(|| "report-zoom-hint".into())
+                    .child(t!("problem_report.close_hint").to_string()),
+            )
+            .on_click(|_, w, _| w.remove_window())
+            .on_key_down(|e, w, cx| {
+                if e.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    w.remove_window();
+                }
+            })
+    }
+}

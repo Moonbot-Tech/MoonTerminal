@@ -24,6 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 
 use super::rect::ShotRect;
 
+pub(crate) mod own;
+
 /// Bytes for one captured rectangle, in the layout a `CF_DIB` body already wants.
 pub(crate) struct DibImage {
     pub(crate) width: u32,
@@ -71,17 +73,17 @@ impl DibImage {
     ///     Top-down RGB bytes without DIB row padding.
     pub(crate) fn to_rgb_top_down(&self) -> Vec<u8> {
         let row_bytes = self.width as usize * 3;
-        // Filled by `extend` rather than zeroed first: every byte is overwritten anyway, so a
-        // `vec![0; ..]` here would memset the whole picture for nothing.
-        let mut out = Vec::with_capacity(row_bytes * self.height as usize);
-        // `.rev()` IS the bottom-up flip - a DIB stores the picture's LAST row first. The slice to
-        // `row_bytes` drops the row's DWORD padding, and the triple swap is BGR -> RGB.
-        for row in self.rows.chunks_exact(self.stride()).rev() {
-            out.extend(
-                row[..row_bytes]
-                    .chunks_exact(3)
-                    .flat_map(|px| [px[2], px[1], px[0]]),
-            );
+        let mut out = vec![0; row_bytes * self.height as usize];
+        // Keep the inner loop cheap even in unoptimized builds on large displays.
+        for (y, row) in self.rows.chunks_exact(self.stride()).rev().enumerate() {
+            let dst = &mut out[y * row_bytes..][..row_bytes];
+            let mut x = 0;
+            while x < row_bytes {
+                dst[x] = row[x + 2];
+                dst[x + 1] = row[x + 1];
+                dst[x + 2] = row[x];
+                x += 3;
+            }
         }
         out
     }

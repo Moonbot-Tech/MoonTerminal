@@ -38,6 +38,9 @@ mod spot_order;
 mod table;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod leak_fixture;
 mod wallets;
 mod window;
 

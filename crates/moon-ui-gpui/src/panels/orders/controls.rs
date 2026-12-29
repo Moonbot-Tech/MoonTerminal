@@ -84,14 +84,15 @@ impl OrdersPanel {
             ));
             #[cfg(test)]
             crate::panels::common::tests::record_scope_label(&label);
-            crate::panels::pinned_scope_host(
+            let chip = crate::panels::pinned_scope_host(
                 "orders-source-tip",
                 "orders-source",
                 label,
                 width,
                 p,
                 cx,
-            )
+            );
+            crate::problem_report::covers::pinned_core(scope.label(), chip)
         } else {
             let view = cx.entity();
             let exchange_view = view.clone();

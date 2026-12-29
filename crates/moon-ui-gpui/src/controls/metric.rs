@@ -491,7 +491,9 @@ pub(super) fn metric_button(
             });
         })
         .trigger(trigger)
-        .content(popup.unwrap_or_else(|| div().into_any_element()));
+        .content(crate::problem_report::covers::guarded_layer(
+            popup.unwrap_or_else(|| div().into_any_element()),
+        ));
     let mut element = div()
         .id(metric.tooltip_id())
         .debug_selector(move || metric.id().into())

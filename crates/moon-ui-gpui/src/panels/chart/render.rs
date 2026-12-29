@@ -97,6 +97,7 @@ impl Render for ChartPanel {
         // Cache DPI for the data-prepare path, which has no Window. DPI changes infrequently.
         self.last_ppp = ppp;
         self.chart.set_last_ppp(ppp);
+        self.chart.report_text(window);
         // Device pixels per content pixel: what the engine's device-pixel geometry is divided
         // by to place a GPUI overlay in the slot. `ppp` above would land it at `zoom` times the
         // distance under UI zoom.

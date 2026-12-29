@@ -519,7 +519,7 @@ pub(in crate::problem_report) fn collect_in(
     terminal_memory: (&[LogLine], u64),
     budget: usize,
     mut clean: impl FnMut(Source, &str) -> Option<String>,
-    mut progress: impl FnMut(usize, usize),
+    mut progress: impl FnMut(usize, usize, Option<Vec<LogBlock>>),
 ) -> Vec<LogBlock> {
     let evidence = Evidence::new(Span::window(request), runs, live);
     let marker = request.attached.map(|a| applog::task_marker(a.task));
@@ -612,7 +612,7 @@ pub(in crate::problem_report) fn collect_in(
         raw.push((block, rows));
         // Share the reserve too, so selecting many noisy cores does not multiply cleaner work.
         limit::fit(&mut raw, budget.saturating_mul(2));
-        progress(raw.len(), 2 * total);
+        progress(raw.len(), 2 * total, None);
     }
     let mut blocks = Vec::new();
     for (mut block, rows) in raw {
@@ -622,7 +622,9 @@ pub(in crate::problem_report) fn collect_in(
         }
         blocks.push((block, rows));
         limit::fit(&mut blocks, budget);
-        progress(total + blocks.len(), 2 * total);
+        // Later sources can change earlier cuts. Never publish the pre-fit records.
+        let partial = (blocks.len() < total).then(|| limit::finish(blocks.clone()));
+        progress(total + blocks.len(), 2 * total, partial);
     }
     limit::finish(blocks)
 }

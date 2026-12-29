@@ -3,6 +3,20 @@
 use super::{crop_pixels, publishable, source_rect};
 use std::time::{Duration, Instant};
 
+/// Applying zoom twice would crop a 2x client to 1200 or 2000 pixels instead of 1600.
+#[test]
+fn native_client_size_is_independent_of_content_zoom() {
+    for (effective, zoom) in [(1.5, 0.75), (2., 1.), (2.5, 1.25)] {
+        let scale = super::backing_scale(effective, zoom).unwrap();
+        assert_eq!(
+            crop_pixels([0., 0., 800., 400.], scale.into(), [1600, 800]),
+            Some([0, 0, 1600, 800])
+        );
+    }
+    assert_eq!(super::backing_scale(2., 0.), None);
+    assert_eq!(super::backing_scale(f32::NAN, 1.), None);
+}
+
 /// Removing the completion-time checks would publish after a timeout or a second hotkey press.
 #[test]
 fn rejects_expired_replaced_and_undrawn_captures() {

@@ -11,6 +11,102 @@ use crate::problem_report::{
 };
 use fixtures::case;
 
+/// Both endpoints are core-local without a measurement, even when the raw seconds look plausible.
+#[test]
+fn unmeasured_trade_is_never_on_the_utc_timeline() {
+    for name in ["trade", "deal"] {
+        let mut i = case(name);
+        let trade = match &mut i.origin {
+            Origin::TradeRow(trade) | Origin::Deal { trade, .. } => trade,
+            _ => unreachable!(),
+        };
+        trade.offset_secs = None;
+        let report = file(name, &i);
+        assert_eq!(
+            report
+                .text
+                .matches("по часам ядра, часы ядра не сверены")
+                .count(),
+            2
+        );
+        let measured = file(name, &case(name));
+        assert!(measured.text.contains("часы ядра +0 с к UTC"));
+        assert!(!measured.text.contains("часы ядра не сверены"));
+    }
+}
+
+/// A partial entry must never read as either an empty or a completed fill.
+#[test]
+fn tiny_partial_entries_remain_partial() {
+    assert_eq!(
+        entry_fill("BuySet", 0.04),
+        "вход исполнен <0.1 %, остаток >99.9 %"
+    );
+    assert_eq!(
+        entry_fill("BuySet", 99.96),
+        "вход исполнен >99.9 %, остаток <0.1 %"
+    );
+}
+
+/// Independent windows and a later capture must not rewrite the incident or imply a remote count.
+#[test]
+fn pictured_markets_and_published_tables_stay_separate() {
+    let mut i = case("hidden");
+    i.origin = Origin::StatusBar;
+    i.cores[0].open = Some(0);
+    i.cores[0].emulator = Some(0);
+    i.system.screens.push(Screen {
+        pixels: None,
+        scale: None,
+        main: None,
+    });
+    i.charts.push(Chart {
+        core: 8,
+        coin: Some("SOL".into()),
+        retaken_ms: Some(at(11, 25, 0)),
+        updated_ms: None,
+        absent: vec![111],
+    });
+    let mut facts = DisplayFacts {
+        chart_core: Some(3),
+        status_window: Some(Window::Orders { grouped: true }),
+        ..Default::default()
+    };
+    facts.other_panels.push(PanelFacts {
+        filters: vec![],
+        table: TableFacts {
+            rows: vec![TableRow {
+                uid: 3,
+                hidden: Some(1),
+                hidden_by: Some(Filter::Kind(OrderKind::Real)),
+                only_store: vec![22],
+                only_panel: vec![23],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    });
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let words = clean_words(&i, &mut cleaner);
+    let text = with_display(&i, &mut cleaner, &[], &words, &facts).text;
+    for label in [
+        "у терминала",
+        "0  неизвестно",
+        "График показывает Ядро 3",
+        "отдельное окно «Ордера · группа», без объекта",
+        "Ядро 3, при нажатии",
+        "Ядро 8, повторный снимок 11:25:00",
+        "линия (111)",
+        "таблица 2: скрыто 1",
+        "(22) только у терминала",
+        "(23) только в данных панели",
+        "неизвестно xнеизвестно",
+    ] {
+        assert!(text.contains(label), "{label}");
+    }
+    assert!(!text.contains("Объект отчёта"));
+}
+
 /// Drive the actual disk and memory paths with independent launch evidence.
 fn file(name: &str, input: &ReportInput) -> Report {
     let dir = tempfile::tempdir().unwrap();
@@ -125,6 +221,28 @@ golden!(
     deal, badtime, windows, linux, panic, frozen, waiting, hidden, silent, feed_off, compact,
     no_cores, no_disk, update, second, empty, order, trade, fault, core_log
 );
+
+/// Both replica and archive identifiers survive final cleaning independently of the task.
+#[test]
+fn trade_identity_survives_the_final_file() {
+    let mut input = case("trade");
+    let Origin::TradeRow(trade) = &mut input.origin else {
+        panic!("trade fixture")
+    };
+    trade.newrecid = Some(34678);
+    trade.report_uid = Some(8623450123456789);
+    let text = file("trade", &input).text;
+    assert!(text.contains("newrecid     34678"));
+    assert!(text.contains("report_uid   8623450123456789"));
+    let Origin::TradeRow(trade) = &mut input.origin else {
+        unreachable!()
+    };
+    trade.newrecid = None;
+    trade.report_uid = Some(0);
+    let text = file("trade", &input).text;
+    assert!(text.contains("newrecid     неизвестно"));
+    assert!(text.contains("report_uid   неизвестно"));
+}
 
 /// A build label or system default must never supply an unrelated measured value.
 #[test]
@@ -250,7 +368,7 @@ fn notes_rank_observations_across_cores() {
         });
     }
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let notes = notes::render(&i, None, None, None, &mut cleaner);
+    let notes = notes::render(&i, None, None, None, &mut cleaner, &[]);
     let mut lines = notes.lines().skip(1);
     for expected in [
         "Ядро 4       идёт подключение",
@@ -277,7 +395,7 @@ fn notes_need_known_discrepancies() {
     for shown in [None, Some(7), Some(usize::MAX)] {
         i.table.as_mut().unwrap().rows[0].shown = shown;
         assert!(
-            notes::render(&i, None, None, None, &mut cleaner)
+            notes::render(&i, None, None, None, &mut cleaner, &[])
                 .ends_with("явных отклонений не видно, таблицы ниже")
         );
     }

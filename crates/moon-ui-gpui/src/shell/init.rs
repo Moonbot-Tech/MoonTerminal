@@ -46,6 +46,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::problem_report::front::track(&backend, cx);
         let window_handle = window.window_handle();
         let updater = backend.read(cx).updater.clone();
         // Use one DockArea per group window. Charts occupy center-left, Detects the right split,

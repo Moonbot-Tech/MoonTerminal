@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
+use crate::problem_report::covers::{Alias, Kind, covered_name, covered_sum, private_cell};
 use gpui::prelude::FluentBuilder;
 use moon_core::util::fmt;
 use moon_ui::{
@@ -225,7 +226,7 @@ impl AssetsView {
                 div()
                     .text_size(design::t_caption(cx))
                     .text_color(rgb(p.text_muted))
-                    .child(format!("≥ {}$", fmt::usd(self.min_value_usd))),
+                    .child(covered_sum(format!("≥ {}$", fmt::usd(self.min_value_usd)))),
             )
             // The field selector sits at the RIGHT edge, apart from the filters — the same split
             // Orders, Report and the Screener use.
@@ -296,7 +297,22 @@ impl AssetsView {
             ));
             #[cfg(test)]
             crate::panels::common::tests::record_scope_label(&label);
-            crate::panels::pinned_scope_host("assets-core-tip", "assets-core", label, width, p, cx)
+            let chip = crate::panels::pinned_scope_host(
+                "assets-core-tip",
+                "assets-core",
+                label,
+                width,
+                p,
+                cx,
+            );
+            crate::problem_report::covers::pinned_core(
+                scope
+                    .as_ref()
+                    .map_or(crate::workspace::EffectiveScopeLabel::All, |scope| {
+                        scope.label()
+                    }),
+                chip,
+            )
         } else {
             let view = cx.entity();
             let exchange_view = view.clone();
@@ -668,7 +684,7 @@ impl AssetsView {
                             // No `occlude`, unlike the resize handle: the click belongs to the
                             // row, and this cell only needs a hover target for the tooltip.
                             .tooltip(crate::panels::common::text_tooltip_value(core_name.clone()))
-                            .child(name),
+                            .child(covered_name(Alias::Core(cid), name)),
                     )
                     // Money the bots cannot trade with — in a wallet this core's account does not
                     // trade from — tagged right after the name: the one thing a user scans this
@@ -698,7 +714,7 @@ impl AssetsView {
                 tip,
                 t!("assets.wallet.idle_scope").to_string(),
             ))
-            .child(text)
+            .child(covered_sum(text))
             .into_any_element()
     }
 
@@ -939,7 +955,7 @@ impl AssetsView {
             )
             // Whose containers are open: the highlighted roster row can be scrolled out of
             // sight, and a transfer must never land on a core the user did not mean.
-            .when_some(selected_name, |header, name| {
+            .when_some(selected.zip(selected_name), |header, (core, name)| {
                 header
                     .child(
                         div()
@@ -955,7 +971,7 @@ impl AssetsView {
                             .text_size(design::t_body(cx))
                             .text_color(rgb(p.text))
                             .tooltip(crate::panels::common::text_tooltip_value(name.clone()))
-                            .child(name),
+                            .child(covered_name(Alias::Core(core), name)),
                     )
             })
             .child(div().flex_1());
@@ -1419,19 +1435,21 @@ fn assets_row(
             // An inverse position the feed could not price carries a `NaN` size: a dash, like its
             // value, rather than the literal "NaN".
             AssetCol::Qty => match super::columns::row_qty(e) {
-                qty if qty.is_finite() => MoonDataCell::text(moon_core::util::fmt::qty(qty)),
+                qty if qty.is_finite() => private_cell(Kind::Sum, moon_core::util::fmt::qty(qty)),
                 _ => MoonDataCell::text("–").tone(MoonTone::Muted),
             },
             // The amount no open order holds; a position has no free amount of its own.
             AssetCol::Free => match e.free {
-                Some(free) => MoonDataCell::text(moon_core::util::fmt::qty(free.qty())),
+                Some(free) => private_cell(Kind::Sum, moon_core::util::fmt::qty(free.qty())),
                 None => MoonDataCell::text("–").tone(MoonTone::Muted),
             },
             // The value column and the footer's Σ read the SAME field — see
             // `AssetEntry::display_value`. A dash, never `inf,0$`: a broken price must not read as
             // an astronomically valuable row, and the same non-finite check keeps that row out of Σ
             // with the footer saying so.
-            AssetCol::Value => MoonDataCell::text(super::balances::money_or_dash(e.display_value)),
+            AssetCol::Value => {
+                private_cell(Kind::Sum, super::balances::money_or_dash(e.display_value))
+            }
             AssetCol::Pnl => pnl_cell(e, p),
             AssetCol::Actions => actions_cell(e, view, is_position),
         })
@@ -1459,7 +1477,7 @@ fn pnl_cell(e: &AssetEntry, p: MoonPalette) -> MoonDataCell {
     match super::columns::pnl_display(e)
         .and_then(|v| fmt::signed_fixed(v, moon_core::feed::order_math::MONEY_DECIMALS))
     {
-        Some((text, sign)) => MoonDataCell::text(text)
+        Some((text, sign)) => private_cell(Kind::Sum, text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
         None if e.row.pos_size == 0.0 && e.row.listed == 1 => MoonDataCell::element(
@@ -1507,7 +1525,7 @@ fn core_cell(
         .cursor_pointer()
         // Inherit font family and size from the MoonUI cell style fixed in `9a33dbf`.
         .text_color(rgb(MoonTone::Muted.color(p)))
-        .child(e.core_name.clone())
+        .child(covered_name(Alias::Core(core), e.core_name.clone()))
         .on_click(move |_, _window, app| {
             view.update(app, |this, cx| this.filter_to_core(core, cx));
         })

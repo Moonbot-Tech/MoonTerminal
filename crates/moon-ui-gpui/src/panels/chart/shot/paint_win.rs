@@ -31,7 +31,7 @@ use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateFontIndirectW, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS,
-    DeleteObject, FF_DONTCARE, FONT_WEIGHT, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC,
+    DeleteObject, FF_DONTCARE, FONT_WEIGHT, FW_MEDIUM, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC,
     GetTextExtentPoint32W, GetTextMetricsW, HDC, HFONT, HGDIOBJ, LOGFONTW, OUT_DEFAULT_PRECIS,
     SelectObject, SetBkMode, SetDIBitsToDevice, SetTextAlign, SetTextColor, TA_BASELINE, TA_LEFT,
     TEXTMETRICW, TRANSPARENT, TextOutW,
@@ -173,6 +173,47 @@ struct Layout {
 /// where a leak stops being reviewable by eye — and a leaked `HFONT` is a process-lifetime GDI
 /// handle, not memory a drop of the picture reclaims.
 struct Font(HFONT);
+
+/// Read a single measured run from the chart's native painter into an opaque tile.
+pub(crate) fn report_text(
+    text: &str,
+    px: u32,
+    bg: [u8; 3],
+    fg: [u8; 3],
+    semibold: bool,
+) -> anyhow::Result<image::RgbImage> {
+    let text: Vec<_> = text.encode_utf16().collect();
+    let screen = ScreenDc(unsafe { GetDC(None) });
+    anyhow::ensure!(!screen.0.is_invalid(), "no screen context");
+    let font = Font::create(px as i32, if semibold { FW_SEMIBOLD } else { FW_MEDIUM })?;
+    let dc = MemoryDc(unsafe { CreateCompatibleDC(Some(screen.0)) });
+    anyhow::ensure!(!dc.0.is_invalid(), "no memory context");
+    // Drop the private DC before the font even on an early return.
+    let old = unsafe { SelectObject(dc.0, font.0.into()) };
+    anyhow::ensure!(!old.is_invalid(), "font selection failed");
+    let mut size = SIZE::default();
+    anyhow::ensure!(
+        unsafe { GetTextExtentPoint32W(dc.0, &text, &mut size) }.as_bool()
+            && size.cx > 0
+            && size.cy > 0,
+        "invalid text extent"
+    );
+    let bitmap = Bitmap(unsafe { CreateCompatibleBitmap(screen.0, size.cx, size.cy) });
+    anyhow::ensure!(!bitmap.0.is_invalid(), "no bitmap");
+    let previous = unsafe { SelectObject(dc.0, bitmap.0.into()) };
+    anyhow::ensure!(!previous.is_invalid(), "bitmap selection failed");
+    unsafe {
+        SetBkMode(dc.0, TRANSPARENT);
+        SetTextColor(dc.0, colorref(fg));
+    }
+    let drawn = fill_rect(dc.0, bg, whole(size.cx, size.cy)).and_then(|_| draw(dc.0, 0, 0, &text));
+    restore_selection(dc.0, previous);
+    restore_selection(dc.0, old);
+    drawn?;
+    let (w, h) = (size.cx as u32, size.cy as u32);
+    image::RgbImage::from_raw(w, h, read_dib(screen.0, bitmap.0, w, h)?.to_rgb_top_down())
+        .context("invalid text tile")
+}
 
 impl Font {
     /// Ask GDI for one face.

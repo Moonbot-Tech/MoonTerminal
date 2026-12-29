@@ -134,7 +134,11 @@ fn labels(label: &str, detail: &str, state: Availability, room: f32, cx: &App) -
                 } else {
                     p.text_muted
                 }))
-                .child(detail.to_owned()),
+                .child(if names || warned {
+                    crate::problem_report::covers::covered_whole(detail.to_owned())
+                } else {
+                    detail.to_owned().into_any_element()
+                }),
         )
 }
 

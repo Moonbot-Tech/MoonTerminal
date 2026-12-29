@@ -29,6 +29,9 @@ mod fills;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod leak_fixture;
+
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonPalette, MoonSurface, MoonSurfaceVariant, h_flex, v_flex};
@@ -42,6 +45,7 @@ use moon_core::util::now_unix_ms_i64;
 
 use super::ChartPanel;
 use crate::design;
+use crate::problem_report::covers::{Alias, Kind, covered_name, covered_span, covered_sum};
 
 /// Card width in logical pixels, before the UI-scale slider. Narrower than the news card: a trade
 /// row is figures rather than prose, so it needs no room for a wrapped headline.
@@ -462,9 +466,10 @@ fn clock(utc_ms: i64, millis: bool, now_ms: i64) -> String {
 ///     record: Durable trade record carrying optional settled result fields.
 ///
 /// Returns:
-///     Display text and its sign, or `None` when no safe result text is available.
-fn profit_text(record: &ChartTradeRecord) -> Option<(String, fmt::DeltaSign)> {
+///     One shaped line with the currency amount marked separately from its public percentage.
+fn profit_text(record: &ChartTradeRecord) -> Option<(AnyElement, fmt::DeltaSign)> {
     let mut parts: Vec<String> = Vec::new();
+    let mut amount_len = 0;
     let mut sign = fmt::DeltaSign::Zero;
     // Both halves are required together: an amount whose currency could not be resolved is exactly
     // the number this design refuses to print, so it falls through to the percentage alone.
@@ -472,6 +477,7 @@ fn profit_text(record: &ChartTradeRecord) -> Option<(String, fmt::DeltaSign)> {
         && let Some(quote) = record.quote
     {
         let (text, delta) = fmt::signed_amount(profit, quote.display_decimals());
+        amount_len = text.len();
         sign = delta;
         parts.push(format!("{text} {}", quote.ticker()));
     }
@@ -486,7 +492,12 @@ fn profit_text(record: &ChartTradeRecord) -> Option<(String, fmt::DeltaSign)> {
         }
         parts.push(format!("({text})"));
     }
-    (!parts.is_empty()).then(|| (parts.join(" "), sign))
+    (!parts.is_empty()).then(|| {
+        (
+            covered_span(Kind::Sum, parts.join(" "), 0..amount_len),
+            sign,
+        )
+    })
 }
 
 /// One trade inside the card: side and times on the first line, prices, size and result below.
@@ -581,7 +592,7 @@ fn trade_row(
                     .text_size(design::t_caption(cx))
                     .text_color(rgb(p.text_muted))
                     .tooltip(crate::panels::common::text_tooltip_value(name.clone()))
-                    .child(name),
+                    .child(covered_name(Alias::Core(record.core_uid), name)),
             )
         });
     let prices = h_flex()
@@ -616,11 +627,11 @@ fn trade_row(
                 .text_size(design::t_caption(cx))
                 .text_color(rgb(p.text_muted))
                 .font_family(design::mono())
-                .child(format!(
+                .child(covered_sum(format!(
                     "{} {}",
                     t!("chart.trade_history.hover.qty"),
                     fmt::qty(record.quantity)
-                )),
+                ))),
         );
     // Profit and loss is the ONE place a profit/loss colour is legitimate here: the chart itself
     // has already spent colour on the side, so this is the only surface left that can carry it.
@@ -731,11 +742,16 @@ fn fill_list(
                 let millis = !last_from_report
                     || index + 1 < exits.len()
                     || matches!(record.close_stamp(), ReportStamp::Millis(_));
+                let qty = fmt::compact(fill.qty, 8);
                 let values = [
-                    clock(fill.t_ms, millis, now_ms),
-                    fmt::adaptive(fill.price),
-                    format!("{} · {share:.0}%", fmt::compact(fill.qty, 8)),
-                    amount,
+                    clock(fill.t_ms, millis, now_ms).into_any_element(),
+                    fmt::adaptive(fill.price).into_any_element(),
+                    covered_span(Kind::Sum, format!("{qty} · {share:.0}%"), 0..qty.len()),
+                    if profits.is_some() {
+                        covered_sum(amount)
+                    } else {
+                        amount.into_any_element()
+                    },
                 ];
                 let selected = hot.contains(&(index as u32));
                 let mut line = h_flex()

@@ -1,0 +1,200 @@
+//! A single native reader lease spans the click. Each map ends before the next arm.
+#[cfg(any(windows, target_os = "macos"))]
+use super::{
+    super::{capture, covers},
+    adapter::{self, Native},
+};
+use super::{
+    super::{
+        model::{NoPicture, Offer, Shot},
+        picture::Body,
+    },
+    ui::{Candidate, Ui},
+};
+use std::time::Instant;
+
+/// The only retained pixels already have all their private regions replaced.
+pub(super) struct ShotBody {
+    pub offer: Offer,
+    pub body: Option<Body>,
+    pub chart: Option<super::super::facts::ChartAtPress>,
+}
+
+/// Re-enumerate without disturbing a previously captured window that is no longer open.
+pub(super) fn retake(
+    ui: &Ui,
+    front: Option<gpui::AnyWindowHandle>,
+    known: &[ShotBody],
+    requested: Option<Shot>,
+) -> Option<(Option<Shot>, Vec<ShotBody>)> {
+    let pressed = Instant::now();
+    let at = moon_core::util::now_unix_ms_i64();
+    let mut windows =
+        ui.read(move |local, cx| super::ui::inventory(&local.backend, front, cx).0)?;
+    let target = requested.or_else(|| {
+        first_readable(
+            front.map(|w| Shot(w.window_id().as_u64())),
+            windows
+                .iter()
+                .filter(|w| w.refusal.is_none())
+                .map(|w| w.shot),
+        )
+    });
+    windows.sort_by_key(|w| Some(w.shot) != target);
+    windows.retain(|w| wanted(known, target, w.shot));
+    for window in &mut windows {
+        if let Some(chart) = &mut window.chart {
+            chart.retaken_ms = Some(at);
+        }
+    }
+    Some((target, capture_all(ui, windows, pressed, at)))
+}
+
+/// A closed or minimized opening owner cannot be the default for an incident retake.
+pub(super) fn first_readable(
+    front: Option<Shot>,
+    mut readable: impl Iterator<Item = Shot>,
+) -> Option<Shot> {
+    let first = readable.next()?;
+    Some(
+        front
+            .filter(|id| readable.any(|s| s == *id))
+            .unwrap_or(first),
+    )
+}
+
+/// An existing shot costs no capture time unless it is the explicit target.
+pub(super) fn wanted(known: &[ShotBody], target: Option<Shot>, shot: Shot) -> bool {
+    target == Some(shot) || !known.iter().any(|s| s.offer.shot == shot)
+}
+
+/// Preserve eligibility refusals even if another click currently owns the reader.
+pub(super) fn capture_all(
+    ui: &Ui,
+    windows: Vec<Candidate>,
+    pressed: Instant,
+    at: i64,
+) -> Vec<ShotBody> {
+    #[cfg(any(windows, target_os = "macos"))]
+    let mut results = read(ui, &windows, pressed);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut results = {
+        let _ = (ui, pressed);
+        Vec::<Result<(image::RgbImage, super::super::covers::CoverMap), NoPicture>>::new()
+    };
+    let mut images = results.drain(..);
+    windows
+        .into_iter()
+        .map(|mut w| {
+            w.strip.taken_ms = at;
+            let result = if let Some(reason) = w.refusal {
+                Err(reason)
+            } else {
+                images
+                    .next()
+                    .unwrap_or(Err(NoPicture::NotReadable))
+                    .and_then(|(image, map)| {
+                        Body::cover(image, map, w.strip).ok_or(NoPicture::NotReadable)
+                    })
+            };
+            let (body, picture) = match result {
+                Ok(body) => (Some(body), Ok(None)),
+                Err(reason) => (None, Err(reason)),
+            };
+            ShotBody {
+                offer: Offer {
+                    shot: w.shot,
+                    title: w.title,
+                    picture,
+                },
+                body,
+                chart: w.chart,
+            }
+        })
+        .collect()
+}
+
+/// Resolve the native request while GPUI still owns the surface.
+#[cfg(windows)]
+fn native(window: &gpui::Window) -> Result<Native, NoPicture> {
+    crate::window::windowing::window_hwnd(window).ok_or(NoPicture::NotReadable)
+}
+
+/// The chart reader performs the OS and framework checks before asking AppKit.
+#[cfg(target_os = "macos")]
+fn native(window: &gpui::Window) -> Result<Native, NoPicture> {
+    use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
+    if !NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(NSOperatingSystemVersion {
+        majorVersion: 14,
+        minorVersion: 4,
+        patchVersion: 0,
+    }) {
+        return Err(NoPicture::OldSystem);
+    }
+    capture::client_request(window)
+        .map(|request| Box::new(request) as Native)
+        .ok_or(NoPicture::NotReadable)
+}
+
+/// Return immediately after arming. The native reader alone waits for the painted stamp.
+#[cfg(any(windows, target_os = "macos"))]
+fn arm(
+    ui: &Ui,
+    handle: gpui::AnyWindowHandle,
+    pressed: Instant,
+) -> Result<(Native, f32, covers::FrameNumbers), NoPicture> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.post(move |local, cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            let request = native(window).and_then(|native| {
+                let guard = adapter::start(window, cx)?;
+                let numbers = guard.numbers.clone();
+                local.armed = Some(guard);
+                Ok((native, window.scale_factor(), numbers))
+            });
+            let _ = tx.send(request);
+        });
+    });
+    let left = std::time::Duration::from_millis(250).saturating_sub(pressed.elapsed());
+    rx.recv_timeout(left).unwrap_or(Err(NoPicture::NotReadable))
+}
+
+/// Hand raw results back one by one. Encoding must not consume another window's budget.
+#[cfg(any(windows, target_os = "macos"))]
+fn read(
+    ui: &Ui,
+    windows: &[Candidate],
+    pressed: Instant,
+) -> Vec<Result<(image::RgbImage, covers::CoverMap), NoPicture>> {
+    let mut results = Vec::new();
+    let requests = windows.iter().filter(|w| w.refusal.is_none()).map(|w| {
+        let handle = w.handle;
+        let armed = if pressed.elapsed() >= std::time::Duration::from_millis(250) {
+            Err(NoPicture::NotReadable)
+        } else {
+            arm(ui, handle, pressed)
+        };
+        (handle, armed)
+    });
+    let _ = capture::pictures(
+        pressed,
+        requests,
+        |job, (_, armed)| {
+            let (native, scale, numbers) = armed.as_ref().ok()?;
+            super::attempt(|| adapter::picture(job, native, *scale, numbers)).flatten()
+        },
+        |(handle, armed), image| {
+            let union = ui.read(move |local, cx| {
+                let guard = local.armed.take().ok_or(NoPicture::NotReadable)?;
+                handle
+                    .update(cx, |_, window, cx| adapter::finish(guard, window, cx))
+                    .map_err(|_| NoPicture::NotReadable)?
+            });
+            results.push(armed.and_then(|_| {
+                let map = union.ok_or(NoPicture::NotReadable)??;
+                Ok((image.ok_or(NoPicture::NotReadable)?, map))
+            }));
+        },
+    );
+    results
+}

@@ -1,0 +1,42 @@
+//! Anonymous, frame-bound redactions for client-area captures.
+
+mod element;
+mod layers;
+mod map;
+mod windows;
+
+pub(crate) use element::{
+    covered, covered_input, covered_span, guarded_layer, pinned_core, preset, private_cell,
+};
+pub use element::{covered_name, covered_sum, covered_whole};
+pub(crate) use layers::observe_layers;
+pub use map::{Armed, CoverMap, FrameNumbers, Plate, Refusal, arm};
+pub(crate) use map::{active, chart_frame, invalidate_chart, refuse, request_chart};
+pub use windows::ReportWindow;
+pub(crate) use windows::{Host, host_stamp, kind_of};
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod leak_tests;
+
+#[cfg(test)]
+mod source_tests;
+
+/// Only stable public identifiers may travel with a label into a picture.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Alias {
+    Core(u64),
+    Strategy(u64),
+    Group,
+    Preset,
+}
+
+/// A label can be replaced by its alias. Other plates carry no text at all.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Kind {
+    Name(Alias),
+    Sum,
+    Whole,
+}

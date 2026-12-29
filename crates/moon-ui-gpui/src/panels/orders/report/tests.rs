@@ -1,0 +1,145 @@
+//! Filter accounting independently of the visible viewport.
+use super::{
+    CoreId, Filter, Filters, Hidden, OrderKind, OrderOrigin, OrderRow, PanelFacts, StrategyQuery,
+    input, kind_allows,
+};
+
+impl Filters<'_> {
+    /// Feed the same publication and final kind pass as the table.
+    fn count(
+        &self,
+        id: CoreId,
+        same: bool,
+        kind: OrderKind,
+        rows: &[OrderRow],
+        facts: &mut PanelFacts,
+    ) {
+        let mut hidden = Hidden::default();
+        let mut shown = Vec::new();
+        if same {
+            for row in rows.iter().filter(|r| !r.job_is_done) {
+                if self.admit(id, row, kind, &mut hidden) && kind_allows(kind, row) {
+                    shown.push(row.uid);
+                }
+            }
+        } else {
+            hidden.other_group(id, rows, kind);
+        }
+        hidden.compare(id, &shown, Some(rows), facts);
+    }
+}
+
+/// A delayed publication can swap task numbers without changing the displayed total.
+#[test]
+fn two_panels_keep_their_own_published_ids() {
+    let mut live = crate::test_support::fixtures::order_row(0, &[]);
+    live.uid = 42;
+    live.emulator = true;
+    let rows = [live];
+    let mut first = PanelFacts {
+        table: Default::default(),
+        filters: vec![],
+    };
+    Hidden::default().compare(7, &[41], Some(&rows), &mut first);
+    let stale = &first.table.rows[0];
+    assert_eq!((stale.shown, stale.hidden), (Some(1), Some(0)));
+    assert_eq!(stale.only_panel, [41]);
+    assert_eq!(stale.only_store, [42]);
+    let mut second = PanelFacts {
+        table: Default::default(),
+        filters: vec![],
+    };
+    let mut hidden = Hidden::default();
+    hidden.record(7, &rows[0], OrderKind::Real, std::iter::empty());
+    hidden.compare(7, &[], Some(&rows), &mut second);
+    let filtered = &second.table.rows[0];
+    assert_eq!((filtered.shown, filtered.hidden), (Some(0), Some(1)));
+    assert!(filtered.only_store.is_empty() && filtered.only_panel.is_empty());
+}
+
+/// A second reason must not double-count the order or disclose a private mask.
+#[test]
+fn filters_overlap_without_merging_cores() {
+    let mut row = crate::test_support::fixtures::order_row(0, &[]);
+    row.coin = "XALPHA".into();
+    row.market = "XALPHAUSD".into();
+    let mut closed = row.clone();
+    closed.job_is_done = true;
+    let rows = [row, closed];
+    let blank = StrategyQuery::default();
+    let mask = StrategyQuery::parse("PRIVATE");
+    let base = Filters {
+        ids: &[1, 2],
+        current: None,
+        coin: "",
+        strategy: &blank,
+        origin: OrderOrigin::All,
+    };
+    let mut facts = PanelFacts {
+        table: Default::default(),
+        filters: Vec::new(),
+    };
+    base.count(1, true, OrderKind::All, &rows, &mut facts);
+    assert_eq!(facts.table.rows[0].shown, Some(1));
+    for (filters, same, kind, reason) in [
+        (
+            Filters { ids: &[], ..base },
+            true,
+            OrderKind::All,
+            Filter::Cores,
+        ),
+        (Filters { ..base }, false, OrderKind::All, Filter::Group),
+        (
+            Filters { ..base },
+            true,
+            OrderKind::Real,
+            Filter::Kind(input::OrderKind::Real),
+        ),
+        (
+            Filters { coin: "ZZ", ..base },
+            true,
+            OrderKind::All,
+            Filter::Coin,
+        ),
+        (
+            Filters {
+                strategy: &mask,
+                ..base
+            },
+            true,
+            OrderKind::All,
+            Filter::Strategy,
+        ),
+        (
+            Filters {
+                origin: OrderOrigin::Auto,
+                ..base
+            },
+            true,
+            OrderKind::All,
+            Filter::Source(input::OrderSource::Auto),
+        ),
+        (
+            Filters {
+                current: Some((1, "XALPHAUSD")),
+                ..base
+            },
+            true,
+            OrderKind::All,
+            Filter::CurrentMarket,
+        ),
+    ] {
+        let mut facts = PanelFacts {
+            table: Default::default(),
+            filters: Vec::new(),
+        };
+        filters.count(2, same, kind, &rows, &mut facts);
+        assert!(facts.filters == [(2, reason, 1)]);
+        assert_eq!(facts.table.rows[0].shown, Some(0));
+    }
+    Filters { coin: "ZZ", ..base }.count(2, true, OrderKind::Real, &rows, &mut facts);
+    assert_eq!(facts.filters.len(), 2);
+    assert_eq!(facts.table.rows[1].hidden, Some(1));
+    assert_eq!(facts.table.rows[1].uid, 2);
+    assert!(facts.table.rows[1].hidden_by.is_none());
+}

@@ -1,0 +1,155 @@
+//! The click activates the caller before its handler runs.
+use super::{ReportWindow, choose, panel_key};
+use gpui::Keystroke;
+use std::time::Duration;
+
+/// A floating panel must not inherit any live trading action, even on a collision.
+#[test]
+fn detached_panel_only_handles_the_report() {
+    let mut keys = moon_core::config::HotkeysConfig::default();
+    let stroke = Keystroke::parse("ctrl-shift-f9").unwrap();
+    assert!(panel_key(ReportWindow::Panel, &stroke, &keys, false));
+    assert!(panel_key(
+        ReportWindow::NotYet("fixture"),
+        &stroke,
+        &keys,
+        false
+    ));
+    assert!(!panel_key(ReportWindow::Never, &stroke, &keys, false));
+    keys.cancel_buy = "shift-ctrl-f9".into();
+    assert!(!panel_key(ReportWindow::Panel, &stroke, &keys, false));
+    keys.report_problem = "z".into();
+    let mut z = Keystroke::parse("z").unwrap();
+    z.key_char = Some("z".into());
+    assert!(panel_key(ReportWindow::Panel, &z, &keys, false));
+    assert!(!panel_key(ReportWindow::Panel, &z, &keys, true));
+}
+
+/// A stale activation must not attach an unrelated trade.
+#[test]
+fn status_click_does_not_replace_the_front_window() {
+    for age in [0, 499, 500] {
+        assert_eq!(choose(1, Some(1), Some(2), Duration::from_millis(age)), 2);
+    }
+    assert_eq!(choose(1, Some(1), Some(2), Duration::from_millis(501)), 1);
+    assert_eq!(choose(1, Some(2), Some(1), Duration::MAX), 2);
+    assert_eq!(choose(1, None, None, Duration::ZERO), 1);
+}
+
+/// An interceptor runs before MoonUI can consume its own editing actions.
+#[test]
+fn focused_input_keeps_editing_chords_but_not_function_keys() {
+    let mut keys = moon_core::config::HotkeysConfig::default();
+    for chord in [
+        "ctrl-v",
+        "ctrl-c",
+        "ctrl-x",
+        "ctrl-a",
+        "ctrl-z",
+        "ctrl-y",
+        "cmd-v",
+        "cmd-shift-z",
+        "alt-left",
+        "ctrl-right",
+        "shift-insert",
+    ] {
+        keys.report_problem = chord.into();
+        let stroke = Keystroke::parse(chord).expect("editing key");
+        assert!(
+            !panel_key(ReportWindow::Panel, &stroke, &keys, true),
+            "{chord}"
+        );
+    }
+    keys.report_problem = "ctrl-shift-f9".into();
+    assert!(panel_key(
+        ReportWindow::Panel,
+        &Keystroke::parse("ctrl-shift-f9").expect("key"),
+        &keys,
+        true
+    ));
+}
+
+/// Exercise the real input action bindings after report interception on the test pasteboard.
+#[gpui::test]
+fn report_remaps_do_not_steal_copy_cut_or_paste(cx: &mut gpui::TestAppContext) {
+    use gpui::{
+        AppContext as _, ClipboardItem, Context, Entity, IntoElement, Render, VisualTestContext,
+        Window, px, size,
+    };
+    use moon_ui::{MoonTextArea, MoonTextAreaState};
+    use std::{cell::Cell, rc::Rc};
+
+    /// A focused editor with the same actions as an order field.
+    struct Field(Entity<MoonTextAreaState>);
+    impl Render for Field {
+        /// Keep the same input state across cut and paste.
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            MoonTextArea::new("edit").state(&self.0)
+        }
+    }
+
+    let _locale = crate::test_locale::force("en");
+    cx.update(moon_ui::init);
+    let reports = Rc::new(Cell::new(0));
+    let seen = reports.clone();
+    cx.update(|app| {
+        app.intercept_keystrokes(move |ev, w, app| {
+            let keys = moon_core::config::HotkeysConfig {
+                report_problem: if ev.keystroke.key == "f9" {
+                    "ctrl-shift-f9".to_string()
+                } else {
+                    ev.keystroke.to_string()
+                },
+                ..Default::default()
+            };
+            if panel_key(
+                ReportWindow::Panel,
+                &ev.keystroke,
+                &keys,
+                w.is_text_input_active(),
+            ) {
+                seen.set(seen.get() + 1);
+                app.stop_propagation();
+            }
+        })
+        .detach();
+    });
+    let handle = cx.open_window(size(px(400.), px(100.)), |w, cx| {
+        let field = cx.new(|cx| MoonTextAreaState::new(w, cx).default_value("UNIT_01"));
+        field.update(cx, |input, cx| input.focus(w, cx));
+        Field(field)
+    });
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.update(|w, app| {
+        let _ = w.draw(app);
+    });
+    let key = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    visual.simulate_keystrokes(&format!("{key}-a {key}-c"));
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("UNIT_01")
+    );
+    visual.simulate_keystrokes(&format!("{key}-x"));
+    handle
+        .update(cx, |field, _, app| {
+            assert!(field.0.read(app).value().is_empty())
+        })
+        .expect("cut");
+    cx.write_to_clipboard(ClipboardItem::new_string("UNIT_02".into()));
+    visual.simulate_keystrokes(&format!("{key}-v"));
+    handle
+        .update(cx, |field, _, app| {
+            assert_eq!(field.0.read(app).value().as_ref(), "UNIT_02")
+        })
+        .expect("paste");
+    assert_eq!(reports.get(), 0);
+    visual.simulate_keystrokes("ctrl-shift-f9");
+    assert_eq!(reports.get(), 1);
+    visual.update(|w, _| w.remove_window());
+}

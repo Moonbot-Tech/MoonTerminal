@@ -76,6 +76,8 @@ pub(crate) struct RecordTarget {
 /// the key the order traces and the tape coverage are filed under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RecordKey {
+    /// Published Report rows retain the discriminator and task that the chart projection drops.
+    Published(i64, crate::controls::coin_menu::ReportDetails),
     /// [`ChartTradeRecord::record_id`].
     RecordId(i64),
     /// [`ChartTradeRecord::report_uid`]; a row replicated without one can never match.
@@ -83,9 +85,23 @@ pub(crate) enum RecordKey {
 }
 
 impl RecordKey {
+    /// Only a published row can certify that its local number was a replica key.
+    pub(crate) fn details(self) -> Option<crate::controls::coin_menu::ReportDetails> {
+        match self {
+            Self::Published(_, details) => Some(details),
+            Self::RecordId(_) | Self::ReportUid(_) => None,
+        }
+    }
+
     /// Whether `record` is the row this key names.
     fn matches(self, record: &ChartTradeRecord) -> bool {
         match self {
+            Self::Published(id, details) => {
+                record.record_id == id
+                    && details
+                        .report_uid
+                        .is_none_or(|uid| record.report_uid == Some(uid))
+            }
             Self::RecordId(id) => record.record_id == id,
             Self::ReportUid(uid) => record.report_uid == Some(uid),
         }
@@ -219,6 +235,7 @@ fn load_trade(
     let conn = db::open_reader_with(db::CHART_TRADE_HISTORY_ATTACH).ok()?;
     let snapshot = db::read_snapshot(&conn).ok()?;
     let history = period_history(&snapshot, core, &coin, &filter).ok()?;
+    let report_details = record.details();
     let record = history.iter().find(|row| record.matches(row))?.clone();
     let meta = db::query_trade_meta(&snapshot, &record)
         .ok()
@@ -230,6 +247,7 @@ fn load_trade(
     let exits = TradeExits::load(&history, &axis, &source, &market, &TradeExits::default());
     let (neighbours, prepared) = prepare_history(&history, &record, axis, exits);
     Some(super::TradeSeed {
+        report_details,
         record,
         meta,
         history,

@@ -1,0 +1,415 @@
+//! Review every new deferred surface and direct identity sink before it can enter a report.
+
+use std::{fs, path::Path};
+
+/// Walk the binary sources, excluding unit fixtures and the recorder itself.
+fn visit(root: &Path, dir: &Path, check: &mut impl FnMut(&str, &str)) {
+    for entry in fs::read_dir(dir).expect("source directory") {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            if !matches!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("problem_report" | "tests")
+            ) {
+                visit(root, &path, check);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "rs")
+            && !matches!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("tests.rs" | "leak_fixture.rs")
+            )
+        {
+            let name = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            check(&name, &fs::read_to_string(path).expect("Rust source"));
+        }
+    }
+}
+
+/// Keep multiplicity so a second call in an already reviewed function still needs a decision.
+fn inventory(file: &str, source: &str, sites: &mut Vec<String>) {
+    let mut function = "";
+    for line in source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+    {
+        if let Some((_, rest)) = line.split_once("fn ") {
+            function = rest
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap();
+        }
+        let line: String = line.split_whitespace().collect();
+        for (prefix, kind) in [
+            ("MoonPopover::new(", "popover"),
+            ("MoonPopupMenu::new(", "popup"),
+            ("MoonInput::new(", "input"),
+            ("MoonMenuItem::with_key(", "keyed-item"),
+            ("deferred(", "deferred"),
+            ("open_fitted_moon_context_menu", "menu"),
+            (".tooltip(move|", "tip"),
+            (".tooltip(|", "tip"),
+        ] {
+            for (at, _) in line.match_indices(prefix) {
+                if kind == "deferred" && at > 0 && line.as_bytes()[at - 1] == b'_' {
+                    continue;
+                }
+                sites.push(format!("{file} {function} {kind}"));
+            }
+        }
+        for sink in [
+            ".child(",
+            ".label(",
+            ".title(",
+            ".trigger_tooltip(",
+            "MoonDataCell::text(",
+            "MoonText::new(",
+            "MoonBadge::new(",
+            "MoonButtonSegment::new(",
+        ] {
+            for (at, _) in line.match_indices(sink) {
+                let tail = &line[at + sink.len()..];
+                if let Some(field) = identity(tail) {
+                    sites.push(format!("{file} {function} {sink}{field}"));
+                }
+            }
+        }
+    }
+}
+
+/// Direct field reads, simple bindings and named captures inside formatted captions.
+fn identity(expression: &str) -> Option<&str> {
+    let name = |field: &str| {
+        matches!(
+            field,
+            "name"
+                | "title"
+                | "label"
+                | "display_name"
+                | "core"
+                | "server"
+                | "group"
+                | "preset"
+                | "strategy"
+                | "core_name"
+                | "server_name"
+                | "group_name"
+                | "preset_name"
+                | "strat_name"
+                | "strategy_name"
+                | "pick_server"
+        )
+    };
+    if let Some(format) = expression.strip_prefix("format!(\"") {
+        return format
+            .split('"')
+            .next()?
+            .split('{')
+            .skip(1)
+            .filter_map(|s| s.split_once('}').map(|(key, _)| key))
+            .find(|key| name(key));
+    }
+    let first = expression
+        .trim_start_matches('&')
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '.')
+        .next()?;
+    first.split('.').take(2).find(|field| name(field))
+}
+
+/// Select and combobox menus do not publish a PopoverState. Review every new construction,
+/// including one split across two lines, before it can enter a stamped window.
+#[test]
+fn independent_picker_menus_have_a_guard() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut actual = Vec::new();
+    visit(&root, &root, &mut |file, source| {
+        if !matches!(
+            file.split('/').next(),
+            Some(
+                "panels"
+                    | "shell"
+                    | "controls"
+                    | "chrome"
+                    | "chart_tabs"
+                    | "trade_window"
+                    | "window"
+            )
+        ) {
+            return;
+        }
+        let code: String = source
+            .lines()
+            .filter(|s| !s.trim_start().starts_with("//"))
+            .flat_map(str::split_whitespace)
+            .collect();
+        // Also catch a constructor split over multiple lines, outside the per-line inventory.
+        let mut sites = Vec::new();
+        inventory(file, source, &mut sites);
+        assert_eq!(
+            code.matches("MoonInput::new(").count(),
+            sites.iter().filter(|s| s.ends_with(" input")).count(),
+            "{file}: unreviewed editable field"
+        );
+        for picker in ["MoonSelect::", "MoonCombobox::", "MoonTextArea::"] {
+            for _ in code.matches(picker) {
+                actual.push(format!("{file} {picker}"));
+            }
+        }
+    });
+    actual.sort();
+    assert_eq!(
+        actual,
+        [
+            "chart_tabs/main_stack/empty/arrange.rs MoonSelect::", // Inside a tracked popover.
+            "controls/language_picker.rs MoonCombobox::",          // Language names only.
+            "panels/report/controls.rs MoonCombobox::",            // Checked in the trigger.
+            "shell/core_settings_popup/general.rs MoonTextArea::", // Inside a tracked popover.
+        ]
+    );
+}
+
+/// Any new MoonUI layer, custom tooltip view or directly painted name needs review.
+#[test]
+fn every_layer_and_identity_has_a_decision() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut actual = Vec::new();
+    visit(&root, &root, &mut |file, source| {
+        inventory(file, source, &mut actual)
+    });
+    let mut expected = Vec::new();
+    for line in include_str!("decisions.txt").lines() {
+        let (site, reason) = line.rsplit_once(' ').expect("a privacy decision");
+        assert!(!reason.is_empty());
+        expected.push(site.to_string());
+    }
+    actual.sort();
+    expected.sort();
+    assert_eq!(actual, expected);
+}
+
+/// Require the wrapper at each sink, including the fallback for dynamic Report columns.
+fn missing(file: &str, source: &str) -> Vec<&'static str> {
+    let code: String = source
+        .lines()
+        .filter(|s| !s.trim_start().starts_with("//"))
+        .flat_map(str::split_whitespace)
+        .collect();
+    REQUIRED
+        .iter()
+        .filter(|(path, needle, count)| *path == file && code.matches(needle).count() < *count)
+        .map(|(_, needle, _)| *needle)
+        .collect()
+}
+
+/// Removing any reviewed protection must be detected even if a different wrapper survives nearby.
+#[test]
+fn every_reviewed_sink_rejects_a_missing_cover() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for &(file, needle, _) in REQUIRED {
+        let source = fs::read_to_string(root.join(file)).expect("source");
+        assert!(
+            missing(file, &source).is_empty(),
+            "{file}: {:?}",
+            missing(file, &source)
+        );
+        let code: String = source
+            .lines()
+            .filter(|s| !s.trim_start().starts_with("//"))
+            .flat_map(str::split_whitespace)
+            .collect();
+        let broken = code.replacen(needle, "unwrapped", 1);
+        assert!(missing(file, &broken).contains(&needle), "{file}: {needle}");
+    }
+}
+
+/// Each distinct private value has its own check, including both update row factories.
+const REQUIRED: &[(&str, &str, usize)] = &[
+    ("trade_window/render.rs", "covered_whole(title_el)", 1),
+    (
+        "trade_window/render.rs",
+        "covered_whole(strategy::render_block(",
+        1,
+    ),
+    (
+        "trade_window/figures.rs",
+        "covered_sum(fmt::qty(record.quantity))",
+        1,
+    ),
+    ("trade_window/figures.rs", "covered_sum(profit_text)", 1),
+    (
+        "window/detached.rs",
+        "covered_name(crate::problem_report::covers::Alias::Group,",
+        1,
+    ),
+    (
+        "chart_tabs/detached_host/render.rs",
+        "covered_whole(self.strip_room.title(",
+        1,
+    ),
+    (
+        "panels/core_status/updates_list.rs",
+        "private_cell(Kind::Name(Alias::Core(row.id)),row.name.clone()",
+        1,
+    ),
+    (
+        "panels/core_status/updates_list.rs",
+        "private_cell(Kind::Name(Alias::Core(record.core)),record.core_name.clone()",
+        1,
+    ),
+    (
+        "panels/core_status/updates_list.rs",
+        "private_cell(Kind::Whole,server)",
+        2,
+    ),
+    (
+        "panels/assets/dust.rs",
+        "covered_span(Kind::Name(Alias::Core(core)),format!",
+        1,
+    ),
+    (
+        "panels/chart/trade_history_hover.rs",
+        "covered_name(Alias::Core(record.core_uid),name",
+        1,
+    ),
+    (
+        "panels/chart/trade_history_hover.rs",
+        "covered_sum(format!",
+        1,
+    ),
+    (
+        "panels/chart/trade_history_hover.rs",
+        "covered_span(Kind::Sum,parts.join(",
+        1,
+    ),
+    (
+        "panels/chart/trade_history_hover.rs",
+        "covered_span(Kind::Sum,format!",
+        1,
+    ),
+    (
+        "panels/chart/trade_history_hover.rs",
+        "covered_sum(amount)",
+        1,
+    ),
+    (
+        "panels/chart/warn.rs",
+        "reading(covered_name(Alias::Core(core),name)",
+        1,
+    ),
+    (
+        "panels/chart/warn.rs",
+        "covered_whole(muted_line(cores.join(",
+        1,
+    ),
+    ("panels/report/columns.rs", "_=>covered_whole(display)", 1),
+    (
+        "chart_tabs/strip.rs",
+        "covered_input(self.coin_field(),MoonInput::new(\"tabs-coin-search\").state(self.coin_field())",
+        1,
+    ),
+    (
+        "chart_tabs/lite.rs",
+        "covered_input(ctx.search_input,MoonInput::new(\"tabs-coin-search\").state(ctx.search_input)",
+        1,
+    ),
+    (
+        "chart_tabs/detached_host/render.rs",
+        "covered_input(self.coin_field(),MoonInput::new(\"detached-coin-search\").state(self.coin_field())",
+        1,
+    ),
+    (
+        "panels/orders/render.rs",
+        "covered_input(&self.coin_input,MoonInput::new(\"orders-coin\").state(&self.coin_input)",
+        1,
+    ),
+    (
+        "panels/alerts/controls.rs",
+        "covered_input(&self.coin_input,MoonInput::new(\"alerts-coin\").state(&self.coin_input)",
+        1,
+    ),
+    (
+        "panels/report/render.rs",
+        "covered_input(&self.coin,MoonInput::new(\"rep-coin\").state(&self.coin)",
+        1,
+    ),
+    (
+        "panels/report/controls.rs",
+        "covered_input(&self.strategy_name_mask_input,MoonInput::new(\"rep-strategy-mask\").state(&self.strategy_name_mask_input)",
+        1,
+    ),
+    (
+        "panels/news/mod.rs",
+        "covered_input(&self.query,MoonInput::new(\"news-search\").state(&self.query)",
+        1,
+    ),
+    (
+        "controls/strips.rs",
+        "covered_input(input,MoonInput::new(\"toolbar-sell-edit\").state(input)",
+        1,
+    ),
+    (
+        "shell/ticker.rs",
+        "covered_input(&self.ticker_input,MoonInput::new(\"header-ticker-query\").state(&self.ticker_input)",
+        1,
+    ),
+    (
+        "panels/orders/render.rs",
+        "covered_input(&self.strategy_mask_input,MoonInput::new(\"orders-strategy-mask\").state(&self.strategy_mask_input)",
+        1,
+    ),
+    (
+        "panels/core_status/core_bar.rs",
+        "covered_input(&self.search_input,MoonInput::new(\"core-status-search\").state(&self.search_input)",
+        1,
+    ),
+    ("panels/report/render.rs", "covered_whole(table_el)", 1),
+    (
+        "panels/report/render.rs",
+        ".map(crate::problem_report::covers::covered_whole)",
+        1,
+    ),
+    (
+        "panels/core_status/problems.rs",
+        "covered_whole(row.problem.title.clone()",
+        1,
+    ),
+    ("panels/common.rs", "covered_whole(tooltip)", 1),
+    (
+        "panels/assets/balances.rs",
+        "covered_whole(MoonTooltip::empty(",
+        1,
+    ),
+    (
+        "panels/report/render.rs",
+        "deferred(crate::problem_report::covers::guarded_layer(popup))",
+        1,
+    ),
+    ("chrome/terminal_chrome.rs", "guarded_layer(", 2),
+    ("controls/manual_strat.rs", "guarded_layer(", 2),
+    ("panels/alerts/table.rs", "guarded_layer(", 1),
+    ("panels/core_status/config_popup.rs", "guarded_layer(", 1),
+    ("controls/metric.rs", "guarded_layer(", 1),
+    ("chart_tabs/common.rs", "guarded_layer(", 1),
+    ("chart_tabs/auto_figures_popup/mod.rs", "guarded_layer(", 1),
+];
+
+/// A tooltip or popover created by the very first window must already be observable.
+#[test]
+fn layer_observation_precedes_the_first_window() {
+    let source = include_str!("../../startup.rs");
+    let startup = source
+        .split_once("init_moon_ui(cx);")
+        .expect("UI initialization")
+        .1;
+    let (before, _) = startup
+        .split_once("unlock::start(")
+        .expect("unlock may open a window");
+    let (earlier, _) = before
+        .split_once("crate::problem_report::covers::observe_layers(cx);")
+        .expect("install layer tracking before unlock");
+    assert!(!earlier.contains(".open_window("));
+}

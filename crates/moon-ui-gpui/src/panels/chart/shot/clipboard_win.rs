@@ -26,26 +26,14 @@
 //! platform grows a capture path.
 
 use anyhow::{Context as _, bail};
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    EmptyClipboard, OpenClipboard, RegisterClipboardFormatW,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_DIB;
-use windows::core::Owned;
 
+use super::native_clipboard::{ClipboardGuard, hand_over, stage};
 use super::win::{DibImage, dib_header_bytes};
-
-/// Holds the clipboard open for as long as it is alive.
-struct ClipboardGuard;
-
-impl Drop for ClipboardGuard {
-    fn drop(&mut self) {
-        if let Err(error) = unsafe { CloseClipboard() } {
-            log::warn!("chart shot: CloseClipboard failed: {error}");
-        }
-    }
-}
 
 /// Publish the captured chart as `CF_DIB` and as a PNG under the registered `"PNG"` format.
 ///
@@ -159,57 +147,4 @@ fn encode_png(image: &DibImage) -> anyhow::Result<Vec<u8>> {
 ///     The registered format identifier for the case-insensitive `PNG` name.
 fn png_format() -> u32 {
     unsafe { RegisterClipboardFormatW(windows::core::w!("PNG")) }
-}
-
-/// Concatenate `parts` into a moveable global block the clipboard could take.
-///
-/// Called with the clipboard CLOSED. The returned `Owned` frees the block on drop, so every failure
-/// from here up to the hand-off costs nothing but the allocation.
-///
-/// Args:
-///     parts: Byte slices concatenated into one clipboard-owned global-memory block.
-///
-/// Returns:
-///     A moveable global-memory allocation holding all `parts`, or an allocation error.
-fn stage(parts: &[&[u8]]) -> anyhow::Result<Owned<HGLOBAL>> {
-    let total: usize = parts.iter().map(|part| part.len()).sum();
-    if total == 0 {
-        bail!("refusing to publish an empty clipboard buffer");
-    }
-    unsafe {
-        let global = Owned::new(GlobalAlloc(GMEM_MOVEABLE, total)?);
-        let base = GlobalLock(*global);
-        if base.is_null() {
-            bail!("GlobalLock returned null");
-        }
-        let mut at = base.cast::<u8>();
-        for part in parts {
-            std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
-            at = at.add(part.len());
-        }
-        GlobalUnlock(*global).ok();
-        Ok(global)
-    }
-}
-
-/// Give a staged block to the clipboard under `format`.
-///
-/// The clipboard takes OWNERSHIP on success, so the handle must not be freed afterwards — hence the
-/// `forget`, which runs only once `SetClipboardData` has actually accepted it. On the failure path
-/// the `Owned` still drops and the block is freed, so a refused hand-off leaks nothing.
-///
-/// Requires the clipboard to be open and owned by this process.
-///
-/// Args:
-///     block: Moveable global-memory data handed to the clipboard on success.
-///     format: Standard or registered clipboard format identifier for `block`.
-///
-/// Returns:
-///     `Ok(())` after ownership transfers, or an error while `block` remains owned locally.
-fn hand_over(block: Owned<HGLOBAL>, format: u32) -> anyhow::Result<()> {
-    unsafe {
-        SetClipboardData(format, Some(HANDLE(block.0)))?;
-        std::mem::forget(block);
-    }
-    Ok(())
 }

@@ -1,0 +1,370 @@
+//! The preview indexes byte offsets into the collector's text instead of composing a second file.
+use super::*;
+use std::sync::Arc;
+
+/// Only visible lines allocate text elements, even at the report size ceiling.
+pub(super) struct Lines {
+    text: Arc<str>,
+    starts: Arc<[usize]>,
+    pub(super) widest: Option<usize>,
+}
+
+impl Lines {
+    /// Section offsets and newlines are both byte positions in the same string.
+    pub(super) fn new(text: Arc<str>, system: Arc<TextSystem>, size: Pixels) -> Self {
+        let starts: Arc<[usize]> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .collect();
+        // Shape with the same fallback fonts as the list. Bound the scratch layout cache.
+        let mut layout = WindowTextSystem::new(system.clone());
+        let mut max = px(0.);
+        let mut widest = None;
+        for (i, line) in text.lines().enumerate() {
+            if i > 0 && i % 256 == 0 {
+                layout = WindowTextSystem::new(system.clone());
+            }
+            if line.is_empty() {
+                continue;
+            }
+            let run = TextRun {
+                len: line.len(),
+                font: font(design::mono()),
+                ..Default::default()
+            };
+            let width = layout.layout_line(line, size, &[run], None).width;
+            if width > max {
+                max = width;
+                widest = Some(i);
+            }
+        }
+        Self {
+            text,
+            starts,
+            widest,
+        }
+    }
+
+    /// The section title may follow a separator on the previous line.
+    pub(super) fn row(&self, offset: usize) -> usize {
+        self.starts
+            .partition_point(|i| *i <= offset)
+            .saturating_sub(1)
+    }
+
+    /// Separators between byte ranges belong to the preceding section until the next heading.
+    pub(super) fn active(&self, preview: &super::super::model::Preview, first: usize) -> usize {
+        preview
+            .sections
+            .partition_point(|s| self.row(s.range.start) <= first)
+            .saturating_sub(1)
+    }
+
+    /// A single virtual row never contains a hard line break.
+    fn list(
+        &self,
+        scroll: &UniformListScrollHandle,
+        first: std::rc::Rc<std::cell::Cell<usize>>,
+        cx: &Context<Report>,
+    ) -> impl IntoElement {
+        let text = self.text.clone();
+        let starts = self.starts.clone();
+        let font = design::t_body_step_px(cx, -2.);
+        uniform_list("report-file", starts.len(), move |range, _, _| {
+            range
+                .map(|i| {
+                    let end = starts.get(i + 1).copied().unwrap_or(text.len());
+                    div()
+                        .h(px(18.))
+                        .whitespace_nowrap()
+                        .font_family(design::mono())
+                        .text_size(font)
+                        .line_height(px(18.))
+                        .child(
+                            text[starts[i]..end]
+                                .trim_end_matches(['\n', '\r'])
+                                .to_owned(),
+                        )
+                })
+                .collect()
+        })
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(self.widest)
+        .on_visible_range(move |range, w, _| {
+            if first.replace(range.start) != range.start {
+                w.request_animation_frame();
+            }
+        })
+        .track_scroll(scroll)
+        .flex_1()
+        .min_w_0()
+        .h_full()
+    }
+}
+
+impl Report {
+    /// Read down the first column, then the second, including odd core counts.
+    pub(super) fn names(&self, d: &Draft, rows: usize, cx: &Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let count = d.cores.len().div_ceil(2);
+        let scroll = self.names_scroll.clone();
+        div()
+            .child(
+                row()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t!("problem_report.names").to_string()),
+                    )
+                    .child(
+                        MoonButton::new("report-names-close")
+                            .small()
+                            .ghost()
+                            .tab_stop(true)
+                            .icon("icons/close.svg")
+                            .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx)))
+                            .render(),
+                    ),
+            )
+            .child(
+                div()
+                    .id("report-core-list")
+                    .debug_selector(|| "report-core-list".into())
+                    .h(px(26. * count.min(rows) as f32))
+                    .track_scroll(&scroll)
+                    .overflow_y_scroll()
+                    .on_scroll_wheel(move |event, window, cx| {
+                        let delta = f32::from(event.delta.pixel_delta(px(26.)).y);
+                        if delta == 0. {
+                            return;
+                        }
+                        let step = (delta.abs() / 26.).round().max(1.) * delta.signum();
+                        let y = (scroll.offset().y + px(step * 26.))
+                            .clamp(-scroll.max_offset().y, px(0.));
+                        scroll.set_offset(point(px(0.), y));
+                        window.refresh();
+                        cx.stop_propagation();
+                    })
+                    .min_h_0()
+                    .children((0..count).map(|row_index| {
+                        row().gap(px(22.)).h(px(26.)).children(
+                            [row_index, row_index + count].into_iter().map(|i| {
+                                let cell = row()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(10.))
+                                    .font_family(design::mono())
+                                    .border_b_1()
+                                    .border_color(moon(p.row_line));
+                                if let Some(core) = d.cores.get(i) {
+                                    let name = crate::display_text::flatten_lines(&core.name);
+                                    cell.child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(moon(readable(p.text_muted, p.shell_high)))
+                                            .child(core.uid.to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("report-name", i))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(name.clone())
+                                            .tooltip(crate::panels::common::tooltip_face(
+                                                name.into(),
+                                                false,
+                                                Some(420.),
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(moon(readable(p.text_muted, p.shell_high)))
+                                            .child(crate::display_text::flatten_lines(
+                                                &core.exchange,
+                                            )),
+                                    )
+                                } else {
+                                    cell
+                                }
+                            }),
+                        )
+                    })),
+            )
+    }
+
+    /// A live outline jumps to the actual section, including while later logs are pending.
+    pub(super) fn preview(&mut self, d: &Draft, width: f32, cx: &Context<Self>) -> AnyElement {
+        let p = MoonPalette::active(cx);
+        let wide = width >= 820.;
+        let nav_width = if wide { 184. } else { (width * 0.39).min(248.) };
+        let mut files = div()
+            .id("report-attachments")
+            .w(px((width * 0.24).clamp(290., 432.)))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .p(px(12.))
+            .bg(moon(p.card));
+        let mut nav = div()
+            .id("report-index")
+            .w(px(nav_width))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .p(px(8.))
+            .bg(moon(p.panel_head));
+        let mut stack = div().w_full().child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .mb(px(8.))
+                .child(t!("problem_report.outgoing").to_string()),
+        );
+        for (i, &shot) in d.included.iter().enumerate() {
+            let Some(image) = attachments::picture(d, shot) else {
+                stack = stack.child(div().h(px(104.)).child(moon_ui::MoonSpinner::new()));
+                continue;
+            };
+            stack = stack.child(
+                div()
+                    .id(("report-png", i))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .h(px(if wide { 164. } else { 104. }))
+                    .mb(px(6.))
+                    .child(image)
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.layer(Layer::PreviewPicture(shot), w, cx)
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                            && !event.is_held
+                        {
+                            this.layer(Layer::PreviewPicture(shot), w, cx);
+                            cx.stop_propagation();
+                        }
+                    })),
+            );
+        }
+        let Some(preview) = d.preview.as_ref() else {
+            return row()
+                .flex_1()
+                .min_h_0()
+                .child(files.child(stack))
+                .child(t!("problem_report.preparing").to_string())
+                .into_any_element();
+        };
+        stack = stack.child(
+            div()
+                .id("report-file-card")
+                .debug_selector(|| "report-file-card".into())
+                .tab_index(0)
+                .cursor_pointer()
+                .rounded(px(7.))
+                .p(px(8.))
+                .bg(moon(p.shell_high))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(preview.file_name.to_string()),
+                )
+                .child(footer::size_text(preview.text.len()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+                    cx.notify();
+                })),
+        );
+        if wide {
+            files = files.child(stack);
+        } else {
+            nav = nav.child(stack);
+        }
+        nav = nav.child(
+            div()
+                .my(px(8.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t!("problem_report.in_file").to_string()),
+        );
+        let Some(lines) = self
+            .lines
+            .as_ref()
+            .filter(|l| Arc::ptr_eq(&l.text, &preview.text))
+        else {
+            if self
+                .indexing
+                .as_ref()
+                .is_none_or(|(text, _)| !Arc::ptr_eq(text, &preview.text))
+            {
+                let text = preview.text.clone();
+                let system = cx.text_system().clone();
+                let font_size = design::t_body_step_px(cx, -2.);
+                let task = cx.spawn(async move |view, cx| {
+                    let lines = cx
+                        .background_executor()
+                        .spawn(async move { Lines::new(text, system, font_size) })
+                        .await;
+                    let _ = view.update(cx, |this, cx| {
+                        this.lines = Some(lines);
+                        cx.notify();
+                    });
+                });
+                self.indexing = Some((preview.text.clone(), task));
+            }
+            return row()
+                .flex_1()
+                .when(wide, |r| r.child(files))
+                .child(nav)
+                .child(t!("problem_report.preparing").to_string())
+                .into_any_element();
+        };
+        let active = lines.active(preview, self.first_line.get());
+        for (i, section) in preview.sections.iter().enumerate() {
+            let index = lines.row(section.range.start);
+            let (short, _) = design::fit_text(&section.title, nav_width - 36., |s| {
+                design::ui_body_text_width(cx, s, 500.)
+            });
+            nav = nav.child(
+                div()
+                    .py(px(3.))
+                    .rounded(px(5.))
+                    .when(i == active, |r| {
+                        r.bg(moon(p.table_selected))
+                            .debug_selector(|| "report-active-section".into())
+                    })
+                    .child(
+                        link(("report-section", i), short, cx)
+                            .tooltip(section.title.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.scroll
+                                    .scroll_to_item_strict(index, ScrollStrategy::Top);
+                                cx.notify();
+                            }))
+                            .render(),
+                    )
+                    .child(
+                        div()
+                            .pl(px(6.))
+                            .text_size(design::t_body_step_px(cx, -2.))
+                            .child(
+                                t!("problem_report.bytes", count = section.range.len()).to_string(),
+                            ),
+                    ),
+            );
+        }
+        for source in &preview.pending {
+            nav = nav.child(
+                div()
+                    .text_color(moon(readable(p.text_muted, p.shell_high)))
+                    .child(t!("problem_report.pending", source = source_name(*source)).to_string()),
+            );
+        }
+        row()
+            .flex_1()
+            .min_h_0()
+            .gap(px(8.))
+            .when(wide, |r| r.child(files))
+            .child(nav)
+            .child(lines.list(&self.scroll, self.first_line.clone(), cx))
+            .into_any_element()
+    }
+}

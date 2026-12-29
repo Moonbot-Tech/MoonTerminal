@@ -2,7 +2,8 @@
 
 use super::*;
 
-const WORDS: usize = 8000;
+/// Maximum scalar count shared with the report window.
+pub const WORDS: usize = 8000;
 /// A four-byte scalar costs more than even an indented newline.
 pub(super) const WORD_BYTES: usize = WORDS * 4;
 

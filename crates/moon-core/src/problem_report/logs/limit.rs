@@ -19,6 +19,7 @@ fn middle(message: &str) -> Option<std::ops::Range<usize>> {
 }
 
 /// A report row can only come from the cleaner, never the raw retention queue.
+#[derive(Clone)]
 pub struct CleanRecord {
     pub at_ms: i64,
     pub text: String,
@@ -63,7 +64,7 @@ impl CleanRecord {
 }
 
 /// The removed interval may contain retained task lines.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Omission {
     pub lines: usize,
     pub from_ms: i64,
@@ -101,6 +102,7 @@ pub(super) struct Timing {
 }
 
 /// Metadata stays attached across both passes, including a merge with older ring rows.
+#[derive(Clone)]
 struct Row<T> {
     time: Timing,
     writer_start: i64,
@@ -113,6 +115,7 @@ struct Row<T> {
 }
 
 /// Preserve both edges of ordinary activity independently of the protected rows.
+#[derive(Clone)]
 pub(super) struct Pending<T = CleanRecord> {
     head: Vec<Row<T>>,
     tail: VecDeque<Row<T>>,

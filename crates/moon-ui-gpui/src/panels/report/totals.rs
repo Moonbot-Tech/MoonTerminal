@@ -45,6 +45,8 @@ pub(super) enum FactTone {
 pub(super) struct FooterFact {
     /// Exactly the text the row renders.
     pub(super) text: String,
+    /// A signed amount, including zero, is private regardless of the tone used to show it.
+    pub(super) amount: bool,
     /// What the tooltip states in place of [`Self::text`], when the row abbreviates.
     ///
     /// The row is one fixed-height line and spells a count as a bare number; the tooltip has the
@@ -87,6 +89,7 @@ fn fact(text: String, tone: FactTone, bold: bool) -> FooterFact {
     FooterFact {
         text,
         spelled: None,
+        amount: false,
         tone,
         bold,
         tip: None,
@@ -330,6 +333,7 @@ fn open_positions_fact(open: &db::OpenPositions) -> Option<FooterFact> {
         t!("report.open_positions", n = open.orders, amount = amount).to_string()
     };
     let mut open_fact = fact(text, FactTone::Soft, false);
+    open_fact.amount = !amount.is_empty();
     open_fact.spelled = Some(if open.unknown_orders > 0 {
         t!(
             "report.open_positions_tip_unknown",
@@ -619,7 +623,10 @@ pub(super) fn footer_facts(
         } else {
             FactTone::Untrusted
         };
-        fact(text, tone, true)
+        FooterFact {
+            amount: true,
+            ..fact(text, tone, true)
+        }
     }));
 
     if let Some(health) = health_fact(status, now_ms) {
@@ -638,7 +645,10 @@ pub(super) fn footer_facts(
         if i == last {
             text.push(')');
         }
-        tail.push(fact(text, money_tone(sign), true));
+        tail.push(FooterFact {
+            amount: true,
+            ..fact(text, money_tone(sign), true)
+        });
     }
     if totals.unknown_orders > 0 {
         tail.push(fact(
@@ -729,6 +739,7 @@ pub(super) fn footer_facts(
             }
         };
         volume.section_start = true;
+        volume.amount = true;
         tail.push(volume);
     }
     if let Some(average) = average_order_fact(data, mode) {

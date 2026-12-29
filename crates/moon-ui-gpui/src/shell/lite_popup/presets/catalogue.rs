@@ -82,7 +82,7 @@ fn entry(
     let below = reset && columns.room < design::font_w(cx, 500.);
     let send = dispatch.clone();
     let id = row.id.clone();
-    picker::entry(
+    let entry = picker::entry(
         picker::Choice {
             index,
             radio_id: format!("preset-radio-{}", row.id.0),
@@ -139,7 +139,15 @@ fn entry(
                     )
                 }),
         )
-    })
+    });
+    if row.own {
+        crate::problem_report::covers::covered_name(
+            crate::problem_report::covers::Alias::Preset,
+            entry,
+        )
+    } else {
+        entry.into_any_element()
+    }
 }
 
 /// A standing refusal belongs above the groups, as do file and persistence errors.
@@ -190,12 +198,12 @@ fn editor(
                 .rounded(design::ui_px(cx, 5.))
                 .border_1()
                 .border_color(rgb(if invalid { p.red } else { p.accent }))
-                .child(
+                .child(crate::problem_report::covers::covered_whole(
                     MoonInput::new("preset-name")
                         .state(input)
                         .placeholder(t!("presets.placeholder").to_string())
                         .size(design::INPUT_SIZE),
-                ),
+                )),
         )
         .child(button(
             "preset-save",

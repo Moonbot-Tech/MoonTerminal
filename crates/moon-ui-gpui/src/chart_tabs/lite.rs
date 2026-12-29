@@ -127,12 +127,13 @@ pub(crate) fn lite_preview(
         LiteControl::ChartCoinSearch => Some(
             div()
                 .w(design::font_w_px(cx, 80.0))
-                .child(
+                .child(crate::problem_report::covers::covered_input(
+                    ctx.search_input,
                     MoonInput::new("tabs-coin-search")
                         .state(ctx.search_input)
                         .placeholder(t!("chart.coin.search").to_string())
                         .size(design::INPUT_SIZE),
-                )
+                ))
                 .into_any_element(),
         ),
         LiteControl::ChartScale => Some(crate::controls::scale_dropdown_preview(cx, ctx.p)),

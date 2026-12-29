@@ -2,6 +2,12 @@
 
 use std::time::Instant;
 
+/// NSView bounds are already in native points. Only the monitor scale converts them to pixels.
+pub(super) fn backing_scale(effective: f32, zoom: f32) -> Option<f32> {
+    let scale = effective / zoom;
+    (zoom > 0. && scale.is_finite() && scale > 0.).then_some(scale)
+}
+
 /// Whether this shot still owns a live, proven exchange-caption frame.
 pub(super) fn publishable(
     generation: u64,

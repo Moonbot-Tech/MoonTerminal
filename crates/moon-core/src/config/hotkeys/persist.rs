@@ -133,6 +133,9 @@ impl HotkeysConfig {
         if self.schema >= SCHEMA {
             return false;
         }
+        // Keep the new fallback out of old migrations. An earlier slot may already own
+        // Ctrl+Shift+F9. Only the UI can compare parsed keys and give that slot precedence.
+        let report_problem = std::mem::take(&mut self.report_problem);
         // Each generation is gated on its OWN predecessor, never on `schema < SCHEMA` as a whole:
         // a file already at generation 1 must NOT have the empty-slot backfill run over it again,
         // or every key its owner has deliberately cleared since comes back on the next launch.
@@ -157,6 +160,7 @@ impl HotkeysConfig {
         if self.schema < 7 {
             self.clear_generation_7_collisions();
         }
+        self.report_problem = report_problem;
         self.schema = SCHEMA;
         true
     }

@@ -179,6 +179,9 @@ fn populated(text: &str) -> ReportInput {
     i.system.moon_ui = Some("Hidden Desk".into());
     i.system.build = Some(text.into());
     i.charts.push(Chart {
+        core: 1,
+        retaken_ms: None,
+        absent: vec![],
         coin: Some(text.into()),
         updated_ms: Some(CLICK),
     });
@@ -234,6 +237,8 @@ fn origins(text: &str) -> Vec<Origin> {
         strategy: Some(73),
     };
     let trade = || Trade {
+        newrecid: None,
+        report_uid: None,
         order: order(),
         opened: None,
         closed: None,
@@ -253,6 +258,7 @@ fn origins(text: &str) -> Vec<Origin> {
         Origin::Deal {
             trade: trade(),
             display: DealDisplay {
+                local_screen: Some("PRIVATE_EDITOR_ONLY".into()),
                 screen: Some(text.into()),
                 failure: Some(text.into()),
                 reason: Some(text.into()),

@@ -842,7 +842,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     crate::gpu_cli::install();
     // Register MoonUI's embedded SVG icons as the AssetSource; otherwise `IconName::*` values
     // (such as the `cleanable` clear icon, CircleX) cannot find their SVGs and render empty.
-    let app = gpui_platform::application().with_assets(moon_ui::MoonAssets);
+    let app = gpui_platform::application().with_assets(crate::problem_report::TerminalAssets);
     app.run(move |cx| {
         if instance.is_some() {
             register_run_shutdown(cx);
@@ -853,6 +853,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
         // font by PostScript name, so a second file under an existing name draws one cut's glyph
         // ids from the other's outlines (#558).
         init_moon_ui(cx);
+        crate::problem_report::covers::observe_layers(cx);
         // Right after the components, never before: `init_moon_ui` installs an inspector renderer
         // of its own, and both that renderer and the per-state registration are last-one-wins.
         // No-op unless `--ui-scenes` was passed to a capture build; the run it arms waits for the

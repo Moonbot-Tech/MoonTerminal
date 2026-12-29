@@ -9,7 +9,7 @@ use super::record::Record;
 use super::vocabulary::{CRATES, Kind, diagnostic_word, kind};
 
 /// Plain data collected for one report. Never serialize or log the contents.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct KnownValues {
     pub cores: Vec<(u64, String)>,
     /// Strategy ids are scoped to their core uid.
@@ -25,6 +25,27 @@ pub struct KnownValues {
     pub coins: Vec<String>,
     pub exchanges: Vec<String>,
     pub strategy_kinds: Vec<String>,
+}
+
+impl KnownValues {
+    /// Retain the press vocabulary while adding current private spellings for a draft.
+    pub fn include(&mut self, now: Self) {
+        self.cores.extend(now.cores);
+        self.strategies.extend(now.strategies);
+        self.groups.extend(now.groups);
+        self.own_presets.extend(now.own_presets);
+        self.shipped_presets.extend(now.shipped_presets);
+        self.workspaces.extend(now.workspaces);
+        self.servers.extend(now.servers);
+        self.logins.extend(now.logins);
+        self.hosts.extend(now.hosts);
+        self.secrets.extend(now.secrets);
+        self.secrets.sort_unstable();
+        self.secrets.dedup();
+        self.coins.extend(now.coins);
+        self.exchanges.extend(now.exchanges);
+        self.strategy_kinds.extend(now.strategy_kinds);
+    }
 }
 
 impl fmt::Debug for KnownValues {
@@ -176,14 +197,21 @@ impl Known {
             known.core_names.insert(name.clone(), uid);
             add(name, format!("Ядро {uid}"));
         }
-        for (uid, id, name) in input.strategies {
-            let identity = Some((uid, id));
-            let entry = known
-                .strategies
-                .entry(normalized(&name))
-                .or_insert(identity);
+        for (uid, id, name) in &input.strategies {
+            // A configured slot alone has no numeric identity. Prefer a live or manual
+            // match even if it is seen later, preserving ambiguity between real ids.
+            if *id == 0 {
+                continue;
+            }
+            let identity = Some((*uid, *id));
+            let entry = known.strategies.entry(normalized(name)).or_insert(identity);
             if *entry != identity {
                 *entry = None;
+            }
+        }
+        for (_, id, name) in input.strategies {
+            if id == 0 {
+                known.strategies.entry(normalized(&name)).or_insert(None);
             }
         }
         for (name, identity) in &known.strategies {

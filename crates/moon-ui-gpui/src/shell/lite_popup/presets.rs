@@ -787,7 +787,12 @@ pub(super) fn notices(
             .py(design::ui_px(cx, 6.))
             .gap(design::ui_px(cx, 10.))
             .tooltip(crate::panels::common::text_tooltip(text.clone()))
-            .child(div().min_w_0().truncate().child(text))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(crate::problem_report::covers::covered_whole(text)),
+            )
     };
     v_flex()
         .absolute()

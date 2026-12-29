@@ -45,7 +45,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
             "№",
             "поток",
             "обновлены",
-            "открыто",
+            "у терминала",
             "ждут рынок",
             "в таблице",
             "скрыли фильтры",
@@ -84,34 +84,112 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
         grid([2, 7, 9, 20, 10, 9, 14], &[2, 3, 4, 5, 6], rows),
     ];
     if let Some(t) = &input.table {
-        let place = flag(t.detached, "в отдельном окне", "в главном окне");
-        lines.push(format!(
-            "  Таблица «Ордера» {place}, с учётом фильтров, а не то, что влезло на экран"
-        ));
-        lines.push(format!(
-            "  Фильтры: ядра {}, группа {}, вид {}, монета {}, стратегия {},",
-            flag(t.all_cores, "все", "выбраны"),
-            flag(t.own_group, "своя", "все"),
-            t.kind.map_or(UNKNOWN, kind),
-            flag(t.coin_mask, "есть", "нет"),
-            flag(t.strategy_mask, "есть", "нет")
-        ));
-        lines.push(format!(
-            "           происхождение {}, только текущий рынок {}",
-            t.source.map_or(UNKNOWN, source),
-            flag(t.current_market, "да", "нет")
-        ));
+        describe(&mut lines, t);
+        differences(&mut lines, t);
     } else {
         lines.push("  Таблица «Ордера» не открыта, считать нечего".into());
     }
     for chart in &input.charts {
+        let when = chart.retaken_ms.map_or_else(
+            || "при нажатии".into(),
+            |at| format!("повторный снимок {}", moment(at, input.pressed_at)),
+        );
         lines.push(format!(
-            "  График {} на картинке: линии ордеров обновлены в {}",
+            "  График {}, Ядро {}, {when}: линии ордеров обновлены в {}",
             quote(cleaner, chart.coin.as_deref()),
+            chart.core,
             chart
                 .updated_ms
                 .map_or_else(|| UNKNOWN.into(), |at| moment(at, input.pressed_at))
         ));
+        for task in &chart.absent {
+            lines.push(format!("  Ядро {}, {when}: линия ({task}) есть, в списке ордеров терминала такого ордера нет", chart.core));
+        }
     }
     lines.join("\n")
+}
+
+/// All panels use identical public names for their filters.
+fn describe(lines: &mut Vec<String>, t: &TableFacts) {
+    let place = flag(t.detached, "в отдельном окне", "в главном окне");
+    lines.push(format!(
+        "  Таблица «Ордера» {place}, с учётом фильтров, а не то, что влезло на экран"
+    ));
+    lines.push(format!(
+        "  Фильтры: ядра {}, группа {}, вид {}, монета {}, стратегия {},",
+        flag(t.all_cores, "все", "выбраны"),
+        flag(t.own_group, "своя", "все"),
+        t.kind.map_or(UNKNOWN, kind),
+        flag(t.coin_mask, "есть", "нет"),
+        flag(t.strategy_mask, "есть", "нет")
+    ));
+    lines.push(format!(
+        "           происхождение {}, только текущий рынок {}",
+        t.source.map_or(UNKNOWN, source),
+        flag(t.current_market, "да", "нет")
+    ));
+}
+
+/// Keep the union count separate from overlapping reasons and from every other panel.
+pub(super) fn display(facts: &DisplayFacts) -> Option<String> {
+    let mut lines = Vec::new();
+    if let Some(uid) = facts.target {
+        lines.push(format!("  Объект отчёта: Ядро {uid}"));
+        if let Some(picked) = facts.picked.filter(|p| *p != uid) {
+            lines.push(format!("  Выбрано: Ядро {picked}"));
+        }
+    }
+    if let Some(uid) = facts.chart_core {
+        lines.push(format!("  График показывает Ядро {uid}"));
+    }
+    if let Some(current) = &facts.current_order {
+        let state = match current {
+            CurrentOrder::Completed => "задача завершена".into(),
+            CurrentOrder::Missing => "в терминале такого ордера сейчас нет".into(),
+            CurrentOrder::Present(OrderState::Entry { phase, percent }) => {
+                format!("{phase}, {}", entry_fill(phase, *percent))
+            }
+            CurrentOrder::Present(OrderState::PositionOpen) => "позиция открыта".into(),
+            CurrentOrder::Present(OrderState::Unfilled) => "не исполнен".into(),
+            CurrentOrder::Present(OrderState::PartlyFilled) => "исполнен частично".into(),
+        };
+        lines.push(format!("  Сейчас по номеру задачи: {state}"));
+    }
+    let explain = |lines: &mut Vec<String>, counts: &[(u64, Filter, usize)]| {
+        for &(uid, filter, count) in counts {
+            lines.push(format!(
+                "  Ядро {uid}, фильтр «{}» скрыл {count}",
+                hidden_by(filter)
+            ));
+        }
+    };
+    explain(&mut lines, &facts.filters);
+    for panel in &facts.other_panels {
+        describe(&mut lines, &panel.table);
+        differences(&mut lines, &panel.table);
+        for row in &panel.table.rows {
+            lines.push(format!(
+                "  Ядро {}, в таблице {}, скрыто {}",
+                row.uid,
+                number(row.shown, ""),
+                number(row.hidden, "")
+            ));
+        }
+        explain(&mut lines, &panel.filters);
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Equal totals may conceal a replacement between publication and the press.
+fn differences(lines: &mut Vec<String>, table: &TableFacts) {
+    for row in &table.rows {
+        for (place, ids) in [
+            ("только в данных панели", &row.only_panel),
+            ("только у терминала", &row.only_store),
+        ] {
+            for id in ids {
+                lines.push(format!("  Ядро {}, задача ({id}) {place}", row.uid));
+            }
+        }
+    }
 }

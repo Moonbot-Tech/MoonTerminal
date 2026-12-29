@@ -30,6 +30,7 @@ use crate::backend::core_warn::store::PersistedWarnSeries;
 use crate::backend::core_warn::{WarnAxis, WarnEnabled, WarnEpisode, WarnSnapshot};
 use crate::design;
 use crate::load_state::LoadState;
+use crate::problem_report::covers::{Alias, covered_name, covered_whole};
 
 /// How far back warning episodes are collected for a chart; the shader clips whatever is off-plot.
 const WARN_SPAN_MS: i64 = 24 * 3600 * 1000;
@@ -395,9 +396,14 @@ impl ChartPanel {
         self.warn_hit(self.input.cursor?)
     }
 
-    /// This chart's current core at a past moment: `(process CPU %, process memory %, core name)` from
+    /// This chart's current core at a past moment: `(process CPU %, process memory %, id, name)` from
     /// its history ring. `None` when there is no current core or the ring no longer reaches that far.
-    fn core_reading_at(&self, at_ms: i64, now_ms: i64, cx: &App) -> Option<(u8, u8, String)> {
+    fn core_reading_at(
+        &self,
+        at_ms: i64,
+        now_ms: i64,
+        cx: &App,
+    ) -> Option<(u8, u8, CoreId, String)> {
         let (core, _market) = self.chart.active_target()?;
         let b = self.backend.read(cx);
         let ring = b.core_line_hist.ring(core)?;
@@ -414,7 +420,7 @@ impl ChartPanel {
             .find(|server| server.id == core)
             .map(|server| server.name.clone())
             .filter(|name| !name.is_empty())?;
-        Some((cpu, mem, name))
+        Some((cpu, mem, core, name))
     }
 
     /// The server's `(system CPU %, occupied memory %)` history around a moment: the ±60 s window
@@ -761,7 +767,7 @@ fn cluster_card_body(
     cluster: &WarnCluster,
     mark: &NewsMark,
     now_ms: i64,
-    core_reading: Option<(u8, u8, String)>,
+    core_reading: Option<(u8, u8, CoreId, String)>,
     graph: Option<Vec<(u8, u8)>>,
     ping_graph: Option<Vec<u16>>,
     exch_graph: Option<Vec<u16>>,
@@ -861,7 +867,7 @@ fn cluster_card_body(
             cx,
         )
     });
-    let core_line = core_reading.map(|(cpu, mem, name)| {
+    let core_line = core_reading.map(|(cpu, mem, core, name)| {
         // (0, 0) at detection means the core process had not reported telemetry yet (e.g. it was
         // still starting up) — show a dash rather than a misleading 0 %.
         let value = if cpu == 0 && mem == 0 {
@@ -869,7 +875,7 @@ fn cluster_card_body(
         } else {
             format!("{cpu_lbl} {cpu}% · {mem_lbl} {mem}%")
         };
-        reading(name, value, p, cx)
+        reading(covered_name(Alias::Core(core), name), value, p, cx)
     });
     // Cores named by per-core members, never the raw IP.
     let cores: Vec<String> = cluster
@@ -901,7 +907,7 @@ fn cluster_card_body(
         .children(ping_line)
         .children(exch_line)
         .when(!cores.is_empty(), |this| {
-            this.child(muted_line(cores.join(", "), p, cx))
+            this.child(covered_whole(muted_line(cores.join(", "), p, cx)))
         })
         .when(series_loading, |this| {
             this.child(muted_line(t!("common.loading").to_string(), p, cx))
@@ -1036,7 +1042,7 @@ fn muted_line(text: String, p: MoonPalette, cx: &App) -> AnyElement {
 }
 
 /// One "label  value" reading line in the card.
-fn reading(label: String, value: String, p: MoonPalette, cx: &App) -> AnyElement {
+fn reading(label: impl IntoElement, value: String, p: MoonPalette, cx: &App) -> AnyElement {
     h_flex()
         .w_full()
         .items_center()
@@ -1082,3 +1088,6 @@ fn core_name(backend: &crate::Backend, id: CoreId) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod leak_fixture;
