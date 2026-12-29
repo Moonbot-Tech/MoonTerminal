@@ -4,8 +4,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::json;
 
 use moon_strategy_ops::{
-    ops::{delete::delete_stopped, rebuild_sync},
-    overlay::overlay_pending_edits,
+    fields::strat_display_name,
+    ops::{delete::DeleteTarget, rebuild_sync},
     view::StrategyView,
 };
 
@@ -39,12 +39,9 @@ pub(super) fn execute(
         Action::StrategyDelete { id } => {
             check_saved_base()?;
             let snap = client.snapshot().context("no live snapshot")?;
-            let (mut effective, _) = overlay_pending_edits(
-                StrategyView::from_strats(snap.strats()),
-                placements.pending_order(snap.strats().last_modified()),
-            );
+            let row = crate::automation::delete_row(StrategyView::from_strats(snap.strats()), *id)?;
             crate::automation::apply_strategy(
-                &mut effective,
+                &mut vec![row.clone()],
                 snap.strats().strategy_schema(),
                 &request.action,
                 &request.expected,
@@ -63,7 +60,13 @@ pub(super) fn execute(
                         .is_some_and(|origin| origin.matches(client, &snap)),
                 "awaiting a strategy runtime report for this connection"
             );
-            delete_stopped(client, *id)?;
+            DeleteTarget {
+                id: *id,
+                name: strat_display_name(row),
+                folder_path: row.path.to_string(),
+                last_edit_ms: row.last_edit_time().unix_millis(),
+            }
+            .submit(client, placements, "")?;
             Ok(json!({"status":"submitted","strategy_id":id.to_string(),"execution_confirmed":false}).into())
         }
         Action::StrategyEdit { .. } | Action::StrategyCreate { .. } => {

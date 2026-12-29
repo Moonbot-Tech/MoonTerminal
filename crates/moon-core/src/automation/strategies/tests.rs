@@ -35,6 +35,57 @@ fn named(id: u64, kind: StrategyKind, name: &str) -> StrategySnapshot {
     StrategySnapshot::new(id, 1, 0, false, kind, "", fields)
 }
 
+/// Using the desired row after timeout would reject a valid preview or hide a later core change.
+#[test]
+fn delete_rechecks_the_confirmed_row_after_timeout() {
+    use moon_strategy_ops::view::{OpenEdit, StrategyState};
+    use moonproto::{MoonTime, StrategyEditStatus};
+
+    let mut state = StrategyState {
+        confirmed: vec![named(7, StrategyKind::MANUAL, "UNIT_01")],
+        active_strategy_ids: Some(vec![].into()),
+        ..Default::default()
+    };
+    let schema = empty_schema();
+    let action = Action::StrategyDelete { id: 7 };
+    let preview = transform(&mut state.confirmed.clone(), &schema, &action, None, true).unwrap();
+    let recheck = |state: &StrategyState| -> Result<()> {
+        let target = delete_row(StrategyView::from_state(state), 7)?;
+        apply(
+            &mut vec![target.clone()],
+            Some(&schema),
+            &action,
+            &preview,
+            100,
+            true,
+        )?;
+        Ok(())
+    };
+    let edit = |status| OpenEdit {
+        status,
+        submitted_at: MoonTime::from_unix_millis(10),
+        desired: named(7, StrategyKind::MANUAL, "UNIT_02"),
+    };
+    state
+        .open_edits
+        .insert(7, edit(StrategyEditStatus::Pending));
+    assert_eq!(
+        recheck(&state).unwrap_err().to_string(),
+        "a strategy edit is awaiting core confirmation"
+    );
+    state
+        .open_edits
+        .insert(7, edit(StrategyEditStatus::TimedOut));
+    recheck(&state).unwrap();
+    state.confirmed[0].last_date += 1;
+    assert!(
+        recheck(&state)
+            .unwrap_err()
+            .to_string()
+            .contains("changed since preview")
+    );
+}
+
 /// The core set from the field report: a Manual strategy already named `Fast - 1`.
 fn core_with_manual() -> Vec<StrategySnapshot> {
     vec![named(1, StrategyKind::MANUAL, "Fast - 1")]
