@@ -211,11 +211,13 @@ pub(super) fn display(facts: &DisplayFacts, primary: Option<&TableFacts>) -> Opt
         lines.push(format!("  Сейчас по номеру задачи: {state}"));
     }
     let explain = |lines: &mut Vec<String>, counts: &[(u64, Filter, usize)]| {
+        let mut filters = group::Filters::default();
         for &(uid, filter, count) in counts {
-            lines.push(format!(
-                "  Ядро {uid}, фильтр «{}» скрыл {count}",
-                hidden_by(filter)
-            ));
+            filters.add(uid, Some(filter), count);
+        }
+        for (subject, detail) in filters.lines(group::Place::Detail) {
+            let separator = if subject.ends_with(": ") { "" } else { ", " };
+            lines.push(format!("  {subject}{separator}{detail}"));
         }
     };
     if let Some((table, n)) = primary

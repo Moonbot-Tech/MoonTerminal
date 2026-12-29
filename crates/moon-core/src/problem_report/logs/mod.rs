@@ -135,6 +135,8 @@ pub struct Notes {
     pub cleaner_drops: usize,
     pub skipped_days: Vec<Reason>,
     pub read_limit: bool,
+    /// True only when the size budget is the sole reason for partial coverage.
+    pub size_only: bool,
     pub middle: Option<Omission>,
     pub protected: Option<Omission>,
     pub shortened: usize,

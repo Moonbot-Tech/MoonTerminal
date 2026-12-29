@@ -813,7 +813,15 @@ fn shared_budget_removes_the_noisy_middle_first() -> io::Result<()> {
         dir.path().join("2024-01-02_CORE_A.log"),
         "00:01:00.000\tINFO\t\tAAA\n00:02:00.000\tINFO\t\tBBB\n00:03:00.000\tINFO\t\tCCC\n",
     )?;
-    let blocks = read(dir.path(), &req, &[run], 71);
+    let blocks = read(dir.path(), &req, std::slice::from_ref(&run), 71);
+    assert_eq!(blocks[1].state, CoverageState::Cut);
+    assert!(blocks[1].notes.size_only);
+    // A real source issue must dominate a concurrent budget cut.
+    req.cores[0].stream_on = false;
+    let interrupted = read(dir.path(), &req, &[run], 71);
+    assert_eq!(interrupted[1].state, CoverageState::Cut);
+    assert!(interrupted[1].notes.middle.is_some());
+    assert!(!interrupted[1].notes.size_only);
     assert_eq!(blocks[0].state, CoverageState::Whole);
     assert_eq!(
         lines(&blocks[1]),

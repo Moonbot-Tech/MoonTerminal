@@ -17,6 +17,13 @@ pub(super) fn coverage(ms: Option<i64>, gaps: &[Unwatched], click: i64) -> Strin
         Some(ms) if ms >= 60_000 => format!("за {} мин {} с", ms / 60_000, ms / 1000 % 60),
         Some(ms) => format!("за {} с", ms / 1000),
     };
+    span.push_str(&intervals(gaps, click));
+    span
+}
+
+/// These intervals qualify the duration even when no events were received.
+fn intervals(gaps: &[Unwatched], click: i64) -> String {
+    let mut span = String::new();
     for gap in gaps {
         span.push_str(&format!(
             ", без потока {} .. {}",
@@ -87,23 +94,26 @@ fn queue_line<'a>(
 /// Keep the latest events, naming any earlier detail left out of the report.
 pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> {
     let mut sections = Vec::new();
+    let mut quiet: Vec<(_, Vec<_>)> = Vec::new();
     for c in &input.cores {
         let h = &c.history;
         if h.events.is_empty() && h.unwatched.is_empty() && h.grace_intervals.is_empty() {
             continue;
         }
-        let mut span = coverage(
-            h.covered_ms(input.pressed_at),
-            &h.unwatched,
-            input.pressed_at,
-        );
+        let measured = h.covered_ms(input.pressed_at);
+        let mut suffix = intervals(&h.unwatched, input.pressed_at);
         for grace in &h.grace_intervals {
-            span.push_str(&format!(
+            suffix.push_str(&format!(
                 ", после подключения задержку ордеров не измеряли {} .. {}",
                 moment(grace.from_ms, input.pressed_at),
                 moment(grace.to_ms, input.pressed_at)
             ));
         }
+        if h.events.is_empty() {
+            group::bucket(&mut quiet, (measured.is_some(), suffix)).push((c.uid, measured));
+            continue;
+        }
+        let span = coverage(measured, &[], input.pressed_at) + &suffix;
         let mut lines = vec![format!("ОРДЕРА, Ядро {}, история {span}", c.uid)];
         let omitted = h.events.len().saturating_sub(EVENTS);
         if omitted != 0 {
@@ -156,6 +166,27 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
             rest = &rest[size..];
         }
         sections.push(lines.join("\n"));
+    }
+    if !quiet.is_empty() {
+        let mut values = group::Values::default();
+        for ((_, suffix), cores) in quiet {
+            let times = cores.iter().filter_map(|(_, ms)| *ms);
+            let span = match (times.clone().min(), times.max()) {
+                (Some(a), Some(b)) if a / 1000 != b / 1000 => {
+                    format!("за {}–{} с", a / 1000, b / 1000)
+                }
+                (ms, _) => coverage(ms, &[], input.pressed_at),
+            };
+            for (uid, _) in cores {
+                values.add(uid, format!("история {span}{suffix}"));
+            }
+        }
+        let (subject, detail) = values.subject();
+        sections.push(if subject.is_empty() {
+            format!("ОРДЕРА, {detail}")
+        } else {
+            format!("ОРДЕРА, {}, {detail}", subject.trim_end_matches(": "))
+        });
     }
     sections
 }

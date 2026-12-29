@@ -101,6 +101,12 @@ pub enum Window {
     Report,
     Analytics,
     Strategies,
+    Chart,
+    Assets,
+    Screener,
+    ProfitMonitor,
+    Panel,
+    Trade,
     Other,
 }
 

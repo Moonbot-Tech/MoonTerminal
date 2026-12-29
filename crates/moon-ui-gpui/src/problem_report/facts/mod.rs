@@ -444,16 +444,40 @@ pub(super) fn window_source(b: &Backend, id: WindowId) -> Window {
             _ => Layout::Personal,
         };
         Window::Main { mode, layout }
-    } else if b.report_window.is_some_and(|w| w.window_id() == id) {
+    } else if b.report_window.is_some_and(|w| w.window_id() == id)
+        || b.multi_coin_windows.iter().any(|w| w.window_id() == id)
+    {
         Window::Report
     } else if b.analytics_window.is_some_and(|w| w.window_id() == id) {
         Window::Analytics
     } else if b.strategies_window.is_some_and(|w| w.window_id() == id) {
         Window::Strategies
-    } else if b.detached_panel_windows.iter().any(|((_, name), w)| {
-        w.window_id() == id && crate::persistence::panel_meta::base(name) == "Orders"
-    }) {
-        Window::Orders { grouped: true }
+    } else if b.profit_monitor_window.is_some_and(|w| w.window_id() == id) {
+        Window::ProfitMonitor
+    } else if b.screener_window.is_some_and(|w| w.window_id() == id) {
+        Window::Screener
+    } else if b.assets_window.is_some_and(|w| w.window_id() == id) {
+        Window::Assets
+    } else if b
+        .detached_chart_windows
+        .iter()
+        .any(|(_, w)| w.window_id() == id)
+    {
+        Window::Chart
+    } else if b.trade_windows.iter().any(|(_, w)| w.window_id() == id) {
+        Window::Trade
+    } else if let Some(((_, name), _)) = b
+        .detached_panel_windows
+        .iter()
+        .find(|(_, w)| w.window_id() == id)
+    {
+        match crate::persistence::panel_meta::base(name) {
+            "Orders" => Window::Orders { grouped: true },
+            "Assets" => Window::Assets,
+            "Report" => Window::Report,
+            "ChartTabs" => Window::Chart,
+            _ => Window::Panel,
+        }
     } else {
         Window::Other
     }

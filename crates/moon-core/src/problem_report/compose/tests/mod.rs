@@ -2,6 +2,7 @@
 
 mod evidence;
 mod fixtures;
+mod shorter;
 
 use super::*;
 use crate::problem_report::{
@@ -194,7 +195,7 @@ fn pictured_markets_and_published_tables_stay_separate() {
         "таблица 2: скрыто 1",
         "(22) только у терминала",
         "(23) только в данных панели",
-        "неизвестно xнеизвестно",
+        "размер неизвестен",
     ] {
         assert!(text.contains(label), "{label}");
     }
