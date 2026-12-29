@@ -34,12 +34,14 @@ const M5: i64 = 300_000;
 /// 2024-01-01 00:00 UTC.
 pub(super) const T0: i64 = 1_704_067_200_000;
 
+/// A grid cell with the public caption of a directory exchange.
 pub(super) fn shown(market: &str, tf: TfId) -> Shown {
     Shown {
         id: MarketId::new(ExchangeId { code: 4, dex: 0 }, market.into()),
         core: 1,
         coin: market.to_string().into(),
         venue: "Binance Futures".into(),
+        private_venue: false,
         brand: None,
         tf,
     }
@@ -390,6 +392,23 @@ pub(super) fn near_levels(n: usize) -> Loaded {
     read.bars = rows.bars(&rows.base(), M5, T0, now_ms - 1);
     read.price = Some(106.0);
     read
+}
+
+impl LevelCell {
+    /// Cache real scanned levels with private names before the report arms the window.
+    pub(in crate::screener::level) fn named_levels(
+        &mut self,
+        suffix: char,
+        cx: &mut Context<Self>,
+    ) {
+        use moon_core::config::auto_figures::CaptionPart;
+        let style = Rc::make_mut(&mut self.style);
+        for row in &mut style.figures.rows {
+            row.name = format!("LINE_{suffix}");
+            row.caption.parts = vec![CaptionPart::RowName];
+        }
+        self.take(Some(near_levels(400)), T0, cx);
+    }
 }
 
 /// The chart opens on the level the coin stands here for and keeps that width while the coin is in

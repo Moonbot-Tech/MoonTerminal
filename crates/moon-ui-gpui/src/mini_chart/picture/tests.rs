@@ -42,6 +42,7 @@ fn spec() -> MiniChartSpec {
     }
 }
 
+/// A publicly captioned line for checking overlap with other chart text.
 fn level(price: f64, caption: &'static str) -> FigureLine {
     let style = DrawStyle {
         color: [255, 255, 255, 255],
@@ -52,6 +53,7 @@ fn level(price: f64, caption: &'static str) -> FigureLine {
     FigureLine {
         figure: Figure::new(FigureKind::HLine(HLine { price }), style, 0.0),
         caption: Some(caption.into()),
+        private_caption: false,
         cross: None,
     }
 }
@@ -160,7 +162,7 @@ fn a_caption_makes_room_for_a_cross(cx: &mut TestAppContext) {
         let cross = cross_box(&kind, &scale, font_size).expect("on the plot");
         let texts: Vec<&str> = picture.texts.iter().map(|t| t.0.text.as_ref()).collect();
         assert_eq!(texts, ["level", "alert"]);
-        for (text, at) in &picture.texts {
+        for (text, at, _) in &picture.texts {
             assert!(f32::from(at.x + text.width()) <= cross.left);
         }
     });

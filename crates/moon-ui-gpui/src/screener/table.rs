@@ -849,7 +849,7 @@ fn core_cell(
         row.group.as_ref().map_or(1, |group| group.members.len()),
     );
     let Some(group) = row.group.as_ref().filter(|group| group.members.len() > 1) else {
-        return MoonDataCell::text(label).tone(MoonTone::Muted);
+        return private_cell(Kind::Name(Alias::Core(e.row.core)), label).tone(MoonTone::Muted);
     };
     let members = group.members.clone();
     let prepared = prepared.clone();

@@ -12,7 +12,7 @@ pub(crate) use element::{
 pub use element::{covered_name, covered_sum, covered_whole};
 pub(crate) use layers::observe_layers;
 pub use map::{Armed, CoverMap, FrameNumbers, Plate, Refusal, arm};
-pub(crate) use map::{active, chart_frame, invalidate_chart, refuse, request_chart};
+pub(crate) use map::{active, chart_frame, invalidate_chart, record, refuse, request_chart};
 pub use windows::ReportWindow;
 pub(crate) use windows::{Host, host_stamp, kind_of};
 

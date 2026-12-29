@@ -360,7 +360,7 @@ pub(crate) fn chart_frame(
 }
 
 /// Preserve earlier cells across cache hits and later movements of the same view.
-pub(super) fn record(window: &Window, bounds: Bounds<Pixels>, kind: Kind) {
+pub(crate) fn record(window: &Window, bounds: Bounds<Pixels>, kind: Kind) {
     if matches_window(window) {
         MAP.with_borrow_mut(|state| {
             if let Some(map) = state

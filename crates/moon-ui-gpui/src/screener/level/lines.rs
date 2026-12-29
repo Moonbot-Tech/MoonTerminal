@@ -140,6 +140,9 @@ pub(super) fn dress(
             .extend(figures.into_iter().map(|figure| FigureLine {
                 figure,
                 // One caption per formation, on the first of its lines.
+                private_caption: caption.is_some()
+                    && !row.name.is_empty()
+                    && row.caption.parts.contains(&CaptionPart::RowName),
                 caption: caption.take(),
                 cross: None,
             }));
