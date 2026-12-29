@@ -17,6 +17,7 @@
 //! The model itself is `moon_core::db::tuner::ticks`; this module only feeds it and draws
 //! what it says.
 
+use crate::problem_report::covers;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
@@ -297,7 +298,7 @@ impl AnalyticsView {
                             .text_size(design::t_caption(cx))
                             .text_color(moon(p.text_muted))
                             .font_family(design::mono())
-                            .child(scope),
+                            .child(covers::covered_whole(scope)),
                     )
                     // While a batch runs: how far it is and which markets it is on; while the
                     // tape stage reads: that. Nothing otherwise — the status line has the rest.
@@ -1190,7 +1191,13 @@ fn deal_row(
                 div()
                     .truncate()
                     .debug_selector(move || format!("an-ticks-text-{key}-{core}-{source}-{uid}"))
-                    .child(text),
+                    .child(match key {
+                        COL_CORE => covers::covered_name(covers::Alias::Core(d.core_uid), text),
+                        COL_PROFIT => covers::covered_sum(text),
+                        COL_PLAN => crate::analytics::covered_pnl(text),
+                        COL_REASON => covers::covered_whole(text),
+                        _ => text.into_any_element(),
+                    }),
             );
         if col.key == COL_TAPE || col.key == COL_WHY || (col.key == COL_MODEL && verdict.is_some())
         {

@@ -1,6 +1,7 @@
 //! The rows of the tree: a coin with what its stretches come to together, a stretch with its bar, and
 //! the quiet row that says how many are hidden. Every column says the same thing on both levels.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -415,7 +416,10 @@ fn figure_cell(figure: Option<Figure>, id: String, cell: Div, p: MoonPalette) ->
                     .min_w(relative(0.62))
                     .text_right()
                     .text_color(moon(sign_color(p, made.sum)))
-                    .child(format!("{}{mark}", fmt_signed(made.sum))),
+                    .child(crate::analytics::covered_pnl(format!(
+                        "{}{mark}",
+                        fmt_signed(made.sum)
+                    ))),
             )
             .into_any_element()
     } else {
@@ -690,7 +694,9 @@ impl AnalyticsView {
     fn empty_filter(&self, p: MoonPalette, cx: &mut Context<Self>) -> AnyElement {
         let tapes = &self.ticks[TicksAxis::Backtest].tapes;
         let Some(reset) = tapes.reset_filter() else {
-            let names: Vec<String> = (tapes.own().iter())
+            let own = tapes.own();
+            let names: Vec<String> = own
+                .iter()
                 .map(|exchange| super::card::exchange_label(exchange))
                 .collect();
             let key = match tapes.plays.len() {
@@ -699,7 +705,10 @@ impl AnalyticsView {
                 _ => "analytics.backtest.empty_homes",
             };
             let text = t!(key, names = names.join(", ")).to_string();
-            return crate::load_state::muted(text, 10.0, p, cx);
+            return covers::covered_if(
+                covers::active() && own.iter().any(|key| super::card::private_exchange(key)),
+                crate::load_state::muted(text, 10.0, p, cx),
+            );
         };
         let text = t!("analytics.backtest.empty_filter").to_string();
         v_flex()
@@ -872,108 +881,106 @@ impl AnalyticsView {
         let picked = Picked::Coin(ticker.key.clone());
         let id = row_id(&picked);
         let n = ticker.at.len();
-        let cells = cols(paint.width, paint.tells, cx).map(|col| {
-            let cell = deal_cell(col, scale);
-            match col.key {
-                SORT_COIN => cell
-                    .id(SharedString::from(format!("{id}-coin")))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .tooltip(crate::panels::common::text_tooltip(format!(
-                        "{} · {}",
-                        ticker.key.1,
-                        exchange_label(&ticker.key.0)
-                    )))
-                    .child(ticker.coin.to_string())
-                    .into_any_element(),
-                SORT_EXCHANGE => cell
-                    .text_color(moon(p.text_muted))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_1()
+        let cells =
+            cols(paint.width, paint.tells, cx).map(|col| {
+                let cell = deal_cell(col, scale);
+                match col.key {
+                    SORT_COIN => cell
+                        .id(SharedString::from(format!("{id}-coin")))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .tooltip(crate::panels::common::text_tooltip(format!(
+                            "{} · {}",
+                            ticker.key.1,
+                            exchange_label(&ticker.key.0)
+                        )))
+                        .child(ticker.coin.to_string())
+                        .into_any_element(),
+                    SORT_EXCHANGE => {
+                        let venue = covers::covered_if(
+                            super::card::private_exchange(&ticker.key.0),
+                            exchange_label(&ticker.key.0),
+                        );
+                        cell.text_color(moon(p.text_muted))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(exchange_label(&ticker.key.0)),
+                                h_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .child(div().flex_1().min_w_0().truncate().child(venue))
+                                    .child(div().flex_none().child(
+                                        t!("analytics.backtest.coin.tapes", n = n).to_string(),
+                                    )),
                             )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .child(t!("analytics.backtest.coin.tapes", n = n).to_string()),
-                            ),
-                    )
-                    .into_any_element(),
-                SORT_HELD => {
-                    let share = share_text(ticker.covered_ms, listed.period);
-                    let time = time_text(ticker.covered_ms);
-                    let tip = t!(
-                        "analytics.backtest.coin.held_tip",
-                        n = n,
-                        time = time,
-                        share = share
-                    );
-                    cell.id(SharedString::from(format!("{id}-held")))
-                        .tooltip(crate::panels::common::text_tooltip(tip.to_string()))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .justify_end()
-                                .gap_1()
-                                .child(share)
-                                .child(div().text_color(moon(p.text_muted)).child(time)),
-                        )
-                        .into_any_element()
-                }
-                SORT_FIVES if ticker.held == 0 => cell.into_any_element(),
-                SORT_FIVES => {
-                    let (whole, known) = ticker.fives;
-                    let Some(share) = (whole * 100).checked_div(known) else {
-                        let id = format!("{id}-fives");
-                        return match ticker.fresh {
-                            Some((_, listed_ms)) => new_cell(listed_ms, id, cell, p),
-                            None => fives_cell(None, tapes.fives_reading, id, cell, p),
-                        };
-                    };
-                    let low = share < FIVES_LOW;
-                    let mut tip =
-                        t!("analytics.backtest.coin.fives_tip", n = whole, m = known).to_string();
-                    if let Some((n, listed_ms)) = ticker.fresh {
-                        let at = moment(listed_ms);
-                        tip = format!("{tip}\n{}", t!("backtest_listed.some", n = n, at = at));
+                            .into_any_element()
                     }
-                    cell.id(SharedString::from(format!("{id}-fives")))
-                        .text_color(moon(if low { p.amber } else { p.text_soft }))
-                        .tooltip(crate::panels::common::text_tooltip(tip))
-                        .child(format!("{share}%"))
-                        .into_any_element()
+                    SORT_HELD => {
+                        let share = share_text(ticker.covered_ms, listed.period);
+                        let time = time_text(ticker.covered_ms);
+                        let tip = t!(
+                            "analytics.backtest.coin.held_tip",
+                            n = n,
+                            time = time,
+                            share = share
+                        );
+                        cell.id(SharedString::from(format!("{id}-held")))
+                            .tooltip(crate::panels::common::text_tooltip(tip.to_string()))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_end()
+                                    .gap_1()
+                                    .child(share)
+                                    .child(div().text_color(moon(p.text_muted)).child(time)),
+                            )
+                            .into_any_element()
+                    }
+                    SORT_FIVES if ticker.held == 0 => cell.into_any_element(),
+                    SORT_FIVES => {
+                        let (whole, known) = ticker.fives;
+                        let Some(share) = (whole * 100).checked_div(known) else {
+                            let id = format!("{id}-fives");
+                            return match ticker.fresh {
+                                Some((_, listed_ms)) => new_cell(listed_ms, id, cell, p),
+                                None => fives_cell(None, tapes.fives_reading, id, cell, p),
+                            };
+                        };
+                        let low = share < FIVES_LOW;
+                        let mut tip = t!("analytics.backtest.coin.fives_tip", n = whole, m = known)
+                            .to_string();
+                        if let Some((n, listed_ms)) = ticker.fresh {
+                            let at = moment(listed_ms);
+                            tip = format!("{tip}\n{}", t!("backtest_listed.some", n = n, at = at));
+                        }
+                        cell.id(SharedString::from(format!("{id}-fives")))
+                            .text_color(moon(if low { p.amber } else { p.text_soft }))
+                            .tooltip(crate::panels::common::text_tooltip(tip))
+                            .child(format!("{share}%"))
+                            .into_any_element()
+                    }
+                    SORT_FIRED => self.fired_cell(
+                        &ticker.badges,
+                        ticker.trades,
+                        paint.fired,
+                        format!("{id}-fired"),
+                        cell,
+                        cx,
+                    ),
+                    side => {
+                        let side = usize::from(side == SORT_V1);
+                        // An untouched V1 has no figure, whatever was counted for it before.
+                        let made = (side == 0 || paint.v1).then(|| ticker.made[side].clone());
+                        let figure = made.flatten().map(|made| Figure {
+                            fresh: ticker.counted.iter().all(|&at| {
+                                (tapes.pairs(&listed.keys[at]))
+                                    .is_none_or(|pairs| tapes.is_fresh(pairs, side, &paint.sigs))
+                            }),
+                            marked: false,
+                            tip: coin_tip(tapes, listed, ticker, side),
+                            made,
+                        });
+                        figure_cell(figure, format!("{id}-{side}"), cell, p)
+                    }
                 }
-                SORT_FIRED => self.fired_cell(
-                    &ticker.badges,
-                    ticker.trades,
-                    paint.fired,
-                    format!("{id}-fired"),
-                    cell,
-                    cx,
-                ),
-                side => {
-                    let side = usize::from(side == SORT_V1);
-                    // An untouched V1 has no figure, whatever was counted for it before.
-                    let made = (side == 0 || paint.v1).then(|| ticker.made[side].clone());
-                    let figure = made.flatten().map(|made| Figure {
-                        fresh: ticker.counted.iter().all(|&at| {
-                            (tapes.pairs(&listed.keys[at]))
-                                .is_none_or(|pairs| tapes.is_fresh(pairs, side, &paint.sigs))
-                        }),
-                        marked: false,
-                        tip: coin_tip(tapes, listed, ticker, side),
-                        made,
-                    });
-                    figure_cell(figure, format!("{id}-{side}"), cell, p)
-                }
-            }
-        });
+            });
         let cells = cells.collect();
         let boxed = (
             ticker.held > 0 && ticker.checked == ticker.held,

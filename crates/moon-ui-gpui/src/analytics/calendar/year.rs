@@ -124,7 +124,7 @@ impl AnalyticsView {
                         div()
                             .text_size(design::t_body(cx))
                             .text_color(moon(sign_color(p, year_total)))
-                            .child(fmt_signed_unit(year_total)),
+                            .child(crate::analytics::covered_pnl(fmt_signed_unit(year_total))),
                     ),
             )
             .child(grid)
@@ -190,7 +190,7 @@ impl AnalyticsView {
                         .text_size(design::t_title(cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, profit)))
-                        .child(fmt_signed(profit)),
+                        .child(crate::analytics::covered_pnl(fmt_signed(profit))),
                 )
                 .child(
                     div()

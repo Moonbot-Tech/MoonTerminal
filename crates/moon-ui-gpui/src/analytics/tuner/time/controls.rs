@@ -35,11 +35,13 @@ pub(in crate::analytics::tuner) fn config_row(
                 .w(design::font_w_px(cx, 52.0))
                 .flex_none()
                 .font_family(design::mono())
-                .child(
+                .child(crate::analytics::tuner::number_input(
+                    min,
                     MoonInput::new("tun-cfg-mn-t")
                         .state(min)
                         .size(design::INPUT_SIZE),
-                ),
+                    cx,
+                )),
         )
         .child(label(t!("analytics.tuner.train_share").to_string()))
         .child(train)

@@ -132,7 +132,8 @@ impl ConditionsForm {
         div()
             .flex_none()
             .w(design::font_w_px(cx, width))
-            .child(
+            .child(crate::analytics::tuner::number_input(
+                self.input(field),
                 MoonInput::new(field.id())
                     .state(self.input(field))
                     .mono(true)
@@ -140,7 +141,8 @@ impl ConditionsForm {
                     .when(is_wrong, |input| {
                         input.tone(MoonTone::Danger).selected(true)
                     }),
-            )
+                cx,
+            ))
             .into_any_element()
     }
 

@@ -1,5 +1,6 @@
 //! Summary chart popup helpers.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use super::*;
@@ -227,7 +228,7 @@ impl RenderOnce for PopupOverlay {
                         })
                         .offset(point(px(if opens_left { -12.0 } else { 12.0 }), px(0.0)))
                         .snap_to_window_with_margin(margin)
-                        .child(popup),
+                        .child(covers::guarded_layer(popup)),
                 ),
         )
     }

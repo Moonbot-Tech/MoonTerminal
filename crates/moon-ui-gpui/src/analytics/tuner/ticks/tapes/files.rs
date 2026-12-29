@@ -10,6 +10,7 @@ mod groups;
 mod insert;
 mod words;
 
+use crate::problem_report::covers;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -739,7 +740,11 @@ impl AnalyticsView {
         });
         let row = row
             .when(told.bad, |el| el.text_color(moon(p.amber)))
-            .child(div().min_w_0().child(told.text.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .child(covers::covered_whole(told.text.clone())),
+            )
             .when(!told.more.is_empty(), |el| {
                 // Short enough to be read here, and whole on hover.
                 let mut lines = told.more.lines();
@@ -748,8 +753,13 @@ impl AnalyticsView {
                 if more > 0 {
                     first = format!("{first} (+{more})");
                 }
-                el.child(div().min_w_0().text_color(moon(p.amber)).child(first))
-                    .tooltip(crate::panels::common::text_tooltip(told.more.clone()))
+                el.child(
+                    div()
+                        .min_w_0()
+                        .text_color(moon(p.amber))
+                        .child(covers::covered_whole(first)),
+                )
+                .tooltip(crate::panels::common::text_tooltip(told.more.clone()))
             })
             .children(shown)
             .children(missed)

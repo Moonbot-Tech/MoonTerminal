@@ -4,6 +4,7 @@
 //! Anything used by exactly ONE axis belongs to that axis' folder — this file is the contract
 //! between them, and a helper that drifts in here stops being reviewable as shared.
 
+use crate::problem_report::covers;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonDisclosure, MoonDisclosureDirection, MoonPalette, h_flex, v_flex};
@@ -156,7 +157,7 @@ fn card_header_layout(
                 .text_size(design::t_caption(cx))
                 .text_color(moon(p.text_muted))
                 .debug_selector(|| "an-tuner-card-caption".to_string())
-                .child(sub),
+                .child(covers::covered_whole(sub)),
         );
     }
     let text = text.children(help.map(|help| div().flex_none().child(help)));

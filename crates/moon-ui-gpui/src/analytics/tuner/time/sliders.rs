@@ -314,7 +314,7 @@ impl AnalyticsView {
         let prof = match self.time_tuner.slider.view(|_| false) {
             Ok(prof) => prof.clone(),
             Err(note) => {
-                return crate::load_state::note_el("an-time-slider-note", note, 8.0, p, cx);
+                return crate::analytics::note_el("an-time-slider-note", note, 8.0, p, cx);
             }
         };
         let mut col = v_flex()

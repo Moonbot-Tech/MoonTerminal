@@ -4,6 +4,7 @@
 //! The page is a large one, so it is not painted with every step of a download: the line is made when
 //! the downloads tell of themselves, and only another line paints it.
 
+use crate::problem_report::covers;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -279,7 +280,9 @@ impl AnalyticsView {
                                 .min_w_0()
                                 .truncate()
                                 .text_color(moon(p.text_muted))
-                                .child(self.set_label(Chosen::Set(line.set))),
+                                .child(covers::covered_whole(
+                                    self.set_label(Chosen::Set(line.set)),
+                                )),
                         ),
                 )
                 .child(

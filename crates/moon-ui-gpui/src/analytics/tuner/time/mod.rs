@@ -19,6 +19,7 @@ pub(in crate::analytics::tuner) mod state;
 /// Shared train/holdout presentation and its GPUI-free state decision.
 mod validation;
 
+use crate::problem_report::covers;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{MoonPalette, h_flex, v_flex};
@@ -303,7 +304,7 @@ impl AnalyticsView {
                 return super::shared::card(
                     t!("analytics.time.by_hour").to_string(),
                     self.scope_label(),
-                    crate::load_state::note_el("an-time-profile-note", note, 8.0, p, cx),
+                    crate::analytics::note_el("an-time-profile-note", note, 8.0, p, cx),
                     Some(self.bottom_caret(mode, p, cx)),
                     p,
                     cx,
@@ -408,7 +409,7 @@ fn hour_card(
                         .text_size(design::t_caption(cx))
                         .text_color(moon(p.text_muted))
                         .font_family(design::mono())
-                        .child(scope),
+                        .child(covers::covered_whole(scope)),
                 )
                 .child(caret),
         )
@@ -517,7 +518,7 @@ fn hour_column(
                         .debug_selector(move || format!("tuner-hour-profit-content-{h}"))
                         .flex_none()
                         .whitespace_nowrap()
-                        .child(value),
+                        .child(crate::analytics::covered_pnl(value)),
                 ),
         )
         .when(show_counts, |el| {

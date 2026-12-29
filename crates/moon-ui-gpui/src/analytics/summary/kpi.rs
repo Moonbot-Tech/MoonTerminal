@@ -365,7 +365,7 @@ fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
                         .line_height(hero_size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, r.profit)))
-                        .child(value),
+                        .child(crate::analytics::covered_pnl(value)),
                 )
                 .child(
                     div()
@@ -389,17 +389,18 @@ fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
                 .gap_x(design::ui_px(cx, 6.0))
                 .font_family(design::mono())
                 .text_size(design::t_caption(cx))
-                .children(
-                    line.prev_text
-                        .clone()
-                        .map(|prev| div().flex_none().text_color(moon(p.text_soft)).child(prev)),
-                )
+                .children(line.prev_text.clone().map(|prev| {
+                    div()
+                        .flex_none()
+                        .text_color(moon(p.text_soft))
+                        .child(crate::analytics::covered_pnl(prev))
+                }))
                 .child(div().flex_none().text_color(moon(p.text_muted)).child("·"))
                 .child(
                     div()
                         .flex_none()
                         .text_color(moon(line.tone.color(p)))
-                        .child(line.text.clone()),
+                        .child(crate::analytics::covered_pnl(line.text.clone())),
                 )
         }))
 }
@@ -524,7 +525,11 @@ fn tile(
                 .text_size(design::t_title(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(moon(metric.color))
-                .child(metric.value.clone()),
+                .child(if matches!(name, "dd" | "avg") {
+                    crate::analytics::covered_pnl(metric.value.clone())
+                } else {
+                    metric.value.clone().into_any_element()
+                }),
         )
         .children(meter)
         .children(delta.map(|d| d.0.mt_auto().pt(design::ui_px(cx, 2.0))))
@@ -596,7 +601,11 @@ fn delta_el(
             .debug_selector(move || layout::kpi_delta_part(name, k))
             .whitespace_nowrap()
             .text_color(moon(color))
-            .child(text)
+            .child(if line.absolute_drawdown && k == 0 {
+                crate::analytics::covered_pnl(text)
+            } else {
+                text.into_any_element()
+            })
     };
     Some((
         v_flex()

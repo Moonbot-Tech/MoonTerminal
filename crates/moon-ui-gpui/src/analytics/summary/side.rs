@@ -1,5 +1,6 @@
 //! Right column of the Summary tab: the "What matters" insights and the best/worst trades table.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -196,14 +197,21 @@ pub(in crate::analytics) fn insights_el(
                     .text_size(design::t_body(cx))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(moon(p.text))
-                    .child(it.what.clone()),
+                    .child(covers::covered_if(
+                        it.tag == InsightTag::Leader,
+                        it.what.clone(),
+                    )),
             )
             .children(it.why.as_ref().map(|why| {
                 line("why")
                     .font_family(design::ui_font())
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_muted))
-                    .child(why.clone())
+                    .child(if it.tag == InsightTag::Minus {
+                        crate::analytics::covered_pnl(why.clone())
+                    } else {
+                        why.clone().into_any_element()
+                    })
             }));
         let mut row = h_flex()
             .debug_selector(move || format!("sum-ins-row-{i}"))
@@ -235,7 +243,11 @@ pub(in crate::analytics) fn insights_el(
                     .text_size(design::t_body(cx))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(moon(tone_color(it.value_tone, p)))
-                    .child(it.value.clone()),
+                    .child(if it.tag == InsightTag::Quality {
+                        it.value.clone().into_any_element()
+                    } else {
+                        crate::analytics::covered_pnl(it.value.clone())
+                    }),
             );
         if i + 1 < items.len() {
             row = row.border_b_1().border_color(moon(p.border_soft));
@@ -486,7 +498,7 @@ pub(in crate::analytics) fn trades_el(
                                 .child(crate::panels::common::side_badge(c.is_short, p)),
                         ),
                 )
-                .child(strategy_cell.child(c.strategy.text))
+                .child(covers::covered_whole(strategy_cell.child(c.strategy.text)))
                 .child(
                     div()
                         .debug_selector(move || format!("sum-trades-profit-{ix}"))
@@ -495,7 +507,7 @@ pub(in crate::analytics) fn trades_el(
                         .text_right()
                         .font_family(design::mono())
                         .text_color(moon(sign_color(p, tr.profit)))
-                        .child(c.profit),
+                        .child(crate::analytics::covered_pnl(c.profit)),
                 ),
         );
     }

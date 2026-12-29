@@ -75,6 +75,7 @@ pub(super) use time::state::TimeTunerState;
 // Column descriptors of the comparison tables — re-exported so the submodules (`list`) take
 // them via the usual `super::…` instead of reaching into `columns` directly. Visibility is
 // exactly `tuner`.
+use crate::problem_report::covers;
 pub(in crate::analytics::tuner) use coins::columns::{
     COIN_COLS, COIN_DEFAULT_SORT, COIN_NAME_MIN_W, COIN_ROW_GAP, COIN_ROW_PAD_X, COIN_TICK_W,
 };
@@ -99,6 +100,24 @@ use super::refresh::RefreshUrgency;
 use crate::design;
 use crate::load_state::LoadState;
 use moon_core::config::layout::StratColsByMode;
+
+/// Numeric editors accept a draft before validation. Only a parsed number is public.
+fn number_input(
+    state: &Entity<moon_ui::MoonInputState>,
+    input: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    if covers::active() && !public_number(state.read(cx).value().as_ref()) {
+        covers::covered_input(state, input)
+    } else {
+        input.into_any_element()
+    }
+}
+
+/// A partial formula, pasted name or invalid number is still free text.
+fn public_number(text: &str) -> bool {
+    text.trim().parse::<f64>().is_ok_and(f64::is_finite)
+}
 
 /// Parse a strategy-list row key `"strategyid@core_uid"` (the list is split PER CORE)
 /// → `(strategyid, Some(core_uid))`. Legacy without a core (`"5"`) → `(5, None)`;
@@ -828,7 +847,7 @@ impl AnalyticsView {
                             .text_size(design::t_caption(cx))
                             .text_color(design::moon(p.text_soft))
                             .tooltip(crate::panels::common::text_tooltip(label.clone()))
-                            .child(label),
+                            .child(covers::covered_whole(label)),
                     )
                     .into_any_element(),
             };
@@ -924,7 +943,7 @@ impl AnalyticsView {
                 .size_full(),
             )
             .child(main)
-            .children(dialog)
+            .children(dialog.map(covers::guarded_layer))
             .children(drag);
         // The two tape axes share their parameters, which draw under one set of element ids. Under
         // an id of its own the second page keeps its own scroll and focus.

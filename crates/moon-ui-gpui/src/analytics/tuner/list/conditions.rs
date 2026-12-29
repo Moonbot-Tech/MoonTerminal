@@ -1,5 +1,6 @@
 //! Window-lifetime numeric conditions, evaluated from the strategy cells' displayed values.
 
+use crate::problem_report::covers;
 use gpui::*;
 use moon_core::db::analytics::GroupStat;
 use moon_ui::{
@@ -301,7 +302,7 @@ impl AnalyticsView {
         let mut chips = Vec::new();
         for row in self.strat_conditions.active() {
             let id = row.id;
-            chips.push(condition_chip(
+            let chip = condition_chip(
                 id,
                 self.condition_caption(row),
                 cx.listener(|this, _, _, cx| {
@@ -313,7 +314,12 @@ impl AnalyticsView {
                     cx.notify();
                 }),
                 cx,
-            ));
+            );
+            chips.push(if METRIC_COLS[row.column].private_amount() {
+                covers::covered_sum(chip)
+            } else {
+                chip
+            });
         }
         Some(chips_row(
             chips,
@@ -351,7 +357,14 @@ impl AnalyticsView {
                     .w_full()
                     .truncate()
                     .tooltip(crate::panels::common::text_tooltip(text.clone()))
-                    .child(text),
+                    .child(covers::covered_if(
+                        covers::active()
+                            && self
+                                .strat_conditions
+                                .active()
+                                .any(|r| METRIC_COLS[r.column].private_amount()),
+                        text,
+                    )),
             )
             .child(
                 MoonButton::new("condition-empty-reset")

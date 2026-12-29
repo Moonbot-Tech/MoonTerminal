@@ -149,6 +149,22 @@ fn used(names: &[&str]) -> HashSet<String> {
     names.iter().map(|n| n.to_ascii_lowercase()).collect()
 }
 
+/// A comment can consist entirely of digits. The retained grid must remember it is text.
+#[test]
+fn fixed_fields_keep_their_schema_type_for_a_picture() {
+    let mut fields = section("Strategy settings", &["Comment", "StopLoss", "Short"]);
+    fields.fields[0].type_name = "String".into();
+    fields.fields[2].type_name = "Bool".into();
+    let kind = [fields];
+    let kinds = [kind.as_slice()];
+    let out = layout(&ParamSection::GRID_ORDER, &kinds, &[], &all_used(&kinds));
+    let settings = find(&out, ParamSection::StrategySettings);
+    assert_eq!(
+        settings.rows.iter().map(|r| r.scalar).collect::<Vec<_>>(),
+        [false, true, true]
+    );
+}
+
 #[test]
 fn every_section_comes_out_in_grid_order() {
     let out = layout(&ParamSection::GRID_ORDER, &[], &[], &HashSet::new());
@@ -402,6 +418,7 @@ fn the_odd_group_of_a_mixed_section_is_the_fewer() {
                     .find(|p| p.key == *key)
                     .expect("a knob");
                 GridRow {
+                    scalar: true,
                     key: key.to_string(),
                     role: RowRole::Knob(param),
                 }

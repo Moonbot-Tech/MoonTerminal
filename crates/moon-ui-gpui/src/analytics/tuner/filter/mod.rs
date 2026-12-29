@@ -867,13 +867,15 @@ impl AnalyticsView {
                         div()
                             .w(design::font_w_px(cx, layout.input))
                             .flex_none()
-                            .child(
+                            .child(crate::analytics::tuner::number_input(
+                                &input,
                                 MoonInput::new(SharedString::from(format!(
                                     "tun-in-{vi}-{fi}-{is_to}"
                                 )))
                                 .state(&input)
                                 .size(design::INPUT_SIZE),
-                            ),
+                                cx,
+                            )),
                     );
                 }
                 // Clear both bounds of this variant in this row.
@@ -1104,7 +1106,7 @@ impl AnalyticsView {
                                                 .min_w_0()
                                                 .truncate()
                                                 .text_color(moon(p.text_soft))
-                                                .child(
+                                                .child(crate::analytics::covered_pnl(
                                                     t!(
                                                         "analytics.tuner.compose_rejected_detail",
                                                         fields = names.join(" · "),
@@ -1116,7 +1118,7 @@ impl AnalyticsView {
                                                         )
                                                     )
                                                     .to_string(),
-                                                ),
+                                                )),
                                         ),
                                 )
                             })

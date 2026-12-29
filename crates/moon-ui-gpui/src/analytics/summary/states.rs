@@ -2,6 +2,7 @@
 //! loading skeleton, the empty period, the read failure, and the data page
 //! whose main row stacks on narrow windows.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::*;
@@ -243,7 +244,10 @@ pub(in crate::analytics) fn empty_el(
     };
     state_frame("sum-state-empty", p, cx)
         .child(state_title(title, cx))
-        .child(state_body(body, p, cx))
+        .child(covers::covered_if(
+            !filters.is_empty(),
+            state_body(body, p, cx),
+        ))
         .children(acts.on_emulator.clone().map(|pick| {
             crate::panels::common::emulator_empty_action(move |_, window, cx| pick(window, cx), cx)
         }))
@@ -329,9 +333,9 @@ pub(in crate::analytics) fn error_el(
             div()
                 .debug_selector(|| "sum-state-detail".into())
                 .max_w_full()
-                .child(crate::load_state::fail_detail_el(
+                .child(covers::covered_whole(crate::load_state::fail_detail_el(
                     path, operation, code, p, cx,
-                )),
+                ))),
         )
         .child(
             h_flex()

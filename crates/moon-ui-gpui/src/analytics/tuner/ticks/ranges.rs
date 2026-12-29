@@ -188,14 +188,20 @@ pub(super) fn range_cells_el(
                 } else {
                     moon_alpha(p.border, 0.0)
                 })
-                .child(
-                    MoonInput::new(SharedString::from(format!(
+                .child({
+                    let editor = MoonInput::new(SharedString::from(format!(
                         "an-ticks-range-in-{}-{key}",
                         slot.id()
                     )))
                     .state(input)
-                    .size(design::dense_input_size(cx)),
-                ),
+                    .size(design::dense_input_size(cx));
+                    if crate::problem_report::covers::active() && super::grid::money_parameter(key)
+                    {
+                        crate::problem_report::covers::covered_input(input, editor)
+                    } else {
+                        crate::analytics::tuner::number_input(input, editor, cx)
+                    }
+                }),
         );
     }
     cells.child(reset).into_any_element()

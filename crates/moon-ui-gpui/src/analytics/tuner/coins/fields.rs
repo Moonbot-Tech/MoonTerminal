@@ -7,6 +7,7 @@
 //! MoonUI has no token input, so the field is composed of its parts: a chip per coin with a
 //! bare `MoonButton` for remove / undo, and a trailing `MoonInput` for typing and pasting.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -326,12 +327,13 @@ pub(in crate::analytics::tuner) fn list_field_el(
                 .tooltip(crate::panels::common::text_tooltip(
                     t!("analytics.coins.tip_input").to_string(),
                 ))
-                .child(
+                .child(covers::covered_input(
+                    input,
                     MoonInput::new(SharedString::from(format!("an-coin-{side}-in")))
                         .state(input)
                         .placeholder(t!("analytics.coins.input_ph").to_string())
                         .size(design::INPUT_SIZE),
-                )
+                ))
                 .into_any_element(),
         );
     }
@@ -445,7 +447,7 @@ fn chip_el(c: &PickCoin, acts: &ListFieldActs, p: MoonPalette, cx: &App) -> AnyE
             } else {
                 name_el.tooltip(crate::panels::common::text_tooltip(tip))
             };
-            name_el.child(label)
+            covers::covered_whole(name_el.child(label))
         })
         .child(super::layout::tagged(
             format!("{}-x", c.id),
@@ -514,7 +516,7 @@ pub(in crate::analytics::tuner) fn pending_band_el(
                 .whitespace_normal()
                 .debug_selector(|| "an-coin-pending-text".into())
                 .font_family(design::mono())
-                .child(text),
+                .child(covers::covered_whole(text)),
         )
         .child(super::layout::tagged(
             "an-coin-revert",

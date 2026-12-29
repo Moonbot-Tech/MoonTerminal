@@ -34,6 +34,7 @@ mod save;
 /// Its own state: the working coin lists, the view controls, the loaded results.
 pub(in crate::analytics::tuner) mod state;
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -498,7 +499,7 @@ impl AnalyticsView {
                             .text_size(design::t_caption(cx))
                             .text_color(moon(p.text_muted))
                             .font_family(design::mono())
-                            .child(scope),
+                            .child(covers::covered_whole(scope)),
                     )
                     .when(total > shown, |el| {
                         el.child(
@@ -718,7 +719,7 @@ fn coin_row(
                 .flex_1()
                 .min_w(design::font_w_px(cx, COIN_NAME_MIN_W))
                 .truncate()
-                .child(name.clone()),
+                .child(covers::covered_if(row.list_only, name.clone())),
         )
         .children(COIN_COLS.iter().map(|col| metric_cell(col, g, p, scale)))
         .child(auto_cell(row.auto, p, cx))

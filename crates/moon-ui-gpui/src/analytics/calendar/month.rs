@@ -7,6 +7,7 @@
 //! Money figures are optional throughout: a percent projection has no currency to
 //! sum, so the turnover and cost tiles disappear rather than reading zero.
 
+use crate::problem_report::covers;
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
@@ -389,7 +390,7 @@ fn cal_cell(
                         .text_size(design::t_title(cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, t.profit)))
-                        .child(fmt_signed(t.profit)),
+                        .child(crate::analytics::covered_pnl(fmt_signed(t.profit))),
                 )
                 // Rate first, with the counts it rests on — the shape the month KPI uses too.
                 .child(muted(match t.winrate() {
@@ -397,7 +398,7 @@ fn cal_cell(
                     None => t!("analytics.heat.trades_full", n = 0).to_string(),
                 }))
                 .children(t.volume.map(|volume| {
-                    muted(match t.fee {
+                    covers::covered_sum(muted(match t.fee {
                         Some(fee) => format!(
                             "{} · {} {}",
                             fmt_volume(volume),
@@ -405,17 +406,17 @@ fn cal_cell(
                             fmt_amount(fee, t.fee_is_complete())
                         ),
                         None => fmt_volume(volume),
-                    })
+                    }))
                 }))
                 .children(t.funding.filter(|funding| *funding != 0.0).map(|funding| {
                     div()
                         .text_size(design::t_caption(cx))
                         .text_color(moon(sign_color(p, funding)))
-                        .child(format!(
+                        .child(covers::covered_sum(format!(
                             "{} {}",
                             t!("analytics.cal.funding_short"),
                             fmt_signed(funding)
-                        ))
+                        )))
                 }))
                 .children(
                     t.avg_duration_secs()
@@ -566,7 +567,13 @@ pub(super) fn kpi_tile(
                 .text_size(design::t_title(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(value_color)
-                .child(value),
+                .child(match id {
+                    "cal-day-profit" | "cal-month-profit" => crate::analytics::covered_pnl(value),
+                    "cal-month-volume" | "cal-month-costs" | "cal-month-funding" => {
+                        covers::covered_sum(value)
+                    }
+                    _ => value.into_any_element(),
+                }),
         )
         .child(delta_el);
     if let Some(tooltip) = tooltip {

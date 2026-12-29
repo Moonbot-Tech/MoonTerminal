@@ -2,6 +2,7 @@
 //! one row per strategy group, and the sortable column header. The controls it renders
 //! under — filters, sort state, column masks — live in the parent (`list`).
 
+use crate::problem_report::covers;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
@@ -613,7 +614,7 @@ fn totals_metric_cell(
             };
             cell.text_color(moon(color))
                 .tooltip(crate::panels::common::text_tooltip_value(text.clone()))
-                .child(text)
+                .child(col.display(text))
         }
         None => cell,
     }
@@ -733,7 +734,7 @@ fn strategy_row(
                     } else {
                         name_el.tooltip(crate::panels::common::text_tooltip_value(name.clone()))
                     };
-                    name_el.child(name.clone())
+                    covers::covered_whole(name_el.child(name.clone()))
                 }),
         )
         .child(
@@ -757,7 +758,7 @@ fn strategy_row(
                     column_width(div(), SORT_CORE, Some((core_w, CORE_MIN_W)), cx)
                         .truncate()
                         .text_color(moon(p.text_soft))
-                        .child(core_text)
+                        .child(covers::covered_if(g.cores_n <= 1, core_text))
                 }))
                 .children(
                     METRIC_COLS

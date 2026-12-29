@@ -6,6 +6,7 @@
 //! without a view; hover state stays on the view (its fences must survive reloads) and reaches
 //! the card only as the hovered bucket plus the [`ChartActs`] callbacks.
 
+use crate::problem_report::covers;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -451,7 +452,7 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
                 .items_center()
                 .gap(px(inner))
                 .child(dot(moon(sign_color(p, total))))
-                .child(total_text),
+                .child(crate::analytics::covered_pnl(total_text)),
         );
 
     // Reserve both fixed labels first. When all the remaining names fit there is no
@@ -502,14 +503,21 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
                         .min_w_0()
                         .truncate()
                         .tooltip(crate::panels::common::text_tooltip_value(name.clone()))
-                        .child(name),
+                        .child(if covers::active() {
+                            covers::covered_name(
+                                covers::Alias::Core(m.data.core_days[ix].uid),
+                                name,
+                            )
+                        } else {
+                            name.into_any_element()
+                        }),
                 )
                 .child(
                     div()
                         .debug_selector(move || format!("sum-chart-legend-value-{i}"))
                         .flex_none()
                         .text_color(moon(sign_color(p, core.total)))
-                        .child(value),
+                        .child(crate::analytics::covered_pnl(value)),
                 ),
         );
         // Charge the width the row actually assigns. A truncated name is narrower than its
@@ -542,7 +550,7 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
                         .debug_selector(|| "sum-chart-others-value".into())
                         .flex_none()
                         .text_color(moon(sign_color(p, sum)))
-                        .child(value),
+                        .child(crate::analytics::covered_pnl(value)),
                 ),
             );
         }
@@ -653,28 +661,33 @@ fn plot_el(
     // Measured with the weight it is drawn with, so centring and edge hugging use the real width.
     // The caller places it vertically: the cumulative pane grows with the card, so its labels
     // anchor to fractions of that pane and everything below it anchors to the bottom edge.
-    let label = |frac: f32, text: String, color: u32, sel: String, weight: FontWeight| {
-        let w = design::mono_caption_text_width(cx, &text, weight.0);
-        let el = div()
-            .debug_selector(move || sel)
-            .absolute()
-            .flex_none()
-            .whitespace_nowrap()
-            .font_family(design::mono())
-            .font_weight(weight)
-            .text_size(design::t_caption(cx))
-            // The box is exactly the height the placement math reserves for it.
-            .line_height(px(cap_h))
-            .text_color(moon(color))
-            .child(text);
-        if frac < 0.12 {
-            el.left(px(0.0))
-        } else if frac > 0.88 {
-            el.right(px(0.0))
-        } else {
-            el.left(relative(frac)).ml(px(-w / 2.0))
-        }
-    };
+    let label =
+        |frac: f32, text: String, amount: bool, color: u32, sel: String, weight: FontWeight| {
+            let w = design::mono_caption_text_width(cx, &text, weight.0);
+            let el = div()
+                .debug_selector(move || sel)
+                .absolute()
+                .flex_none()
+                .whitespace_nowrap()
+                .font_family(design::mono())
+                .font_weight(weight)
+                .text_size(design::t_caption(cx))
+                // The box is exactly the height the placement math reserves for it.
+                .line_height(px(cap_h))
+                .text_color(moon(color))
+                .child(if amount {
+                    crate::analytics::covered_pnl(text)
+                } else {
+                    text.into_any_element()
+                });
+            if frac < 0.12 {
+                el.left(px(0.0))
+            } else if frac > 0.88 {
+                el.right(px(0.0))
+            } else {
+                el.left(relative(frac)).ml(px(-w / 2.0))
+            }
+        };
     // Peak and trough labels live in an overlay over the cumulative pane only. A label that
     // fits beside its point at the minimum pane height rides the point's fraction of the pane;
     // one that does not hugs the pane's edge, which only moves further from the point as the
@@ -685,6 +698,7 @@ fn plot_el(
         let el = label(
             bucket_frac(k, n),
             fmt_signed(v),
+            true,
             sign_color(p, v),
             "sum-chart-peak".into(),
             FontWeight::SEMIBOLD,
@@ -701,6 +715,7 @@ fn plot_el(
         let el = label(
             bucket_frac(k, n),
             fmt_signed(v),
+            true,
             sign_color(p, v),
             "sum-chart-trough".into(),
             FontWeight::SEMIBOLD,
@@ -737,6 +752,7 @@ fn plot_el(
             label(
                 bucket_frac(k, n),
                 fmt_signed(v),
+                true,
                 sign_color(p, v),
                 format!("sum-chart-bar-{}", if above { "max" } else { "min" }),
                 FontWeight::SEMIBOLD,
@@ -749,6 +765,7 @@ fn plot_el(
         let el = label(
             frac,
             text.clone(),
+            false,
             p.text_muted,
             format!("sum-chart-tick-{i}"),
             FontWeight::NORMAL,

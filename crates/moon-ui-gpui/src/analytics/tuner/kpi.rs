@@ -909,7 +909,12 @@ pub(super) fn kpi_matrix_body_with(
                 .text_right()
                 .font_family(design::mono())
                 .text_color(moon(color))
-                .child(figure.text.display);
+                .child(match kind {
+                    MetricKind::Trades | MetricKind::Winrate | MetricKind::ProfitFactor => {
+                        figure.text.display.into_any_element()
+                    }
+                    _ => crate::analytics::covered_pnl(figure.text.display),
+                });
             if let Some(tooltip) = figure.text.tooltip {
                 value = value.tooltip(crate::panels::common::text_tooltip(tooltip));
             }
@@ -961,7 +966,7 @@ pub(super) fn kpi_matrix_body_with(
                 .text_size(design::t_body(cx))
                 .font_family(design::mono())
                 .text_color(moon(p.text_muted))
-                .child(text.display);
+                .child(crate::analytics::covered_pnl(text.display));
             if let Some(tip) = text.tooltip {
                 cell = cell.tooltip(crate::panels::common::text_tooltip(tip));
             }

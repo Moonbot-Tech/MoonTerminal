@@ -31,6 +31,7 @@ mod query;
 /// Analytics session implementation.
 mod session;
 
+use crate::problem_report::covers;
 use diag::{ANALYTICS_HEADER_H, BUSY_OVERLAY_DELAY, MASK_DEBOUNCE};
 pub(in crate::analytics) use diag::{pnl_is_pct, pnl_suffix, pnl_unit_label, set_pnl_unit};
 pub(crate) use diag::{probe_enabled, probe_select_spec, probe_selects_strategy};
@@ -98,11 +99,32 @@ use moon_core::db::valuation::{ValuationMode, ValuationStatus};
 use moon_core::db::{ProfitMetric, ProfitUnit, ReadFail, SideFilter};
 use moon_core::strategy_query::StrategyQuery;
 
-use crate::load_state::{LoadState, note_el};
+use crate::load_state::LoadState;
 use refresh::{
     BusyRetryBudget, CatchUpOutcome, RefreshGate, RefreshPlan, RefreshUrgency, VisibleRefresh,
     visible_refresh,
 };
+
+/// The same cell can show a public return or an account amount. Unknown units are private.
+fn covered_pnl(child: impl IntoElement) -> AnyElement {
+    if covers::active() && !pnl_is_pct() {
+        covers::covered_sum(child)
+    } else {
+        child.into_any_element()
+    }
+}
+
+/// Read errors include database paths and raw diagnostics. Keep ordinary placeholders readable.
+fn note_el(
+    id: &'static str,
+    note: crate::load_state::Note,
+    pad: f32,
+    p: moon_ui::MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let failed = matches!(note, crate::load_state::Note::Failed { .. });
+    covers::covered_if(failed, crate::load_state::note_el(id, note, pad, p, cx))
+}
 
 /// One queued edit awaiting evidence from its original core.
 pub(super) struct StrategyEditWatch {

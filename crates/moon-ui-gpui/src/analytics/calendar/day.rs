@@ -224,11 +224,17 @@ impl AnalyticsView {
                         .text_size(design::t_caption(cx))
                         .whitespace_nowrap()
                         .text_color(moon(sign_color(p, avg)))
-                        .child(if crate::analytics::pnl_is_pct() {
-                            format!("{}%", compact(avg, 1))
-                        } else {
-                            format!("{} {}", compact(avg, 1), crate::analytics::pnl_unit_label())
-                        }),
+                        .child(crate::analytics::covered_pnl(
+                            if crate::analytics::pnl_is_pct() {
+                                format!("{}%", compact(avg, 1))
+                            } else {
+                                format!(
+                                    "{} {}",
+                                    compact(avg, 1),
+                                    crate::analytics::pnl_unit_label()
+                                )
+                            },
+                        )),
                 );
             }
             head = head.child(hc);
@@ -363,7 +369,7 @@ fn hour_cell(
         div()
             .text_size(design::t_caption(cx))
             .text_color(moon(sign_color(p, profit)))
-            .child(hour_pnl(profit))
+            .child(crate::analytics::covered_pnl(hour_pnl(profit)))
             .into_any_element()
     } else {
         div().into_any_element()

@@ -150,7 +150,9 @@ impl AnalyticsView {
                                 div()
                                     .text_size(design::t_caption(cx))
                                     .text_color(moon(sign_color(p, b.wsum - b.lsum)))
-                                    .child(fmt_signed(b.wsum - b.lsum)),
+                                    .child(crate::analytics::covered_pnl(fmt_signed(
+                                        b.wsum - b.lsum,
+                                    ))),
                             )
                             .child(
                                 div()

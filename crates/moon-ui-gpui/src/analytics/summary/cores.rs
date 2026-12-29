@@ -2,6 +2,7 @@
 //! whose diverging bars share one zero, whose rows pick cores for the chart, and whose long
 //! middle folds away.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -346,7 +347,10 @@ fn core_row_el(
                 div()
                     .debug_selector(move || format!("sum-cores-name-text-{k}"))
                     .flex_none()
-                    .child(r.name.clone()),
+                    .child(covers::covered_name(
+                        covers::Alias::Core(r.uid),
+                        r.name.clone(),
+                    )),
             ),
     )
     .child(
@@ -377,7 +381,7 @@ fn core_row_el(
             .font_family(design::mono())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(moon(sign_color(p, r.total)))
-            .child(r.profit.clone()),
+            .child(crate::analytics::covered_pnl(r.profit.clone())),
     )
     .into_any_element()
 }
@@ -413,7 +417,7 @@ fn fold_row_el(
                 div()
                     .debug_selector(|| "sum-cores-fold-text".into())
                     .flex_none()
-                    .child(text.to_string()),
+                    .child(crate::analytics::covered_pnl(text.to_string())),
             )
         })
         .child(
