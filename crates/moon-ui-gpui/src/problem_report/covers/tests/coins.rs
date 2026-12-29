@@ -20,7 +20,7 @@ fn venue_privacy_follows_the_caption_source() {
 }
 
 /// Render all account columns even when the user's table has them hidden.
-pub(super) fn row(suffix: char, cx: &mut App) -> AnyElement {
+pub(in super::super) fn row(suffix: char, cx: &mut App) -> AnyElement {
     let cents = if suffix == 'A' { 0.21 } else { 0.22 };
     let entry = Entry::single(
         SharedScreenerRow {
@@ -66,7 +66,7 @@ pub(super) fn row(suffix: char, cx: &mut App) -> AnyElement {
 }
 
 /// Changing the account limit must leave the exchange maximum visible in the same frame.
-pub(super) fn ceiling(suffix: char, cx: &App) -> AnyElement {
+pub(in super::super) fn ceiling(suffix: char, cx: &App) -> AnyElement {
     let cap = if suffix == 'A' { 741. } else { 742. };
     let palette = MoonPalette::active(cx);
     moon_ui::h_flex()

@@ -18,6 +18,10 @@ impl CoreStatusView {
         view.update(cx, |panel, cx| {
             let model = panel.frame_updates(panel.backend.read(cx));
             assert_eq!(model.history.len(), 2);
+            // At the default width the localized failure prefix elides the private detail.
+            panel.updates_table_state.update(cx, |state, _| {
+                state.set_column_width("outcome", 440.);
+            });
             let palette = MoonPalette::active(cx);
             let tagged = model
                 .shares

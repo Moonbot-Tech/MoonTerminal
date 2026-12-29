@@ -2,7 +2,6 @@
 
 mod alerts;
 mod assets;
-mod coins;
 mod core_status;
 mod detached;
 mod dock;
@@ -13,6 +12,7 @@ mod renderer;
 mod report;
 mod shell;
 mod trade;
+use super::tests::coins;
 use super::{Alias, CoverMap, Kind, Plate, Refusal, ReportWindow, arm, covered_name, map, windows};
 use crate::{panels::registry, test_support::fixtures};
 use gpui::{

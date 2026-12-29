@@ -1,5 +1,7 @@
 //! Frame lifecycle checks use a real cached GPUI child and the native stamp element.
 
+pub(super) mod coins;
+
 use super::{Alias, Kind, Plate, Refusal, arm, covered_name, map};
 use gpui::{
     AnyView, AppContext, Context, Entity, IntoElement, ParentElement, Render, StyleRefinement,
