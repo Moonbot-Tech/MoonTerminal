@@ -191,6 +191,8 @@ fn restart_retries_the_busy_writer_with_trade_commands_intact() {
         restarted.apply(cmd, 2000);
     }
     assert!(restarted.tasks[&key].knows(trade));
+    // The store opens on its own thread and a read waits for it only briefly.
+    restarted.cache.sync(Duration::from_secs(600)).unwrap();
     assert!(
         restarted
             .peek(trade, 0, 0, Box::new(|_: &str| TickValue::Base))
