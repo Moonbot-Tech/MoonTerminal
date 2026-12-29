@@ -663,8 +663,8 @@ pub(super) fn core_status_table(
         empty,
         scope_marker::scope_empty_text(Some(marker), t!("core_status.empty").to_string()),
         p,
-        cx,
         block,
+        None,
         MoonDataTable::new(id, row_count, move |ix, _window, app| match &lines[ix] {
             FlatLine::Section(section) => {
                 // The column COUNT is all a heading needs now. It used to need the column

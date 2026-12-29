@@ -35,8 +35,8 @@ impl Render for Probe {
                 false,
                 "",
                 MoonPalette::active(cx),
-                cx,
                 &crate::panels::common::tests::instance("Orders~ab12"),
+                None,
                 table,
             ))
             .child(
@@ -103,9 +103,9 @@ impl Render for ScrollProbe {
             false,
             "",
             MoonPalette::active(cx),
-            cx,
             &crate::panels::common::tests::instance("Orders~ab12"),
-            table.track_scroll(&self.0),
+            Some(self.0.clone()),
+            table,
         ))
     }
 }
@@ -136,4 +136,101 @@ fn tablefix_scroll_preserves_motion_until_the_end(cx: &mut gpui::TestAppContext)
     });
     assert_eq!(scroll.offset().y, -end);
     assert_eq!(f32::from(end) % row, 0.);
+}
+
+/// A report-style table with retained widths and independently scrollable rows.
+struct Viewport {
+    state: gpui::Entity<moon_ui::MoonDataTableState>,
+    scroll: moon_ui::MoonVirtualListScrollHandle,
+    count: usize,
+    width: f32,
+}
+
+impl Render for Viewport {
+    /// Keep the real horizontal gutter and clipping rules, even for an empty result.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let table = MoonDataTable::new("viewport", self.count, |_, _, _| {
+            MoonDataRow::new([moon_ui::MoonDataCell::text("XALPHA")])
+        })
+        .state(&self.state)
+        .columns([moon_ui::MoonDataTableColumn::new(
+            "coin", "Coin", self.width,
+        )])
+        .width_policy(moon_ui::MoonDataTableWidthPolicy::Preserve)
+        .horizontal_scrollbar_visibility(moon_ui::MoonScrollbarVisibility::Always);
+        moon_ui::v_flex().size_full().child(host(
+            "viewport-host",
+            self.count == 0,
+            "",
+            MoonPalette::active(cx),
+            &crate::panels::common::tests::instance("Report"),
+            Some(self.scroll.clone()),
+            table,
+        ))
+    }
+}
+
+/// A bar attached to the content misses the first two clicks. An occluding bar eats the wheel.
+#[gpui::test]
+fn vertical_track_stays_on_the_visible_edge(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, Modifiers, MouseButton, ScrollDelta, ScrollWheelEvent, point};
+
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    for (count, width) in [(0, 900.), (2, 900.), (100, 900.), (100, 120.)] {
+        let state = cx.new(|_| moon_ui::MoonDataTableState::new());
+        let horizontal = state.read_with(cx, |s, _| s.horizontal_scroll_handle());
+        let scroll = moon_ui::MoonVirtualListScrollHandle::new();
+        let rows = scroll.0.borrow().base_handle.clone();
+        let mut view = crate::test_scale::draw_at(
+            cx,
+            (360., 223.),
+            2.,
+            Viewport {
+                state,
+                scroll,
+                count,
+                width,
+            },
+        );
+        let slot = view.debug_bounds("table-slot").expect("table slot");
+        assert_eq!(horizontal.bounds(), slot);
+        assert_eq!(horizontal.max_offset().x > px(0.), width > 360.);
+        if count < 3 {
+            assert!(view.debug_bounds("table-vertical-bar").is_none());
+            continue;
+        }
+        let gutter = if width > 360. {
+            moon_ui::MOON_SCROLLBAR_TRACK
+        } else {
+            0.
+        };
+        for fraction in [0., 0.5, 1.] {
+            horizontal.set_offset(point(-horizontal.max_offset().x * fraction, px(0.)));
+            rows.set_offset(point(px(0.), px(0.)));
+            view.update(|w, cx| {
+                w.refresh();
+                let _ = w.draw(cx);
+            });
+            let bar = view
+                .debug_bounds("table-vertical-bar")
+                .expect("vertical bar");
+            assert_eq!(bar.right(), slot.right());
+            assert_eq!(bar.top(), rows.bounds().top());
+            assert_eq!(bar.bottom(), slot.bottom() - px(gutter));
+            let edge = point(bar.center().x, bar.bottom() - px(2.));
+            view.simulate_mouse_move(edge, None, Modifiers::none());
+            view.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+            view.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+            view.simulate_frame();
+            assert_eq!(rows.offset().y, -rows.max_offset().y);
+            view.simulate_event(ScrollWheelEvent {
+                position: edge,
+                delta: ScrollDelta::Pixels(point(px(0.), px(7.))),
+                ..Default::default()
+            });
+            view.simulate_frame();
+            assert_eq!(rows.offset().y, -rows.max_offset().y + px(7.));
+        }
+    }
 }

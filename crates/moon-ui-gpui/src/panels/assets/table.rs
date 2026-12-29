@@ -1364,8 +1364,8 @@ pub(super) fn assets_table(
         empty,
         empty_msg,
         p,
-        cx,
         &panel.block,
+        None,
         MoonDataTable::new(id, row_count, move |ix, _window, app| {
             let e = &table_rows[ix];
             // Hyperliquid orders and catalog markets use indexed names such as `@151`, while
