@@ -1338,7 +1338,7 @@ fn assets_columns(visible: &[AssetCol]) -> Vec<MoonDataTableColumn> {
     visible.iter().map(|c| c.column()).collect()
 }
 
-/// Assets table with caller-supplied empty-state copy for the current scope.
+/// Use the owning panel's block and column state for the current scope.
 ///
 /// `visible` is the field set in canonical order; the row builder emits its cells in exactly that
 /// order, so a hidden field costs no cell.
@@ -1347,7 +1347,7 @@ pub(super) fn assets_table(
     rows: Rc<Vec<AssetEntry>>,
     order_marks: Rc<super::collect::OrderMarks>,
     visible: Rc<Vec<AssetCol>>,
-    state: &Entity<MoonDataTableState>,
+    panel: &AssetsView,
     empty_msg: String,
     cx: &Context<AssetsView>,
 ) -> impl IntoElement {
@@ -1365,7 +1365,7 @@ pub(super) fn assets_table(
         empty_msg,
         p,
         cx,
-        None,
+        &panel.block,
         MoonDataTable::new(id, row_count, move |ix, _window, app| {
             let e = &table_rows[ix];
             // Hyperliquid orders and catalog markets use indexed names such as `@151`, while
@@ -1376,7 +1376,7 @@ pub(super) fn assets_table(
             assets_row(e, &row_cols, &view, p, on_sale, open_orders, app)
         })
         .columns(assets_columns(&visible))
-        .state(state)
+        .state(&panel.table_state)
         .style(design::table_style(p))
         // A header click re-sorts the cached rows; the action column is not sortable.
         .on_sort(move |key, ascending, _window, app| {

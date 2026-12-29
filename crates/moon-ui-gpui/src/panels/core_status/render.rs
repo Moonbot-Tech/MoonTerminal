@@ -99,6 +99,7 @@ impl Render for CoreStatusView {
                         &self.table_state,
                         // The table helper must not read this view while it is rendering.
                         &self.backend,
+                        &self.block,
                         &marker,
                         self.core_selection.clone(),
                         &floors,

@@ -157,7 +157,7 @@ impl Render for AssetsView {
             entries,
             self.order_marks.clone(),
             Rc::new(self.visible_cols()),
-            &self.table_state,
+            self,
             empty_msg,
             cx,
         );

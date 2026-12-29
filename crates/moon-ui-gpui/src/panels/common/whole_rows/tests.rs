@@ -36,7 +36,7 @@ impl Render for Probe {
                 "",
                 MoonPalette::active(cx),
                 cx,
-                None,
+                &crate::panels::common::tests::instance("Orders~ab12"),
                 table,
             ))
             .child(
@@ -104,8 +104,8 @@ impl Render for ScrollProbe {
             "",
             MoonPalette::active(cx),
             cx,
-            Some(self.0.clone()),
-            table,
+            &crate::panels::common::tests::instance("Orders~ab12"),
+            table.track_scroll(&self.0),
         ))
     }
 }

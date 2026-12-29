@@ -479,7 +479,7 @@ impl Render for CoinsPanel {
                     t!("screener.empty_no_data").to_string(),
                     p,
                     cx,
-                    None,
+                    &self.block,
                     MoonDataTable::new(TABLE_ID, order.len(), move |ix, _w, _app| {
                         match order.get(ix).and_then(|i| rows.get(*i)) {
                             Some(entry) => table::coins_row(entry, &row_columns, &style).selected(

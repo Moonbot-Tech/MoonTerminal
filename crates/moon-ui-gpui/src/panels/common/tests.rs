@@ -442,6 +442,7 @@ pub(in crate::panels) fn instance(name: &str) -> crate::panels::instance::BlockC
 struct FooterDock {
     panel: Option<gpui::AnyView>,
     width: f32,
+    height: Option<f32>,
 }
 
 impl gpui::Render for FooterDock {
@@ -455,7 +456,7 @@ impl gpui::Render for FooterDock {
         gpui::div()
             .debug_selector(|| "footer-slot".into())
             .w(gpui::px(self.width))
-            .h(gpui::px(425.))
+            .h(gpui::px(self.height.unwrap_or(425.)))
             .overflow_hidden()
             .children(self.panel.clone())
     }
@@ -477,6 +478,14 @@ pub(super) fn record_figure(bounds: FigureBounds, clip: FigureBounds, painted: b
 }
 
 impl PanelTest {
+    /// Resize the slot without replacing the panel or its scroll handles.
+    pub(in crate::panels) fn set_height(&mut self, height: f32) {
+        self.host.update(&mut self.app, |host, cx| {
+            host.height = Some(height);
+            cx.notify();
+        });
+    }
+
     /// Cover the longest translations by drawing all eight languages at both pixel scales.
     pub(in crate::panels) fn check_figures<P: gpui::Render>(
         &mut self,
