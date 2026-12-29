@@ -1397,7 +1397,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         crate::update::UpdateController::start_polling(&updater, cx);
     }
-    // Does nothing until the user has installed the library from the tuner's "Backtest" page.
+    // Does nothing until the tuner's "Backtest" page has installed the library.
     crate::analytics::keep_backtest_library_current();
     let mut notices = profile_notices(moon_core::config::config_problems());
     if update_recovered {

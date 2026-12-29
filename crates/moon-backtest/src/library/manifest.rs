@@ -4,8 +4,11 @@
 //! MoonBacktest 1 <build>
 //! MoonBacktest.dll <bytes> <sha256>
 //! libMoonBacktest.so <bytes> <sha256>
-//! <ed25519 signature of the three lines above, their line feeds included>
+//! <ed25519 signature of the lines above, their line feeds included>
 //! ```
+//!
+//! The channel of Windows and Linux names two files, that of macOS one: the signature is the last
+//! line, whatever stands above it.
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -30,7 +33,7 @@ pub(super) struct Manifest {
 }
 
 impl Manifest {
-    /// Check the signature over the first three lines as received, then read them.
+    /// Check the signature over every line above it as received, then read them.
     ///
     /// Args:
     ///     raw: The file's bytes, line endings untouched — they are signed too.
@@ -40,12 +43,11 @@ impl Manifest {
     ///     The description, or why it is not one to act on.
     pub(super) fn verified(raw: &[u8], key: &[u8; 32]) -> Result<Self, InstallError> {
         let signed = raw
+            .trim_ascii_end()
             .iter()
-            .enumerate()
-            .filter(|(_, byte)| **byte == b'\n')
-            .nth(2)
-            .map(|(at, _)| at + 1)
-            .ok_or(InstallError::Format("fewer than four lines"))?;
+            .rposition(|byte| *byte == b'\n')
+            .map(|at| at + 1)
+            .ok_or(InstallError::Format("nothing above the signature"))?;
         let (body, signature) = raw.split_at(signed);
         let signature = std::str::from_utf8(signature)
             .ok()
@@ -57,7 +59,7 @@ impl Manifest {
         Self::parse(body)
     }
 
-    /// Read the three signed lines.
+    /// Read the signed lines.
     fn parse(body: &[u8]) -> Result<Self, InstallError> {
         let text = std::str::from_utf8(body).map_err(|_| InstallError::Format("not text"))?;
         let mut lines = text.lines().map(|line| line.split(' ').collect::<Vec<_>>());

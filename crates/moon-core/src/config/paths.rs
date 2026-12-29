@@ -1043,7 +1043,7 @@ pub fn local_cores_dir() -> PathBuf {
 }
 
 /// Where Moonbot's backtest library is installed, one directory per build. The installer creates it
-/// when the user asks for the library: naming the path leaves nothing on disk.
+/// when it downloads the library: naming the path leaves nothing on disk.
 pub fn backtest_library_dir() -> PathBuf {
     data_dir().join("backtest")
 }
