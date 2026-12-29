@@ -7,6 +7,7 @@ pub(crate) enum NodeData {
     /// Always-expanded, non-interactive heading for one canonical exchange section.
     Exchange {
         label: String,
+        private: bool,
         logo: Option<Arc<RenderImage>>,
     },
     /// Collapsible heading gathering the cores whose engine reported stopped, above every venue.

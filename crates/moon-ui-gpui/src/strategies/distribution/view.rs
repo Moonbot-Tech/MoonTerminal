@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+use crate::problem_report::covers::{Alias, covered_name, covered_whole};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
@@ -445,11 +446,9 @@ impl StrategiesView {
             )
             .child(div().text_color(moon(p.text_soft)).child(counts))
             .when_some(self.dist.stats.profit_error(), |el, error| {
-                el.child(
-                    div()
-                        .text_color(moon(p.red))
-                        .child(t!("strat.dist_profit_failed", error = error).to_string()),
-                )
+                el.child(div().text_color(moon(p.red)).child(covered_whole(
+                    t!("strat.dist_profit_failed", error = error).to_string(),
+                )))
             })
             .child(div().flex_1())
             .child(self.distribution_sort_switch(cx))
@@ -606,7 +605,7 @@ impl StrategiesView {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(slot.core_name.clone()),
+                            .child(covered_name(Alias::Core(core), slot.core_name.clone())),
                     )
                     .child(arrow(true))
                     .child(arrow(false)),
@@ -615,7 +614,7 @@ impl StrategiesView {
                 div()
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_muted))
-                    .child(slot.strategies.join(", ")),
+                    .child(covered_whole(slot.strategies.join(", "))),
             );
         if slot.lists_differ {
             left = left.child(

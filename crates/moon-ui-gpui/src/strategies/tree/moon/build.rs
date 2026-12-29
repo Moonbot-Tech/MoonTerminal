@@ -132,6 +132,7 @@ pub(crate) fn build(
                 exchange_id.clone(),
                 NodeData::Exchange {
                     label: label.clone(),
+                    private: venue.is_some_and(crate::problem_report::covers::private_venue),
                     logo,
                 },
             );

@@ -160,18 +160,25 @@ impl StrategiesView {
         // A selection whose cores have all disconnected still names itself, from the identity alone
         // (`venue_id_label`) or as the shared unidentified caption. Falling back to "all exchanges"
         // instead would leave an empty tree beside a trigger claiming nothing is filtered.
-        let exchange_text = match self.filter.exchange {
-            None => t!("strat.all_exchanges").to_string(),
+        let (exchange_text, private) = match self.filter.exchange {
+            None => (t!("strat.all_exchanges").to_string(), false),
             Some(selected) => pane
                 .exchanges
                 .iter()
-                .find(|(section, _)| *section == selected)
-                .map(|(_, label)| label.clone())
-                .unwrap_or_else(|| match selected {
-                    core_order::ExchangeSection::Venue(id) => crate::controls::venue_id_label(id),
-                    core_order::ExchangeSection::Unidentified => {
-                        crate::controls::venue_section_label(None)
-                    }
+                .find(|(section, _, _)| *section == selected)
+                .map(|(_, label, private)| (label.clone(), *private))
+                .unwrap_or_else(|| {
+                    (
+                        match selected {
+                            core_order::ExchangeSection::Venue(id) => {
+                                crate::controls::venue_id_label(id)
+                            }
+                            core_order::ExchangeSection::Unidentified => {
+                                crate::controls::venue_section_label(None)
+                            }
+                        },
+                        false,
+                    )
                 }),
         };
 
@@ -223,13 +230,14 @@ impl StrategiesView {
                                             "strat.search_tip"
                                         )),
                                     ))
-                                    .child(
+                                    .child(crate::problem_report::covers::covered_input(
+                                        &self.search,
                                         MoonInput::new("strat-search")
                                             .state(&self.search)
                                             .placeholder(t!("strat.search").to_string())
                                             .size(design::INPUT_SIZE)
                                             .cleanable(true),
-                                    ),
+                                    )),
                             )
                             .child(self.active_only_toggle(cx))
                             .child(settings),
@@ -243,7 +251,10 @@ impl StrategiesView {
                             .items_center()
                             .child(self.combo_kind(kind_text, &pane.kinds, cx))
                             .child(self.combo_dir(dir_text, cx))
-                            .child(self.combo_exchange(exchange_text, &pane.exchanges, cx))
+                            .child(crate::problem_report::covers::covered_if(
+                                private,
+                                self.combo_exchange(exchange_text, &pane.exchanges, cx),
+                            ))
                             .child({
                                 let (cc, ct) = self.default_target(store, cores);
                                 self.create_dropdown(cc, ct, cx)
@@ -564,7 +575,7 @@ impl StrategiesView {
     fn combo_exchange(
         &self,
         current: String,
-        exchanges: &[(core_order::ExchangeSection, String)],
+        exchanges: &[(core_order::ExchangeSection, String, bool)],
         cx: &Context<Self>,
     ) -> AnyElement {
         use moon_core::session::core_order::ExchangeSection;
@@ -587,7 +598,7 @@ impl StrategiesView {
                     }
                 }),
         );
-        for (section, label) in exchanges {
+        for (section, label, _) in exchanges {
             let section = *section;
             let view = view.clone();
             // Keyed by IDENTITY, not by the caption: an element id built from a localized or

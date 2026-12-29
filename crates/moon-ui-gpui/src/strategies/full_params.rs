@@ -378,7 +378,12 @@ impl StrategiesView {
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(moon(p.text))
-                                    .child(title.clone()),
+                                    .child(crate::problem_report::covers::covered_if(
+                                        crate::problem_report::covers::active()
+                                            && section.is_some()
+                                            && !super::sections::known_heading(title),
+                                        title.clone(),
+                                    )),
                             )
                             .child(
                                 div()

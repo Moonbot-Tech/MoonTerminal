@@ -28,6 +28,23 @@ const UNCHANGED_OPACITY: f32 = 0.4;
 const CHIP_CAP: usize = 60;
 
 impl StrategiesView {
+    /// Unconfirmed list entries can still be arbitrary drafts. A catalogue or trade confirms a coin.
+    pub(super) fn private_coin(&self, coin: &str) -> bool {
+        crate::problem_report::covers::active()
+            && !self
+                .dist
+                .stats
+                .coin_stats()
+                .is_some_and(|stats| stats.contains_key(coin))
+            && !self
+                .dist
+                .cache
+                .as_ref()
+                .and_then(|(_, board)| board.as_ref().as_ref().ok())
+                .and_then(|board| board.universe.as_ref())
+                .is_some_and(|coins| coins.binary_search_by(|key| key.as_str().cmp(coin)).is_ok())
+    }
+
     /// One list of one core as a wrapped line of chips; the blacklist sits on a red tint.
     pub(super) fn list_line(
         &self,
@@ -193,10 +210,11 @@ impl StrategiesView {
                     let tag = MoonTag::new().tone(tone);
                     // A coin the drafts take off the list stays in place, struck through, until
                     // Apply or Revert settles it.
-                    match edit {
+                    let tag = match edit {
                         Edit::Removed => tag.child(div().line_through().child(text)),
                         _ => tag.label(text),
-                    }
+                    };
+                    crate::problem_report::covers::covered_if(self.private_coin(&chip.coin), tag)
                 })
         }));
         if chips.len() > CHIP_CAP {

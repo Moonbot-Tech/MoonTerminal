@@ -991,7 +991,14 @@ impl StrategiesView {
                 } else {
                     div()
                         .text_color(moon(tone_color(f.tone)))
-                        .child(f.text)
+                        .child(match f.sum {
+                            Some(range) => crate::problem_report::covers::covered_span(
+                                crate::problem_report::covers::Kind::Sum,
+                                f.text,
+                                range,
+                            ),
+                            None => f.text.into_any_element(),
+                        })
                         .into_any_element()
                 };
                 div().flex_none().child(inner).into_any_element()
