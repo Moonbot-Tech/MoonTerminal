@@ -11,6 +11,7 @@ use std::time::Duration;
 
 /// Position every trigger at the origin so clicks never depend on translated widths.
 enum Trigger {
+    Figure,
     Coins,
     Native,
     Button,
@@ -22,6 +23,19 @@ impl Render for Trigger {
     /// Use the same last-child marker as the Shell.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self {
+            Self::Figure => {
+                use crate::chartdx::auto_figures_sync::RowTitle;
+                use crate::panels::chart::line_card::{CardLine, line_card};
+                let line = CardLine {
+                    title: &RowTitle::Named("PRIVATE_A".into()),
+                    tag: None,
+                    tf: moon_core::config::auto_figures::TfId::H1,
+                    touches: 3,
+                    born_ms: 0.,
+                    events: Default::default(),
+                };
+                line_card(&line, 1000., moon_ui::MoonPalette::active(cx), cx)
+            }
             Self::Coins => crate::controls::coin_search::render_popup(
                 "report-coins",
                 crate::controls::coin_search::CoinResults::Query(Vec::new()),
@@ -90,6 +104,21 @@ fn capture(app: &mut HeadlessAppContext, handle: AnyWindowHandle) -> Result<Cove
         .expect("draw");
     app.update_window(handle, |_, window, cx| capture.take_union(window, cx))
         .expect("union")
+}
+
+/// A custom line title is private even when the chart's permanent row labels are off.
+#[test]
+fn named_figure_hover_refuses_the_picture() {
+    fixtures::on_visual_stack(|| {
+        crate::test_locale::warm();
+        let (mut app, glyphs) = recorder(1.);
+        let handle = open(&mut app, |_, _| Trigger::Figure);
+        assert_eq!(
+            capture(&mut app, handle).unwrap_err(),
+            Refusal::UnwrappedLayer
+        );
+        assert!(glyphs.borrow().iter().any(|g| g.text.contains("PRIVATE_A")));
+    });
 }
 
 /// A sole-core heading sits outside the root's menu registry. Its inline layer must refuse.
