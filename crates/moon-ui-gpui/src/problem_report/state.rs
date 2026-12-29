@@ -391,6 +391,9 @@ impl Draft {
     pub fn revealed(&mut self, number: u64, ok: bool) {
         if self.saved.as_ref().is_some_and(|(n, _)| *n == number) {
             self.folder_failed = !ok;
+            if ok && self.outcome == Outcome::NoFolder {
+                self.outcome = Outcome::Shown;
+            }
         }
     }
 

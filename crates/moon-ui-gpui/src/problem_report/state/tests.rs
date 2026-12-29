@@ -369,6 +369,24 @@ fn disconnected_draft_is_replaced_without_losing_words() {
     assert!(matches!(rx.try_recv(), Ok(Command::Retake(2, None))));
 }
 
+/// A successful retry of the original reveal makes New report available without another save.
+#[test]
+fn retrying_the_first_folder_failure_marks_the_report_shown() {
+    let (mut d, _rx) = draft(1);
+    d.update(Update::Offers(0, vec![], vec![]));
+    d.update(preview(0, false));
+    d.request();
+    let delivery = d.update(saved(0, true)).expect("delivery");
+    d.delivered(&delivery.valid, Outcome::NoFolder);
+    d.revealed(7, false);
+    assert!(d.folder_failed);
+    d.revealed(6, true);
+    assert_eq!(d.outcome, Outcome::NoFolder);
+    d.revealed(7, true);
+    assert_eq!(d.outcome, Outcome::Shown);
+    assert!(!d.folder_failed);
+}
+
 /// A failed reveal cannot revoke a valid paste or hide New report after reopening on Linux.
 #[test]
 fn revealing_preserves_copy_and_shown_until_an_edit() {
