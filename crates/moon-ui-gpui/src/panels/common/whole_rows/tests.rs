@@ -194,12 +194,22 @@ fn vertical_track_stays_on_the_visible_edge(cx: &mut gpui::TestAppContext) {
             },
         );
         let slot = view.debug_bounds("table-slot").expect("table slot");
+        assert!(view.debug_bounds("table-vertical-bar").is_none());
+        view.simulate_event(ScrollWheelEvent {
+            position: slot.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-7.))),
+            ..Default::default()
+        });
+        view.simulate_frame();
         assert_eq!(horizontal.bounds(), slot);
         assert_eq!(horizontal.max_offset().x > px(0.), width > 360.);
         if count < 3 {
             assert!(view.debug_bounds("table-vertical-bar").is_none());
+            assert!(view.debug_bounds("table-inactive-bar").is_none());
             continue;
         }
+        assert_eq!(rows.offset().y, px(-7.));
+        assert!(view.debug_bounds("table-vertical-bar").is_some());
         let gutter = if width > 360. {
             moon_ui::MOON_SCROLLBAR_TRACK
         } else {
@@ -220,6 +230,8 @@ fn vertical_track_stays_on_the_visible_edge(cx: &mut gpui::TestAppContext) {
             assert_eq!(bar.bottom(), slot.bottom() - px(gutter));
             let edge = point(bar.center().x, bar.bottom() - px(2.));
             view.simulate_mouse_move(edge, None, Modifiers::none());
+            view.simulate_frame();
+            assert_eq!(view.debug_bounds("table-vertical-bar"), Some(bar));
             view.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
             view.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
             view.simulate_frame();
@@ -232,5 +244,8 @@ fn vertical_track_stays_on_the_visible_edge(cx: &mut gpui::TestAppContext) {
             view.simulate_frame();
             assert_eq!(rows.offset().y, -rows.max_offset().y + px(7.));
         }
+        view.simulate_mouse_move(point(px(-1.), px(-1.)), None, Modifiers::none());
+        view.simulate_frame();
+        assert!(view.debug_bounds("table-vertical-bar").is_none());
     }
 }

@@ -7,6 +7,7 @@ use moon_ui::{MoonDataTable, MoonPalette, MoonVirtualListScrollHandle};
 use crate::design;
 
 mod scrollbar;
+pub(crate) use scrollbar::vertical as vertical_bar;
 
 /// Leave the unused fraction below the last complete row.
 fn fitted_height(height: f32, header: f32, row: f32) -> f32 {
@@ -48,7 +49,8 @@ struct TableHost {
 }
 
 impl RenderOnce for TableHost {
-    /// Keep a panel-owned position when supplied, otherwise retain it for this table's lifetime.
+    /// Keep a panel-owned position when supplied. The fallback lasts while the table is drawn
+    /// and is scoped to the owning view's GPUI element path, including its copy identity.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scroll = self.scroll.unwrap_or_else(|| {
             window
@@ -67,7 +69,7 @@ impl RenderOnce for TableHost {
             table.into_any_element()
         };
         super::data_table_host(self.id, self.empty, self.message, self.palette, cx, content)
-            .child(scrollbar::vertical(scroll, self.palette))
+            .child(vertical_bar(scroll, self.palette))
     }
 }
 
