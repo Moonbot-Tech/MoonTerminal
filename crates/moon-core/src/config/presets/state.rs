@@ -79,7 +79,7 @@ fn live_blocks<'de, D: serde::Deserializer<'de>>(de: D) -> Result<BlocksSection,
                 Ok(entry) if blocks.entries.len() < 64 => {
                     blocks.entries.insert(name.clone(), entry);
                 }
-                _ => log::warn!("ignoring invalid or excess live block {name:?}"),
+                _ => log::warn!("ignoring invalid or excess live block"),
             }
         }
     } else if raw.get("entries").is_some() || !raw.is_object() {

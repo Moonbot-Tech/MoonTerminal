@@ -616,8 +616,8 @@ fn all_offline_scope_falls_back_to_its_configured_universe() {
     );
 }
 
-/// Forcing `panels/report/mod.rs:ReportPanel::query_core_uids` to always pass a true sentinel flag would
-/// blank a starting group's Report even though no configured core universe exists yet.
+/// Forcing either Report query to be scoped blanks a starting group with no cores.
+/// Ignoring a copy's table settings would instead show every core when none match.
 #[test]
 fn starting_scope_without_configured_cores_stays_unfiltered() {
     let session = resolve_group_scope(WorkspaceMode::Classic, None, &[], RetainedCoreScope::All)
@@ -637,8 +637,18 @@ fn starting_scope_without_configured_cores_stays_unfiltered() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        report_code.contains("query_core_ids(scope.ids().to_vec(), scope.membership_total() > 0)"),
-        "Report must preserve the membership-total sentinel flag for a starting empty group"
+        report_code.contains(
+            "let scoped = scope.membership_total() > 0 || self.block.table(b).is_some();"
+        ),
+        "Report must respect both group membership and explicit table settings"
+    );
+    assert!(
+        report_code.contains("Some(ids) => query_core_ids(ids, scoped)"),
+        "the narrowed Report query must use the scope flag"
+    );
+    assert!(
+        report_code.contains("None => query_core_ids(scope.ids().to_vec(), scoped)"),
+        "the full Report query must use the scope flag"
     );
 }
 
