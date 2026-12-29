@@ -649,80 +649,88 @@ impl Render for Report {
         } else {
             t!("problem_report.title")
         };
-        let mut root =
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(Self::key))
-                .capture_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| {
+        let mut root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Copy, _, cx| {
+                this.changed_clipboard(cx)
+            }))
+            .capture_action(
+                cx.listener(|this, _: &gpui_component::input::Cut, _, cx| {
                     this.changed_clipboard(cx)
-                }))
-                .capture_action(cx.listener(|this, _: &gpui_component::input::Cut, _, cx| {
-                    this.changed_clipboard(cx)
-                }))
-                .bg(moon(p.window))
-                .text_color(moon(p.text))
-                .font_family(design::ui_font())
-                .text_size(design::t_body_step_px(cx, -1.))
-                .line_height(px(19.))
-                .child(
-                    row()
-                        .flex_none()
-                        .h(px(38.))
-                        .pl(px(20.))
-                        .pr(px(12.))
-                        .gap(px(8.))
-                        .bg(moon(p.shell_high))
-                        .border_b_1()
-                        .border_color(moon(p.border_soft))
-                        .debug_selector(|| "report-header".into())
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(design::t_body_step_px(cx, -0.5))
-                                .debug_selector(|| "report-heading".into())
-                                .child(title.to_string()),
-                        )
-                        .when(
-                            matches!(layer, Layer::Editor | Layer::Names) && !d.automatic,
-                            |r| {
-                                r.child(
-                                    div()
-                                        .font_family(design::mono())
-                                        .ml(px(4.))
-                                        .text_size(design::t_body_step_px(cx, -2.))
-                                        .debug_selector(|| "report-clock".into())
-                                        .text_color(moon(readable(p.text_muted, p.shell_high)))
-                                        .child(clock(d.at)),
-                                )
-                            },
-                        )
-                        .child(div().flex_1())
-                        .when(layer == Layer::Preview, |r| {
-                            r.child(
-                                div().debug_selector(|| "report-back".into()).child(
-                                    link("report-back", t!("problem_report.back").to_string(), cx)
-                                        .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx)))
-                                        .render(),
-                                ),
+                }),
+            )
+            .bg(moon(p.window))
+            .text_color(moon(p.text))
+            .font_family(design::ui_font())
+            .text_size(design::t_body_step_px(cx, -1.))
+            .line_height(px(19.))
+            .child(
+                row()
+                    .flex_none()
+                    .h(px(38.))
+                    .pl(px(20.))
+                    .pr(px(12.))
+                    .gap(px(8.))
+                    .bg(moon(p.shell_high))
+                    .border_b_1()
+                    .border_color(moon(p.border_soft))
+                    .debug_selector(|| "report-header".into())
+                    .child(
+                        moon_ui::MoonWindowFrame::tool("problem-report-title", 0.)
+                            .drag_handle()
+                            .flex()
+                            .flex_1()
+                            .h_full()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(design::t_body_step_px(cx, -0.5))
+                                    .debug_selector(|| "report-heading".into())
+                                    .child(title.to_string()),
                             )
-                        })
-                        .child(
-                            MoonButton::new("report-close")
-                                .ghost()
-                                .small()
-                                .tab_stop(true)
-                                .icon("icons/close.svg")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.dismiss(window, cx);
-                                }))
-                                .render(),
-                        ),
-                );
+                            .when(
+                                matches!(layer, Layer::Editor | Layer::Names) && !d.automatic,
+                                |r| {
+                                    r.child(
+                                        div()
+                                            .font_family(design::mono())
+                                            .ml(px(4.))
+                                            .text_size(design::t_body_step_px(cx, -2.))
+                                            .debug_selector(|| "report-clock".into())
+                                            .text_color(moon(readable(p.text_muted, p.shell_high)))
+                                            .child(clock(d.at)),
+                                    )
+                                },
+                            ),
+                    )
+                    .when(layer == Layer::Preview, |r| {
+                        r.child(
+                            div().debug_selector(|| "report-back".into()).child(
+                                link("report-back", t!("problem_report.back").to_string(), cx)
+                                    .on_click(cx.listener(|this, _, w, cx| this.dismiss(w, cx)))
+                                    .render(),
+                            ),
+                        )
+                    })
+                    .child(
+                        MoonButton::new("report-close")
+                            .ghost()
+                            .small()
+                            .tab_stop(true)
+                            .icon("icons/close.svg")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dismiss(window, cx);
+                            }))
+                            .render(),
+                    ),
+            );
         match layer {
             Layer::Editor | Layer::Names | Layer::Picture(_) => {
                 root = root

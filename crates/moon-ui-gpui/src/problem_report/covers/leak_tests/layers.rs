@@ -54,7 +54,7 @@ fn open(
     app.open_window(size(px(620.), px(400.)), |window, cx| {
         let trigger = build(window, cx);
         let view = cx.new(|_| trigger);
-        cx.new(|cx| Root::new(view, window, cx).bordered(false))
+        cx.new(|cx| crate::window::windowing::frame(Root::new(view, window, cx).bordered(false)))
     })
     .expect("open layer fixture")
     .into()

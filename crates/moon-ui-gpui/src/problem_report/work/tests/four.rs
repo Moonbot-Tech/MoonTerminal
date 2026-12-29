@@ -34,9 +34,19 @@ impl Render for Panel {
     }
 }
 
+/// Only this isolated process has native clients. Normal GPUI test windows have no HWND.
+pub(in crate::problem_report::work) fn native_handle(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(native) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
+        return None;
+    };
+    Some(native.hwnd.get())
+}
+
 /// Keep the clients inactive below existing windows, compensating for native resize margins.
 fn show(window: &Window) {
-    let hwnd = HWND(windowing::window_hwnd(window).unwrap() as *mut _);
+    let hwnd = HWND(native_handle(window).expect("native client") as *mut _);
     // SAFETY: this test owns the live HWND and borrows only local, writable rectangles.
     unsafe {
         SetWindowSubclass(hwnd, Some(probe::observe), 1, 0)
@@ -96,7 +106,7 @@ fn four_windows() {
                     .open_window(opts, move |window, cx| {
                         show(window);
                         let panel = cx.new(|_| Panel(owner));
-                        cx.new(|cx| Root::new(panel, window, cx).bordered(false))
+                        cx.new(|cx| windowing::frame(Root::new(panel, window, cx).bordered(false)))
                     })
                     .unwrap();
                 backend.update(app, |b, _| {

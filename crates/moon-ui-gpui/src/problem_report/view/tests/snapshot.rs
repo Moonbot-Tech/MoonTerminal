@@ -60,7 +60,7 @@ fn capture() {
     assert!(!output.exists());
     let _locale = crate::test_locale::force(if name == "es" { "es" } else { "ru" });
     gpui_platform::application()
-        .with_assets(moon_ui::MoonAssets)
+        .with_assets(crate::problem_report::TerminalAssets)
         .run(move |app| {
             moon_ui::init(app);
             MoonTheme::install_config(
@@ -100,7 +100,7 @@ fn capture() {
                         window.on_next_frame(|_, app| app.quit());
                     });
                 });
-                host
+                app.new(|cx| crate::window::windowing::frame(moon_ui::Root::new(host, window, cx)))
             })
             .expect("fixture window");
         });

@@ -264,6 +264,10 @@ impl Render for CoreStatusView {
                 let model = self.frame_chart(self.backend.read(cx));
                 let model = model.as_ref().as_ref()?;
                 let now_sec = moon_chart::paint::now_unix_ms() as i64 / 1000;
+                #[cfg(test)]
+                let now_sec = cx
+                    .try_global::<super::leak_fixture::ChartClock>()
+                    .map_or(now_sec, |clock| clock.0);
                 Some(chart::server_chart(
                     &model.points,
                     &model.ping_points,

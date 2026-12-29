@@ -96,7 +96,8 @@ pub(crate) fn intercept(
         let b = backend.read(cx);
         let bindings = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
         let kind = kind_of(b, window.window_handle());
-        if panel_key(kind, &ev.keystroke, bindings, window.is_text_input_active()) {
+        let typing = window.is_text_input_active();
+        if panel_key(kind, &ev.keystroke, bindings, typing) {
             // Stopped keystrokes may never reach the panel's capture listener.
             crate::window::detached::interrupt_books_chord(window, cx);
             if !ev.is_held {

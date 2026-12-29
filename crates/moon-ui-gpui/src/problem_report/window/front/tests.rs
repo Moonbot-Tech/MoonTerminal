@@ -117,7 +117,8 @@ fn report_remaps_do_not_steal_copy_cut_or_paste(cx: &mut gpui::TestAppContext) {
     let handle = cx.open_window(size(px(400.), px(100.)), |w, cx| {
         let field = cx.new(|cx| MoonTextAreaState::new(w, cx).default_value("UNIT_01"));
         field.update(cx, |input, cx| input.focus(w, cx));
-        Field(field)
+        let editor = cx.new(|_| Field(field));
+        moon_ui::Root::new(editor, w, cx)
     });
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.update(|w, app| {
@@ -137,14 +138,18 @@ fn report_remaps_do_not_steal_copy_cut_or_paste(cx: &mut gpui::TestAppContext) {
     );
     visual.simulate_keystrokes(&format!("{key}-x"));
     handle
-        .update(cx, |field, _, app| {
+        .update(cx, |root, _, app| {
+            let view = root.view().clone().downcast::<Field>().expect("field");
+            let field = view.read(app);
             assert!(field.0.read(app).value().is_empty())
         })
         .expect("cut");
     cx.write_to_clipboard(ClipboardItem::new_string("UNIT_02".into()));
     visual.simulate_keystrokes(&format!("{key}-v"));
     handle
-        .update(cx, |field, _, app| {
+        .update(cx, |root, _, app| {
+            let view = root.view().clone().downcast::<Field>().expect("field");
+            let field = view.read(app);
             assert_eq!(field.0.read(app).value().as_ref(), "UNIT_02")
         })
         .expect("paste");

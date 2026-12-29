@@ -1555,6 +1555,7 @@ impl RenderOnce for FaultCard {
             .trigger(trigger)
             .content(
                 v_flex()
+                    .id("core-status-fault-content")
                     .gap_2()
                     .child(
                         div()

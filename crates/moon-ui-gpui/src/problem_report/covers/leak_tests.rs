@@ -777,6 +777,13 @@ fn every_surface_has_a_leak_fixture() {
                     window.remove_window();
                 })
                 .expect("group");
+                for window in app.windows() {
+                    app.update_window(window, |_, w, _| w.remove_window())
+                        .expect("close Report");
+                }
+                app.run_until_parked();
+                drop(backend);
+                app.run_until_parked();
             });
         },
     );

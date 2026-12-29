@@ -117,6 +117,10 @@ pub(super) fn capture_all(
 /// Resolve the native request while GPUI still owns the surface.
 #[cfg(windows)]
 fn native(window: &gpui::Window) -> Result<Native, NoPicture> {
+    #[cfg(test)]
+    if std::env::var_os("MOON_REPORT_SIZE").is_some() {
+        return super::tests::four::native_handle(window).ok_or(NoPicture::NotReadable);
+    }
     crate::window::windowing::window_hwnd(window).ok_or(NoPicture::NotReadable)
 }
 

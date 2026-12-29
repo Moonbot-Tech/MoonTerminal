@@ -59,6 +59,7 @@ fn report_rows() -> Vec<Option<Row>> {
     .into_iter()
     .map(|slot| {
         let (label, right) = match slot {
+            Slot::ReportProblem => (t!("problem_report.title"), None),
             Slot::TradeWindow(()) => (t!("trade_window.open"), Some(hint("enter"))),
             Slot::ShowOnChart => (t!("coin_menu.view_trades"), Some(hint("g"))),
             Slot::TradeLog(()) => (t!("report.trade_log.open"), Some(hint("l"))),

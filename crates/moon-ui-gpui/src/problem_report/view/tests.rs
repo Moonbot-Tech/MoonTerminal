@@ -73,6 +73,33 @@ const STATES: &[&str] = &[
     "nofolder",
 ];
 
+/// Mount editor inputs under the same focus and overlay root as a production report.
+fn editor_window(
+    app: &mut TestAppContext,
+    name: &'static str,
+    viewport: gpui::Size<gpui::Pixels>,
+    zoom: f32,
+) -> gpui::WindowHandle<moon_ui::Root> {
+    use gpui::AppContext as _;
+    app.open_window(viewport, |w, cx| {
+        w.set_content_zoom(zoom, cx);
+        let report = cx.new(|cx| fixture(name, w, cx));
+        crate::window::windowing::frame(moon_ui::Root::new(report, w, cx))
+    })
+}
+
+/// Reach the mounted editor after the root has dispatched input and layout.
+fn edit<T>(
+    handle: gpui::WindowHandle<moon_ui::Root>,
+    app: &mut TestAppContext,
+    action: impl FnOnce(&mut Report, &mut Window, &mut Context<Report>) -> T,
+) -> anyhow::Result<T> {
+    handle.update(app, |root, w, cx| {
+        let report = root.view().clone().downcast::<Report>().expect("report");
+        report.update(cx, |report, cx| action(report, w, cx))
+    })
+}
+
 /// An unmistakable striped surface gives the capture a top, bottom and both edges.
 fn offer(i: u64) -> Offer {
     let mut pixels = vec![245; 410 * 240 * 4];
@@ -261,7 +288,7 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
                 } else if count > 4 {
                     format!("UNIT_{uid}_{}", "W".repeat(80))
                 } else {
-                    format!("UNIT_{uid}")
+                    format!("UNIT_{uid:02}")
                 },
             })
             .collect(),
@@ -508,10 +535,7 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                 };
                 let height = (606. - 14.) / zoom - 24.;
                 let handle =
-                    cx.open_window(size(px(width * zoom), px(height * zoom)), |window, cx| {
-                        window.set_content_zoom(zoom, cx);
-                        fixture(case, window, cx)
-                    });
+                    editor_window(cx, case, size(px(width * zoom), px(height * zoom)), zoom);
                 let mut visual = VisualTestContext::from_window(handle.into(), cx);
                 for _ in 0..3 {
                     visual.update(|window, app| {
@@ -697,7 +721,7 @@ fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
 fn language_change_preserves_draft_and_export(cx: &mut TestAppContext) {
     let _locale = crate::test_locale::force("en");
     cx.update(moon_ui::init);
-    let handle = cx.open_window(size(px(620.), px(570.)), |w, cx| fixture("core", w, cx));
+    let handle = editor_window(cx, "core", size(px(620.), px(570.)), 1.);
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     let mut previous = None;
     for lang in ["en", "es"] {
@@ -710,20 +734,19 @@ fn language_change_preserves_draft_and_export(cx: &mut TestAppContext) {
             visual.window_title(),
             Some(t!("problem_report.title").to_string())
         );
-        handle
-            .update(cx, |report, _, app| {
-                let state = report.session.borrow();
-                assert_eq!(report.input.read(app).value().as_ref(), "XALPHA");
-                let title = object(&state.draft).expect("fault").0;
-                assert!(title.contains(&*t!("core_status.fault.short.no_response")));
-                let text = &state.draft.preview.as_ref().expect("preview").text;
-                if let Some((old_title, old_text)) = previous.take() {
-                    assert_ne!(title, old_title);
-                    assert!(Arc::ptr_eq(text, &old_text));
-                }
-                previous = Some((title, text.clone()));
-            })
-            .expect("report");
+        edit(handle, cx, |report, _, app| {
+            let state = report.session.borrow();
+            assert_eq!(report.input.read(app).value().as_ref(), "XALPHA");
+            let title = object(&state.draft).expect("fault").0;
+            assert!(title.contains(&*t!("core_status.fault.short.no_response")));
+            let text = &state.draft.preview.as_ref().expect("preview").text;
+            if let Some((old_title, old_text)) = previous.take() {
+                assert_ne!(title, old_title);
+                assert!(Arc::ptr_eq(text, &old_text));
+            }
+            previous = Some((title, text.clone()));
+        })
+        .expect("report");
     }
     visual.update(|w, _| w.remove_window());
 }
@@ -734,25 +757,24 @@ fn enlarged_picture_returns_to_its_opener(cx: &mut TestAppContext) {
     let _locale = crate::test_locale::force("en");
     cx.update(moon_ui::init);
     for preview in [false, true] {
-        let handle = cx.open_window(size(px(620.), px(570.)), |w, cx| fixture("default", w, cx));
-        let (zoom, work) = handle
-            .update(cx, |report, w, cx| {
+        let handle = editor_window(cx, "default", size(px(620.), px(570.)), 1.);
+        let (zoom, work) = edit(handle, cx, |report, w, cx| {
+            if preview {
+                report.layer(Layer::Preview, w, cx);
+            }
+            let work = w.display(cx).expect("display").visible_bounds();
+            report.layer(
                 if preview {
-                    report.layer(Layer::Preview, w, cx);
-                }
-                let work = w.display(cx).expect("display").visible_bounds();
-                report.layer(
-                    if preview {
-                        Layer::PreviewPicture(Shot(0))
-                    } else {
-                        Layer::Picture(Shot(0))
-                    },
-                    w,
-                    cx,
-                );
-                (report.enlargement.expect("own window"), work)
-            })
-            .expect("report");
+                    Layer::PreviewPicture(Shot(0))
+                } else {
+                    Layer::Picture(Shot(0))
+                },
+                w,
+                cx,
+            );
+            (report.enlargement.expect("own window"), work)
+        })
+        .expect("report");
         assert_ne!(zoom, AnyWindowHandle::from(handle));
         let mut visual = VisualTestContext::from_window(zoom, cx);
         visual.update(|w, app| {
@@ -767,24 +789,23 @@ fn enlarged_picture_returns_to_its_opener(cx: &mut TestAppContext) {
         }
         cx.run_until_parked();
         assert!(!cx.windows().contains(&zoom));
-        handle
-            .update(cx, |report, w, cx| {
-                assert_eq!(
-                    report.session.borrow().layer,
-                    if preview {
-                        Layer::Preview
-                    } else {
-                        Layer::Editor
-                    }
-                );
-                assert!(report.enlargement.is_none());
+        edit(handle, cx, |report, w, cx| {
+            assert_eq!(
+                report.session.borrow().layer,
                 if preview {
-                    report.dismiss(w, cx);
+                    Layer::Preview
+                } else {
+                    Layer::Editor
                 }
-                assert_eq!(report.session.borrow().words, "XALPHA");
-                w.remove_window();
-            })
-            .expect("report survives zoom");
+            );
+            assert!(report.enlargement.is_none());
+            if preview {
+                report.dismiss(w, cx);
+            }
+            assert_eq!(report.session.borrow().words, "XALPHA");
+            w.remove_window();
+        })
+        .expect("report survives zoom");
     }
 }
 
@@ -793,31 +814,30 @@ fn enlarged_picture_returns_to_its_opener(cx: &mut TestAppContext) {
 fn progress_counts_only_completed_cores(cx: &mut TestAppContext) {
     let _locale = crate::test_locale::force("en");
     cx.update(moon_ui::init);
-    let handle = cx.open_window(size(px(620.), px(570.)), |w, cx| fixture("wait", w, cx));
-    handle
-        .update(cx, |report, w, _| {
-            let mut state = report.session.borrow_mut();
-            let d = &mut state.draft;
-            for (done, pending) in [
-                (0, vec![Source::Terminal, Source::Core(2), Source::Core(3)]),
-                (0, vec![Source::Core(2), Source::Core(3)]),
-                (1, vec![Source::Core(3)]),
-                (2, vec![]),
-            ] {
-                let p = d.preview.as_mut().expect("preview");
-                p.cores_done = done;
-                p.pending = pending;
-                assert_eq!(
-                    footer::status_text(d, false),
-                    format!("Collecting core logs: {done} of 2")
-                );
-            }
-            d.preview.as_mut().expect("preview").cores_total = 0;
+    let handle = editor_window(cx, "wait", size(px(620.), px(570.)), 1.);
+    edit(handle, cx, |report, w, _| {
+        let mut state = report.session.borrow_mut();
+        let d = &mut state.draft;
+        for (done, pending) in [
+            (0, vec![Source::Terminal, Source::Core(2), Source::Core(3)]),
+            (0, vec![Source::Core(2), Source::Core(3)]),
+            (1, vec![Source::Core(3)]),
+            (2, vec![]),
+        ] {
+            let p = d.preview.as_mut().expect("preview");
+            p.cores_done = done;
+            p.pending = pending;
             assert_eq!(
                 footer::status_text(d, false),
-                t!("problem_report.preparing").to_string()
+                format!("Collecting core logs: {done} of 2")
             );
-            w.remove_window();
-        })
-        .expect("report");
+        }
+        d.preview.as_mut().expect("preview").cores_total = 0;
+        assert_eq!(
+            footer::status_text(d, false),
+            t!("problem_report.preparing").to_string()
+        );
+        w.remove_window();
+    })
+    .expect("report");
 }

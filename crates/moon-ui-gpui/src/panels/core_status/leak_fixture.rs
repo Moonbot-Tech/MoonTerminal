@@ -3,6 +3,10 @@
 use super::CoreStatusView;
 use gpui::{App, Window};
 
+/// Freeze only the public time axis between the two privacy fixture draws.
+pub(super) struct ChartClock(pub i64);
+impl gpui::Global for ChartClock {}
+
 impl CoreStatusView {
     /// Change the core label and a potentially private peer stage independently of the caption.
     pub(crate) fn fault_fixture(suffix: char, cx: &App) -> gpui::AnyElement {
@@ -30,6 +34,7 @@ impl CoreStatusView {
         window: &mut Window,
         cx: &mut App,
     ) {
+        cx.set_global(ChartClock(1_700_000_000));
         if server {
             self.chart.pick_server(self.cached_groups[0].key);
         }
