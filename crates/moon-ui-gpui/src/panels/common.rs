@@ -868,6 +868,7 @@ pub(crate) fn data_table_host(
 ) -> impl IntoElement {
     div()
         .id(host_id.into())
+        .debug_selector(|| "table-slot".into())
         .relative()
         .flex_1()
         .w_full()

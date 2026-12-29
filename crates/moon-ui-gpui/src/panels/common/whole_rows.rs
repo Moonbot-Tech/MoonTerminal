@@ -1,7 +1,8 @@
-//! Bound a table to whole rows and suppress footer facts crossing a clip edge.
+//! Fit panel copies to whole rows and suppress footer facts crossing a clip edge.
 
 use gpui::*;
-use moon_ui::{MoonDataTable, MoonPalette, MoonVirtualListScrollHandle};
+use moon_core::config::presets::ids::is_copy;
+use moon_ui::{MoonDataTable, MoonPalette};
 
 use crate::design;
 
@@ -10,25 +11,28 @@ fn fitted_height(height: f32, header: f32, row: f32) -> f32 {
     header + ((height - header) / row).floor().max(1.0) * row
 }
 
-/// Keep the existing empty state and width measurement around the fitted viewport.
+/// Only editor copies reserve a whole-row viewport. An ordinary table uses every pixel
+/// of its flex slot, including a partial row immediately above the footer.
 pub(crate) fn host(
     id: impl Into<SharedString>,
     empty: bool,
     message: impl IntoElement,
     palette: MoonPalette,
     cx: &App,
-    scroll: Option<MoonVirtualListScrollHandle>,
+    block: &crate::panels::instance::BlockCx,
     table: MoonDataTable,
 ) -> impl IntoElement {
-    super::data_table_host(id, empty, message, palette, cx, Rows { table, scroll })
+    let content = if is_copy(&block.name) {
+        Rows(table).into_any_element()
+    } else {
+        table.into_any_element()
+    };
+    super::data_table_host(id, empty, message, palette, cx, content)
 }
 
-/// Keep the user's scroll handle, including the keyboard-controlled Orders list.
+/// The additional measuring layer belongs to copies only.
 #[derive(IntoElement)]
-struct Rows {
-    table: MoonDataTable,
-    scroll: Option<MoonVirtualListScrollHandle>,
-}
+struct Rows(MoonDataTable);
 
 impl RenderOnce for Rows {
     /// Measure the flex slot independently of the table so rounding never feeds back into layout.
@@ -37,10 +41,6 @@ impl RenderOnce for Rows {
         let row = design::table_row_h(cx);
         let state = window.use_keyed_state("whole-rows", cx, |_, _| header + row);
         let height = *state.read(cx);
-        let table = match self.scroll {
-            Some(scroll) => self.table.track_scroll(&scroll),
-            None => self.table,
-        };
         div()
             .relative()
             .size_full()
@@ -67,7 +67,7 @@ impl RenderOnce for Rows {
                     .h(px(height))
                     .flex_none()
                     .debug_selector(|| "whole-table".into())
-                    .child(table),
+                    .child(self.0),
             )
     }
 }

@@ -592,6 +592,7 @@ pub(super) fn filled_columns(
 ///     sorted: Whether a column sort is active, which the headings explain.
 ///     state: Persisted table interaction state.
 ///     backend: Shared terminal backend, handed to row builders that must not read this view.
+///     block: Panel identity that determines whether rows must fit completely.
 ///     selection: Snapshot of the panel's controlled row selection, drawn per row and resolved
 ///         into a scope by the right-click handler.
 ///     marker: This panel's scope marker, which swaps the empty-state sentence when the active
@@ -612,6 +613,7 @@ pub(super) fn core_status_table(
     sorted: bool,
     state: &Entity<MoonDataTableState>,
     backend: &Entity<Backend>,
+    block: &BlockCx,
     marker: &ScopeMarker,
     selection: RowSelection<CoreId>,
     floors: &HashMap<String, f32>,
@@ -662,7 +664,7 @@ pub(super) fn core_status_table(
         scope_marker::scope_empty_text(Some(marker), t!("core_status.empty").to_string()),
         p,
         cx,
-        None,
+        block,
         MoonDataTable::new(id, row_count, move |ix, _window, app| match &lines[ix] {
             FlatLine::Section(section) => {
                 // The column COUNT is all a heading needs now. It used to need the column

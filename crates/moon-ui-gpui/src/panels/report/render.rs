@@ -99,7 +99,7 @@ impl ReportPanel {
             empty_text,
             p,
             cx,
-            None,
+            &self.block,
             MoonDataTable::new("report-table", row_count, move |ri, _window, _app| {
                 columns::report_data_row(
                     ri,

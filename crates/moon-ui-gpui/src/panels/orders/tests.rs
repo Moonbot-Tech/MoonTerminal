@@ -13,6 +13,53 @@ use super::{
     orders_observe_step, prepare_entries,
 };
 
+/// Rounding an ordinary dock down hides an almost complete fifth order above the footer.
+#[test]
+fn fifth_order_reaches_the_footer_except_in_a_copy() {
+    use crate::panels::common::tests::with_panel;
+    use gpui::px;
+
+    with_panel(
+        concat!(
+            module_path!(),
+            "::fifth_order_reaches_the_footer_except_in_a_copy"
+        ),
+        |t| {
+            t.backend.update(&mut t.app, |b, _| {
+                *b.session.store_mut() = crate::test_support::fixtures::core_store(3, 0, 12, 0, 0);
+            });
+            for name in ["Orders", "Orders~ab12"] {
+                let panel = t.detached::<super::OrdersPanel>(name);
+                let scroll = panel.read_with(&t.app, |p, _| {
+                    assert!(p.cached_entries.len() >= 5);
+                    p.row_scroll.0.borrow().base_handle.clone()
+                });
+                let mut view = t.draw_panel(panel);
+                let (head, row) = view.update(|_, cx| {
+                    (
+                        crate::design::table_head_h(cx),
+                        crate::design::table_row_h(cx),
+                    )
+                });
+                let slot = view.debug_bounds("table-slot").expect("table slot");
+                let dock = view.debug_bounds("footer-slot").expect("panel");
+                let height = head + 5. * row - 1.;
+                t.set_height(f32::from(dock.size.height - slot.size.height) + height);
+                for _ in 0..2 {
+                    view.update(|w, cx| {
+                        w.refresh();
+                        let _ = w.draw(cx);
+                    });
+                }
+                let slot = view.debug_bounds("table-slot").expect("resized table");
+                assert_eq!(slot.size.height, px(height));
+                let visible = scroll.bounds().size.height - px(4. * row);
+                assert_eq!(visible, px(if name == "Orders" { row - 1. } else { 0. }));
+            }
+        },
+    );
+}
+
 /// Measure a complete revision with 10 cores and 200 traced open orders per core.
 #[test]
 #[ignore = "manual heavy-user timing probe"]

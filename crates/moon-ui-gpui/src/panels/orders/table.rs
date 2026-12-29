@@ -106,7 +106,7 @@ pub(super) fn orders_table(
         scope_marker::scope_empty_text(Some(&marker), t!("orders.empty").to_string()),
         p,
         cx,
-        Some(panel.row_scroll.clone()),
+        &panel.block,
         MoonDataTable::new("orders-table", row_count, move |ix, _window, _app| {
             order_table_row(
                 &table_rows[ix],
@@ -119,6 +119,7 @@ pub(super) fn orders_table(
         })
         .columns(visible.iter().map(|c| column_def(*c)).collect::<Vec<_>>())
         .state(state)
+        .track_scroll(&panel.row_scroll)
         .style(design::table_style(p))
         .on_sort(move |key, ascending, _window, app| {
             let key = key.to_string();
