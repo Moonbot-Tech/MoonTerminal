@@ -79,7 +79,7 @@ impl ReportPanel {
         Some(RecordTarget {
             core,
             coin,
-            record: RecordKey::Published(record_id, self.report_details(row)),
+            record: RecordKey::Published(record_id, self.report_details(row, cx)),
             market,
             filter: (*data.filter).clone(),
         })

@@ -1,6 +1,6 @@
 //! Report the row that opened the menu even after the table publishes a new snapshot.
 
-use super::{Backend, CoinMenuCtx, OrderSide};
+use super::{Backend, CoinMenuCtx, OrderSide, PanelCopy};
 use moon_core::problem_report::input::{Order, OrderState, Origin, Side, Trade};
 use moon_ui::{MoonMenuItem, MoonWindowExt as _};
 use rust_i18n::t;
@@ -10,6 +10,7 @@ pub(super) fn item(
     ctx: &CoinMenuCtx,
     backend: &Backend,
     painted: Option<&moon_core::feed::OrderRow>,
+    copy: Option<PanelCopy>,
 ) -> MoonMenuItem {
     let core = ctx.core;
     let coin = (!ctx.shown_coin().is_empty()).then(|| ctx.shown_coin().to_string());
@@ -24,12 +25,14 @@ pub(super) fn item(
         store.core(core).map(|d| d.orders.as_slice()),
     );
     let mut order = Order {
+        copy,
         uid: core,
         coin: coin.clone(),
         strategy,
         ..Default::default()
     };
     let origin = if let Some(detail) = detail {
+        order.copy = detail.copy.map(PanelCopy::Report);
         order.task = detail.task;
         order.side = detail
             .short

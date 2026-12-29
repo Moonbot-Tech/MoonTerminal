@@ -66,6 +66,7 @@ fn terminal_order_lifetime_is_independent_of_table_visibility() {
 #[test]
 fn caption_follows_the_pictured_window_on_retake() {
     let mut chart = facts::ChartAtPress {
+        copy: None,
         core: 5,
         coin: "XALPHA".into(),
         updated: None,

@@ -5,7 +5,7 @@ use super::{
 use crate::controls::coin_menu::ReportDetails;
 use moon_core::{
     db::{ChartTradeRecord, ReportAxis, ReportStamp},
-    problem_report::input::{DealDisplay, Order, Side, Trade},
+    problem_report::input::{DealDisplay, Order, PanelCopy, Side, Trade},
 };
 
 /// Keep unmeasured stamps on the core's own clock, without replay's instant-trade alignment.
@@ -50,6 +50,7 @@ pub(super) fn trade(
             .or(record.report_uid)
             .filter(|id| *id != 0),
         order: Order {
+            copy: details.copy.map(PanelCopy::Report),
             uid: record.core_uid,
             coin: Some(record.coin.clone()),
             task: details.task,

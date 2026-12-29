@@ -125,10 +125,20 @@ pub(super) struct Candidate {
     pub refusal: Option<NoPicture>,
 }
 
-/// Inspect only the terminal's own registered surfaces, without activating any of them.
+/// Retakes use the selection visible now, independent of the original menu.
 pub(super) fn inventory(
     backend: &Entity<Backend>,
     front: Option<AnyWindowHandle>,
+    cx: &mut App,
+) -> (Vec<Candidate>, Visible) {
+    inventory_at(backend, front, None, cx)
+}
+
+/// Inspect only registered surfaces, without activating them or borrowing another window's press.
+pub(super) fn inventory_at(
+    backend: &Entity<Backend>,
+    front: Option<AnyWindowHandle>,
+    pressed: Option<usize>,
     cx: &mut App,
 ) -> (Vec<Candidate>, Visible) {
     let mut system = SystemFacts::default();
@@ -141,6 +151,7 @@ pub(super) fn inventory(
     let mut main = None;
     let mut picked = None;
     let mut target = None;
+    let mut chart_copy = None;
     for handle in windows {
         let Some(eligible) = super::adapter::eligibility(backend.read(cx), handle) else {
             continue;
@@ -196,12 +207,12 @@ pub(super) fn inventory(
                     main = display;
                 }
                 if !b.is_auto_overview_scope(group) {
+                    let source = pressed.filter(|_| Some(handle) == front);
                     chart = b
                         .preset_charts
                         .get(group)
-                        .and_then(|tabs| tabs.upgrade())
-                        .and_then(|tabs| tabs.read(cx).report_market(cx))
-                        .and_then(|market| facts::chart(b, market));
+                        .and_then(|hosts| hosts.report_target(b, id, source, cx))
+                        .and_then(|(market, copy)| facts::chart(b, market, copy));
                 }
                 if Some(handle) == front {
                     picked = b.scoped_trade_core(group);
@@ -223,7 +234,7 @@ pub(super) fn inventory(
                                 .ok()
                         })
                         .and_then(|view| view.read(cx).report_market(cx))
-                        .and_then(|market| facts::chart(b, market));
+                        .and_then(|market| facts::chart(b, market, None));
                     if Some(handle) == front {
                         picked = b.scoped_trade_core(group);
                     }
@@ -248,6 +259,7 @@ pub(super) fn inventory(
         let shown = picture_core(own, chart.as_ref());
         if Some(handle) == front {
             target = chart.as_ref().map(|c| c.core);
+            chart_copy = chart.as_ref().and_then(|c| c.copy);
         }
         seen.extend(shown);
         let refusal = eligible.err();
@@ -284,6 +296,7 @@ pub(super) fn inventory(
             seen,
             picked,
             front: target,
+            chart_copy,
             system,
         },
     )

@@ -354,6 +354,7 @@ impl Draft<'_> {
                 && let Some(chart) = &shot.chart
             {
                 i.charts.push(Chart {
+                    copy: chart.copy,
                     core: chart.core,
                     retaken_ms: chart.retaken_ms,
                     absent: chart.absent.clone(),

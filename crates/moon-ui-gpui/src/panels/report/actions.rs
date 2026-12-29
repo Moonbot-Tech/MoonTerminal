@@ -38,6 +38,7 @@ fn published_details(
         secs.checked_sub(i64::from(offset))?.checked_mul(1000)
     };
     ReportDetails {
+        copy: None,
         newrecid: match key {
             Some(ReportRowKey::Replicated { rec_id, .. }) => Some(rec_id),
             _ => None,
@@ -943,7 +944,7 @@ impl ReportPanel {
         let Some(ctx) = self.row_menu_context(
             row,
             Some(ReportRowMenu {
-                details: self.report_details(row),
+                details: self.report_details(row, cx),
                 trade_window,
                 trade_log,
                 filter,
@@ -963,8 +964,12 @@ impl ReportPanel {
         );
     }
 
-    /// Keep the replication and archive keys separate. A legacy database id is neither.
-    pub(super) fn report_details(&self, row: usize) -> crate::controls::coin_menu::ReportDetails {
+    /// Freeze the source table alongside the published keys, including for a later replay.
+    pub(super) fn report_details(
+        &self,
+        row: usize,
+        cx: &App,
+    ) -> crate::controls::coin_menu::ReportDetails {
         use crate::controls::coin_menu::ReportDetails;
         let Some(data) = self.data.data() else {
             return ReportDetails::default();
@@ -972,13 +977,18 @@ impl ReportPanel {
         let (Some(values), Some(&core)) = (data.rows.get(row), data.core_uids.get(row)) else {
             return ReportDetails::default();
         };
-        published_details(
+        let mut details = published_details(
             &self.cols,
             values,
             core,
             data.row_keys.get(row).copied().flatten(),
             &data.filter.axis,
-        )
+        );
+        if !self.standalone && !self.detached {
+            details.copy =
+                crate::panels::instance::twin_label::copy_number(&self.group, &self.block.name, cx);
+        }
+        details
     }
 
     /// Resolve a row against the filter that actually published it and the current workspace.

@@ -234,7 +234,7 @@ fn assemble(
     parts.push(cores::render(input, cleaner, previous, blocks));
     if !input.cores.is_empty() {
         parts.push(orders::render(input, cleaner));
-        if let Some(details) = orders::display(display) {
+        if let Some(details) = orders::display(display, input.table.as_ref().and_then(|t| t.copy)) {
             parts.push(details);
         }
         if failure(input).is_none() {

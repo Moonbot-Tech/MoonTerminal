@@ -833,7 +833,7 @@ impl ChartPanel {
     ///     local_pos: Chart-local hit-test position.
     ///     menu_pos: Window-coordinate popup position.
     ///     window: Chart window that owns the context menu.
-    ///     cx: Panel context used to resolve the live order row.
+    ///     cx: Panel context used to resolve the live row and its report-only pane identity.
     ///
     /// Returns:
     ///     Whether a menu opened, allowing the caller to suppress further right-click handling.
@@ -910,7 +910,13 @@ impl ChartPanel {
             report: None,
             screener_copy: Vec::new(),
         };
-        crate::controls::open_coin_menu(ctx, self.backend.clone(), menu_pos, window, cx);
+        let copy = self.workspace_group.as_deref().and_then(|group| {
+            b.preset_charts
+                .get(group)?
+                .report_copy(cx.entity_id())
+                .map(moon_core::problem_report::input::PanelCopy::Chart)
+        });
+        ctx.open_order(None, copy, &self.backend, menu_pos, window, cx);
         cx.notify();
         true
     }

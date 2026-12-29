@@ -1,11 +1,58 @@
 //! The market the tab on screen lends to the trading keys and to the panels that follow the chart.
 
-use gpui::{App, Context};
+use gpui::{App, Context, WindowId};
 use moon_core::session::CoreId;
 
 use super::{AddChartStack, ChartTabs};
 use crate::hotkeys::WindowTarget;
 use crate::panels::ChartRested;
+
+impl super::hosts::ChartHosts {
+    /// Resolve an order-line press by pane identity even when two strips show the same coin.
+    pub(crate) fn report_copy(&self, pane: gpui::EntityId) -> Option<usize> {
+        let host = &self
+            .visible_panes()
+            .find(|p| p.pane.entity_id() == pane)?
+            .host;
+        self.ordinal(host)
+    }
+
+    /// The dock publishes chart names in traversal order, excluding parked strips.
+    fn ordinal(&self, host: &str) -> Option<usize> {
+        if self.order.len() < 2 {
+            return None;
+        }
+        self.order
+            .iter()
+            .position(|name| name == host)
+            .map(|i| i + 1)
+    }
+
+    /// A menu identifies its own strip. Otherwise use the visible pointer selection,
+    /// retaining the existing Main/comparison rule for a single strip.
+    pub(crate) fn report_target(
+        &self,
+        backend: &crate::Backend,
+        window: WindowId,
+        pressed: Option<usize>,
+        cx: &App,
+    ) -> Option<((CoreId, String), Option<usize>)> {
+        if let Some(n) = pressed {
+            let name = self.order.get(n.checked_sub(1)?)?;
+            let market = self.named(name)?.read(cx).report_market(cx)?;
+            return Some((market, Some(n)));
+        }
+        if self.live().nth(1).is_some() {
+            let active = super::active::active_chart(backend, window, cx)?;
+            return Some((active.market, self.ordinal(&active.host)));
+        }
+        let (name, _) = self.live().next()?;
+        Some((
+            self.named(name)?.read(cx).report_market(cx)?,
+            self.ordinal(name),
+        ))
+    }
+}
 
 /// The one chart a stack's trading keys may address with the pointer on no chart: the locked
 /// comparison anchor, or the only market. One rule for a tab of the strip and a detached window.
@@ -23,7 +70,7 @@ pub(super) fn stack_target(stack: &AddChartStack, cx: &App) -> WindowTarget {
 
 impl ChartTabs {
     /// Only consult the active stack while the dock actually shows the chart host.
-    pub(crate) fn report_market(&self, cx: &App) -> Option<(CoreId, String)> {
+    fn report_market(&self, cx: &App) -> Option<(CoreId, String)> {
         self.host_visible
             .then(|| self.screen_target(cx).market())
             .flatten()

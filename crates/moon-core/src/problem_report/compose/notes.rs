@@ -90,6 +90,14 @@ fn connections(out: &mut Notes, input: &ReportInput) {
     drops(out, input);
 }
 
+/// A warning can be separated from its table by the severity sort.
+fn table_subject(input: &ReportInput, uid: u64) -> String {
+    match input.table.as_ref().and_then(|t| t.copy) {
+        Some(n) => format!("Ядро {uid}, {}: ", orders::caption(PanelCopy::Orders(n))),
+        None => format!("Ядро {uid}"),
+    }
+}
+
 /// A closed table or an unknown count cannot establish how many rows are missing.
 fn missing_rows(out: &mut Notes, input: &ReportInput) {
     for c in &input.cores {
@@ -100,7 +108,7 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
             continue;
         };
         if !row.only_store.is_empty() || !row.only_panel.is_empty() {
-            out.push("!!", &format!("Ядро {}", c.uid), || {
+            out.push("!!", &table_subject(input, c.uid), || {
                 format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, состав задач различается")
             });
             continue;
@@ -111,7 +119,7 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
             .saturating_sub(hidden)
             .saturating_sub(waiting);
         if missing > 0 {
-            out.push("!!", &format!("Ядро {}", c.uid), || {
+            out.push("!!", &table_subject(input, c.uid), || {
                 let rest = if missing == 1 {
                     "про оставшийся ордер".into()
                 } else {
@@ -149,7 +157,7 @@ fn network(out: &mut Notes, input: &ReportInput) {
 /// Queue membership and filter decisions are independent observations.
 fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
     for c in &input.cores {
-        let subject = format!("Ядро {}", c.uid);
+        let subject = table_subject(input, c.uid);
         let row = orders::row(input, c.uid);
         if let Some(waiting) = c.waiting.as_ref().filter(|w| !w.is_empty()) {
             out.push("!!", &subject, || {
@@ -393,7 +401,11 @@ pub(super) fn render(
                             .hidden_by
                             .map(orders::hidden_by)
                             .unwrap_or_else(|| "несколько фильтров".into());
-                        format!("таблица {}: скрыто {n} ({by})", index + 2)
+                        let label = panel.table.copy.map_or_else(
+                            || format!("таблица {}", index + 2),
+                            |n| orders::caption(PanelCopy::Orders(n)),
+                        );
+                        format!("{label}: скрыто {n} ({by})")
                     });
                 }
             }

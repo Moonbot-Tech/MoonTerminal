@@ -23,7 +23,10 @@ fn open_row_coin_menu(
     let panel = view.read(app);
     let ctx = row_coin_menu(panel, panel.backend.read(app), core, row);
     let backend = panel.backend.clone();
-    ctx.open_order(row, &backend, pos, window, app);
+    let copy = panel
+        .report_copy(app)
+        .map(moon_core::problem_report::input::PanelCopy::Orders);
+    ctx.open_order(Some(row), copy, &backend, pos, window, app);
 }
 
 /// Both token and strategy cells hand the menu the same snapshot at click time.

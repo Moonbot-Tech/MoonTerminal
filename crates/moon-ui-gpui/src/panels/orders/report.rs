@@ -5,15 +5,38 @@ use moon_core::problem_report::input::{self, Filter, PanelFacts, TableFacts, Tab
 
 /// A window never owns a panel through this index. Closed panels expire independently.
 #[derive(Default)]
-struct Visible(Vec<(WindowId, WeakEntity<OrdersPanel>)>);
+struct Visible(Vec<Registration>);
 impl Global for Visible {}
+
+/// Several splits can be active dock tabs. Only one was last used in this window.
+struct Registration {
+    host: WindowId,
+    panel: WeakEntity<OrdersPanel>,
+    selected: std::cell::Cell<bool>,
+}
 
 /// Remember the host without causing a hidden panel to poll its feed.
 pub(super) fn register(window: &Window, cx: &mut Context<OrdersPanel>) {
     let weak = cx.weak_entity();
     let index = cx.default_global::<Visible>();
-    index.0.retain(|(_, p)| p.upgrade().is_some());
-    index.0.push((window.window_handle().window_id(), weak));
+    index.0.retain(|r| r.panel.upgrade().is_some());
+    index.0.push(Registration {
+        host: window.window_handle().window_id(),
+        panel: weak,
+        selected: Default::default(),
+    });
+}
+
+/// Record interaction without notifying a view or changing its focus or trading target.
+pub(super) fn select(window: &Window, cx: &Context<OrdersPanel>) {
+    let Some(index) = cx.try_global::<Visible>() else {
+        return;
+    };
+    for r in &index.0 {
+        if r.host == window.window_handle().window_id() {
+            r.selected.set(r.panel.entity_id() == cx.entity_id());
+        }
+    }
 }
 
 /// Both modes count execution kinds after the other predicates.
@@ -223,17 +246,24 @@ fn source(origin: OrderOrigin) -> input::OrderSource {
 }
 
 impl OrdersPanel {
-    /// Read only active panels in offered windows, frontmost first. No table is unknown.
+    /// Resolve the menu and the counts in dock order, independent of registration order.
+    pub(super) fn report_copy(&self, cx: &App) -> Option<usize> {
+        crate::panels::instance::twin_label::copy_number(&self.group, &self.block.name, cx)
+    }
+
+    /// Prefer the row's table over the last used split, within the originating window only.
     pub(crate) fn report(
         backend: &Backend,
         windows: &[WindowId],
+        pressed: Option<(WindowId, usize)>,
         cx: &App,
     ) -> Option<Vec<PanelFacts>> {
         let index = cx.try_global::<Visible>()?;
         let mut panels = Vec::new();
         for id in windows {
-            for (_, weak) in index.0.iter().filter(|(host, _)| host == id) {
-                let Some(entity) = weak.upgrade() else {
+            let start = panels.len();
+            for registration in index.0.iter().filter(|r| r.host == *id) {
+                let Some(entity) = registration.panel.upgrade() else {
                     continue;
                 };
                 let panel = entity.read(cx);
@@ -249,13 +279,15 @@ impl OrdersPanel {
 
                 let mut facts = PanelFacts {
                     table: TableFacts {
+                        copy: panel.report_copy(cx),
                         detached: Some(detached),
                         all_cores: Some(
                             matches!(
                                 scope.label(),
                                 crate::workspace::EffectiveScopeLabel::All
                                     | crate::workspace::EffectiveScopeLabel::Overview
-                            ) && scope.membership_shown() == scope.membership_total(),
+                            ) && scope.membership_shown() == scope.membership_total()
+                                && scope.ids().len() == scope.membership_shown(),
                         ),
                         own_group: Some(!panel.group.is_empty()),
                         kind: Some(public_kind(view.kind)),
@@ -293,10 +325,15 @@ impl OrdersPanel {
                         &mut facts,
                     );
                 }
-                panels.push(facts);
+                let chosen = match pressed {
+                    Some((host, n)) if host == *id => facts.table.copy == Some(n),
+                    _ => registration.selected.get(),
+                };
+                panels.push((chosen, facts));
             }
+            panels[start..].sort_by_key(|(chosen, p)| (!chosen, p.table.copy));
         }
-        (!panels.is_empty()).then_some(panels)
+        (!panels.is_empty()).then(|| panels.into_iter().map(|(_, p)| p).collect())
     }
 }
 

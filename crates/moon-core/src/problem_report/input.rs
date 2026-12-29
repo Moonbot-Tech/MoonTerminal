@@ -72,6 +72,17 @@ pub enum Origin {
     },
 }
 
+impl Origin {
+    /// The originating copy is fixed when the row or order line opens its menu.
+    pub fn panel_copy(&self) -> Option<PanelCopy> {
+        match self {
+            Self::OrderRow { order, .. } => order.copy,
+            Self::Deal { trade, .. } | Self::TradeRow(trade) => trade.order.copy,
+            _ => None,
+        }
+    }
+}
+
 /// Only built-in layouts have public names.
 #[derive(Clone, Copy)]
 pub enum Layout {
@@ -170,9 +181,18 @@ pub enum Filter {
     CurrentMarket,
 }
 
+/// A dock position is public. A saved block id or a user caption is not.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PanelCopy {
+    Orders(usize),
+    Report(usize),
+    Chart(usize),
+}
+
 /// Only public identifiers and prices are admitted. Order sizes have no representation.
 #[derive(Clone, Default)]
 pub struct Order {
+    pub copy: Option<PanelCopy>,
     pub uid: u64,
     pub coin: Option<String>,
     pub task: Option<i64>,
@@ -254,6 +274,7 @@ pub struct CoreFacts {
 /// Filter predicates, with only the presence of user-entered masks.
 #[derive(Default)]
 pub struct TableFacts {
+    pub copy: Option<usize>,
     pub detached: Option<bool>,
     pub rows: Vec<TableRow>,
     pub all_cores: Option<bool>,
@@ -280,6 +301,7 @@ pub struct TableRow {
 
 /// Only charts included in the exported picture.
 pub struct Chart {
+    pub copy: Option<usize>,
     pub core: u64,
     /// A later photograph must not be read as evidence from the original press.
     pub retaken_ms: Option<i64>,
@@ -291,6 +313,8 @@ pub struct Chart {
 /// Observations that belong to specific windows, independent of order publication.
 #[derive(Default)]
 pub struct DisplayFacts {
+    /// Original front chart, independent of later picture selection and retakes.
+    pub chart_copy: Option<usize>,
     pub target: Option<u64>,
     pub chart_core: Option<u64>,
     pub status_window: Option<Window>,

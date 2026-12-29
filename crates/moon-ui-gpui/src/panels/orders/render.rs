@@ -13,6 +13,9 @@ impl Panel for OrdersPanel {
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "orders")
             .with_window(|| _window.window_handle().window_id().as_u64());
+        if active && !self.gate.is_active() {
+            report::select(_window, cx);
+        }
         if self.gate.set_active(active) {
             let backend = self.backend.clone();
             self.rebuild_cache(backend.read(cx));
@@ -345,6 +348,9 @@ impl Render for OrdersPanel {
             .min_h(px(0.0))
             .overflow_hidden()
             .track_focus(&self.focus)
+            .capture_any_mouse_down(
+                cx.listener(|_, _: &MouseDownEvent, window, cx| report::select(window, cx)),
+            )
             .font_family(design::mono())
             .text_size(design::t_body(cx))
             // Facet skin: the body stays unfilled so the dock's own surface shows through, and

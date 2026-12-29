@@ -22,8 +22,11 @@ fn build(input: &ReportInput, run: Option<&runs::RunRecord>, cleaner: &mut Clean
     }
 }
 
-/// Task and side precede both the order and the trade details.
+/// A copy is identified by its public position when the trader opened the menu.
 fn order_fields(lines: &mut Vec<String>, order: &Order) {
+    if let Some(copy) = order.copy {
+        lines.push(key("панель", orders::caption(copy)));
+    }
     lines.push(key(
         "задача",
         order

@@ -52,7 +52,11 @@ pub fn begin(press: Press, _window: &mut Window, cx: &mut App) -> Work {
         };
         let front = press.from;
         let pressed = press.pressed;
-        let (windows, mut visible) = ui::inventory(&backend, front, cx);
+        let chart = match press.origin.panel_copy() {
+            Some(moon_core::problem_report::input::PanelCopy::Chart(n)) => Some(n),
+            _ => None,
+        };
+        let (windows, mut visible) = ui::inventory_at(&backend, front, chart, cx);
         visible.system.fps = fps;
         let snapshot = facts::snapshot(press, backend.read(cx), visible, cx);
         let ui = ui::Ui::new(backend, cx);

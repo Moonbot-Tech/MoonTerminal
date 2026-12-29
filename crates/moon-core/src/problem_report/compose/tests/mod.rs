@@ -61,6 +61,7 @@ fn pictured_markets_and_published_tables_stay_separate() {
         main: None,
     });
     i.charts.push(Chart {
+        copy: None,
         core: 8,
         coin: Some("SOL".into()),
         retaken_ms: Some(at(11, 25, 0)),

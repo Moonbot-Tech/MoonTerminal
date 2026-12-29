@@ -32,6 +32,7 @@ pub(super) struct Snapshot {
 
 /// Remember the association so an excluded picture does not claim a chart in the file.
 pub(super) struct ChartAtPress {
+    pub copy: Option<usize>,
     pub retaken_ms: Option<i64>,
     pub coin: String,
     pub updated: Option<i64>,
@@ -159,7 +160,11 @@ pub(super) fn observed_order(
 }
 
 /// Only a visible, unambiguous chart supplies the report target.
-pub(super) fn chart(b: &Backend, (core, market): (u64, String)) -> Option<ChartAtPress> {
+pub(super) fn chart(
+    b: &Backend,
+    (core, market): (u64, String),
+    copy: Option<usize>,
+) -> Option<ChartAtPress> {
     let coin = b.session.market_source().market_label(core, &market).coin;
     let store = b.session.store();
     let data = store.core(core)?;
@@ -176,6 +181,7 @@ pub(super) fn chart(b: &Backend, (core, market): (u64, String)) -> Option<ChartA
         .map(|line| line.uid)
         .collect();
     Some(ChartAtPress {
+        copy,
         retaken_ms: None,
         coin,
         core,
@@ -190,6 +196,7 @@ pub(super) struct Visible {
     pub seen: HashSet<u64>,
     pub picked: Option<u64>,
     pub front: Option<u64>,
+    pub chart_copy: Option<usize>,
     pub system: SystemFacts,
 }
 
@@ -223,13 +230,18 @@ pub(super) fn snapshot(press: Press, b: &Backend, mut visible: Visible, cx: &App
             logs.cores.push(source);
         }
     }
-    let mut panels = OrdersPanel::report(b, &visible.windows, cx)
+    let pressed = match (press.origin.panel_copy(), press.from) {
+        (Some(PanelCopy::Orders(n)), Some(handle)) => Some((handle.window_id(), n)),
+        _ => None,
+    };
+    let mut panels = OrdersPanel::report(b, &visible.windows, pressed, cx)
         .unwrap_or_default()
         .into_iter();
     let first = panels.next();
     let mut display = DisplayFacts {
         target: attached,
         chart_core: if incident { None } else { visible.front },
+        chart_copy: if incident { None } else { visible.chart_copy },
         status_window: press
             .from
             .map(|handle| window_source(b, handle.window_id())),
@@ -392,11 +404,9 @@ pub(super) fn window_source(b: &Backend, id: WindowId) -> Window {
         Window::Analytics
     } else if b.strategies_window.is_some_and(|w| w.window_id() == id) {
         Window::Strategies
-    } else if b
-        .detached_panel_windows
-        .iter()
-        .any(|((_, name), w)| w.window_id() == id && name == "Orders")
-    {
+    } else if b.detached_panel_windows.iter().any(|((_, name), w)| {
+        w.window_id() == id && crate::persistence::panel_meta::base(name) == "Orders"
+    }) {
         Window::Orders { grouped: true }
     } else {
         Window::Other
