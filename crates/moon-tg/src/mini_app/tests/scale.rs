@@ -687,3 +687,62 @@ fn frozen_remember_order_snapshots(
         cache.insert((core, row.uid), row);
     }
 }
+
+/// The bot's position card prints a price below eight decimals with its own digits.
+///
+/// Mutation: format either price with `fmt::compact(_, 8)` again, and both read `0.00000001`.
+/// Oracle: the digits Gate quoted for SATS_USDT futures, written out by hand.
+#[test]
+fn order_card_prices_below_eight_decimals() {
+    use moon_core::telegram::menu_action::{ControlAction, MenuAction};
+    use moon_core::telegram::runtime::Response;
+    // The data root is one per process, so the fixture runs in a process of its own.
+    const CHILD: &str = "MOON_TG_ORDER_CARD_FIXTURE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mini_app::tests::scale::order_card_prices_below_eight_decimals",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("isolated position card fixture process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "child failed: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let _locale = crate::test_locale::force("en");
+    let mut host = ScaleHost::new();
+    for entry in host.config.telegram.bot.menu.keyboard.iter_mut().flatten() {
+        entry.show = true;
+    }
+    let mut row = resting_order(0.00000000585, 0.0000000059);
+    row.sell_price = 0.00000000602;
+    row.filled = true;
+    row.pending = false;
+    host.session.store_mut().ensure(1);
+    host.session.store_mut().core_mut(1).unwrap().orders = vec![row];
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    crate::menu::run(
+        &mut host,
+        7,
+        MenuAction::Control(ControlAction::Order { core: 1, uid: 1 }),
+        true,
+        None,
+        reply,
+    );
+    let text = match answer.try_recv().expect("an answer") {
+        Response::Rich { html, .. } => html,
+        Response::Text { text, .. } => text,
+        _ => panic!("unexpected answer"),
+    };
+    assert!(
+        text.contains("Entry: 0.00000000585, sell: 0.00000000602, size: 10"),
+        "{text}"
+    );
+}

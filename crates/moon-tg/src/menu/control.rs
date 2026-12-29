@@ -29,6 +29,7 @@ use crate::TgHost;
 use crate::control::{self, Refusal};
 use crate::html::escape;
 use crate::labels::navigation_keyboard;
+use crate::notify::render::price_text;
 
 /// Cores on one page of the list.
 const PAGE: usize = 8;
@@ -985,8 +986,8 @@ fn order_card(host: &dyn TgHost, core: CoreId, uid: u64, said: Option<String>) -
     lines.push(
         t!(
             "telegram.control.order_prices",
-            buy = fmt::compact(order.buy_price, 8),
-            sell = fmt::compact(order.sell_price, 8),
+            buy = price_text(order.buy_price),
+            sell = price_text(order.sell_price),
             size = fmt::compact(order.size, 8)
         )
         .to_string(),
