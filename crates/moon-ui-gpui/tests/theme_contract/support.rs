@@ -1,16 +1,23 @@
 //! Shared helpers for the static UI contract: reading a source file, listing the crate's
 //! sources, and slicing one function's body out of a file.
 //!
-//! `moon-ui-gpui` is a BINARY crate with no `[lib]`, so an integration test cannot import
-//! anything from it. Every invariant in these modules is therefore checked by reading the
-//! sources as text — a workaround for that limitation, not a style choice, and the reason
-//! these helpers exist at all.
+//! `moon-ui-gpui` exposes no library for integration tests to import. The contracts in
+//! `moon-ui-contract` read its sources as text so they can check the UI without linking it.
 //!
 //! Doubles as the modules' prelude: every one of them reads files, so the two `std` imports that
 //! takes are re-exported here rather than repeated seven times.
 
 pub use std::fs;
 pub use std::path::{Path, PathBuf};
+
+/// Return the absolute UI crate path for `env!("CARGO_MANIFEST_DIR")` in this suite.
+/// Replacing the final component keeps parent walks to sibling crates and the workspace valid.
+pub fn ui_manifest_dir() -> &'static str {
+    static ROOT: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
+        Path::new(std::env!("CARGO_MANIFEST_DIR")).with_file_name("moon-ui-gpui")
+    });
+    ROOT.to_str().expect("UTF-8 manifest directory")
+}
 
 /// Collect every `.rs` file under `dir`, recursively, for the bans that must hold crate-wide.
 pub fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -249,8 +256,8 @@ pub fn read_shell_workspace() -> String {
 
 /// Codes of `moon_core::config::Language::ALL`, in dropdown order.
 ///
-/// `languages_match_language_all` reads `crates/moon-core/src/config/lang.rs` as text and
-/// checks that this list and the codes of `ALL` contain the same set of languages.
+/// `languages_match_language_all` compares these codes with the core's `Language::ALL`
+/// and the language folders on disk.
 pub const SHIPPED: [&str; 8] = ["ru", "en", "es", "uk", "tr", "pt", "vi", "zh"];
 
 /// Repository `locales/` directory, next to the workspace crates.

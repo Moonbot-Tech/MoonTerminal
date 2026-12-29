@@ -37,10 +37,12 @@ Three kinds of test, three homes. The toolchain dictates this, not taste:
 - **Crate roots (`main.rs`, `lib.rs`, `src/bin/*.rs`) carry no unit tests** — `mod tests;` there
   resolves to a shared `src/tests.rs`, one file compiled into two crates. Keep roots thin and put
   logic in modules.
-- **`moon-ui-gpui` is a binary crate** — it has no `[lib]`. An integration test cannot import
-  anything from it and can only execute the built binary. That is why `tests/theme_contract/`
-  checks its invariants by grepping the sources: a workaround for that limitation, not a style
-  choice.
+- **`moon-ui-gpui` is a binary crate.** Its internals cannot be imported by integration tests.
+  The source and shader checks stay in `crates/moon-ui-gpui/tests/`, but `moon-ui-contract`
+  declares both targets so they run without building the executable. Run
+  `cargo test -p moon-ui-contract --test theme_contract` or
+  `cargo test -p moon-ui-contract --test wgsl_validation`. Automatic test discovery is off in
+  `moon-ui-gpui`. Register a test that needs the executable there explicitly with `[[test]]`.
 - **An integration test that outgrows one file becomes a directory, not several targets.** Cargo
   takes `tests/<name>/main.rs` as ONE test target called `<name>`, with its submodules beside it;
   loose `tests/*.rs` files would each become a target of their own and could not share helpers.
@@ -204,7 +206,8 @@ make build | run | release | check | fmt
 - **Never wrap a build in `2>&1`.** `vcvars64.bat` writes to stderr on a healthy run, and
   PowerShell 5.1 turns that into a terminating error — it reads as "the code does not compile"
   when nothing is wrong. Judge by the exit code.
-- Tests: `cargo test -p moon-core` / `-p moon-report-model` / `-p moon-ui-gpui`. A single test:
+- Tests: `cargo test -p moon-core` / `-p moon-report-model`. To run both the UI unit tests and
+  the source and shader contracts, use `cargo test -p moon-ui-gpui -p moon-ui-contract`. A single test:
   `cargo test -p <crate> <name> -- --exact --nocapture`. The full suite, fast: `make test`
   runs every test in its own process in parallel with cargo-nextest
   (`cargo install cargo-nextest --locked`), then the doc-tests, which nextest skips,

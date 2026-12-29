@@ -3,6 +3,9 @@ name = "moon-ui-gpui"
 version = "0.1.0"
 edition = "2024"
 description = "MoonTerminal GPUI shell over moon-core and MoonUI."
+# moon-ui-contract owns the source and shader tests in tests/. Declare any future
+# integration test that needs the executable explicitly here as a [[test]].
+autotests = false
 
 [features]
 default = ["linux-x11", "linux-wayland"]
@@ -179,8 +182,6 @@ raw-window-handle = "0.6"
 
 [dev-dependencies]
 moon-core = { path = "../moon-core", features = ["test-support"] }
-# Validate the native Linux shaders on every test host, before wgpu creates a live pipeline.
-naga = { version = "29.0.1", features = ["wgsl-in"] }
 # `test-support` is what makes `gpui::TestAppContext` / `gpui::VisualTestContext` -- and with them
 # `#[gpui::test]` and a real headless `draw()` -- nameable from this crate's tests. GPUI gates both
 # behind `cfg(any(test, feature = "test-support"))`, so without this line a test can only assert on

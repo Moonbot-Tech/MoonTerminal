@@ -1,0 +1,25 @@
+[package]
+name = "moon-ui-contract"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Keep the tests beside the UI sources they read. Owning them here avoids
+# Cargo building the terminal executable for either integration test.
+[[test]]
+name = "theme_contract"
+path = "../moon-ui-gpui/tests/theme_contract/main.rs"
+
+[[test]]
+name = "wgsl_validation"
+path = "../moon-ui-gpui/tests/wgsl_validation.rs"
+
+[dev-dependencies]
+# The ray and locale checks use the real initial chart window and Language::ALL.
+moon-chart = { path = "../moon-chart" }
+moon-core = { path = "../moon-core" }
+# Validate the native Linux shaders on every test host, before wgpu creates a live pipeline.
+naga = { version = "29.0.1", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

@@ -91,8 +91,8 @@ impl AlertsPanel {
             row_count == 0,
             t!("alerts.empty").to_string(),
             p,
-            cx,
             &self.block,
+            None,
             MoonDataTable::new("alerts-table", row_count, move |ix, _window, app| {
                 match rows.get(ix) {
                     Some(row) => build_row(row, &ctx, app),

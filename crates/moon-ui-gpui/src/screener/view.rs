@@ -963,6 +963,7 @@ impl ScreenerView {
     }
 
     /// Render each virtual row from the same publication that owns its selected index.
+    /// Keep the row track at the window edge when the column floors require scrolling.
     fn table(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = MoonPalette::active(cx);
         let rows = self.rows.clone();
@@ -1053,6 +1054,10 @@ impl ScreenerView {
             // unhandled; `companion` gives them back.
             .controlled_row_selection(true),
         )
+        .child(crate::panels::common::whole_rows::vertical_bar(
+            self.rows_scroll.clone(),
+            p,
+        ))
         .into_any_element()
     }
 

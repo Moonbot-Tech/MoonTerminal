@@ -98,7 +98,7 @@ side". It fails when a language is missing the key, has an extra key, or
 names a different `%{var}`:
 
 ```
-cargo test -p moon-ui-gpui --test theme_contract locales
+cargo test -p moon-ui-contract --test theme_contract locales
 ```
 
 ## Adding a language

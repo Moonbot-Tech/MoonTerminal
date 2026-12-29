@@ -25,8 +25,9 @@ pub struct BalanceFigures {
     pub state: BalanceState,
     /// Free balance in USDT.
     pub free: f64,
-    /// Total balance in USDT. It includes unrealized PnL, except in a wallet a Multi-Assets core
-    /// reports ([`ReportedWallet::SharedUsd`]).
+    /// Total balance in USDT. It includes unrealized PnL, except in a shared wallet
+    /// ([`ReportedWallet::SharedUsd`]): there it is the figure the core supplied, which excludes
+    /// that PnL in Multi-Assets and is `actualEquity` in Portfolio Margin.
     pub total: f64,
 }
 
@@ -50,7 +51,7 @@ pub enum ReportedWallet {
     Unknown,
     /// Single-Asset: the wallet of the core's base currency.
     Currency,
-    /// Multi-Assets: the one wallet behind every core of the account.
+    /// Multi-Assets or Portfolio Margin: the one wallet behind every core of the account.
     SharedUsd,
 }
 

@@ -76,6 +76,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - `crates/moon-ui-gpui` — panels and windows: chartdx (render state, shaders
   DX11/native/Metal, texts), panels/, settings/, analytics/, strategies/,
   chart_tabs/.
+- `crates/moon-ui-contract` — source and shader checks in `crates/moon-ui-gpui/tests/`.
 - MoonUI (separate repo Moonbot-Tech/MoonUI, pin in `Cargo.lock`) — base
   UI components: pickers, tables, popups.
 - MoonProto (Moonbot-Tech/MoonProto) — Rust SDK for talking to the core: commands,

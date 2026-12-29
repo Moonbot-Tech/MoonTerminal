@@ -4479,7 +4479,7 @@ dependencies = [
 [[package]]
 name = "moon-collections"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "indexmap",
  "moon-gpui-util",
@@ -4549,7 +4549,7 @@ dependencies = [
 [[package]]
 name = "moon-derive-refineable"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4559,7 +4559,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -4643,7 +4643,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-linux"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -4695,7 +4695,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-macos"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -4742,7 +4742,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-macros"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -4753,7 +4753,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-platform"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "console_error_panic_hook",
  "moon-gpui",
@@ -4766,7 +4766,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-shared-string"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "schemars",
  "serde",
@@ -4776,7 +4776,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-util"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "anyhow",
  "log",
@@ -4786,7 +4786,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-web"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -4810,7 +4810,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-wgpu"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4839,7 +4839,7 @@ dependencies = [
 [[package]]
 name = "moon-gpui-windows"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -4867,7 +4867,7 @@ dependencies = [
 [[package]]
 name = "moon-http-client"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -4909,7 +4909,7 @@ dependencies = [
 [[package]]
 name = "moon-media"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "anyhow",
  "bindgen",
@@ -4924,7 +4924,7 @@ dependencies = [
 [[package]]
 name = "moon-perf"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "moon-collections",
  "serde",
@@ -4934,7 +4934,7 @@ dependencies = [
 [[package]]
 name = "moon-refineable"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "moon-derive-refineable",
 ]
@@ -4977,7 +4977,7 @@ dependencies = [
 [[package]]
 name = "moon-scheduler"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "async-task",
  "backtrace",
@@ -5020,7 +5020,7 @@ dependencies = [
 [[package]]
 name = "moon-sum-tree"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "heapless",
  "log",
@@ -5055,7 +5055,7 @@ dependencies = [
 [[package]]
 name = "moon-ui"
 version = "0.1.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "moon-ui-components",
  "moon-ui-components-assets",
@@ -5064,7 +5064,7 @@ dependencies = [
 [[package]]
 name = "moon-ui-components"
 version = "0.1.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -5114,7 +5114,7 @@ dependencies = [
 [[package]]
 name = "moon-ui-components-assets"
 version = "0.1.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "anyhow",
  "log",
@@ -5128,11 +5128,20 @@ dependencies = [
 [[package]]
 name = "moon-ui-components-macros"
 version = "0.1.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "moon-ui-contract"
+version = "0.1.0"
+dependencies = [
+ "moon-chart",
+ "moon-core",
+ "naga",
 ]
 
 [[package]]
@@ -5169,7 +5178,6 @@ dependencies = [
  "moon-tg",
  "moon-ui",
  "moon-ui-components",
- "naga",
  "objc",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
@@ -5197,7 +5205,7 @@ dependencies = [
 [[package]]
 name = "moon-util-macros"
 version = "0.0.0"
-source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#a3b7e32230981024c1e103c7d63d27a6d7cde167"
+source = "git+https://github.com/Moonbot-Tech/MoonUI?branch=master#54b11d69fe7c6c1dc187fbf21db70c5107621899"
 dependencies = [
  "moon-perf",
  "quote",
@@ -5207,7 +5215,7 @@ dependencies = [
 [[package]]
 name = "moonproto"
 version = "0.1.0"
-source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#7f9d584171fc6824d8099855d2f40b48193fed71"
+source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#1d305554a042fde20102295370f48579ad570ddb"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -6369,7 +6377,7 @@ dependencies = [
 [[package]]
 name = "polling"
 version = "3.11.0"
-source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#7f9d584171fc6824d8099855d2f40b48193fed71"
+source = "git+https://github.com/Moonbot-Tech/MoonProtoBeta#1d305554a042fde20102295370f48579ad570ddb"
 dependencies = [
  "cfg-if",
  "concurrent-queue",
