@@ -34,7 +34,7 @@ impl Weigh {
     /// Whether the answer tells of trouble that may be over by now: no connection, or no room.
     pub(super) fn may_have_passed(&self) -> bool {
         match &self.answer {
-            Some(Ok(estimate)) => words::lacks_room(estimate),
+            Some(Ok(estimate)) => estimate.lacks_room(),
             Some(Err(_)) => true,
             None => false,
         }

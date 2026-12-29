@@ -134,7 +134,7 @@ pub(super) fn estimate(
         "download_bytes":found.download,"download_is_exact":found.is_exact,
         "slow_hours_by_small_requests":found.pages_ms / 3_600_000,
         "store_grows_by_up_to_bytes":found.stored,"room_bytes":found.room,
-        "fits":found.stored <= found.room,
+        "fits":!found.lacks_room(),
         "markets_already_held":found.held,"markets_not_to_be_had":missing,
     }))
 }

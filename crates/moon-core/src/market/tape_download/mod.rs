@@ -376,6 +376,14 @@ pub struct Estimate {
     pub missing: Vec<(String, Reason)>,
 }
 
+impl Estimate {
+    /// Whether it does not fit, or nothing would: what is asked for page by page weighs nobody knows
+    /// how much, and where there is no room at all the job would stand from the start.
+    pub fn lacks_room(&self) -> bool {
+        self.stored > self.room || (self.room == 0 && self.pages_ms > 0)
+    }
+}
+
 /// Why there is no estimate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoEstimate {

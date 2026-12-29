@@ -64,16 +64,10 @@ pub(super) fn reach(of: &Reach) -> String {
     .to_string()
 }
 
-/// Whether there is less room than the tapes would take, if they take all they may. What comes page by
-/// page has no weight beforehand, but it has some.
-pub(super) fn lacks_room(of: &Estimate) -> bool {
-    of.stored > of.room || (of.room == 0 && of.pages_ms > 0)
-}
-
 /// Whether they will not fit. With conditions the weight is only the most it may come to, and what a
 /// tenth of it would fill is not refused; no room at all is.
 fn is_sure_to_lack(of: &Estimate, by: &Conditions) -> bool {
-    lacks_room(of) && (by.keeps_all() || of.room == 0)
+    of.lacks_room() && (by.keeps_all() || of.room == 0)
 }
 
 fn no_room(of: &Estimate) -> String {
@@ -160,7 +154,7 @@ pub(super) fn estimate(of: &Estimate, coins: usize, by: &Conditions) -> Vec<Told
         };
         out.push(Told::plain(t!(key).to_string()));
     }
-    if lacks_room(of) {
+    if of.lacks_room() {
         let tip = t!("backtest_download.weigh.room_tip").to_string();
         let text = match is_sure_to_lack(of, by) {
             true => no_room(of),
