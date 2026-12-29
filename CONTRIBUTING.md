@@ -99,12 +99,14 @@ Three kinds of test, three homes. The toolchain dictates this, not taste:
 - **Everything goes through a PR, prose included.** A repository ruleset rejects a direct push to
   `main` from anyone, the owner too, along with a force-push and deleting the branch. It asks for
   no approvals, so you merge your own PR.
-- The ruleset requires one status, `alena-review`, and none of the CI checks. Authors listed in
-  `.github/workflows/alena-gate.yml` get it within seconds, unread. Anyone else's pull request is
-  read by Alena with one question in mind — can this change harm the trader who installs it — and
-  she posts the mark together with a comment. A listed author turns a wrong or stuck mark green by
-  writing `/override` in the pull request. CI still only reports: nothing but you reading it stops
-  a red merge. Branch from fresh `main`, open a PR, squash-merge — history stays linear.
+- The ruleset requires one status, `alena-review`, and none of the CI checks. A pull request whose
+  author and every commit author are listed in `.github/workflows/alena-gate.yml` gets it within
+  seconds, unread; a draft waits until it is marked ready. One with another author, another person's
+  commit or 100 or more commits is read by Alena with one question in mind — can this change harm
+  the trader who installs it — and she posts the mark together with a comment. A listed author turns
+  a wrong or stuck mark green by writing `/override` in the pull request. CI still only reports:
+  nothing but you reading it stops a red merge. Branch from fresh `main`, open a PR, squash-merge —
+  history stays linear.
 - **CI runs `fmt` and `clippy`.** The tree **is**
   rustfmt-clean: `cargo fmt --all` is the correct command, `rustfmt.toml`
   (`style_edition = "2024"`) is the authority, and CI enforces it via the `Formatting (cargo fmt)` job — which does

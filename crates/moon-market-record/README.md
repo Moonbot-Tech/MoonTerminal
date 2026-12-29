@@ -65,10 +65,16 @@ All three databases live under the supplied `db_dir`.
 | `market_prices.sqlite` | Quote and optional funding spans in `segments`. The headless trade horizon and tape byte cap apply only to trade data. |
 | `klines.sqlite` | Current candle day chunks in `chunks_v2`, legacy chunks in `chunks`, and protected minute days in `kept_minutes`. Startup retention is 30 days for 1-minute bars, 15 days for 2–5-minute bars, and 3,650 days for coarser kinds. |
 
-[`fetch::bulk`](src/fetch/bulk/mod.rs) reads a market's trades over a period of any length from the exchanges' month and day files, in order and a part at a time, and stores nothing itself.
+[`fetch::bulk`](src/fetch/bulk/mod.rs) reads a market's trades over a period of any length from the exchanges' month and day files, in order and a part at a time, and files none of them in a store.
+`Bulk::read` writes to disk only for a file that runs backwards in time. `Bulk::read_chart`, for a
+chart somebody is waiting for, first downloads each compressed file it has not kept into the
+directory it is given.
 
 Daily downloads use `<archive_root>/tape_archive/` for bounded temporary storage. Confirmed
-prints are filed in the trade store. Temporary archive files are cleaned up by the fetcher.
+prints are filed in the trade store. Temporary archive files are cleaned up by the fetcher. While a
+host holds `fetch::archive::ChartFiles` open for that directory, chart reads keep up to two
+validated compressed files there for ten minutes after their last use, so that reopening a nearby
+chart need not download them again. The headless recorder does not open it.
 
 ## Exchange limits
 
