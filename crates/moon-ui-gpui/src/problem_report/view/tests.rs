@@ -580,6 +580,7 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                 app,
             );
         });
+        let mut fixed_height = None;
         for language in Language::ALL {
             let _locale = crate::test_locale::force(language.code());
             for &case in STATES {
@@ -607,6 +608,17 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         assert!(opening < 500., "{context}: {opening}");
                     } else {
                         assert!((560. ..=620.).contains(&opening), "{context}: {opening}");
+                        if zoom == 1. {
+                            let facts = visual.debug_bounds("report-disclosure").expect("facts");
+                            let footer = visual.debug_bounds("report-footer").expect("footer");
+                            assert!(
+                                facts.bottom() <= footer.top(),
+                                "{context}: {facts:?} {footer:?}"
+                            );
+                            // Only the rendered disclosure changes height across these locales.
+                            let fixed = opening - f32::from(facts.size.height);
+                            assert_eq!(*fixed_height.get_or_insert(fixed), fixed, "{context}");
+                        }
                     }
                 }
                 let header = visual.debug_bounds("report-header").expect("header");

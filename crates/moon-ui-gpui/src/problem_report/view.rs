@@ -22,6 +22,9 @@ mod preview;
 #[cfg(test)]
 mod tests;
 
+const DISCLOSURE_LINE: f32 = 18.;
+const DISCLOSURE_STEP: f32 = -1.5;
+
 /// UTC on the title and incident card comes from the press, never the latest repaint.
 fn clock(at: i64) -> String {
     let seconds = at.div_euclid(1000).rem_euclid(86400);
@@ -368,6 +371,7 @@ pub(super) fn opening_height(
     // Header, footer, body insets and gaps, two labels, input, picture, and disclosure lines.
     let chrome = 38. + 62. + 32. + 2. * 16. + 2. * 26.;
     let facts = 44.
+        + privacy_wrap_height(width, cx)
         + if !d.cores.is_empty() || d.preview.is_none() {
             24.
         } else {
@@ -490,8 +494,8 @@ impl Report {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .text_size(design::t_body_step_px(cx, -1.5))
-            .line_height(px(18.))
+            .text_size(design::t_body_step_px(cx, DISCLOSURE_STEP))
+            .line_height(px(DISCLOSURE_LINE))
             .text_color(moon(readable(p.text_muted, p.window)));
         if let Some(preview) = &d.preview {
             for label in log_notices(preview) {
@@ -615,6 +619,14 @@ impl Report {
     ) -> impl IntoElement {
         let d = &state.draft;
         let p = MoonPalette::active(cx);
+        // A short work area can cap the requested window height. Share the extra
+        // line across the top inset and two gaps without shrinking the picture.
+        let extra = privacy_wrap_height(width, cx);
+        let spacing = if extra > 0. && height < opening_height(state, width, self.platform, cx) {
+            (16. - extra / 3.).max(8.)
+        } else {
+            16.
+        };
         let mut body = div()
             .id("report-body")
             .track_scroll(&self.editor_scroll)
@@ -622,10 +634,10 @@ impl Report {
             .min_h_0()
             .overflow_y_scroll()
             .px(px(20.))
-            .py(px(16.))
+            .py(px(spacing))
             .flex()
             .flex_col()
-            .gap(px(16.));
+            .gap(px(spacing));
         let card = object(d);
         if card.is_some() || state.previous.is_some() {
             let (title, details) = card.unwrap_or_else(|| {
@@ -882,6 +894,23 @@ impl Render for Report {
         }
         root
     }
+}
+
+/// The first line is already in the facts budget. Measure additional lines in the
+/// same face, language and inner width used by the disclosure.
+fn privacy_wrap_height(width: f32, cx: &App) -> f32 {
+    let message = t!("problem_report.privacy");
+    let mut wrapper = cx.text_system().line_wrapper(
+        font(design::ui_font()),
+        design::t_body_step_px(cx, DISCLOSURE_STEP),
+    );
+    let wraps = wrapper
+        .wrap_line(
+            &[LineFragment::Text { text: &message }],
+            px((width - 40.).max(1.)),
+        )
+        .count();
+    DISCLOSURE_LINE * wraps as f32
 }
 
 /// The editor has a fixed outer height. Count soft wraps as well as explicit line breaks.
