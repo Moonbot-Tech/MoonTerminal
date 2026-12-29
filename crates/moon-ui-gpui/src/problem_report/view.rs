@@ -421,8 +421,14 @@ impl Report {
                 .collect::<Vec<_>>()
                 .join("    ");
             let full = format!("{}: {all}", t!("problem_report.names"));
-            let many = d.cores.len() > 4
-                || design::ui_text_width_zoomed(cx, &full, 12.5, 400., false) > width - 40.;
+            // A single name belongs inline even when the translated heading wraps.
+            // There are no additional entries to look up in a separate popover.
+            if d.cores.len() == 1 {
+                return col.child(div().w_full().min_w_0().child(full));
+            }
+            let measure =
+                |s: &str| design::ui_text_width_zoomed(cx, s, design::BODY_TEXT - 1.5, 400., false);
+            let many = d.cores.len() > 4 || measure(&full) > width - 40.;
             let label = if many {
                 let representative = d
                     .source
@@ -430,11 +436,7 @@ impl Report {
                     .and_then(|press| press.core)
                     .and_then(|uid| d.cores.iter().find(|c| c.uid == uid))
                     .unwrap_or(&d.cores[0]);
-                let more = if d.cores.len() > 1 {
-                    t!("problem_report.more", count = d.cores.len() - 1).to_string()
-                } else {
-                    String::new()
-                };
+                let more = t!("problem_report.more", count = d.cores.len() - 1).to_string();
                 let prefix = format!("{}: {} ", t!("problem_report.names"), representative.uid);
                 let reserved = format!("{prefix}  {more} {}", t!("problem_report.show"));
                 let budget =
@@ -442,7 +444,7 @@ impl Report {
                 let name = design::fit_text(
                     &crate::display_text::flatten_lines(&representative.name),
                     budget,
-                    |s| design::ui_text_width_zoomed(cx, s, 12.5, 400., false),
+                    measure,
                 )
                 .0;
                 format!("{prefix}{name}  {more}")
