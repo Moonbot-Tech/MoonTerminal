@@ -44,6 +44,7 @@ impl AnalyticsView {
             ("OrderSize", (amount + 40.).to_string()),
             ("MaxBalance", (amount + 60.).to_string()),
             ("FilterMin", (amount + 70.).to_string()),
+            ("UnknownLimit", (amount + 80.).to_string()),
             ("StopLoss", "6.75".to_string()),
             ("Short", "YES".to_string()),
         ];

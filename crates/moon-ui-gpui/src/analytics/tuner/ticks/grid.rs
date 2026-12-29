@@ -49,33 +49,11 @@ pub(super) fn private_parameter(key: &str, value: &str) -> bool {
         return false;
     }
     if super::super::public_number(value) {
-        return money_parameter(key);
+        return crate::strategies::private_strategy_number(key);
     }
     !["YES", "NO", "ON", "OFF", "TRUE", "FALSE"]
         .iter()
         .any(|word| value.eq_ignore_ascii_case(word))
-}
-
-/// Currency limits and order sizes stay private even if the editor holds a valid number.
-pub(super) fn money_parameter(key: &str) -> bool {
-    [
-        "OrderSize",
-        "OrderSizeStep",
-        "MinReducedSize",
-        "MinFreeBalance",
-        "MaxBalance",
-        "MaxPosition",
-        "TotalLoss",
-        "SessionProfitMin",
-        "SessionProfitMax",
-        "SessionStratMin",
-        "SessionStratMax",
-        // The Session filter uses account amounts.
-        "FilterMin",
-        "FilterMax",
-    ]
-    .iter()
-    .any(|field| key.eq_ignore_ascii_case(field))
 }
 
 /// The tier of a variant cell's dropdown: the dense one, for a word to fit the numeric cell.
@@ -235,11 +213,13 @@ pub(super) fn variant_cell_el(key: &str, input: &Entity<MoonInputState>, cx: &Ap
         .w(design::font_w_px(cx, CELL_W))
         .flex_none()
         .font_family(design::mono())
-        .child(if covers::active() && money_parameter(key) {
-            covers::covered_input(input, editor)
-        } else {
-            crate::analytics::tuner::number_input(input, editor, cx)
-        })
+        .child(
+            if covers::active() && crate::strategies::private_strategy_number(key) {
+                covers::covered_input(input, editor)
+            } else {
+                crate::analytics::tuner::number_input(input, editor, cx)
+            },
+        )
 }
 
 /// The values a field can only be one of; `None` for a number, which is typed.
