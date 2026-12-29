@@ -9,6 +9,8 @@
 //! [`AnalyticsView::clean_tapes`], which a person has said yes to with the figures in front of him.
 
 mod cut;
+#[cfg(test)]
+mod leak_fixture;
 mod lines;
 mod sift;
 mod table;

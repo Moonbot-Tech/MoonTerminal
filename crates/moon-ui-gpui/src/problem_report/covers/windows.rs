@@ -21,8 +21,8 @@ pub enum ReportWindow {
 /// Require an explicit privacy decision for each new tool.
 fn tool(kind: ToolWindow) -> ReportWindow {
     match kind {
-        ToolWindow::Analytics => ReportWindow::NotYet,
-        ToolWindow::ProfitMonitor
+        ToolWindow::Analytics
+        | ToolWindow::ProfitMonitor
         | ToolWindow::Screener
         | ToolWindow::Assets
         | ToolWindow::Strategies
@@ -146,6 +146,7 @@ pub(crate) enum Host<'a> {
     Screener,
     ProfitMonitor,
     Strategies,
+    Analytics,
     Chart,
     Trade,
 }
@@ -192,6 +193,7 @@ pub(crate) fn host_stamp(
         {
             None
         }
+        (ReportWindow::Panel, Host::Analytics) => None,
         (ReportWindow::Chart, Host::Chart) => unproven("ChartTabs"),
         (ReportWindow::Trade, Host::Trade) => None,
         _ => Some(Refusal::WrongWindow),

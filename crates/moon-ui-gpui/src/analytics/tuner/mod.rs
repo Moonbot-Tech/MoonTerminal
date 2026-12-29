@@ -1166,4 +1166,6 @@ fn retire_hidden_axis_reads(
 // Explicit imports, never `use super::*`: the parent re-exports `gpui::*`, whose own `test`
 // shadows the built-in attribute and makes `#[test]` expand recursively.
 #[cfg(test)]
+mod leak_fixture;
+#[cfg(test)]
 mod tests;

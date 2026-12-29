@@ -20,6 +20,8 @@ mod construct;
 mod controls;
 /// Analytics diag implementation.
 mod diag;
+#[cfg(test)]
+pub(crate) mod leak_fixture;
 /// Analytics load implementation.
 mod load;
 /// Tab navigation cancels obsolete base reads without disturbing tuner drafts.

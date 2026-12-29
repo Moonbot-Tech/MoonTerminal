@@ -1,6 +1,7 @@
 //! Compare the actual painted sprites of equal-length private values against physical plates.
 
 mod alerts;
+mod analytics;
 mod assets;
 mod core_status;
 mod detached;

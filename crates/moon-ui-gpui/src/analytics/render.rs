@@ -204,6 +204,12 @@ impl Render for AnalyticsView {
                     .show_controls(design::show_custom_window_controls())
                     .hit_overlay(),
             )
+            .children(covers::host_stamp(
+                &self.backend,
+                covers::Host::Analytics,
+                window,
+                cx,
+            ))
     }
 }
 

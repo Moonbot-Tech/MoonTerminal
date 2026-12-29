@@ -78,6 +78,8 @@ mod variants;
 pub(in crate::analytics::tuner) mod why;
 
 #[cfg(test)]
+mod leak_fixture;
+#[cfg(test)]
 mod tests;
 
 impl AnalyticsView {
