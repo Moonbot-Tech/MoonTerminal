@@ -603,6 +603,10 @@ pub(super) fn run(
         .history
         .as_ref()
         .map(|history| history.begin_client());
+    let mut order_reader = history_clock
+        .as_ref()
+        .filter(|_| server.feed.orders)
+        .map(|_| parked::Reader::default());
     let mut startup_watchdog = StartupWatchdog::default();
     // Stamps each `Submitted` row's wall-clock time (the shared-config writer has none of its own)
     // and forwards the batch as `FeedMsg::CoreConfigEdit`. Returns `false` on a closed channel, the
@@ -1413,7 +1417,8 @@ pub(super) fn run(
             restart_confirmed_in_batch = restart_identity.take_restart_confirmed();
         }
         if let Some((history, turn)) = receipt {
-            history.observe(turn, &events, parked::waiting(&client));
+            let sample = order_reader.as_mut().and_then(|r| r.read(&client, &events));
+            history.observe(turn, &events, sample);
         }
         // Read before the station filter, which has no reason to keep market-list events: a hot
         // exchange switch shows only as a refresh that adds most of a new venue's universe.

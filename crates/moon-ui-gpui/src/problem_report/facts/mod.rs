@@ -56,12 +56,6 @@ impl ChartAtPress {
     }
 }
 
-/// The protocol has no market-waiting queue or repair boundaries yet. Plug its
-/// waiting and reconciliation observations in here when the feed publishes them.
-fn waiting(_uid: u64) -> Option<Vec<WaitingOrder>> {
-    None
-}
-
 /// Distinguish stale tables and unmeasured loss from a confirmed empty order set.
 fn core(b: &Backend, s: &ServerConfig) -> (CoreFacts, CoreSource) {
     let store = b.session.store();
@@ -69,7 +63,6 @@ fn core(b: &Backend, s: &ServerConfig) -> (CoreFacts, CoreSource) {
     let mut facts = CoreFacts {
         uid: s.uid,
         feed_on: Some(s.feed.orders),
-        waiting: waiting(s.uid),
         ..Default::default()
     };
     let source = CoreSource {

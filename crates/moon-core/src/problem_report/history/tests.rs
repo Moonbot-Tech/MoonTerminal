@@ -231,22 +231,34 @@ fn churn_and_expiration_bound_the_history() {
 #[test]
 fn waiting_until_confirmed_release() {
     let mut history = warm();
-    let order = ParkedOrder {
+    let order = moonproto::state::ParkedOrder {
         uid: 7,
-        coin: Arc::from("XALPHA"),
-        created_ms: Some(CREATED),
+        market_name: "XALPHA".into(),
+        emulator_mode: false,
+        is_terminal: false,
     };
-    history.observe(turn(RECEIVED), [], Some(vec![order.clone()]));
+    let waiting = || Some(Observation::new(std::slice::from_ref(&order), None));
+    history.observe(turn(RECEIVED), [], waiting());
     history.observe(turn(RECEIVED + 1), [], None);
-    history.observe(turn(RECEIVED + 2), [], Some(vec![order]));
-    history.observe(turn(RECEIVED + 3), [], Some(vec![]));
+    history.observe(turn(RECEIVED + 2), [], waiting());
+    history.observe(turn(RECEIVED + 3), [], Some(Observation::new(&[], None)));
     assert_eq!(history.events.len(), 2);
     assert!(matches!(
         history.events[0].kind,
-        EventKind::Waiting { uid: 7, .. }
+        EventKind::Waiting {
+            uid: 7,
+            created_ms: None,
+            ..
+        }
     ));
     assert_eq!(history.events[1].at_ms, RECEIVED + 3);
-    assert_eq!(history.events[1].kind, EventKind::Released { uid: 7 });
+    assert_eq!(
+        history.events[1].kind,
+        EventKind::Released {
+            uid: 7,
+            coin: "XALPHA".into()
+        }
+    );
     history.observe(
         turn(RECEIVED + 4),
         [Receipt::Removed {
@@ -256,6 +268,138 @@ fn waiting_until_confirmed_release() {
         None,
     );
     assert_eq!(history.events[2].kind, EventKind::Removed { uid: 7 });
+}
+
+/// A terminal parked row and an attached order both leave the queue, for different reasons.
+#[test]
+fn attached_and_finished_rows_leave_independently_at_the_press() {
+    let mut history = warm();
+    let mut rows = [1, 2].map(|uid| moonproto::state::ParkedOrder {
+        uid,
+        market_name: "XALPHA".into(),
+        is_terminal: false,
+        emulator_mode: uid == 2,
+    });
+    history.observe(
+        turn(RECEIVED),
+        [],
+        Some(Observation::new(&rows, Some(false))),
+    );
+    history.observe(
+        turn(RECEIVED + 1),
+        [created(1)],
+        Some(Observation::new(&rows[1..], None)),
+    );
+    rows[1].is_terminal = true;
+    history.observe(
+        turn(RECEIVED + 2),
+        [],
+        Some(Observation::new(&rows[1..], None)),
+    );
+    assert!(history.snapshot(RECEIVED - 1).waiting.is_none());
+    let first = history.snapshot(RECEIVED).waiting.unwrap();
+    assert_eq!((first.count, first.emulator), (2, 1));
+    let next = history.snapshot(RECEIVED + 1).waiting.unwrap();
+    assert_eq!((next.count, next.orders[0].uid), (1, 2));
+    let last = history.snapshot(RECEIVED + 2);
+    assert_eq!(last.waiting.unwrap().count, 0);
+    assert_eq!(
+        last.events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EventKind::Released { uid, coin } => Some((*uid, coin.as_ref())),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [(1, "XALPHA"), (2, "XALPHA")]
+    );
+    assert!(
+        !last
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::FirstSeen { uid: 2, .. }))
+    );
+}
+
+/// A later recovery must not change the answer at the press or hide a same-drain warning.
+#[test]
+fn gap_edges_survive_the_worker_delay_and_expire_only_after_recovery() {
+    let mut history = warm();
+    let change = |has_gaps| Event::Order(OrderEvent::GapsChanged { has_gaps });
+    history.drain(turn(RECEIVED), &[], Some(Observation::new(&[], Some(true))));
+    history.drain(
+        turn(RECEIVED + 3),
+        &[change(false), change(true), change(false)],
+        None,
+    );
+    history.drain(turn(RECEIVED + 4), &[change(true), change(true)], None);
+    assert_eq!(
+        history.snapshot(RECEIVED + 2).order_gaps,
+        [OrderGap {
+            since_ms: RECEIVED,
+            until_ms: None
+        }]
+    );
+    assert_eq!(
+        history.snapshot(RECEIVED + 5).order_gaps,
+        [
+            OrderGap {
+                since_ms: RECEIVED,
+                until_ms: Some(RECEIVED + 3)
+            },
+            OrderGap {
+                since_ms: RECEIVED + 3,
+                until_ms: Some(RECEIVED + 3)
+            },
+            OrderGap {
+                since_ms: RECEIVED + 4,
+                until_ms: None
+            },
+        ]
+    );
+    assert_eq!(
+        history.snapshot(RECEIVED + WINDOW_MS + 5).order_gaps,
+        [OrderGap {
+            since_ms: RECEIVED + 4,
+            until_ms: None
+        }]
+    );
+}
+
+/// Keep full totals under pressure without declaring a release for a row outside the sample.
+#[test]
+fn bounded_queue_keeps_counts_and_a_long_wait_keeps_its_market() {
+    let mut history = warm();
+    let mut rows = (0..=MAX_EVENTS)
+        .map(|uid| moonproto::state::ParkedOrder {
+            uid: uid as u64,
+            market_name: "XALPHA".into(),
+            is_terminal: false,
+            emulator_mode: uid == MAX_EVENTS,
+        })
+        .collect::<Vec<_>>();
+    history.observe(
+        turn(RECEIVED),
+        [],
+        Some(Observation::new(&rows, Some(false))),
+    );
+    let queue = history.snapshot(RECEIVED).waiting.unwrap();
+    assert_eq!((queue.count, queue.emulator), (4097, 1));
+    assert_eq!(queue.orders.len(), 12);
+    rows.reverse();
+    history.observe(turn(RECEIVED + 1), [], Some(Observation::new(&rows, None)));
+    assert!(
+        !history
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Released { .. }))
+    );
+    let later = RECEIVED + WINDOW_MS + 2;
+    assert_eq!(history.snapshot(later).waiting.unwrap().count, 4097);
+    history.observe(turn(later), [], Some(Observation::new(&[], None)));
+    assert!(history.snapshot(later).events.iter().any(|e| matches!(
+        &e.kind, EventKind::Released { uid: 4096, coin } if coin.as_ref() == "XALPHA"
+    )));
 }
 
 /// A market notification belongs to its drain, even when two drains share a timestamp.

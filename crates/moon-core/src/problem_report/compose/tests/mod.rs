@@ -1024,7 +1024,10 @@ fn repeated_receipts_leave_room_for_other_observations() {
     }
     h.events.push(HistoryEvent {
         at_ms: CLICK,
-        kind: EventKind::Released { uid: 31 },
+        kind: EventKind::Released {
+            uid: 31,
+            coin: "SOLUSDT".into(),
+        },
     });
     let other = case("windows");
     i.survived_panics = other.survived_panics;

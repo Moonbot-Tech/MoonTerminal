@@ -194,3 +194,94 @@ fn missing_geometry_is_reported_once() {
         "{text}"
     );
 }
+
+/// Queue details are bounded only in findings. Gap times, missing rows and filters stay independent.
+#[test]
+fn queued_and_incomplete_orders_fit_a_large_inventory() {
+    use crate::problem_report::history::OrderGap;
+    let mut i = fleet();
+    let mut table = TableFacts::default();
+    for c in &mut i.cores {
+        if c.uid <= 18 {
+            c.history.waiting = Some(Waiting {
+                count: 1,
+                emulator: 0,
+                orders: vec![WaitingOrder {
+                    uid: 7000 + c.uid,
+                    coin: "XALPHA".into(),
+                }],
+            });
+            c.open = Some(3);
+            table.rows.push(TableRow {
+                uid: c.uid,
+                shown: Some(1),
+                hidden: Some(1),
+                hidden_by: Some(Filter::Coin),
+                ..Default::default()
+            });
+        }
+        if matches!(c.uid, 2 | 20 | 22) {
+            c.history.order_gaps.push(OrderGap {
+                since_ms: CLICK - 11_000,
+                until_ms: Some(CLICK - 9000),
+            });
+        }
+        if matches!(c.uid, 4 | 24 | 26 | 28) {
+            c.history.order_gaps.push(OrderGap {
+                since_ms: if c.uid == 28 {
+                    CLICK - 4000
+                } else {
+                    CLICK - 5000
+                },
+                until_ms: None,
+            });
+        }
+    }
+    i.table = Some(table);
+    let text = findings(&i);
+    assert!(text.lines().count() <= 30, "{text}");
+    assert_eq!(text.matches("терминал знает").count(), 2);
+    assert_eq!(text.matches("терминал знал").count(), 1);
+    let active = text
+        .find("!!  Ядра 4, 24, 26: с 11:22:11 терминал знает")
+        .unwrap();
+    let closed = text
+        .find("!   Ядра 2, 20, 22: с 11:22:05 до 11:22:07 терминал знал")
+        .unwrap();
+    assert!(active < closed);
+    assert_eq!(text.matches("ждёт рынок: XALPHA").count(), 5);
+    assert!(text.contains("ещё на 4 ядрах: 12, 14, 16, 18"));
+    assert!(text.contains("16, 18: по 1 ордер скрыт фильтром «монета: есть»"));
+    assert!(
+        text.contains(
+            "16, 18: у терминала 3, в таблице 1, скрыто 1, про оставшийся ордер неизвестно"
+        )
+    );
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let report = compose(&i, &mut cleaner, &[]);
+    assert!(
+        report
+            .text
+            .contains("при нажатии ждут рынок: 1   XALPHA (7018)")
+    );
+    assert!(
+        report
+            .text
+            .contains("ОРДЕРА, Ядра 20, 22, 24, 26, 28, история")
+    );
+    assert!(
+        report
+            .text
+            .contains("предупреждений о возможных пропусках в ордерах: 1")
+    );
+    assert!(report.text.contains("ОРДЕРА, Ядра 30, 32, 34"));
+    assert_eq!(
+        report
+            .sections
+            .iter()
+            .map(|section| &report.text[section.range.clone()])
+            .collect::<Vec<_>>()
+            .join("\n\n\n"),
+        report.text
+    );
+}

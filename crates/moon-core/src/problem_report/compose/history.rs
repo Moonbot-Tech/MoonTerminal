@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::problem_report::history::{EventKind, HistoryEvent, Unwatched};
-use std::collections::HashMap;
 
 const EVENTS: usize = 96;
 
@@ -62,28 +61,22 @@ pub(super) fn receipt(event: &HistoryEvent, click: i64, cleaner: &mut Cleaner) -
 }
 
 /// Combine consecutive queue changes from the same observation into one line.
-fn queue_line<'a>(
-    events: &'a [HistoryEvent],
-    waiting: &mut HashMap<u64, &'a str>,
-    cleaner: &mut Cleaner,
-) -> String {
+fn queue_line(events: &[HistoryEvent], cleaner: &mut Cleaner) -> String {
     let mut names = Vec::new();
     let mut action = "";
     for event in events {
         match &event.kind {
             EventKind::Waiting { uid, coin, .. } => {
                 action = "ждут рынок";
-                waiting.insert(*uid, coin);
                 names.push(format!("{} ({uid})", quote(cleaner, Some(coin))));
             }
-            EventKind::Released { uid } => {
+            EventKind::Released { uid, coin } => {
                 action = if events.len() == 1 {
                     "больше не ждёт рынок"
                 } else {
                     "больше не ждут рынок"
                 };
-                let coin = quote(cleaner, waiting.remove(uid));
-                names.push(format!("{coin} ({uid})"));
+                names.push(format!("{} ({uid})", quote(cleaner, Some(coin))));
             }
             _ => {}
         }
@@ -91,13 +84,33 @@ fn queue_line<'a>(
     format!("{action:<12}  {}   {}", names.len(), names.join(", "))
 }
 
+/// The retained queue can outlive its first appearance in the event ring.
+pub(super) fn waiting_names(waiting: &Waiting, cleaner: &mut Cleaner) -> String {
+    let mut names = waiting
+        .orders
+        .iter()
+        .map(|w| format!("{} ({})", quote(cleaner, Some(&w.coin)), w.uid))
+        .collect::<Vec<_>>();
+    if waiting.count > names.len() {
+        names.push(format!("ещё {}", waiting.count - names.len()));
+    }
+    names.join(", ")
+}
+
 /// Keep the latest events, naming any earlier detail left out of the report.
 pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> {
     let mut sections = Vec::new();
     let mut quiet: Vec<(_, Vec<_>)> = Vec::new();
+    let mut gap_only: Vec<(_, Vec<_>)> = Vec::new();
     for c in &input.cores {
         let h = &c.history;
-        if h.events.is_empty() && h.unwatched.is_empty() && h.grace_intervals.is_empty() {
+        let waiting = h.waiting.as_ref().filter(|w| w.count != 0);
+        let no_events = h.events.is_empty() && waiting.is_none();
+        if no_events
+            && h.order_gaps.is_empty()
+            && h.unwatched.is_empty()
+            && h.grace_intervals.is_empty()
+        {
             continue;
         }
         let measured = h.covered_ms(input.pressed_at);
@@ -109,30 +122,33 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
                 moment(grace.to_ms, input.pressed_at)
             ));
         }
-        if h.events.is_empty() {
-            group::bucket(&mut quiet, (measured.is_some(), suffix)).push((c.uid, measured));
+        if no_events {
+            let groups = if h.order_gaps.is_empty() {
+                &mut quiet
+            } else {
+                suffix.push_str(&format!(
+                    ", предупреждений о возможных пропусках в ордерах: {}",
+                    h.order_gaps.len()
+                ));
+                &mut gap_only
+            };
+            group::bucket(groups, (measured.is_some(), suffix)).push((c.uid, measured));
             continue;
         }
         let span = coverage(measured, &[], input.pressed_at) + &suffix;
         let mut lines = vec![format!("ОРДЕРА, Ядро {}, история {span}", c.uid)];
+        if let Some(queue) = waiting.filter(|_| h.events.is_empty()) {
+            lines.push(format!(
+                "  при нажатии ждут рынок: {}   {}",
+                queue.count,
+                waiting_names(queue, cleaner)
+            ));
+        }
         let omitted = h.events.len().saturating_sub(EVENTS);
         if omitted != 0 {
             lines.push(format!("  … ещё {omitted}"));
         }
         let mut rest = &h.events[omitted..];
-        let mut waiting: HashMap<u64, &str> = HashMap::new();
-        // A release can be inside the retained tail even when its wait is not.
-        for event in &h.events[..omitted] {
-            match &event.kind {
-                EventKind::Waiting { uid, coin, .. } => {
-                    waiting.insert(*uid, coin);
-                }
-                EventKind::Released { uid } => {
-                    waiting.remove(uid);
-                }
-                _ => {}
-            }
-        }
         while let Some((event, tail)) = rest.split_first() {
             let at = moment(event.at_ms, input.pressed_at);
             let mut size = 1;
@@ -146,7 +162,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
                                     == std::mem::discriminant(&event.kind)
                         })
                         .count();
-                    queue_line(&rest[..size], &mut waiting, cleaner)
+                    queue_line(&rest[..size], cleaner)
                 }
                 EventKind::FirstSeen { .. } => {
                     receipt(event, input.pressed_at, cleaner).unwrap_or_else(|| UNKNOWN.into())
@@ -155,8 +171,6 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
                 EventKind::OrderSetReset { count } => {
                     format!("набор ордеров сброшен, было {count}")
                 }
-                EventKind::ReconcileStarted => "сверка с ядром начата".into(),
-                EventKind::ReconcileFinished => "сверка с ядром закончена".into(),
                 EventKind::Overslept { ms } => format!("перерыв между опросами {}", duration(*ms)),
                 EventKind::FeedStalled { ms } => {
                     format!("обработка потока заняла {}", duration(*ms))
@@ -167,9 +181,12 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
         }
         sections.push(lines.join("\n"));
     }
-    if !quiet.is_empty() {
+    for groups in [gap_only, quiet] {
+        if groups.is_empty() {
+            continue;
+        }
         let mut values = group::Values::default();
-        for ((_, suffix), cores) in quiet {
+        for ((_, suffix), cores) in groups {
             let times = cores.iter().filter_map(|(_, ms)| *ms);
             let span = match (times.clone().min(), times.max()) {
                 (Some(a), Some(b)) if a / 1000 != b / 1000 => {

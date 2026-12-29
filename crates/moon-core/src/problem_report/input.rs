@@ -247,10 +247,19 @@ pub enum Link {
     Disabled,
 }
 
-/// Queue observation supplied only when the feed exposes it.
+/// The waiting list has no creation stamp, only a public market and order identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WaitingOrder {
     pub uid: u64,
-    pub coin: String,
+    pub coin: std::sync::Arc<str>,
+}
+
+/// Counts cover the whole queue, even when only a sample of names fits the report.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Waiting {
+    pub count: usize,
+    pub emulator: usize,
+    pub orders: Vec<WaitingOrder>,
 }
 
 /// Each snapshot belongs to the same core identity, regardless of sorting or filters.
@@ -266,9 +275,9 @@ pub struct CoreFacts {
     pub compact: Option<bool>,
     pub build: Option<String>,
     pub feed_on: Option<bool>,
+    /// Non-finished orders attached to a market, excluding the waiting list.
     pub open: Option<usize>,
     pub emulator: Option<usize>,
-    pub waiting: Option<Vec<WaitingOrder>>,
     pub history: HistorySnapshot,
     pub drops: DropSnapshot,
 }

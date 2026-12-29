@@ -6,6 +6,7 @@ use group::{Filters, Place, Values, bucket};
 use std::collections::HashMap;
 
 const HISTORY_PER_CORE: usize = 5;
+const WAITING_CORES: usize = 5;
 const GROWTH_MB: u32 = 512;
 const GROWTH_PERCENT: u64 = 25;
 const LOSS_PERCENT: u32 = 3;
@@ -122,7 +123,7 @@ fn table_subject(table: Option<&TableFacts>, subject: &str) -> String {
     }
 }
 
-/// A closed table or an unknown count cannot establish how many rows are missing.
+/// Only orders attached to markets are in the store and eligible for the table.
 fn missing_rows(out: &mut Notes, input: &ReportInput) {
     let mut groups: Vec<(_, Values)> = Vec::new();
     for c in &input.cores {
@@ -136,11 +137,7 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
             bucket(&mut groups, true).add(c.uid, format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, состав задач различается"));
             continue;
         }
-        let waiting = c.waiting.as_ref().map_or(0, Vec::len);
-        let missing = open
-            .saturating_sub(shown)
-            .saturating_sub(hidden)
-            .saturating_sub(waiting);
+        let missing = open.saturating_sub(shown).saturating_sub(hidden);
         if missing > 0 {
             bucket(&mut groups, false).add(c.uid, {
                 let rest = if missing == 1 {
@@ -148,14 +145,7 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
                 } else {
                     format!("про остальные {missing}")
                 };
-                let queue = if waiting == 0 {
-                    String::new()
-                } else {
-                    format!(", ждут рынок: {waiting}")
-                };
-                format!(
-                    "у терминала {open}, в таблице {shown}, скрыто {hidden}{queue}, {rest} неизвестно"
-                )
+                format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, {rest} неизвестно")
             });
         }
     }
@@ -183,10 +173,20 @@ fn network(out: &mut Notes, input: &ReportInput) {
 /// Queue membership and filter decisions are independent observations.
 fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
     let mut filters = Filters::default();
+    let mut shown = 0;
+    let mut further = Vec::new();
     for c in &input.cores {
-        let subject = table_subject(input.table.as_ref(), &format!("Ядро {}", c.uid));
         let row = orders::row(input, c.uid);
-        if let Some(waiting) = c.waiting.as_ref().filter(|w| !w.is_empty()) {
+        if let Some(n) = row.and_then(|r| r.hidden).filter(|&n| n > 0) {
+            filters.add(c.uid, row.and_then(|r| r.hidden_by), n);
+        }
+        if let Some(waiting) = c.history.waiting.as_ref().filter(|w| w.count > 0) {
+            if shown == WAITING_CORES {
+                further.push(c.uid);
+                continue;
+            }
+            shown += 1;
+            let subject = table_subject(input.table.as_ref(), &format!("Ядро {}", c.uid));
             out.push("!!", &subject, || {
                 let mut facts = Vec::new();
                 if let Some(n) = c.open {
@@ -198,15 +198,8 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
                 if let Some(n) = row.and_then(|r| r.shown) {
                     facts.push(format!("в таблице {n}"));
                 }
-                let mut names = waiting
-                    .iter()
-                    .take(12)
-                    .map(|w| format!("{} ({})", quote(cleaner, Some(&w.coin)), w.uid))
-                    .collect::<Vec<_>>();
-                let n = waiting.len();
-                if n > names.len() {
-                    names.push(format!("ещё {}", n - names.len()));
-                }
+                let names = history::waiting_names(waiting, cleaner);
+                let n = waiting.count;
                 let count = match n {
                     1 => "один".into(),
                     2 => "два".into(),
@@ -217,18 +210,61 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
                 } else {
                     "ждут"
                 };
-                facts.push(format!("{count} {verb} рынок: {}", names.join(", ")));
+                let extra = if c.open.is_some() { "ещё " } else { "" };
+                facts.push(format!("{extra}{count} {verb} рынок: {names}"));
                 facts.join(", ")
             });
         }
-        if let Some(n) = row.and_then(|r| r.hidden).filter(|&n| n > 0) {
-            filters.add(c.uid, row.and_then(|r| r.hidden_by), n);
-        }
+    }
+    if !further.is_empty() {
+        let n = further.len();
+        let noun = plural(n as u64, ["ядре", "ядрах", "ядрах"]);
+        out.push("…", "", || {
+            format!("ждут рынок ещё на {n} {noun}: {}", group::ids(&further))
+        });
     }
     for (subject, text) in filters.lines(Place::Main) {
         out.push("!!", &table_subject(input.table.as_ref(), &subject), || {
             text
         });
+    }
+}
+
+/// The end of a warning does not certify that the order set is complete.
+fn order_gaps(out: &mut Notes, input: &ReportInput, click: i64) {
+    let mut groups: Vec<(_, Values)> = Vec::new();
+    let mut older: Vec<(_, Values)> = Vec::new();
+    for core in &input.cores {
+        let gaps = &core.history.order_gaps;
+        let omitted = gaps.len().saturating_sub(HISTORY_PER_CORE);
+        for gap in &gaps[omitted..] {
+            let since = moment(gap.since_ms, click);
+            let when = match gap.until_ms {
+                None => format!("с {since} терминал знает"),
+                Some(end) => format!("с {since} до {} терминал знал", moment(end, click)),
+            };
+            bucket(&mut groups, *gap).add(
+                core.uid,
+                format!("{when}, что часть ордеров могла не дойти или устареть"),
+            );
+        }
+        if omitted != 0 {
+            let noun = plural(
+                omitted as u64,
+                ["предупреждение", "предупреждения", "предупреждений"],
+            );
+            bucket(&mut older, omitted).add(core.uid, format!("ещё {omitted} {noun} об ордерах"));
+        }
+    }
+    for (gap, values) in groups {
+        out.values(
+            if gap.until_ms.is_none() { "!!" } else { "!" },
+            &values,
+            None,
+        );
+    }
+    for (_, values) in older {
+        out.values("…", &values, None);
     }
 }
 
@@ -244,7 +280,7 @@ fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cl
                 waiting.insert(*uid, (e.at_ms, coin));
                 continue;
             }
-            EventKind::Released { uid } => {
+            EventKind::Released { uid, .. } => {
                 let Some((start, coin)) = waiting.remove(uid) else {
                     continue;
                 };
@@ -402,6 +438,7 @@ pub(super) fn render(
             );
         }
         connections(&mut out, input);
+        order_gaps(&mut out, input, click);
         missing_rows(&mut out, input);
         network(&mut out, input);
     }

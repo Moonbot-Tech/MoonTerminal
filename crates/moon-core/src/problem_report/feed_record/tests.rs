@@ -68,6 +68,41 @@ fn disabled_endpoint_excludes_unwatched_time_with_or_without_a_loss() {
     }
 }
 
+/// MoonProto retains a soft reconnect and publishes both changes when the order world ends.
+#[test]
+fn reconnect_keeps_waiting_but_a_new_order_world_releases_it() {
+    let registry = Registry::default();
+    let feed = register(&registry, 1, ("A", "A"), 0).unwrap();
+    let rows = [moonproto::state::ParkedOrder {
+        uid: 12,
+        market_name: "XBETA".into(),
+        is_terminal: false,
+        emulator_mode: true,
+    }];
+    assert!(feed.read_orders(90).unwrap().waiting.is_none());
+    feed.observe(turn(100), &[], Some(Observation::new(&rows, Some(true))));
+    feed.lifecycle(&LifecycleEvent::Reconnecting);
+    feed.lifecycle(&LifecycleEvent::Connected { fresh: false });
+    feed.observe(turn(200), &[], None);
+    feed.lifecycle(&LifecycleEvent::ServerRestart);
+    feed.observe(
+        turn(300),
+        &[
+            Event::Order(OrderEvent::ParkedChanged),
+            Event::Order(OrderEvent::GapsChanged { has_gaps: false }),
+        ],
+        Some(Observation::new(&[], None)),
+    );
+    let kept = feed.read_orders(200).unwrap();
+    assert_eq!(kept.waiting.unwrap().orders[0].uid, 12);
+    assert_eq!(kept.order_gaps[0].until_ms, None);
+    let reset = feed.read_orders(300).unwrap();
+    assert_eq!(reset.waiting.unwrap().count, 0);
+    assert_eq!(reset.order_gaps[0].until_ms, Some(300));
+    feed.retire_at(400);
+    assert!(feed.read_orders(401).unwrap().waiting.is_none());
+}
+
 /// A retiring feed must not stamp its successor or undo its current epoch on drop.
 #[test]
 fn respawn_keeps_only_the_same_endpoint_and_key() {
