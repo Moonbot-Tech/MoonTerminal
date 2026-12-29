@@ -40,7 +40,12 @@ fn idle_notifications_do_not_collect_names() {
                 let reader = app.update(|cx| attach(&backend, cx));
                 let values = reader.current().unwrap().unwrap();
                 for name in ["CORE_B", "CORE_C"] {
-                    assert!(values.cores.iter().any(|(_, value)| value == name));
+                    assert!(
+                        values
+                            .historical_cores
+                            .iter()
+                            .any(|(_, value)| value == name)
+                    );
                 }
                 app.run_until_parked();
                 app.quit();

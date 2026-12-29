@@ -2,7 +2,7 @@
 use super::{KnownValues, known};
 use crate::Backend;
 use gpui::{App, Entity, Global};
-use moon_core::{config::ChartTabKind, problem_report::clean::RemovedCores};
+use moon_core::{config::ChartTabKind, problem_report::clean::MaskHistory};
 use moon_remote::setup::FirstAccess;
 use std::{
     cell::{Cell, RefCell},
@@ -30,7 +30,7 @@ struct Session {
     rows: RefCell<Vec<String>>,
     send: mpsc::Sender<Capture>,
     shared: Arc<Mutex<History>>,
-    removed: RemovedCores,
+    masks: MaskHistory,
     #[cfg(test)]
     collections: Cell<usize>,
 }
@@ -40,7 +40,7 @@ impl Global for Session {}
 pub(super) struct Reader {
     shared: Arc<Mutex<History>>,
     seen: Cell<u64>,
-    pub removed: RemovedCores,
+    pub masks: MaskHistory,
 }
 
 /// Both a draft and its session can encounter the same spelling many times.
@@ -55,7 +55,9 @@ fn extend<T: Ord>(target: &mut Vec<T>, values: Vec<T>) -> bool {
 /// Preserve the press's ordinary words and merge only private values from later observations.
 /// Only the already deduplicated session uses the length change as a revision signal.
 pub(super) fn include(target: &mut KnownValues, values: KnownValues) -> bool {
-    extend(&mut target.cores, values.cores)
+    let mut cores = values.historical_cores;
+    cores.extend(values.cores);
+    extend(&mut target.historical_cores, cores)
         | extend(&mut target.strategies, values.strategies)
         | extend(&mut target.groups, values.groups)
         | extend(&mut target.own_presets, values.own_presets)
@@ -133,7 +135,7 @@ pub(super) fn attach(backend: &Entity<Backend>, cx: &mut App) -> Reader {
             rows: RefCell::default(),
             send,
             shared: Arc::new(Mutex::new(history)),
-            removed: RemovedCores::default(),
+            masks: MaskHistory::default(),
             #[cfg(test)]
             collections: Cell::new(0),
         };
@@ -145,7 +147,7 @@ pub(super) fn attach(backend: &Entity<Backend>, cx: &mut App) -> Reader {
     Reader {
         shared: session.shared.clone(),
         seen: Cell::new(0),
-        removed: session.removed.clone(),
+        masks: session.masks.clone(),
     }
 }
 

@@ -36,9 +36,9 @@ fn words(cleaner: &mut Cleaner, examples: &[(&str, &str)]) {
 /// A separate caption cleaner and a refreshed draft must never reuse another core's number.
 #[test]
 fn shared_removed_cores_survive_refresh_and_poison() {
-    let removed = RemovedCores::default();
-    let mut caption = Cleaner::with_removed(values(), removed.clone()).unwrap();
-    let mut draft = Cleaner::with_removed(values(), removed.clone()).unwrap();
+    let removed = MaskHistory::default();
+    let mut caption = Cleaner::with_history(values(), removed.clone()).unwrap();
+    let mut draft = Cleaner::with_history(values(), removed.clone()).unwrap();
     assert_eq!(caption.words("core 19 «CORE_A»"), "Ядро ?1");
     assert_eq!(draft.quote("core=20"), "core=Ядро ?2");
     draft.refresh(values()).unwrap();
@@ -48,7 +48,7 @@ fn shared_removed_cores_survive_refresh_and_poison() {
     );
     assert!(
         std::panic::catch_unwind(|| {
-            let _guard = removed.0.lock().unwrap();
+            let _guard = removed.removed.lock().unwrap();
             panic!("interrupted numbering");
         })
         .is_err()
@@ -58,6 +58,43 @@ fn shared_removed_cores_survive_refresh_and_poison() {
     assert_eq!(
         Cleaner::new(values()).unwrap().words("core=21"),
         "core=Ядро ?1"
+    );
+}
+
+/// History masks removed spellings and keeps their aliases distinct from configured ids.
+#[test]
+fn historical_spellings_cannot_restore_a_uid_or_weaken_a_mask() {
+    let history = MaskHistory::default();
+    let mut first = Cleaner::with_history(
+        KnownValues {
+            groups: vec!["XALPHA".into(), "YDELTA".into()],
+            cores: vec![(19, "CORE_A".into())],
+            ..Default::default()
+        },
+        history.clone(),
+    )
+    .unwrap();
+    assert_eq!(first.words("XALPHA YDELTA CORE_A"), "группа группа Ядро 19");
+    let later = KnownValues {
+        historical_cores: vec![(19, "CORE_A".into())],
+        cores: vec![(20, "CORE_B".into())],
+        groups: vec!["XALPHA".into(), "YDELTA".into()],
+        coins: vec!["XALPHA".into()],
+        strategy_kinds: vec!["YDELTA".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        Cleaner::new(later.clone()).unwrap().words("XALPHA YDELTA"),
+        "XALPHA YDELTA"
+    );
+    let mut next = Cleaner::with_history(later, history).unwrap();
+    assert_eq!(
+        next.words("XALPHA YDELTA CORE_A CORE_B"),
+        "группа группа Ядро ?1 Ядро 20"
+    );
+    assert_eq!(
+        next.quote("core 19 «CORE_A» core=19"),
+        "Ядро ?1 core=Ядро ?1"
     );
 }
 

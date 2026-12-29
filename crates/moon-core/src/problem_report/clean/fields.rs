@@ -17,7 +17,7 @@ struct Header {
     colon: bool,
     counter: bool,
     spaced_file: bool,
-    padding: bool,
+    assignment: bool,
 }
 
 /// Classify the last dotted component, recognizing credential parts even within compound names.
@@ -62,6 +62,8 @@ fn headers<'a>(
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         fixed(r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|[\x00\x02])(?:\\*["'])?\]?[ \t]*[=:＝：(>][ \t]*"#)
     });
+    static ALIAS: LazyLock<Regex> =
+        LazyLock::new(|| fixed(&format!("^{}", super::vocabulary::PLACEHOLDER)));
     let xml_key_end = text.rfind("</ключ>");
     HEADER.find_iter(text).filter_map(move |m| {
         let before = &text[..m.start()];
@@ -113,14 +115,12 @@ fn headers<'a>(
             counter: colon
                 && super::vocabulary::COUNTERS.contains(&name.to_ascii_lowercase().as_str()),
             spaced_file: spaced && matches!(name.to_lowercase().as_str(), "file" | "файл"),
-            // The header pattern consumes spaces after '='. Padding followed by another
-            // block must not acquire that block as an apparent assignment value.
-            padding: matches!(sep, '=' | '＝')
-                && (head.len() < m.len()
-                    || text[m.end()..]
-                        .chars()
-                        .next()
-                        .is_none_or(|c| c.is_whitespace() || "=＝,;\"'»)]}".contains(c))),
+            // Only a value directly touching '=' ends a credential. Punctuation
+            // after a padded block is never evidence of another assignment.
+            assignment: matches!(sep, '=' | '＝')
+                && head.len() == m.len()
+                && (text[m.end()..].starts_with(char::is_alphanumeric)
+                    || kind.is_some() && ALIAS.is_match(&text[m.end()..])),
         })
     })
 }
@@ -223,7 +223,7 @@ fn spans<'a>(
                             || after.starts_with(',') && text[from..].starts_with("Some("))
                     || after.len() < text.len() - end
                         && fields.peek().is_some_and(|next| {
-                            next.start == text.len() - after.len() && !(keys && next.padding)
+                            next.start == text.len() - after.len() && (!keys || next.assignment)
                         });
                 let closed = separated || text[end..].starts_with([')', ']', '}', '»']);
                 if closed && !separated && width > 0 && len > width * 2 {
@@ -260,7 +260,7 @@ fn spans<'a>(
                     }
                     end = limit;
                     let Some(next) = fields.peek() else { break };
-                    if keys && next.padding {
+                    if keys && !next.assignment {
                         fields.next();
                         continue;
                     }

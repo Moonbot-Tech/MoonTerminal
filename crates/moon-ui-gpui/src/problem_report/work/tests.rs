@@ -522,7 +522,7 @@ fn drive(
         assert!(cache.refresh(backend.read(cx)).is_some());
         assert!(cache.refresh(backend.read(cx)).is_none());
         let mut union = snap.known.clone();
-        union.include(known::collect(backend.read(cx)).0);
+        history::include(&mut union, known::collect(backend.read(cx)).0);
         let mut cleaner = Cleaner::new(union).unwrap();
         snap.input.words = words_for_caption;
         let caption = compose::clean_words(&snap.input, &mut cleaner);

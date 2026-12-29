@@ -11,7 +11,9 @@ use super::vocabulary::{CRATES, Kind, diagnostic_word, kind};
 /// Plain data collected for one report. Never serialize or log the contents.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct KnownValues {
+    /// Only servers configured at the press may identify themselves by uid.
     pub cores: Vec<(u64, String)>,
+    pub historical_cores: Vec<(u64, String)>,
     /// Strategy ids are scoped to their core uid.
     pub strategies: Vec<(u64, u64, String)>,
     pub groups: Vec<String>,
@@ -29,28 +31,6 @@ pub struct KnownValues {
     pub strategy_kinds: Vec<String>,
 }
 
-impl KnownValues {
-    /// Retain the press vocabulary while adding current private spellings for a draft.
-    pub fn include(&mut self, now: Self) {
-        self.cores.extend(now.cores);
-        self.strategies.extend(now.strategies);
-        self.groups.extend(now.groups);
-        self.own_presets.extend(now.own_presets);
-        self.shipped_presets.extend(now.shipped_presets);
-        self.workspaces.extend(now.workspaces);
-        self.panel_labels.extend(now.panel_labels);
-        self.servers.extend(now.servers);
-        self.logins.extend(now.logins);
-        self.hosts.extend(now.hosts);
-        self.secrets.extend(now.secrets);
-        self.secrets.sort_unstable();
-        self.secrets.dedup();
-        self.coins.extend(now.coins);
-        self.exchanges.extend(now.exchanges);
-        self.strategy_kinds.extend(now.strategy_kinds);
-    }
-}
-
 impl fmt::Debug for KnownValues {
     /// Keep diagnostic dumps of report inputs free of credentials and names.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -63,6 +43,7 @@ struct Name {
     alias: String,
     weak: bool,
     strategy_alias: Option<String>,
+    removed_uid: Option<u64>,
 }
 
 /// Retain the field class and any alternative strategy identity across name replacement.
@@ -75,7 +56,9 @@ pub(super) struct Slots {
 /// Lookups for typed fields and a single longest-first search for names in prose.
 #[derive(Default)]
 pub(super) struct Known {
-    pub cores: HashSet<u64>,
+    pub history: super::MaskHistory,
+    cores: HashSet<u64>,
+    glued_units: Option<Regex>,
     pub shipped: HashSet<String>,
     /// Listed spellings for amounts and uppercase keys for market lookup.
     pub coins: HashSet<String>,
@@ -148,8 +131,11 @@ fn alternatives(keys: &[&str], offset: usize, depth: usize) -> String {
 
 impl Known {
     /// Keep original spellings of common words while resolving duplicates by folded name.
-    pub fn new(input: KnownValues) -> Result<Self, &'static str> {
-        let mut known = Self::default();
+    pub fn new(input: KnownValues, history: super::MaskHistory) -> Result<Self, &'static str> {
+        let mut known = Self {
+            history,
+            ..Self::default()
+        };
         let mut ordinary: HashSet<_> = input
             .coins
             .iter()
@@ -162,6 +148,7 @@ impl Known {
             input
                 .cores
                 .iter()
+                .chain(&input.historical_cores)
                 .map(|(_, name)| name)
                 .chain(input.strategies.iter().map(|(_, _, name)| name))
                 .chain(&input.groups)
@@ -193,11 +180,12 @@ impl Known {
                 alias,
                 weak,
                 strategy_alias: None,
+                removed_uid: None,
             });
         };
-        for (uid, name) in input.cores {
+        known.cores.extend(input.cores.iter().map(|(uid, _)| *uid));
+        for (uid, name) in input.cores.into_iter().chain(input.historical_cores) {
             let name = normalized(&name);
-            known.cores.insert(uid);
             // A retained spelling can outlive a rename and then belong to another core.
             let identity = known.core_names.entry(name).or_insert(Some(uid));
             if *identity != Some(uid) {
@@ -205,7 +193,10 @@ impl Known {
             }
         }
         for (name, identity) in &known.core_names {
-            add(name.clone(), core_alias(*identity));
+            add(
+                name.clone(),
+                identity.map_or_else(|| "Ядро ?".into(), |uid| format!("Ядро {uid}")),
+            );
         }
         for (uid, id, name) in &input.strategies {
             // A configured slot alone has no numeric identity. Prefer a live or manual
@@ -241,6 +232,12 @@ impl Known {
             }
         }
         for (key, name) in &mut known.names {
+            name.removed_uid = known
+                .core_names
+                .get(key)
+                .copied()
+                .flatten()
+                .filter(|uid| !known.cores.contains(uid));
             if let Some(identity) = known.strategies.get(key) {
                 let alias = strategy(*identity);
                 if name.alias != alias {
@@ -263,16 +260,56 @@ impl Known {
                 r"(?i)\b{{start-half}}(?:{alternatives})\b{{end-half}}"
             ))?;
         }
+        // Digit adjacency suppresses a word boundary. Capture the name alone,
+        // leaving the number and scale for the same amount grammar as spaced units.
+        let units: Vec<_> = keys.iter().copied().filter(|key| unit_name(key)).collect();
+        if !units.is_empty() {
+            let unit = alternatives(&units, 0, 32);
+            known.glued_units = compile(format!(
+                r"(?i)\b{{start-half}}({unit})[0-9]|[0-9][kкmм]?({unit})\b{{end-half}}"
+            ))?;
+        }
         keys.retain(|key| known.strategies.contains_key(*key));
         if !keys.is_empty() {
             known.strategy_prefix = compile(format!(r"(?i)^(?:{})>", alternatives(&keys, 0, 32)))?;
+        }
+        {
+            let mut strong = known
+                .history
+                .strong
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (key, name) in &mut known.names {
+                if name.weak {
+                    name.weak = !strong.contains(key);
+                } else {
+                    strong.insert(key.clone());
+                }
+            }
         }
         Ok(known)
     }
 
     /// Resolve even weak names when the field identifies the class.
     pub fn core(&self, value: &str) -> String {
-        core_alias(self.core_names.get(&normalized(value)).copied().flatten())
+        self.core_alias(self.core_names.get(&normalized(value)).copied().flatten())
+    }
+
+    /// A removed spelling and its numeric log label share one report-local number.
+    pub fn core_alias(&self, identity: Option<u64>) -> String {
+        match identity {
+            Some(uid) if self.cores.contains(&uid) => format!("Ядро {uid}"),
+            Some(uid) => self.history.removed_alias(uid),
+            None => "Ядро ?".into(),
+        }
+    }
+
+    /// Avoid allocating an ordinal for every historical core during compilation.
+    fn alias<'a>(&self, name: &'a Name) -> std::borrow::Cow<'a, str> {
+        if let Some(uid) = name.removed_uid {
+            return self.history.removed_alias(uid).into();
+        }
+        name.alias.as_str().into()
     }
 
     /// Unknown and ambiguous names must not implicate a specific strategy.
@@ -332,7 +369,7 @@ impl Known {
             if !path.is_empty() {
                 path.push_str("::");
             }
-            path.push_str(&name.alias);
+            path.push_str(&self.alias(name));
         }
         if text.ends_with("::") {
             path.push_str("::");
@@ -346,6 +383,19 @@ impl Known {
         let Some(pattern) = &self.pattern else {
             return slots;
         };
+        if let Some(units) = &self.glued_units {
+            record.edit(|text, out| {
+                for parts in units.captures_iter(text) {
+                    let Some(unit) = parts.get(1).or_else(|| parts.get(2)) else {
+                        continue;
+                    };
+                    let key = normalized(unit.as_str());
+                    if let Some(name) = self.names.get(&key).filter(|name| !name.weak) {
+                        out.unit(unit.range(), &self.alias(name));
+                    }
+                }
+            });
+        }
         record.edit(|text, out| {
             let mut previous = None;
             for m in pattern.find_iter(text) {
@@ -388,7 +438,8 @@ impl Known {
                     continue;
                 }
                 // Unicode simple folding can match a spelling outside the lowercase map.
-                let alias = name.map_or("<скрыто>", |n| n.alias.as_str());
+                let resolved = name.map(|n| self.alias(n));
+                let alias = resolved.as_deref().unwrap_or("<скрыто>");
                 let class = header
                     .then(|| header_kind(m.as_str(), &key, tail))
                     .flatten();
@@ -399,7 +450,7 @@ impl Known {
                 let alias = heading.as_deref().unwrap_or(alias);
                 // BTC can also be a private strategy name before any markets have arrived.
                 // Keep the normal market-price rule for public catalogue tickers.
-                if key == "btc" || super::shapes::currency(&key) {
+                if unit_name(&key) {
                     out.unit(m.range(), alias);
                 } else {
                     out.hide(m.range(), alias);
@@ -440,7 +491,9 @@ fn strategy(identity: Option<(u64, u64)>) -> String {
     identity.map_or_else(|| "стратегия ?".into(), |(_, id)| format!("Стратегия {id}"))
 }
 
-/// An unknown or reused name cannot identify the core to blame.
-fn core_alias(identity: Option<u64>) -> String {
-    identity.map_or_else(|| "Ядро ?".into(), |uid| format!("Ядро {uid}"))
+/// A private label may consume the currency on either edge of a longer name.
+fn unit_name(key: &str) -> bool {
+    let currency = |word: &str| word == "btc" || super::shapes::currency(word);
+    let mut parts = key.split_whitespace();
+    parts.next().is_some_and(currency) || parts.next_back().is_some_and(currency)
 }

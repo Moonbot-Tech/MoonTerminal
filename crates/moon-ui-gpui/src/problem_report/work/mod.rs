@@ -194,7 +194,7 @@ fn prepare(
         history::include(&mut snapshot.known, values);
     }
     let mut cleaner =
-        Cleaner::with_removed(snapshot.known.clone(), ui.history.removed.clone()).ok()?;
+        Cleaner::with_history(snapshot.known.clone(), ui.history.masks.clone()).ok()?;
     draft.collect(snapshot, &mut cleaner, retake)?;
     Some(cleaner)
 }

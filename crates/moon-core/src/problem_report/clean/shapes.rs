@@ -306,7 +306,12 @@ fn keys(record: &mut Record) {
 }
 
 /// Share the grouping and decimal grammar between labelled and free amounts.
-const NUMBER: &str = r"[+−-]?[0-9]+(?:(?:[.,]|[ \x{a0}]+)[0-9]+)*(?:[eE][+-]?[0-9]+)?";
+const NUMBER: &str = r"[+−-]?[0-9]+(?:(?:[.,]|[^\S\r\n]+)[0-9]+)*(?:[eE][+-]?[0-9]+)?";
+
+/// Match the horizontal whitespace in NUMBER without joining two log lines.
+fn gap(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\r' | '\n')
+}
 
 /// Apply spelling restrictions only to catalogue tickers. Currencies always match.
 fn unit_case(unit: &str, coins: &HashSet<String>, prose: bool) -> bool {
@@ -327,10 +332,10 @@ fn unit_case(unit: &str, coins: &HashSet<String>, prose: bool) -> bool {
 /// Include optional scale and currency. A labelled sum can have a delisted ticker.
 fn unit_end(after: &str, coins: &HashSet<String>, labelled: bool, prose: bool) -> Option<usize> {
     static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥\x02]|[\p{L}0-9]+)"));
-    let suffix = after.trim_start_matches([' ', '\u{a0}', '\t']);
+    let suffix = after.trim_start_matches(gap);
     let scaled = suffix
         .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
-        .map(|s| s.trim_start_matches([' ', '\u{a0}', '\t']));
+        .map(|s| s.trim_start_matches(gap));
     for candidate in std::iter::once(suffix).chain(scaled) {
         let Some(unit) = UNIT.find(candidate) else {
             continue;
@@ -357,7 +362,7 @@ fn suffix_len(
     labelled: bool,
     prose: bool,
 ) -> Option<usize> {
-    if let Some((_, digits)) = number.rsplit_once([' ', '\u{a0}']) {
+    if let Some((_, digits)) = number.rsplit_once(gap) {
         let letters = tail.split(|c: char| !c.is_alphanumeric()).next()?;
         let ticker = format!("{digits}{letters}");
         if !letters.is_empty()
@@ -374,7 +379,7 @@ fn suffix_len(
 fn amount_part<'a>(number: &'a str, tail: &str) -> &'a str {
     if tail.starts_with('%') {
         return number
-            .rsplit_once([' ', '\u{a0}'])
+            .rsplit_once(gap)
             .map_or("", |(amount, _)| amount.trim_end());
     }
     number
@@ -388,8 +393,11 @@ fn chain(
     labelled: bool,
     prose: bool,
 ) -> (usize, bool) {
-    static NEXT: LazyLock<Regex> =
-        LazyLock::new(|| fixed(&format!(r"^[ \t]*(?:/|->|\.\.|→|–|-)[ \t]*({NUMBER})")));
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(&format!(
+            r"^[^\S\r\n]*(?:/|->|\.\.|→|–|-)[^\S\r\n]*({NUMBER})"
+        ))
+    });
     let mut end = first.len();
     let mut number = first;
     let mut monetary = labelled;
@@ -485,7 +493,7 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
             }
             let end = m.start() + number.len();
             let after = &text[end..];
-            let left = before.trim_end_matches([' ', '\u{a0}', '\t']);
+            let left = before.trim_end_matches(gap);
             let start = left
                 .trim_end_matches(|c: char| c.is_alphabetic() || "$€₽£¥\x02".contains(c))
                 .len();
@@ -508,7 +516,7 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
             let rejected = before
                 .chars()
                 .next_back()
-                .is_some_and(|c| word(c) || ".,".contains(c))
+                .is_some_and(|c| word(c) || c == '.')
                 || before
                     .strip_suffix(':')
                     .is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit()))
@@ -525,7 +533,7 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
             // A clock, version or id may have absorbed the next number as a thousands group.
             let mut amount = m.start();
             if rejected {
-                let Some(space) = number.find([' ', '\u{a0}']) else {
+                let Some(space) = number.find(gap) else {
                     continue;
                 };
                 let remaining = number[space..].trim_start();

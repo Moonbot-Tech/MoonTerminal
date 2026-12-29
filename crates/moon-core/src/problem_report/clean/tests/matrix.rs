@@ -218,6 +218,107 @@ fn private_key_blocks_never_escape() {
     }
 }
 
+/// All punctuation classes after '=' belong to the key, even next to a real assignment.
+#[test]
+fn padded_blocks_before_diagnostics() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for sep in ['=', '＝'] {
+        for punctuation in ".,!?)];:'\"»。…—¡¿_+/$#= ".chars() {
+            for first in ["Zm9v", "\"Zm9v\""] {
+                let input = format!("api_key: {first} YmFyYmE{sep}{punctuation} code=401");
+                for mode in 0..4 {
+                    assert_eq!(
+                        export(&mut cleaner, &input, mode),
+                        "api_key: <ключ> code=401",
+                        "{input:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Cross every amount spelling and boundary, rotating the writer without rebuilding a dictionary.
+#[test]
+fn amounts_at_unit_boundaries() {
+    let mut cleaner = Cleaner::new(KnownValues {
+        panel_labels: ["EUR", "USD Wallet", "Wallet GBP"].map(String::from).into(),
+        ..values()
+    })
+    .unwrap();
+    let mut mode = 0;
+    for number in [
+        "250",
+        "250.75",
+        "12 480",
+        "12\u{a0}480",
+        "12\u{202f}480",
+        "12\u{2009}480",
+        "12,480.75",
+        "12.480,75",
+        "-250",
+        "+250",
+        "−250",
+        "250k",
+    ] {
+        for unit in [
+            "usdt",
+            "USDT",
+            "Usdc",
+            "$",
+            "EUR",
+            "USD Wallet",
+            "Wallet GBP",
+        ] {
+            for gap in ["", " ", "\u{a0}", "\u{202f}", "\u{2009}"] {
+                for amount in [
+                    format!("{unit}{gap}{number}"),
+                    format!("{number}{gap}{unit}"),
+                ] {
+                    for input in [
+                        format!("{amount} paid"),
+                        format!("paid {amount}"),
+                        format!("paid,{amount}"),
+                        format!("[{amount}]"),
+                        format!("{amount},{amount},{amount}"),
+                    ] {
+                        let output = export(&mut cleaner, &input, mode);
+                        assert!(
+                            !output.contains(char::is_numeric),
+                            "{input:?} -> {output:?}"
+                        );
+                        assert!(!output.contains("Wallet"), "{input:?} -> {output:?}");
+                        mode = (mode + 1) % 4;
+                    }
+                }
+            }
+        }
+    }
+    for fact in [
+        "price=46.91",
+        "SOL 148.2",
+        "USDT 1.25%",
+        "USDT 5m candles",
+        "count=250",
+        "order 48190",
+        "11:22:16.418",
+        "v0.24.1",
+        "3.5%",
+        "47ms",
+    ] {
+        for mode in 0..4 {
+            for input in [
+                fact.to_owned(),
+                format!("[{fact}]"),
+                format!("ok,{fact}"),
+                format!("{fact} failed"),
+            ] {
+                assert_eq!(export(&mut cleaner, &input, mode), input);
+            }
+        }
+    }
+}
+
 /// A changed delimiter or writer must not expose fragments, consume evidence or change a repeat export.
 #[test]
 fn export_properties() {

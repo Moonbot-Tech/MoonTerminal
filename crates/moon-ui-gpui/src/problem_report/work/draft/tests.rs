@@ -29,7 +29,7 @@ fn session_names_survive_rechecks_and_replacement() {
                 let snap = facts::snapshot(press, backend.read(cx), visible, cx);
                 let reader = history::attach(&backend, cx);
                 let cleaner =
-                    Cleaner::with_removed(snap.known.clone(), reader.removed.clone()).unwrap();
+                    Cleaner::with_history(snap.known.clone(), reader.masks.clone()).unwrap();
                 let (commands, recv) = std::sync::mpsc::channel();
                 let (send, updates) = updates();
                 let mut worker = Draft::new(recv, send, vec![]);

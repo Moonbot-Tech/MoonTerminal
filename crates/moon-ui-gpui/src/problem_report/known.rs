@@ -81,8 +81,10 @@ pub(super) fn vocabulary(b: &Backend) -> Vocabulary {
     let mut out = KnownValues::default();
     let mut keys = Vec::new();
     settings(&b.config, &mut out);
+    let configured = out.cores.len();
     if let Some(preview) = &b.preview {
         settings(preview, &mut out);
+        out.historical_cores = out.cores.split_off(configured);
     }
     for preset in &b.presets.users {
         if let PresetName::Text(name) = &preset.name {

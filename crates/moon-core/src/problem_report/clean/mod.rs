@@ -1,7 +1,7 @@
 //! One cleaner per problem report, shared by words, quoted errors and complete log records.
 //! Build and run it off the UI thread. Only cut or truncate its output.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
@@ -37,15 +37,27 @@ pub struct Cleaned {
     pub dropped: usize,
 }
 
-/// One numbering for all picture captions, logs and text revisions of a report.
-#[derive(Clone, Debug, Default)]
-pub struct RemovedCores(Arc<Mutex<HashMap<u64, usize>>>);
+/// Keep historical identities and the strongest classification reached by each name.
+/// The private spellings must never appear in debug output.
+#[derive(Clone, Default)]
+pub struct MaskHistory {
+    removed: Arc<Mutex<HashMap<u64, usize>>>,
+    strong: Arc<Mutex<HashSet<String>>>,
+}
+
+impl MaskHistory {
+    /// Number a removed core only when a record actually refers to it.
+    fn removed_alias(&self, uid: u64) -> String {
+        let mut gone = self.removed.lock().unwrap_or_else(|e| e.into_inner());
+        let next = gone.len() + 1;
+        format!("Ядро ?{}", gone.entry(uid).or_insert(next))
+    }
+}
 
 /// Holds sensitive literal patterns and stable numbers for cores missing from the snapshot.
 pub struct Cleaner {
     known: Known,
     secrets: secrets::Patterns,
-    gone: RemovedCores,
 }
 
 /// Compile only fixed, source-controlled expressions here.
@@ -66,25 +78,24 @@ fn word(c: char) -> bool {
 impl Cleaner {
     /// Build the literal searches once. Refuse an oversized dictionary without echoing its contents.
     pub fn new(values: KnownValues) -> Result<Self, &'static str> {
-        Self::with_removed(values, RemovedCores::default())
+        Self::with_history(values, MaskHistory::default())
     }
 
-    /// Share only historical core numbers across independently compiled dictionaries.
-    pub fn with_removed(
+    /// Share historical core numbers and strong private names across independently compiled dictionaries.
+    pub fn with_history(
         mut values: KnownValues,
-        removed: RemovedCores,
+        history: MaskHistory,
     ) -> Result<Self, &'static str> {
         let secrets = secrets::compile(std::mem::take(&mut values.secrets))?;
         Ok(Self {
-            known: Known::new(values)?,
+            known: Known::new(values, history)?,
             secrets,
-            gone: removed,
         })
     }
 
     /// Renew private spellings without renumbering historical log aliases.
     pub fn refresh(&mut self, values: KnownValues) -> Result<(), &'static str> {
-        *self = Self::with_removed(values, self.gone.clone())?;
+        *self = Self::with_history(values, self.known.history.clone())?;
         Ok(())
     }
 
@@ -166,14 +177,6 @@ impl Cleaner {
         let Ok(uid) = digits.parse::<u64>() else {
             return "Ядро ?".into();
         };
-        if self.known.cores.contains(&uid) {
-            return format!("Ядро {uid}");
-        }
-        let number = {
-            let mut gone = self.gone.0.lock().unwrap_or_else(|e| e.into_inner());
-            let next = gone.len() + 1;
-            *gone.entry(uid).or_insert(next)
-        };
-        format!("Ядро ?{number}")
+        self.known.core_alias(Some(uid))
     }
 }
