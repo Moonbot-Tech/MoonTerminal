@@ -40,6 +40,8 @@ fn capture() {
     let mode = match theme {
         "light" => UiThemeMode::Light,
         "dark" => UiThemeMode::Dark,
+        "graphite" => UiThemeMode::Graphite,
+        "obsidian" => UiThemeMode::Obsidian,
         _ => panic!("theme"),
     };
     let output = PathBuf::from(std::env::var_os("MOON_CHART_DUMP_FRAME").expect("path"));
