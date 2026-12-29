@@ -658,6 +658,14 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Keep the list's scroll state and its summary tooltip scoped to the same group.
+    fn rail_ids(&self) -> (String, SharedString) {
+        (
+            format!("workspace-rail-{}", self.group),
+            SharedString::from(format!("workspace-summary-{}", self.group)),
+        )
+    }
+
     /// Render the application-wide virtualized core rail for one Auto group window.
     ///
     /// Under the Flat skin the rail is a recessed `gutter` strip with a solid edge. Under Facet it
@@ -841,11 +849,9 @@ impl Shell {
             let row_height = design::ui_value(cx, 30.0);
             let backend = shell.backend.clone();
             let current_group = shell.group.clone();
-            let rail = MoonVirtualList::new(
-                format!("workspace-rail-{}", shell.group),
-                item_count,
-                row_height,
-                move |index, _, app| {
+            let (rail_id, summary_id) = shell.rail_ids();
+            let rail =
+                MoonVirtualList::new(rail_id, item_count, row_height, move |index, _, app| {
                     items
                         .get(index)
                         .cloned()
@@ -861,13 +867,12 @@ impl Shell {
                             )
                         })
                         .unwrap_or_else(|| div().into_any_element())
-                },
-            )
-            .surface(false)
-            .background_policy(MoonBackgroundPolicy::NoFill)
-            .border(false)
-            .radius(0.0)
-            .scrollbar_visibility(MoonScrollbarVisibility::Hover);
+                })
+                .surface(false)
+                .background_policy(MoonBackgroundPolicy::NoFill)
+                .border(false)
+                .radius(0.0)
+                .scrollbar_visibility(MoonScrollbarVisibility::Hover);
 
             let mut summary = t!(
                 "workspace.summary",
@@ -1034,10 +1039,7 @@ impl Shell {
                         })
                         .child(
                             div()
-                                .id(SharedString::from(format!(
-                                    "workspace-summary-{}",
-                                    shell.group
-                                )))
+                                .id(summary_id)
                                 .flex_1()
                                 .min_w_0()
                                 .child(
