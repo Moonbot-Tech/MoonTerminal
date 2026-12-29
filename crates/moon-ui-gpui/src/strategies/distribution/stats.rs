@@ -30,6 +30,9 @@ use moon_core::symbol::coin_match_key;
 use crate::analytics::period::Period;
 use crate::strategies::StrategiesView;
 
+#[cfg(test)]
+mod leak_fixture;
+
 /// Most trades the bottom table lists for one coin, newest first.
 pub(super) const TRADES_LIMIT: usize = 500;
 
@@ -126,6 +129,14 @@ impl Default for StatsState {
             trades: Load::default(),
         }
     }
+}
+
+/// A new set of cores or selected strategy names invalidates both retained reads.
+fn owner_key(cores: &[CoreId], names: &BTreeSet<String>) -> u64 {
+    let mut h = DefaultHasher::new();
+    cores.hash(&mut h);
+    names.hash(&mut h);
+    h.finish()
 }
 
 impl StatsState {
@@ -229,10 +240,7 @@ impl StrategiesView {
         cores.sort_unstable();
         // A different set of cores or names is a different question: the old figures must not
         // stand in for it while the new ones load.
-        let mut h = DefaultHasher::new();
-        cores.hash(&mut h);
-        names.hash(&mut h);
-        let owner = h.finish();
+        let owner = owner_key(&cores, names);
         if self.dist.stats.owner != Some(owner) {
             self.dist.stats.reset();
             self.dist.stats.owner = Some(owner);

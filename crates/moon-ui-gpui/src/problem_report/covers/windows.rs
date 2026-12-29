@@ -21,10 +21,11 @@ pub enum ReportWindow {
 /// Require an explicit privacy decision for each new tool.
 fn tool(kind: ToolWindow) -> ReportWindow {
     match kind {
-        ToolWindow::Analytics | ToolWindow::Strategies => ReportWindow::NotYet,
+        ToolWindow::Analytics => ReportWindow::NotYet,
         ToolWindow::ProfitMonitor
         | ToolWindow::Screener
         | ToolWindow::Assets
+        | ToolWindow::Strategies
         | ToolWindow::Report => ReportWindow::Panel,
         ToolWindow::Settings
         | ToolWindow::CoreExpert
@@ -144,6 +145,7 @@ pub(crate) enum Host<'a> {
     Panel(&'a str),
     Screener,
     ProfitMonitor,
+    Strategies,
     Chart,
     Trade,
 }
@@ -178,6 +180,15 @@ pub(crate) fn host_stamp(
                 .read(cx)
                 .profit_monitor_window
                 .is_some_and(|w| w.window_id() == handle.window_id()) =>
+        {
+            None
+        }
+        // A singleton tool must never certify a dock panel with the same persistence name.
+        (ReportWindow::Panel, Host::Strategies)
+            if backend
+                .read(cx)
+                .strategies_window
+                .is_some_and(|handle| handle.window_id() == window.window_handle().window_id()) =>
         {
             None
         }

@@ -17,6 +17,8 @@ mod fields;
 mod filter;
 mod forget;
 mod full_params;
+#[cfg(test)]
+pub(crate) mod leak_fixture;
 pub(crate) mod logic;
 mod overview;
 mod param_entries;
@@ -645,6 +647,11 @@ impl Render for StrategiesView {
                 .show_controls(design::show_custom_window_controls())
                 .hit_overlay(),
         );
-        root
+        root.children(crate::problem_report::covers::host_stamp(
+            &self.backend,
+            crate::problem_report::covers::Host::Strategies,
+            window,
+            cx,
+        ))
     }
 }

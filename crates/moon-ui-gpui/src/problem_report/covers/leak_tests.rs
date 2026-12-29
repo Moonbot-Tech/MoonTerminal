@@ -13,6 +13,7 @@ mod renderer;
 mod report;
 mod screener;
 mod shell;
+mod strategies;
 mod tools;
 mod trade;
 use super::tests::coins;
