@@ -159,28 +159,19 @@ diag_counters!(
     METRICS_SAMPLE_US => "metrics_sample_us",
     PERSIST_DISPATCH_US => "persist_dispatch_us",
     CHART_PRESENT_SLOW => "chart_present_slow",
-    // `shell_render_us` split four ways, because "the shell costs 1.4 ms" names nothing to fix.
-    // Together these should account for nearly all of it; what is left over is the root flex, the
-    // window frame and the input hooks.
+    // `shell_render_us` stops when Shell::render returns. The counters below also
+    // include deferred work in layout or prepaint on cache misses. Their sum can
+    // exceed the render time, so do not subtract it to estimate untracked work.
     //
-    //   * `shell_prelude_us` — everything BEFORE the tree: the connection and licence summaries
-    //     over every core in the group, the order-book level count, the popup reconciles and the
-    //     exchange limits. It reads Backend, so it is the half that grows with the number of cores
-    //     rather than with what is on screen.
-    //   * `shell_header_us` / `shell_toolbar_us` / `shell_status_us` — the three chrome rows.
-    //   * `shell_dock_us` — `workspace_body`, i.e. the dock frame itself. The panels inside it are
-    //     separate views and are NOT in this number; they have their own counters.
+    //   * `shell_prelude_us` covers group summaries, popup state and exchange limits.
+    //   * `shell_header_us` counts header construction, including deferred builds.
+    //   * `shell_toolbar_us` covers the input snapshot and any deferred row build.
+    //   * `shell_status_us` covers the status row.
+    //   * `shell_dock_us` covers workspace_body and the deferred Auto rail builder.
+    //     The docked panels are separate views with their own counters.
     //
-    // What makes the split worth having: a resize drag cannot change any of the first four, yet
-    // the root view is rebuilt on every draw — GPUI reuses only a view explicitly wrapped in
-    // `.cached(..)`, and a window root never is. So whatever is large here is being rebuilt for
-    // nothing, and the size of it decides whether pulling that row into its own cached view is
-    // worth the refactor.
-    // `shell_toolbar_us` split four ways. The row measured about 0.9 ms per repaint and is rebuilt
-    // on every one of them, which made it the single most expensive thing in the window; these say
-    // which part of it to attack.
-    //
-    //   * `toolbar_data_us` — the one Backend read: scope, sizes, exit settings, leverage.
+    // The following counters break down the toolbar builder only on frames that run it.
+    //   * `toolbar_data_us` covers scope resolution and preparing controls from the snapshot.
     //   * `toolbar_fit_us` — everything that MEASURES before building: both `FittedCells::fit`
     //     calls, the localized launcher labels, and `row_fit`'s label ladder. Text measurement here
     //     goes through `ui_text_width`, which lays out one glyph PER CHARACTER, so this is the part
