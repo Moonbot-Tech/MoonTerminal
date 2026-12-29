@@ -81,19 +81,12 @@ impl RunOwner {
     fn review_in(&mut self, dir: &Path, now: i64) -> io::Result<Option<PendingReport>> {
         let current = &self.writer.run().id;
         let mut incomplete = std::collections::HashSet::new();
-        let mut runs = scan(dir, |pair| {
-            let last = pair
-                .run
-                .as_ref()
-                .map(|r| r.last_alive)
-                .or_else(|| pair.start());
-            if last.is_some_and(|at| verdict::recent(at, now, super::DAY)) {
-                incomplete.insert(pair.id.clone());
-            }
+        let mut runs = scan(dir, now, |pair| {
+            incomplete.insert(pair.id.clone());
         })?
         .entries;
         runs.retain(|pair| &pair.id != current);
-        let expired = verdict::expired(&runs, now)
+        let mut expired = verdict::expired(&runs, now)
             .into_iter()
             .filter(|id| !incomplete.contains(*id))
             .map(str::to_owned)
@@ -115,8 +108,13 @@ impl RunOwner {
             .max();
         if let Some(at) = pruned {
             let facts = &mut self.writer.run().facts;
-            facts.pruned_through = facts.pruned_through.max(Some(at));
-            self.writer.save(None, true)?;
+            let previous = facts.pruned_through;
+            facts.pruned_through = previous.max(Some(at));
+            if self.writer.save(None, true).is_err() {
+                // Retention can wait for disk space. Reviewing the intact records cannot.
+                self.writer.run().facts.pruned_through = previous;
+                expired.clear();
+            }
         }
         for id in &expired {
             remove_pair(dir, id);

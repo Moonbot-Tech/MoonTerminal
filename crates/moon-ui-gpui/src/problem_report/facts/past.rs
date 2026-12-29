@@ -56,7 +56,7 @@ pub(super) fn runs(i: &mut ReportInput, seen: &mut HashSet<u64>) {
         i.system.omitted_freezes = history.omitted();
         i.freezes = history.recent.into_iter().collect();
     }
-    let Ok(entries) = runs::scan_history(&paths::runs_dir()) else {
+    let Ok(entries) = runs::scan_history(&paths::runs_dir(), now) else {
         i.system.crashes_in_day = CrashCount::Unknown;
         return;
     };

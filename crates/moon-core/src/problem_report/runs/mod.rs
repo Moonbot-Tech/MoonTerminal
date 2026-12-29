@@ -70,7 +70,7 @@ pub struct PreviousRun {
 
 /// Readers of individual incidents can still use the intact half of an incomplete pair.
 pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
-    Ok(scan_history(dir)?.entries)
+    Ok(scan_history(dir, now_unix_ms_i64())?.entries)
 }
 
 /// File-level uncertainty is distinct from a correctly read, empty crash record.
@@ -93,12 +93,38 @@ impl RunHistory {
 }
 
 /// Pair regular files by id and retain scan failures for the daily count.
-pub fn scan_history(dir: &Path) -> io::Result<RunHistory> {
-    scan(dir, |_| {})
+pub fn scan_history(dir: &Path, now: i64) -> io::Result<RunHistory> {
+    scan(dir, now, |_| {})
+}
+
+/// A lost header can belong to a long-running process. Its start alone cannot date a crash.
+fn could_affect_day(dir: &Path, pair: &PreviousRun, now: i64) -> bool {
+    let last = pair.run.as_ref().map(|r| r.last_alive).or_else(|| {
+        ["run", "crash"]
+            .into_iter()
+            .filter_map(|ext| {
+                let metadata = dir
+                    .join(&pair.id)
+                    .with_extension(ext)
+                    .symlink_metadata()
+                    .ok()?;
+                if !metadata.is_file() {
+                    return None;
+                }
+                let elapsed = metadata
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?;
+                i64::try_from(elapsed.as_millis()).ok()
+            })
+            .max()
+    });
+    last.is_none_or(|at| verdict::recent(at, now, DAY))
 }
 
 /// Let retention spare unreadable evidence while it could still affect the daily count.
-fn scan(dir: &Path, mut incomplete: impl FnMut(&PreviousRun)) -> io::Result<RunHistory> {
+fn scan(dir: &Path, now: i64, mut incomplete: impl FnMut(&PreviousRun)) -> io::Result<RunHistory> {
     let mut history = RunHistory::default();
     let mut ids = BTreeSet::new();
     for entry in fs::read_dir(dir)? {
@@ -144,7 +170,7 @@ fn scan(dir: &Path, mut incomplete: impl FnMut(&PreviousRun)) -> io::Result<RunH
             let failed = run.is_none() || crash.is_none();
             let crash = crash.filter(|c| c.native.is_some() || !c.panics.is_empty());
             let pair = PreviousRun { id, run, crash };
-            if failed {
+            if failed && could_affect_day(dir, &pair, now) {
                 history.unreadable = true;
                 incomplete(&pair);
             }

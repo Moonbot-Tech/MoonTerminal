@@ -80,7 +80,7 @@ pub(super) struct Known {
     /// Listed spellings for amounts and uppercase keys for market lookup.
     pub coins: HashSet<String>,
     pub exchanges: HashSet<String>,
-    core_names: HashMap<String, u64>,
+    core_names: HashMap<String, Option<u64>>,
     strategies: HashMap<String, Option<(u64, u64)>>,
     strategy_prefix: Option<Regex>,
     names: HashMap<String, Name>,
@@ -198,8 +198,14 @@ impl Known {
         for (uid, name) in input.cores {
             let name = normalized(&name);
             known.cores.insert(uid);
-            known.core_names.insert(name.clone(), uid);
-            add(name, format!("Ядро {uid}"));
+            // A retained spelling can outlive a rename and then belong to another core.
+            let identity = known.core_names.entry(name).or_insert(Some(uid));
+            if *identity != Some(uid) {
+                *identity = None;
+            }
+        }
+        for (name, identity) in &known.core_names {
+            add(name.clone(), core_alias(*identity));
         }
         for (uid, id, name) in &input.strategies {
             // A configured slot alone has no numeric identity. Prefer a live or manual
@@ -266,9 +272,7 @@ impl Known {
 
     /// Resolve even weak names when the field identifies the class.
     pub fn core(&self, value: &str) -> String {
-        self.core_names
-            .get(&normalized(value))
-            .map_or_else(|| "Ядро ?".into(), |uid| format!("Ядро {uid}"))
+        core_alias(self.core_names.get(&normalized(value)).copied().flatten())
     }
 
     /// Unknown and ambiguous names must not implicate a specific strategy.
@@ -434,4 +438,9 @@ fn workspace_segment(mut before: &str, name: &str, after: &str) -> bool {
 /// Standalone names use the report's capitalized form, labels have their own grammar.
 fn strategy(identity: Option<(u64, u64)>) -> String {
     identity.map_or_else(|| "стратегия ?".into(), |(_, id)| format!("Стратегия {id}"))
+}
+
+/// An unknown or reused name cannot identify the core to blame.
+fn core_alias(identity: Option<u64>) -> String {
+    identity.map_or_else(|| "Ядро ?".into(), |uid| format!("Ядро {uid}"))
 }

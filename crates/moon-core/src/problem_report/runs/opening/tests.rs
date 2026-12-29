@@ -112,6 +112,54 @@ fn composed_incidents_stop_at_the_last_owned_row() -> io::Result<()> {
     Ok(())
 }
 
+/// A lone crash file only invalidates a daily count while its last write is in the day.
+#[test]
+fn old_lone_crash_beside_complete_pairs_allows_an_exact_count() -> io::Result<()> {
+    use crate::problem_report::runs::scan_history;
+    let dir = tempfile::tempdir()?;
+    let dir = dir.path();
+    let (mut owner, log) = launch(dir, 1)?;
+    let base = dir.join(&owner.writer.run().id);
+    drop((owner, log));
+    fs::remove_file(base.with_extension("run"))?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(base.with_extension("crash"))?
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(2 * HOUR as u64))?;
+    launch(dir, DAY)?;
+    assert!(scan_history(dir, DAY)?.unreadable);
+    let history = scan_history(dir, DAY + 2 * HOUR)?;
+    assert!(!history.unreadable);
+    assert!(!history.pruned_in_day(DAY + 2 * HOUR));
+    assert_eq!(history.entries.len(), 2);
+    Ok(())
+}
+
+/// A failed retention watermark leaves all the evidence and still offers the newest crash.
+#[test]
+fn review_continues_when_retention_cannot_commit() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let dir = dir.path();
+    for start in 1..=27 {
+        let (mut owner, log) = launch(dir, start)?;
+        if start <= 6 || start == 27 {
+            assert!(log.native(start + 1, 1, None, None));
+            owner.writer.run().seen = start <= 6;
+            owner.writer.save(None, true)?;
+        }
+    }
+    let (mut next, _) = launch(dir, 2 * HOUR)?;
+    next.writer.run().build = "x".repeat(4096);
+    let report = next.review_in(dir, 2 * HOUR)?.expect("pending crash");
+    assert_eq!(report.through, 28);
+    assert_eq!(previous_runs(dir)?.len(), 28);
+    assert_eq!(next.writer.run().facts.pruned_through, None);
+    next.writer.run().build = "test".into();
+    assert!(next.review_in(dir, 2 * HOUR)?.is_some());
+    assert!(previous_runs(dir)?.len() < 28);
+    Ok(())
+}
+
 /// A UTC-5 core can have a Monday file when Tuesday's crash is reviewed on Wednesday.
 /// Missing every boundary for the label must still refuse that same file.
 #[test]
@@ -592,7 +640,7 @@ fn retention_loss_survives_restart_until_the_removed_crash_expires() -> io::Resu
     let (mut next, _) = launch(dir, 2 * HOUR)?;
     assert!(next.review_in(dir, 2 * HOUR)?.is_none());
     next.checkpoint(2 * HOUR + 1, None, None, true, 0)?;
-    let history = scan_history(dir)?;
+    let history = scan_history(dir, 2 * HOUR)?;
     assert!(!history.unreadable);
     assert_eq!(
         history.entries.iter().filter(|p| p.crash.is_some()).count(),
@@ -604,7 +652,7 @@ fn retention_loss_survives_restart_until_the_removed_crash_expires() -> io::Resu
     }
     let (mut later, _) = launch(dir, 4 * HOUR)?;
     assert!(later.review_in(dir, 4 * HOUR)?.is_none());
-    let history = scan_history(dir)?;
+    let history = scan_history(dir, 4 * HOUR)?;
     assert!(history.pruned_in_day(DAY + 1));
     assert!(!history.pruned_in_day(DAY + 2));
     Ok(())
@@ -617,19 +665,26 @@ fn incomplete_run_pairs_do_not_establish_zero_crashes() -> io::Result<()> {
     for ext in ["run", "crash"] {
         let dir = tempfile::tempdir()?;
         let (mut owner, log) = launch(dir.path(), 1)?;
-        assert!(!scan_history(dir.path())?.unreadable);
+        assert!(!scan_history(dir.path(), 2 * HOUR)?.unreadable);
         let path = dir.path().join(&owner.writer.run().id).with_extension(ext);
         drop((owner, log));
         fs::write(path, "torn")?;
-        assert!(scan_history(dir.path())?.unreadable);
+        // The fallback clock for a torn header is the surviving files' modification time.
+        for entry in fs::read_dir(dir.path())? {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(entry?.path())?
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(1))?;
+        }
+        assert!(scan_history(dir.path(), 2 * HOUR)?.unreadable);
         for start in 2..=21 {
             launch(dir.path(), start)?;
         }
         let (mut next, _) = launch(dir.path(), 2 * HOUR)?;
         assert!(next.review_in(dir.path(), 2 * HOUR)?.is_none());
-        assert!(scan_history(dir.path())?.unreadable);
+        assert!(scan_history(dir.path(), 2 * HOUR)?.unreadable);
         assert!(next.review_in(dir.path(), DAY + 1)?.is_none());
-        assert!(!scan_history(dir.path())?.unreadable);
+        assert!(!scan_history(dir.path(), DAY + 1)?.unreadable);
     }
     Ok(())
 }

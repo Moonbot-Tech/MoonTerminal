@@ -61,6 +61,21 @@ fn shared_removed_cores_survive_refresh_and_poison() {
     );
 }
 
+/// A renamed core must not inherit another's history in either prose or a labelled field.
+#[test]
+fn swapped_core_names_have_no_public_number() {
+    let mut known = values();
+    known.cores.extend([
+        (2, "CORE_A".into()),
+        (1, "CORE_B".into()),
+        (3, "CORE_C".into()),
+    ]);
+    let mut cleaner = Cleaner::new(known).unwrap();
+    assert_eq!(cleaner.words("CORE_A and CORE_B"), "Ядро ? and Ядро ?");
+    assert_eq!(cleaner.known.core("CORE_A"), "Ядро ?");
+    assert_eq!(cleaner.known.core("CORE_C"), "Ядро 3");
+}
+
 /// Match whole names, retain shipped presets and number removed cores consistently.
 #[test]
 fn golden_names() {
