@@ -519,6 +519,12 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "figstyle/mod.rs",
             "let mut rows = v_flex()",
         ),
+        // The report lookup lives in the editor and renders its names through the preview module.
+        (
+            "problem_report/view.rs",
+            "problem_report/view/preview.rs",
+            r#".id("report-names-content")"#,
+        ),
         // The fault card leaves chrome to the anchored popover.
         (
             "panels/core_status/table.rs",

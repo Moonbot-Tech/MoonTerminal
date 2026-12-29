@@ -16,7 +16,12 @@ fn report_yields_to_an_older_binding_and_can_be_reassigned() {
         resolve_binding(&stroke, &keys),
         Some(A::CancelAllBuysAllCores)
     );
+    assert!(super::report_shortcut(&keys).is_none());
     keys.report_problem = "alt-f9".into();
+    assert_eq!(
+        super::report_shortcut(&keys),
+        Keystroke::parse("alt-f9").ok()
+    );
     assert_eq!(
         resolve_binding(&Keystroke::parse("alt-f9").unwrap(), &keys),
         Some(A::ReportProblem)

@@ -630,6 +630,12 @@ impl HotkeyAction {
     }
 }
 
+/// A tooltip advertises a configured shortcut only if no earlier binding owns the chord.
+pub(crate) fn report_shortcut(keys: &HotkeysConfig) -> Option<Keystroke> {
+    parse_binding(&keys.report_problem)
+        .filter(|key| resolve_binding(key, keys) == Some(HotkeyAction::ReportProblem))
+}
+
 /// Resolve a key-down event to the first matching configured or built-in action.
 ///
 /// Branch order defines collision precedence: configured figure actions; built-in Shift+Escape,

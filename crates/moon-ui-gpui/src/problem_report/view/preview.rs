@@ -108,6 +108,7 @@ impl Report {
         let count = d.cores.len().div_ceil(2);
         let scroll = self.names_scroll.clone();
         div()
+            .id("report-names-content")
             .child(
                 row()
                     .justify_between()

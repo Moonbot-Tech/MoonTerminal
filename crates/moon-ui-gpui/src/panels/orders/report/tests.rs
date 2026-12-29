@@ -116,7 +116,7 @@ fn row_and_bar_choose_independent_table_counts() {
                         b.group_windows.insert(GROUP.into(), window);
                     })
                 });
-                let mut visual = gpui::VisualTestContext::from_window(window.into(), &mut app);
+                let mut visual = gpui::VisualTestContext::from_window(window.into(), &app);
                 for _ in 0..3 {
                     visual.update(|w, cx| {
                         w.refresh();

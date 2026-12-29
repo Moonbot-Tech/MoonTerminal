@@ -621,10 +621,7 @@ fn report_entry(
     let mut tip = t!("problem_report.title").to_string();
     let b = backend.read(cx);
     let keys = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
-    if let Some(key) = crate::hotkeys::parse_binding(&keys.report_problem)
-        && crate::hotkeys::resolve_binding(&key, keys)
-            == Some(crate::hotkeys::HotkeyAction::ReportProblem)
-    {
+    if let Some(key) = crate::hotkeys::report_shortcut(keys) {
         tip.push_str(" · ");
         tip.push_str(&gpui_component::kbd::Kbd::format(&key));
     }

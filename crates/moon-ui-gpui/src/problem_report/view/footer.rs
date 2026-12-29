@@ -148,15 +148,21 @@ impl Report {
         }
         let text = status_text(d, linux);
         if d.outcome == Outcome::Refused && !d.folder_failed {
-            status = status.child(div().min_w_0().child(text)).child(
-                link(
-                    "report-saved-folder",
-                    t!("backtest_files.show").to_string(),
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
-                .render(),
-            );
+            // The folder action must not squeeze a translated explanation into five lines.
+            status = status
+                .flex_col()
+                .items_start()
+                .gap_0()
+                .child(div().w_full().child(text))
+                .child(
+                    link(
+                        "report-saved-folder",
+                        t!("backtest_files.show").to_string(),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
+                    .render(),
+                );
         } else if d.outcome == Outcome::NoFolder {
             status = status.child(
                 div().min_w_0().child(text).child(
@@ -168,28 +174,33 @@ impl Report {
                 ),
             );
         } else {
-            status = status
-                .when(
-                    matches!(
-                        d.outcome,
-                        Outcome::Busy | Outcome::Full | Outcome::Failed | Outcome::Incomplete
-                    ),
-                    |s| {
-                        s.child(icon("icons/triangle-alert.svg", p.amber))
-                            .text_color(moon(p.text))
-                    },
-                )
-                .when(d.outcome == Outcome::Shown, |s| {
-                    s.child(icon("icons/circle-check.svg", p.green))
-                })
-                .child(div().min_w_0().child(text));
-        }
-        if d.outcome == Outcome::Shown {
-            status = status.child(
-                link("report-new", t!("problem_report.new").to_string(), cx)
-                    .on_click(cx.listener(|this, _, w, cx| this.restart(w, cx, false)))
-                    .render(),
-            );
+            status =
+                status
+                    .when(
+                        matches!(
+                            d.outcome,
+                            Outcome::Busy | Outcome::Full | Outcome::Failed | Outcome::Incomplete
+                        ),
+                        |s| {
+                            s.child(icon("icons/triangle-alert.svg", p.amber))
+                                .text_color(moon(p.text))
+                        },
+                    )
+                    .when(d.outcome == Outcome::Shown, |s| {
+                        s.child(icon("icons/circle-check.svg", p.green))
+                    })
+                    .child(div().min_w_0().child(text).when(
+                        d.outcome == Outcome::Shown,
+                        |message| {
+                            message.child(
+                                link("report-new", t!("problem_report.new").to_string(), cx)
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.restart(w, cx, false)),
+                                    )
+                                    .render(),
+                            )
+                        },
+                    ));
         }
         let action = match (linux, waiting) {
             (true, true) => t!("problem_report.wait_show"),
