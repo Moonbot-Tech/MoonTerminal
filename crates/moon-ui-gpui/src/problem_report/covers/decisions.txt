@@ -812,6 +812,10 @@ trade_window/settings.rs settings_popup_host popover other-window
 trade_window/strategy.rs render_block .child(name other-window
 window/detached.rs render .child(title public-btc-caption
 window/login.rs field input other-window
-panels/core_status/table.rs fault_card popover tracked-popover
+panels/core_status/table.rs render popover tracked-popover
+panels/core_status/table.rs fault_body .child(label public-control-label
+panels/instance.rs tab_name twin-title public-ordinal-during-capture
+panels/instance.rs overflow_label twin-title public-ordinal-during-capture
+panels/instance.rs title twin-title public-ordinal-during-capture
 panels/core_status/table.rs fault_body .child(name covered-core
 controls/coin_menu/problem.rs item keyed-item tracked-popover

@@ -49,6 +49,7 @@ fn inventory(file: &str, source: &str, sites: &mut Vec<String>) {
             ("MoonPopupMenu::new(", "popup"),
             ("MoonInput::new(", "input"),
             ("MoonMenuItem::with_key(", "keyed-item"),
+            ("twin_label::title(", "twin-title"),
             ("deferred(", "deferred"),
             ("open_fitted_moon_context_menu", "menu"),
             (".tooltip(move|", "tip"),

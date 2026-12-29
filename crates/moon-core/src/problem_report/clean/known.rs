@@ -18,6 +18,8 @@ pub struct KnownValues {
     pub own_presets: Vec<String>,
     pub shipped_presets: Vec<String>,
     pub workspaces: Vec<String>,
+    /// Free-form dock and chart captions have no portable identity.
+    pub panel_labels: Vec<String>,
     pub servers: Vec<String>,
     pub logins: Vec<String>,
     pub hosts: Vec<String>,
@@ -36,6 +38,7 @@ impl KnownValues {
         self.own_presets.extend(now.own_presets);
         self.shipped_presets.extend(now.shipped_presets);
         self.workspaces.extend(now.workspaces);
+        self.panel_labels.extend(now.panel_labels);
         self.servers.extend(now.servers);
         self.logins.extend(now.logins);
         self.hosts.extend(now.hosts);
@@ -164,6 +167,7 @@ impl Known {
                 .chain(&input.groups)
                 .chain(&input.own_presets)
                 .chain(&input.workspaces)
+                .chain(&input.panel_labels)
                 .chain(&input.servers)
                 .chain(&input.hosts)
                 .chain(&input.logins)
@@ -221,6 +225,7 @@ impl Known {
             (input.groups, "группа"),
             (input.own_presets, "свой пресет"),
             (input.workspaces, "группа"),
+            (input.panel_labels, "<имя>"),
             (input.servers, "<адрес>"),
             (input.hosts, "<адрес>"),
             (input.logins, "<имя>"),

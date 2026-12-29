@@ -91,6 +91,27 @@ pub(super) fn vocabulary(b: &Backend) -> Vocabulary {
     }
     out.workspaces.extend(b.layout.groups.keys().cloned());
     out.workspaces.extend(b.presets.groups.keys().cloned());
+    // Both inherited and local labels can occur in the same window and in quoted text.
+    let workspaces = std::iter::once(&b.presets.live_auto).chain(
+        b.presets
+            .groups
+            .values()
+            .flat_map(|group| [&group.live_manual, &group.live_auto]),
+    );
+    for workspace in workspaces {
+        out.panel_labels.extend(
+            workspace
+                .blocks
+                .entries
+                .values()
+                .filter_map(|entry| entry.label.clone()),
+        );
+    }
+    out.panel_labels.extend(
+        b.chart_specs
+            .iter()
+            .filter_map(|tab| tab.custom_label.clone()),
+    );
     for (host, name) in &b.layout.core_server_names {
         out.servers.push(name.clone());
         out.hosts.push(host.clone());
