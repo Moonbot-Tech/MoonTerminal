@@ -42,8 +42,21 @@ pub(super) fn offers(shots: &[ShotBody]) -> Vec<Offer> {
         let suffix = if unique {
             group.to_owned()
         } else {
-            let ordinal = shots[..i].iter().filter(same).count() + 1;
-            format!("#{ordinal}")
+            // A trader can also name a group "#2". Keep each fallback in its own
+            // sequence of numbers while skipping every literal group name.
+            let mut ordinal = shots[..i].iter().filter(same).count() + 1;
+            let count = shots.iter().filter(same).count();
+            loop {
+                let number = format!("#{ordinal}");
+                if !shots
+                    .iter()
+                    .filter(same)
+                    .any(|s| s.group.as_deref().map(str::trim) == Some(number.as_str()))
+                {
+                    break number;
+                }
+                ordinal += count;
+            }
         };
         offer.title.push_str(" · ");
         offer.title.push_str(&suffix);

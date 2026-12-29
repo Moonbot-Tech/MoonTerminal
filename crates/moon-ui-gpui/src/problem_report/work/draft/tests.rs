@@ -195,6 +195,9 @@ fn group_suffixes_are_local_to_duplicate_offers() {
             assert_eq!(offers[1].title, "Test · #2");
             assert_eq!(offers[2].title, "Test · #3");
             assert_eq!(offers[3].title, "Test · #4");
+            let numbered = shots::offers(&[make(8, "#2"), make(9, "")]);
+            assert_eq!(numbered[0].title, "Test · #2");
+            assert_ne!(numbered[0].title, numbered[1].title);
         },
     );
 }
