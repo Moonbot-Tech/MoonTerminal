@@ -22,11 +22,11 @@ fn without_clock(mut frame: Draw) -> Draw {
 
 /// Expose a missing name, sum or diagnostic cover, including in the stale month and split footer.
 #[test]
-fn monitor_masks_money_but_preserves_percentages_and_counts() {
+fn monitor_masks_results_but_preserves_dates_and_counts() {
     fixtures::in_own_data_dir(
         concat!(
             module_path!(),
-            "::monitor_masks_money_but_preserves_percentages_and_counts"
+            "::monitor_masks_results_but_preserves_dates_and_counts"
         ),
         || {
             fixtures::on_visual_stack(|| {
@@ -65,8 +65,10 @@ fn monitor_masks_money_but_preserves_percentages_and_counts() {
                     });
                     let (private, public): (&[&str], &[&str]) = match scene {
                         Scene::Core => (
-                            &["CORE_", "WIRE_", "IDLE_", "31.", "41.", "51.", "93."],
-                            &["Grand total", "75.0%", "Trades"],
+                            &[
+                                "CORE_", "WIRE_", "IDLE_", "31.", "41.", "51.", "93.", ".0%", "2.",
+                            ],
+                            &["Grand total", "Win rate", "PF", "Trades"],
                         ),
                         Scene::Narrow => (&["CORE_", "WIRE_", "31."], &["Profit"]),
                         Scene::Groups => (
@@ -75,9 +77,12 @@ fn monitor_masks_money_but_preserves_percentages_and_counts() {
                         ),
                         Scene::Exchanges => (
                             &["VENUE_", "DEX_", "31.", "51."],
-                            &["Binance Spot", "75.0%"],
+                            &["Binance Spot", "Win rate"],
                         ),
-                        Scene::Percent => (&["CORE_", "WIRE_", "51."], &["31.25", "75.0%"]),
+                        Scene::Percent => (
+                            &["CORE_", "WIRE_", "51.", "31.", ".0%"],
+                            &["Win rate", "PF"],
+                        ),
                         Scene::Split => (
                             &["TEAM_", ": total", "WIRE_", "IDLE_", "61.", "71."],
                             &["USDT", "Ungrouped", "Trades"],

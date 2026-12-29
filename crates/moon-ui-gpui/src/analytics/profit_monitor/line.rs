@@ -210,8 +210,6 @@ pub(super) fn section_header(
 pub(super) struct RowChrome {
     /// Supplied by the row producer so a public venue never depends on string matching.
     pub(super) name_cover: Option<Kind>,
-    /// Percent returns and unpriced placeholders stay readable.
-    pub(super) money: bool,
     /// Stable element identity of the row.
     ///
     /// Derived from the row's core, never from its rendered text: the name changes with grouping
@@ -309,11 +307,15 @@ pub(super) fn table_row(
     );
     let role = chrome.role;
     let win_rate = win_rate.map(|(width, text)| {
-        numeric_cell(text, width, cx).debug_selector(|| format!("{}-win-rate", chrome.id))
+        covered_sum(
+            numeric_cell(text, width, cx).debug_selector(|| format!("{}-win-rate", chrome.id)),
+        )
     });
     let profit_factor = profit_factor.map(|text| {
-        numeric_cell(text, PROFIT_FACTOR_COLUMN_WIDTH, cx)
-            .debug_selector(|| format!("{}-profit-factor", chrome.id))
+        covered_sum(
+            numeric_cell(text, PROFIT_FACTOR_COLUMN_WIDTH, cx)
+                .debug_selector(|| format!("{}-profit-factor", chrome.id)),
+        )
     });
     let logo_size = design::ui_px(cx, EXCHANGE_LOGO_SIZE);
     // The arrival tint is the News feed's, from the one shared definition: a full-bleed layer
@@ -396,13 +398,7 @@ pub(super) fn table_row(
         .child(
             numeric_cell(profit, chrome.profit_width, cx)
                 .text_color(moon(profit_color))
-                .map(|cell| {
-                    if chrome.money {
-                        covered_sum(cell)
-                    } else {
-                        cell.into_any_element()
-                    }
-                }),
+                .map(covered_sum),
         )
         .when(show_trades, |element| {
             element.child(numeric_cell(trades, trade_width, cx))

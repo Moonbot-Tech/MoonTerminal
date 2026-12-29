@@ -32,7 +32,7 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
     "problem_report::covers::leak_tests::analytics::analytics_private_values_never_reach_a_picture",
-    "problem_report::covers::leak_tests::profit_monitor::monitor_masks_money_but_preserves_percentages_and_counts",
+    "problem_report::covers::leak_tests::profit_monitor::monitor_masks_results_but_preserves_dates_and_counts",
     "problem_report::covers::leak_tests::screener::screener_keeps_public_market_data_visible",
     "problem_report::covers::leak_tests::strategies::strategies_pictures_keep_only_public_text",
     "panels::orders::report::tests::report_uses_only_the_published_scope",

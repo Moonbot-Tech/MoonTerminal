@@ -1,4 +1,4 @@
-//! Deterministic monitor publications with separate names, amounts, errors and public ratios.
+//! Deterministic monitor publications with separate names, amounts, errors and private ratios.
 
 use super::*;
 use crate::load_state::LoadState;
@@ -126,18 +126,17 @@ pub(crate) fn window(
             GroupMode::Core
         };
         let cents = if suffix == 'A' { 0.21 } else { 0.22 };
-        let profit = if scene == Scene::Percent { 0.25 } else { cents };
         let summary = ProfitMonitorSummary {
             cores: (1..=3)
                 .map(|core_uid| ProfitMonitorCore {
                     core_uid,
                     report_name: format!("WIRE_{core_uid}_{suffix}"),
-                    profit: 31. + profit,
-                    last_profit: Some(41. + profit),
+                    profit: 31. + cents,
+                    last_profit: Some(41. + cents),
                     last_close: 100,
                     trades: 4,
-                    wins: 3,
-                    win_sum: 18.,
+                    wins: if suffix == 'A' { 3 } else { 2 },
+                    win_sum: if suffix == 'A' { 22.5 } else { 20.25 },
                     loss_sum: 9.,
                     positive_spent: 51. + cents,
                     positive_orders: 1,

@@ -672,7 +672,6 @@ pub(super) fn table(
                 show_average,
                 RowChrome {
                     name_cover,
-                    money: !unpriced && row_unit != Some(ProfitUnit::Percent),
                     id,
                     logo: logos.get(index).cloned().flatten(),
                     logo_gutter: prefs.exchange_icons,
@@ -748,7 +747,6 @@ pub(super) fn table(
         show_average,
         RowChrome {
             name_cover: None,
-            money: unit != Some(ProfitUnit::Percent),
             // Its own prefix rather than a core id, which a real core could otherwise collide with.
             id: "profit-monitor-row-total".into(),
             // The total is not one exchange and never one core's arrival: no logo, no highlight,
