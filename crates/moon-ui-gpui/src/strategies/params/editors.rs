@@ -612,7 +612,8 @@ impl StrategiesView {
                 let editor_id = row_id.clone();
                 let coin = item.coin.clone();
                 let error = item.error.clone();
-                strategy_blacklist_remove(
+                // The button and its refusal repeat the revealed token from the private draft.
+                let controls = strategy_blacklist_remove(
                     &row_id,
                     &coin,
                     error.as_deref(),
@@ -624,7 +625,8 @@ impl StrategiesView {
                         });
                     },
                     cx,
-                )
+                );
+                covers::covered_if(self.private_coin(&coin), controls)
             });
         let field_for_focus = field_name.clone();
         // Line 1 is always Moonbot's own identifier: it is what the manual, a forum post and the

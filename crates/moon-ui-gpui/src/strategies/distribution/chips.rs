@@ -29,7 +29,7 @@ const CHIP_CAP: usize = 60;
 
 impl StrategiesView {
     /// Unconfirmed list entries can still be arbitrary drafts. A catalogue or trade confirms a coin.
-    pub(super) fn private_coin(&self, coin: &str) -> bool {
+    pub(in crate::strategies) fn private_coin(&self, coin: &str) -> bool {
         crate::problem_report::covers::active()
             && !self
                 .dist

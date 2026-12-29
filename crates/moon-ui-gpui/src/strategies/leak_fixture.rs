@@ -274,16 +274,20 @@ impl StrategiesView {
                     view.focused_field = Some("Formula".into());
                     view.prefs.formula_helper = true;
                     // The reveal strip includes neighbours that are raw strategy text.
+                    let token = format!("RARE{suffix}");
                     view.field_flash = Some(full_params::FieldFlash {
                         key: "CoinsBlackList".into(),
-                        coin: "XALPHA".into(),
+                        coin: token.clone(),
                         started: std::time::Instant::now(),
                         strategy: view.selected,
-                        error: None,
+                        error: (scene == Sections).then(|| {
+                            rust_i18n::t!("coin_bl_places.remove_failed", coin = token.as_str())
+                                .to_string()
+                        }),
                     });
                     view.field_edits.insert(
                         (1, 1, "CoinsBlackList".into()),
-                        format!("LIST{suffix},XALPHA"),
+                        format!("LIST{suffix},{token}"),
                     );
                     view.field_edits
                         .insert((1, 1, "TriggerKey".into()), format!("INVALID_{suffix}"));
