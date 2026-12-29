@@ -5136,6 +5136,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moon-ui-contract"
+version = "0.1.0"
+dependencies = [
+ "moon-chart",
+ "moon-core",
+ "naga",
+]
+
+[[package]]
 name = "moon-ui-gpui"
 version = "0.1.0"
 dependencies = [
@@ -5169,7 +5178,6 @@ dependencies = [
  "moon-tg",
  "moon-ui",
  "moon-ui-components",
- "naga",
  "objc",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",

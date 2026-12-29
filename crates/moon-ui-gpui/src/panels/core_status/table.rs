@@ -771,7 +771,7 @@ pub(super) fn core_status_table(
 /// what resolves it. The `let row = ...; row` binding exists only to give the attribute a
 /// statement to attach to.
 ///
-/// If you edit the arms, re-run `cargo test -p moon-ui-gpui --test theme_contract` and do NOT
+/// If you edit the arms, re-run `cargo test -p moon-ui-contract --test theme_contract` and do NOT
 /// trust a `grep` for the pinned line — this doc comment contains it too, so a naive count
 /// matches even when the code no longer does.
 ///
