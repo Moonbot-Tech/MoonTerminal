@@ -61,6 +61,15 @@ impl Spot {
         self.0.borrow_mut().take();
     }
 
+    /// Use the actual panel rectangle even when the book has no rows to scroll.
+    pub(super) fn bounds(&self) -> Bounds<Pixels> {
+        self.0
+            .borrow()
+            .as_ref()
+            .map(|(_, hit)| hit.bounds)
+            .unwrap_or_default()
+    }
+
     /// The window that drew this area last.
     fn window(&self) -> Option<AnyWindowHandle> {
         self.0.borrow().as_ref().map(|(window, _)| *window)

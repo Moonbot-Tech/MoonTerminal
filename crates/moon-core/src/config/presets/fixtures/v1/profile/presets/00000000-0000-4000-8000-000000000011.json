@@ -1,0 +1,66 @@
+{
+  "format": 1,
+  "id": "user.00000000-0000-4000-8000-000000000011",
+  "name": {
+    "text": "Saved profile"
+  },
+  "description": {
+    "text": ""
+  },
+  "mode": "manual",
+  "sections": {
+    "mode": "manual",
+    "manual_dock": {
+      "center": {
+        "kind": "split",
+        "axis": "vertical",
+        "children": [
+          [
+            {
+              "kind": "panel",
+              "name": "ChartTabs"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "tabs",
+              "panels": [
+                "Orders",
+                "Log",
+                "Report"
+              ],
+              "active": "Log"
+            },
+            0.25
+          ]
+        ]
+      },
+      "right": [
+        {
+          "kind": "panel",
+          "name": "Detects"
+        },
+        0.18
+      ],
+      "right_closed": true
+    },
+    "chart_tabs": [
+      "main",
+      "add",
+      "custom"
+    ],
+    "lite": {
+      "cfg": {
+        "on": true,
+        "size_buttons": 4,
+        "sell_buttons": 2,
+        "controls": {
+          "header.clock": true,
+          "chart.history": false
+        }
+      },
+      "silence_hidden_hotkeys": true
+    }
+  }
+}

@@ -302,3 +302,441 @@ pub(in crate::panels) fn assert_first_start(
         );
     }
 }
+
+/// A real backend and window with no panel root, so a frame cannot consume pending requests.
+pub(in crate::panels) struct PanelTest {
+    pub backend: gpui::Entity<crate::Backend>,
+    window: gpui::WindowHandle<moon_ui::Root>,
+    host: gpui::Entity<FooterDock>,
+    pub app: gpui::TestAppContext,
+}
+
+/// Exercise observers between edits on an isolated synthetic group.
+pub(in crate::panels) fn with_panel(test: &str, check: fn(&mut PanelTest)) {
+    use crate::test_support::fixtures;
+    use gpui::AppContext as _;
+    fixtures::in_own_data_dir(test, || {
+        fixtures::on_visual_stack(move || {
+            crate::test_locale::warm();
+            let mut app = fixtures::visual_app();
+            app.update(moon_ui::init);
+            let backend = app.update(|cx| fixtures::backend_with_cores(3, cx));
+            backend.update(&mut app, |b, _| {
+                b.presets_writable = true;
+                b.opening_group_windows.insert("UNIT_01".into());
+                b.layout
+                    .workspace_mode_by_group
+                    .insert("UNIT_01".into(), moon_core::config::WorkspaceMode::Classic);
+            });
+            let host = app.new(|_| FooterDock::default());
+            let window = app.open_window(gpui::size(gpui::px(920.), gpui::px(480.)), |w, cx| {
+                moon_ui::Root::new(host.clone(), w, cx)
+            });
+            let mut test = PanelTest {
+                backend,
+                window,
+                host,
+                app,
+            };
+            check(&mut test);
+        })
+    });
+}
+
+impl PanelTest {
+    /// Keep a full dock visible while an existing tab receives new settings.
+    pub(in crate::panels) fn mount(&mut self, dock: gpui::Entity<moon_ui::DockArea>) {
+        self.host.update(&mut self.app, |host, cx| {
+            host.width = 800.;
+            host.panel = Some(dock.into());
+            cx.notify();
+        });
+        let mut visual = gpui::VisualTestContext::from_window(self.window.into(), &self.app);
+        visual.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    }
+
+    /// Each step returns to GPUI before the next assertion.
+    pub(in crate::panels) fn step<R>(
+        &mut self,
+        f: impl FnOnce(&gpui::Entity<crate::Backend>, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R {
+        self.window
+            .update(&mut self.app, |_, w, cx| f(&self.backend, w, cx))
+            .expect("test window")
+    }
+
+    /// Replace the live entry as a preset application would.
+    pub(in crate::panels) fn publish(&mut self, name: &str, value: serde_json::Value) {
+        self.backend.update(&mut self.app, |b, cx| {
+            b.edit_block(
+                "UNIT_01",
+                name,
+                |entry| *entry = serde_json::from_value(value).expect("entry"),
+                cx,
+            );
+        });
+    }
+
+    /// Switch rail authority without replacing any retained view.
+    pub(in crate::panels) fn rail(&mut self, id: u64) {
+        self.backend.update(&mut self.app, |b, cx| {
+            b.layout.workspace_mode_by_group.insert(
+                "UNIT_01".into(),
+                moon_core::config::WorkspaceMode::AutoTrading,
+            );
+            b.layout
+                .auto_workspace_core_by_group
+                .insert("UNIT_01".into(), id);
+            cx.notify();
+        });
+    }
+
+    /// A real MoonUI drag must update only this copy, even when it started with no settings.
+    pub(in crate::panels) fn drag(
+        &mut self,
+        name: &str,
+        state: gpui::Entity<moon_ui::MoonDataTableState>,
+        keys: &[&'static str],
+    ) {
+        let before = self
+            .backend
+            .read_with(&self.app, |b, _| b.layout.table_column_order.clone());
+        state.update(&mut self.app, |s, cx| {
+            assert!(s.move_column_before(
+                &keys[1].into(),
+                &keys[0].into(),
+                keys.iter().copied().map(Into::into)
+            ));
+            cx.notify();
+        });
+        self.backend.read_with(&self.app, |b, _| {
+            assert_eq!(b.layout.table_column_order, before);
+            let block = b.block("UNIT_01", name).expect("copy owns the drag");
+            let value = serde_json::json!(block);
+            let order = value
+                .pointer("/settings/columns/order")
+                .and_then(|v| v.as_array())
+                .expect("saved order");
+            assert_eq!(order[0], keys[1]);
+            assert_eq!(order[1], keys[0]);
+            assert!(
+                b.block("UNIT_01", name.split_once('~').expect("copy").0)
+                    .is_none()
+            );
+        });
+    }
+}
+
+/// A second dock tab sharing the group's stores until the first edit.
+pub(in crate::panels) fn instance(name: &str) -> crate::panels::instance::BlockCx {
+    crate::panels::instance::BlockCx {
+        group: "UNIT_01".into(),
+        name: name.into(),
+    }
+}
+
+/// The same clipped slot a dock gives the panel. Its width is in content pixels.
+#[derive(Default)]
+struct FooterDock {
+    panel: Option<gpui::AnyView>,
+    width: f32,
+}
+
+impl gpui::Render for FooterDock {
+    /// Mount the production panel under a measurable viewport.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+        gpui::div()
+            .debug_selector(|| "footer-slot".into())
+            .w(gpui::px(self.width))
+            .h(gpui::px(425.))
+            .overflow_hidden()
+            .children(self.panel.clone())
+    }
+}
+
+type FigureBounds = gpui::Bounds<gpui::Pixels>;
+
+thread_local! {
+    static FIGURES: std::cell::RefCell<Option<Vec<(FigureBounds, FigureBounds, bool)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Include suppressed figures so a broken clip cannot hide the evidence.
+pub(super) fn record_figure(bounds: FigureBounds, clip: FigureBounds, painted: bool) {
+    FIGURES.with_borrow_mut(|probe| {
+        if let Some(figures) = probe {
+            figures.push((bounds, clip, painted));
+        }
+    });
+}
+
+impl PanelTest {
+    /// Cover the longest translations by drawing all eight languages at both pixel scales.
+    pub(in crate::panels) fn check_figures<P: gpui::Render>(
+        &mut self,
+        panel: gpui::Entity<P>,
+        count: Option<&'static str>,
+        wide_figures: usize,
+    ) {
+        use gpui::px;
+        let mut visual = gpui::VisualTestContext::from_window(self.window.into(), &self.app);
+        self.host
+            .update(&mut visual, |host, _| host.panel = Some(panel.into()));
+        for code in ["ru", "en", "es", "uk", "tr", "pt", "vi", "zh"] {
+            let _locale = crate::test_locale::force(code);
+            for scale in [1., 2.] {
+                visual.update(|w, cx| w.set_content_zoom(scale / 2., cx));
+                for width in [220., 260., 320., 400., 480., 540., 600.] {
+                    self.host.update(&mut visual, |host, cx| {
+                        host.width = width;
+                        cx.notify();
+                    });
+                    FIGURES.set(Some(Vec::new()));
+                    visual.update(|w, cx| {
+                        w.refresh();
+                        let _ = w.draw(cx);
+                    });
+                    let slot = visual.debug_bounds("footer-slot").expect("real panel slot");
+                    assert_eq!(slot.size.width, px(width));
+                    if width == 600.
+                        && let Some(selector) = count
+                    {
+                        assert!(
+                            visual.debug_bounds(selector).is_some(),
+                            "{selector} replaced by a connection warning"
+                        );
+                    }
+                    let figures = FIGURES.take().expect("frame");
+                    assert!(
+                        !figures.is_empty(),
+                        "missing footer at {code} {width} {scale}"
+                    );
+                    if width == 600. {
+                        assert_eq!(figures.len(), wide_figures, "{code} {scale} {figures:?}");
+                        assert!(figures.iter().any(|(_, _, painted)| *painted));
+                    }
+                    for (bounds, clip, painted) in figures {
+                        let left = slot.left().max(clip.left());
+                        let right = slot.right().min(clip.right());
+                        assert_eq!(
+                            painted,
+                            left <= bounds.left() && bounds.right() <= right,
+                            "{code} {width} {scale}: {bounds:?} in {slot:?} with {clip:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl PanelTest {
+    /// Apply shared dock visibility through the same event a preset sends to retained panels.
+    pub(in crate::panels) fn publish_visibility(&mut self) {
+        self.backend.update(&mut self.app, |b, cx| {
+            for (id, key) in [
+                ("orders-table:dock", "side"),
+                ("report-table-v2:dock", "buydate"),
+            ] {
+                b.layout
+                    .table_visible_columns
+                    .insert(id.into(), vec![key.into()]);
+            }
+            cx.emit(crate::persistence::table_persist::PresetColumns {
+                group: "UNIT_01".into(),
+                orders: Vec::new(),
+                report: false,
+                orders_visibility: true,
+                report_visibility: true,
+            });
+        });
+    }
+}
+
+/// Render a real selector in isolation so background queries cannot change its menu mid-click.
+struct MenuHost<F>(F);
+
+impl<F: Fn(&mut gpui::App) -> gpui::AnyElement + 'static> gpui::Render for MenuHost<F> {
+    /// Size the hit target to the trigger, independently of its localized width.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+        moon_ui::h_flex().child(
+            gpui::div()
+                .flex_none()
+                .debug_selector(|| "selector-trigger".into())
+                .child((self.0)(cx)),
+        )
+    }
+}
+
+impl PanelTest {
+    /// Draw a retained panel in the same slot used for footer checks.
+    pub(in crate::panels) fn draw_panel(
+        &mut self,
+        panel: impl Into<gpui::AnyView>,
+    ) -> gpui::VisualTestContext {
+        self.host.update(&mut self.app, |host, cx| {
+            host.width = 800.;
+            host.panel = Some(panel.into());
+            cx.notify();
+        });
+        let mut visual = gpui::VisualTestContext::from_window(self.window.into(), &self.app);
+        visual.update(|w, cx| {
+            w.refresh();
+            let _ = w.draw(cx);
+        });
+        visual
+    }
+
+    /// Drive both clicks through MoonUI, including the production menu item's callback.
+    pub(in crate::panels) fn choose(
+        &mut self,
+        menu: impl Fn(&mut gpui::App) -> gpui::AnyElement + 'static,
+        item: &'static str,
+    ) {
+        use gpui::AppContext as _;
+        let host = self.app.new(|_| MenuHost(menu));
+        let mut visual = self.draw_panel(host);
+        for selector in ["selector-trigger", item] {
+            let at = visual.debug_bounds(selector).expect(selector).center();
+            visual.simulate_click(at, gpui::Modifiers::none());
+            visual.run_until_parked();
+            visual.update(|w, cx| {
+                let _ = w.draw(cx);
+            });
+        }
+    }
+
+    /// Exercise both registry paths used by the detached window.
+    pub(in crate::panels) fn detached<P: gpui::Render>(&mut self, name: &str) -> gpui::Entity<P> {
+        use crate::panels::registry;
+        use moon_core::config::presets::ids::{is_copy, kind_of};
+        self.step(|b, w, cx| {
+            let content = if is_copy(name) {
+                registry::build_copy(
+                    kind_of(name).expect("known panel"),
+                    b,
+                    &instance(name),
+                    &moon_ui::PanelInfo::panel(serde_json::json!({})),
+                    true,
+                    w,
+                    cx,
+                )
+                .content
+            } else {
+                registry::find(name)
+                    .expect("panel")
+                    .build_detached(b, "UNIT_01", w, cx)
+            };
+            content
+                .view
+                .downcast::<P>()
+                .unwrap_or_else(|_| panic!("wrong panel type for {name}"))
+        })
+    }
+}
+
+thread_local! {
+    static SCOPE_LABEL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Observe the actual localized caption at the trigger, before MoonUI erases its type.
+pub(in crate::panels) fn record_scope_label(label: &str) {
+    SCOPE_LABEL.set(Some(label.to_string()));
+}
+
+/// Draw the copy through the production dock factory, including its scope control.
+fn copy_caption(t: &mut PanelTest, name: &str) -> String {
+    use moon_core::config::presets::ids::kind_of;
+    let panel = t.step(|b, w, cx| {
+        crate::panels::registry::build_copy(
+            kind_of(name).expect("known panel"),
+            b,
+            &instance(name),
+            &moon_ui::PanelInfo::panel(serde_json::json!({})),
+            false,
+            w,
+            cx,
+        )
+        .content
+        .view
+    });
+    SCOPE_LABEL.set(None);
+    t.draw_panel(panel);
+    SCOPE_LABEL.take().expect(name)
+}
+
+/// A restricted Overview is never labelled as an unrestricted group or as one core.
+#[test]
+fn table_regression_pair_captions() {
+    with_panel(
+        concat!(module_path!(), "::table_regression_pair_captions"),
+        |t| {
+            let _locale = crate::test_locale::force("en");
+            t.rail(999);
+            for name in [
+                "Orders~ab12",
+                "Assets~ab12",
+                "Alerts~ab12",
+                "Report~ab12",
+                "Log~ab12",
+            ] {
+                let table = serde_json::json!({"cores":{"uids":[1,3]}});
+                let settings = if name == "Report~ab12" {
+                    serde_json::json!({"kind":"report","table":table})
+                } else {
+                    serde_json::json!({"kind":"table","cores":{"uids":[1,3]}})
+                };
+                t.publish(name, serde_json::json!({"settings":settings}));
+                let expected = if name == "Log~ab12" {
+                    "2 cores"
+                } else {
+                    "Cores: 2"
+                };
+                assert_eq!(copy_caption(t, name), expected, "{name}");
+            }
+        },
+    );
+}
+
+/// An empty intersection must still identify the rail that excludes the configured Log.
+#[test]
+fn table_follow_log_rail_caption() {
+    with_panel(
+        concat!(module_path!(), "::table_follow_log_rail_caption"),
+        |t| {
+            t.rail(1);
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[2]}}}),
+            );
+            assert_eq!(copy_caption(t, "Log~ab12"), "CORE_A");
+        },
+    );
+}
+
+/// A saved pick with no available members must not check All on an empty Assets table.
+#[test]
+fn table_regression_assets_stopped() {
+    with_panel(
+        concat!(module_path!(), "::table_regression_assets_stopped"),
+        |t| {
+            let _locale = crate::test_locale::force("en");
+            t.publish(
+                "Assets~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[77]}}}),
+            );
+            assert_eq!(copy_caption(t, "Assets~ab12"), "Cores: 0");
+        },
+    );
+}

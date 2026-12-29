@@ -2,3 +2,6 @@
 _version: 1
 
 tables.reset_widths: "Сбросить ширины колонок (авто)"
+
+tables.no_core: "Нет ядра"
+tables.outside_scope: "Ядро вне выборки"

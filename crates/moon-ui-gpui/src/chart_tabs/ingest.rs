@@ -12,7 +12,7 @@
 
 use gpui::*;
 
-use super::{AddChartStack, ChartTabs};
+use super::{AddChartStack, ChartTabs, blocks::DetectRoute};
 use moon_core::config::ChartBucket;
 use moon_core::session::CoreId;
 
@@ -53,7 +53,9 @@ impl ChartTabs {
     ///     Nothing; new detects and stack observers are incorporated in place.
     pub(super) fn ingest(&mut self, cx: &mut Context<Self>) {
         // Read before the backend borrow below: Main is a sibling entity, not part of it.
-        let main_on = self.main.read(cx).main_detects_on();
+        let main_on = self.owns_main(cx)
+            && self.main_accepts_external()
+            && self.main.read(cx).main_detects_on();
         #[allow(clippy::type_complexity)]
         let (split, fresh, main_fresh, cursors): (
             bool,
@@ -106,6 +108,9 @@ impl ChartTabs {
                         last,
                     );
                     for det in newest.into_iter().rev() {
+                        if det.add_to_chart > 0 && self.multiple_hosts(cx) {
+                            continue;
+                        }
                         if let Some(card_ttl) = crate::panels::detect_feed_admits(
                             det,
                             show_add_to_chart,
@@ -125,18 +130,22 @@ impl ChartTabs {
                         continue;
                     }
                     mx = mx.max(det.seq);
-                    if det.add_to_chart > 0 {
+                    if det.add_to_chart > 0 && self.owns_detect(det.add_to_chart, id, cx) {
                         // `KeepInChart = 0` means Moonbot holds the chart INDEFINITELY, so the
                         // TTL is infinite: `prune_ttl` never takes that pane and no close timer
                         // is armed for it.
-                        let ttl = det.keep_in_chart_ttl_ms();
-                        fresh.push((
+                        let destination = match super::blocks::detect_bucket(
+                            b,
+                            &self.group,
+                            &self.host,
                             det.add_to_chart,
                             id,
-                            bucket.clone(),
-                            det.market.clone(),
-                            ttl,
-                        ));
+                        ) {
+                            DetectRoute::Declared(key) | DetectRoute::Fallback(key) => key,
+                            DetectRoute::Ordinary => bucket.clone(),
+                        };
+                        let ttl = det.keep_in_chart_ttl_ms();
+                        fresh.push((det.add_to_chart, id, destination, det.market.clone(), ttl));
                     }
                 }
                 if mx != last {
@@ -145,8 +154,14 @@ impl ChartTabs {
             }
             (split, fresh, main_fresh, cursors)
         };
-        for (id, mx) in cursors {
-            self.add_seq.insert(id, mx);
+        if !cursors.is_empty() {
+            self.backend.update(cx, |b, _| {
+                let hosts = b.preset_charts.entry(self.group.clone()).or_default();
+                for (id, mx) in cursors {
+                    self.add_seq.insert(id, mx);
+                    hosts.advance(id, mx);
+                }
+            });
         }
         if !main_fresh.is_empty() {
             moon_core::detect_diag::line(&format!(
@@ -173,21 +188,24 @@ impl ChartTabs {
             self.add.len()
         ));
         for (n, core, bucket, market, ttl) in fresh {
-            let in_detached = self
-                .detached
-                .iter()
-                .any(|(num, c, _)| *num == n && *c == bucket);
+            // Detects carry no host. Prefer our own slot, then the only window
+            // still displaying this address on behalf of an absent strip.
+            let detached = self.detached_slot(&self.host, n, &bucket, cx).or_else(|| {
+                let mut held = self
+                    .detached
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (num, key, _))| *num == n && *key == bucket);
+                let (index, _) = held.next()?;
+                held.next().is_none().then_some(index)
+            });
             if let Some((_, _, tab)) = self
                 .add
                 .iter()
                 .find(|(num, c, _)| *num == n && *c == bucket)
-                .or_else(|| {
-                    self.detached
-                        .iter()
-                        .find(|(num, c, _)| *num == n && *c == bucket)
-                })
+                .or_else(|| detached.and_then(|i| self.detached.get(i)))
             {
-                if in_detached {
+                if detached.is_some() {
                     moon_core::detect_diag::line(&format!(
                         "[ingest] +coin n={n} bucket={bucket:?} market={market} → DETACHED-окно"
                     ));
@@ -248,7 +266,9 @@ impl ChartTabs {
             saved_chart_labels,
         ) = {
             let specs = &self.backend.read(cx).chart_specs;
-            let spec = specs.iter().find(|s| s.matches(&self.group, n, &bucket));
+            let spec = specs
+                .iter()
+                .find(|s| s.matches(&self.group, &self.host, n, &bucket));
             (
                 spec.and_then(|s| s.scale),
                 spec.map_or((None, None, None), |s| {

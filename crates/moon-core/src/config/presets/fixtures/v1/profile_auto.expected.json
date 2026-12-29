@@ -1,0 +1,124 @@
+[
+  {
+    "dock": {
+      "center": {
+        "kind": "split",
+        "axis": "horizontal",
+        "children": [
+          [
+            {
+              "kind": "tabs",
+              "panels": [
+                "ChartTabs",
+                "Report",
+                "Log"
+              ],
+              "active": "Report"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "panel",
+              "name": "Orders"
+            },
+            440.0
+          ]
+        ]
+      },
+      "left": null,
+      "right": null,
+      "bottom": null
+    },
+    "shared": {
+      "center": {
+        "kind": "split",
+        "horizontal": true,
+        "items": [
+          {
+            "kind": "tabs",
+            "names": [
+              "ChartTabs",
+              "Report",
+              "Log"
+            ]
+          },
+          {
+            "kind": "panel",
+            "name": "Orders"
+          }
+        ],
+        "sizes": [
+          null,
+          440.0
+        ]
+      }
+    },
+    "rail": 372.0,
+    "width": 1228.0
+  },
+  {
+    "dock": {
+      "center": {
+        "kind": "split",
+        "axis": "vertical",
+        "children": [
+          [
+            {
+              "kind": "panel",
+              "name": "ChartTabs"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "tabs",
+              "panels": [
+                "Log",
+                "Report"
+              ],
+              "active": "Log"
+            },
+            202.0
+          ]
+        ]
+      },
+      "left": null,
+      "right": [
+        {
+          "kind": "panel",
+          "name": "Detects"
+        },
+        282.0
+      ],
+      "bottom": null,
+      "right_closed": true
+    },
+    "shared": {
+      "center": {
+        "kind": "split",
+        "horizontal": true,
+        "items": [
+          {
+            "kind": "tabs",
+            "names": [
+              "ChartTabs",
+              "Report",
+              "Log"
+            ]
+          },
+          {
+            "kind": "panel",
+            "name": "Orders"
+          }
+        ],
+        "sizes": [
+          null,
+          440.0
+        ]
+      }
+    },
+    "rail": 372.0,
+    "width": 1600.0
+  }
+]

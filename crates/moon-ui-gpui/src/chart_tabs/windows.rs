@@ -111,6 +111,9 @@ impl ChartTabs {
         // The geometry the window ACTUALLY opened with, which is not the requested one for a first
         // detach: its cascade point is resolved onto the chosen display. Persisting the request
         // instead would move the window on the next launch.
+        if !is_custom {
+            panel.update(cx, |stack, _| stack.origin_host.clone_from(&self.host));
+        }
         let Some((geom, window)) = self.open_chart_window(
             n,
             panel.clone(),
@@ -137,15 +140,19 @@ impl ChartTabs {
         // The panel now follows the WINDOW default rather than the strip's, and only this
         // bookkeeping knows it moved.
         panel.update(cx, |s, c| s.set_detached(true, c));
+        let origin = panel.read(cx).origin_host.clone();
         self.detached.push((n, bucket.clone(), panel));
         if self.active == tab {
             self.active = Tab::Main;
+            self.select_available();
             self.sync_seen_for_active(cx);
             self.sync_inactive_chart_visibility(cx);
             self.sync_main_chart_target(cx);
         }
         // Mark the tab detached in `charts.json` so it restores as a window next launch.
-        self.upsert_spec(cx, n, &bucket, |s| s.detached = Some(geom));
+        super::common::upsert_spec(&self.backend, &self.group, &origin, n, &bucket, cx, |s| {
+            s.detached = Some(geom)
+        });
         moon_core::detect_diag::line(&format!(
             "[detach] n={n} bucket={bucket:?} → detached=Some({},{},{},{})",
             geom.x, geom.y, geom.w, geom.h
@@ -247,12 +254,13 @@ impl ChartTabs {
                 .or(geom.display_uuid),
         };
         let title = {
+            let origin = panel.read(cx).origin_host.clone();
             let (backend, group, bucket) =
                 (self.backend.clone(), self.group.clone(), bucket.clone());
             move |cx: &App| {
                 format!(
                     "MoonTerminal — {}",
-                    chart_pane_label(&backend, &group, n, &bucket, cx)
+                    chart_pane_label(&backend, &group, &origin, n, &bucket, cx)
                 )
             }
         };
@@ -317,7 +325,7 @@ impl ChartTabs {
             .read(cx)
             .chart_specs
             .iter()
-            .find(|s| s.matches(&self.group, num, bucket))
+            .find(|s| s.matches(&self.group, self.stack_origin(num, bucket, cx), num, bucket))
             .and_then(|s| s.detached)
     }
 
@@ -330,7 +338,21 @@ impl ChartTabs {
         bucket: &ChartBucket,
         f: impl FnOnce(&mut chart_persist::ChartTabSpec),
     ) {
-        super::common::upsert_spec(&self.backend, &self.group, num, bucket, cx, f);
+        let host = self.stack_origin(num, bucket, cx).to_owned();
+        super::common::upsert_spec(&self.backend, &self.group, &host, num, bucket, cx, f);
+    }
+
+    /// Identify an independent window even if Main holds two equal tab numbers for other hosts.
+    pub(super) fn detached_slot(
+        &self,
+        owner: &str,
+        num: u32,
+        bucket: &ChartBucket,
+        cx: &App,
+    ) -> Option<usize> {
+        self.detached.iter().position(|(n, key, stack)| {
+            *n == num && key == bucket && stack.read(cx).origin_host == owner
+        })
     }
 
     /// Drain detached-tab repin requests after a user closes a host window.
@@ -342,25 +364,63 @@ impl ChartTabs {
         if self.backend.read(cx).quitting {
             return;
         }
-        let reqs: Vec<(u32, ChartBucket)> = self.backend.update(cx, |b, _| {
+        let reqs: Vec<_> = self.backend.update(cx, |b, _| {
+            let main = b.main_host(&self.group) == Some(&self.host);
+            let hosts = b.preset_charts.get(&self.group);
             b.chart_repin_request
-                .extract_if(.., |(g, _, _)| *g == self.group)
-                .map(|(_, number, bucket)| (number, bucket))
+                .extract_if(.., |(group, owner, n, bucket)| {
+                    if *group != self.group {
+                        return false;
+                    }
+                    // Closing a mode-parked set repins it in that mode, while ordinary
+                    // Add windows still return to the visible Main.
+                    if hosts
+                        .is_some_and(|h| h.parked.contains(owner) && h.has_set(owner, *n, bucket))
+                    {
+                        return *owner == self.host;
+                    }
+                    hosts.is_some_and(|h| h.order.contains(&self.host))
+                        && (*owner == self.host
+                            || (main && hosts.and_then(|h| h.named(owner)).is_none()))
+                })
                 .collect()
         });
-        for (n, bucket) in reqs {
+        for (_, owner, n, bucket) in reqs {
+            // A preset may restore the originating strip while Main holds the detached stack.
+            let local = self.detached_slot(&owner, n, &bucket, cx);
+            let held = local.map(|pos| self.detached.remove(pos)).or_else(|| {
+                // A mode flip suspends the originating strip with its detached handles intact.
+                // Only the closing stack moves to the live Main.
+                let parked = self
+                    .backend
+                    .read(cx)
+                    .preset_charts
+                    .get(&self.group)
+                    .filter(|hosts| hosts.parked.contains(&owner))
+                    .and_then(|hosts| hosts.by_name.get(&owner)?.view.as_ref()?.upgrade());
+                for peer in self.peer_strips(cx).into_iter().chain(parked) {
+                    if let Some(pos) = peer.read(cx).detached_slot(&owner, n, &bucket, cx) {
+                        return Some(peer.update(cx, |tabs, _| tabs.detached.remove(pos)));
+                    }
+                }
+                None
+            });
+            let Some((num, c, pnl)) = held else {
+                continue;
+            };
             let is_custom = self
                 .backend
                 .read(cx)
-                .chart_specs
-                .iter()
-                .any(|s| s.matches(&self.group, n, &bucket) && s.custom_coins.is_some());
-            if let Some(p) = self
-                .detached
-                .iter()
-                .position(|(num, c, _)| *num == n && *c == bucket)
+                .preset_charts
+                .get(&self.group)
+                .is_some_and(|h| h.has_set(&owner, n, &bucket));
+            super::common::upsert_spec(&self.backend, &self.group, &owner, n, &bucket, cx, |s| {
+                s.detached = None
+            });
+            if !is_custom {
+                self.rehome_add(&owner, n, &bucket, cx);
+            }
             {
-                let (num, c, pnl) = self.detached.remove(p);
                 // New markets inherit the strip's scale. Keep the current view
                 // and the detached window's saved override for its next opening.
                 let layout = &self.backend.read(cx).layout;
@@ -370,13 +430,23 @@ impl ChartTabs {
                     s.set_x_ppm(ppm, false, c);
                 });
                 if is_custom {
+                    self.observe_set(num, &c, &pnl, cx);
                     self.custom.push((num, c, pnl));
+                } else if let Some(existing) = self.add_stack(num, &c) {
+                    let coins = pnl.read(cx).coins(cx);
+                    existing.update(cx, |s, c| {
+                        for (core, market) in coins {
+                            s.add_coin(core, &market, coin_search::MANUAL_COIN_TTL_MS, c);
+                        }
+                    });
                 } else {
+                    if owner != self.host || local.is_none() {
+                        self.watch_regular_stack_target(&pnl, cx);
+                    }
                     self.add.push((num, c, pnl));
                     self.add.sort_by_key(|(num, c, _)| (*num, c.clone()));
                 }
             }
-            self.upsert_spec(cx, n, &bucket, |s| s.detached = None);
             moon_core::detect_diag::line(&format!(
                 "[repin] n={n} bucket={bucket:?} custom={is_custom} → detached=None (окно закрыли/репин)"
             ));
@@ -407,22 +477,61 @@ impl ChartTabs {
         owner_display: Option<DisplayId>,
         cx: &mut Context<Self>,
     ) {
-        if self.restore_pending.is_empty() {
-            return;
-        }
-        let pending = std::mem::take(&mut self.restore_pending);
         let this = cx.entity();
         cx.defer(move |app| {
             this.update(app, |this, cx| {
+                if !this.docked(cx) {
+                    this.parked = true;
+                    return;
+                }
+                this.restore_absent_sets(cx);
+                let b = this.backend.read(cx);
+                let hosts = b.preset_charts.get(&this.group);
+                let main = this.owns_main(cx);
+                let pending: Vec<_> = b
+                    .chart_specs
+                    .iter()
+                    .filter(|s| {
+                        s.group == this.group
+                            && s.num >= 1
+                            && (s.host == this.host
+                                || (main && hosts.is_some_and(|h| !h.owns_strip(&s.host))))
+                            && !hosts.is_some_and(|h| h.has_set(&s.host, s.num, &s.bucket()))
+                    })
+                    .filter_map(|s| Some((s.host.clone(), s.num, s.bucket(), s.detached?, s.scale)))
+                    .collect();
                 let (epoch, theme) = (this.epoch, this.theme.clone());
                 // Detached charts are always independent because ownership would raise Main when
                 // clicking a chart on another display. Policy plus a Windows fallback hides taskbar entries.
-                for (n, bucket, geom, scale) in pending {
+                for (owner, n, bucket, geom, scale) in pending {
+                    if this.detached_slot(&owner, n, &bucket, cx).is_some()
+                        || this.peer_strips(cx).iter().any(|peer| {
+                            peer.read(cx)
+                                .detached_slot(&owner, n, &bucket, cx)
+                                .is_some()
+                        })
+                        || this
+                            .backend
+                            .read(cx)
+                            .preset_charts
+                            .get(&this.group)
+                            .is_some_and(|h| h.holds_detached(&owner, n, &bucket, cx))
+                    {
+                        continue;
+                    }
                     let backend = this.backend.clone();
                     let workspace_group = this.group.clone();
                     let panel = cx.new(|_| {
                         AddChartStack::new(backend, workspace_group, n, epoch, theme.clone())
                     });
+                    let symbolic = owner == this.host
+                        && !super::blocks::stores_coins(
+                            this.backend.read(cx),
+                            &this.group,
+                            &owner,
+                            n,
+                        );
+                    panel.update(cx, |s, _| s.origin_host.clone_from(&owner));
                     if scale.is_some() {
                         panel.update(cx, |p, pcx| p.set_scale(scale, pcx));
                     }
@@ -449,11 +558,11 @@ impl ChartTabs {
                         let specs = &this.backend.read(cx).chart_specs;
                         specs
                             .iter()
-                            .find(|s| s.matches(&this.group, n, &bucket))
+                            .find(|s| s.matches(&this.group, &owner, n, &bucket))
                             .and_then(|s| {
-                                s.custom_coins.clone().map(|coins| {
+                                s.custom_coins.as_ref().map(|coins| {
                                     (
-                                        coins,
+                                        if symbolic { Vec::new() } else { coins.clone() },
                                         (
                                             s.layout_mode,
                                             s.layout_height_fit,
@@ -463,8 +572,12 @@ impl ChartTabs {
                                         s.orderbook_enabled,
                                         s.show_zone,
                                         s.auto_pin,
-                                        s.compare_anchor.clone(),
-                                        s.compare_orderbook_only,
+                                        if symbolic {
+                                            None
+                                        } else {
+                                            s.compare_anchor.clone()
+                                        },
+                                        !symbolic && s.compare_orderbook_only,
                                         s.price_axis_pos,
                                         s.time_axis_visible,
                                         s.chart_graphics,
@@ -499,6 +612,7 @@ impl ChartTabs {
                     )) = custom
                     {
                         panel.update(cx, |s, c| {
+                            s.symbolic = symbolic;
                             s.set_hold_vacated(false);
                             s.set_orientation(
                                 Some(orientation.unwrap_or(StackOrientation::Horizontal)),
@@ -550,10 +664,9 @@ impl ChartTabs {
                         if anchor.is_some() || broom {
                             panel.update(cx, |s, c| s.restore_compare(anchor.clone(), broom, c));
                         }
-                        this.next_custom_num = this.next_custom_num.max(n + 1);
                         // This membership subscription is ineffective while the stack is detached;
                         // the detached host persists it then, and the subscription resumes after repin.
-                        this.watch_custom_stack(n, &bucket, &panel, cx);
+                        this.observe_set(n, &bucket, &panel, cx);
                     } else {
                         this.watch_regular_stack_target(&panel, cx);
                     }
@@ -576,6 +689,7 @@ impl ChartTabs {
                         this.detached.push((n, bucket, panel));
                     }
                 }
+                this.follow_coins(cx);
                 cx.notify();
             });
         });

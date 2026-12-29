@@ -54,13 +54,18 @@ impl SectionGlue for AutoDock {
             return ApplyReport::default();
         };
         let report = manual_dock::available(&mut tree, &cx.detached(), true);
-        if !tree.panel_names().is_empty() {
+        if tree.engine.is_some() || !tree.panel_names().is_empty() {
+            super::blocks::set_engine(cx, PresetMode::Auto, tree.engine);
             cx.auto_applied = true;
             // Share preferred bases. Each receiver fits them to its own host before installation.
             let extent =
                 cx.shell
                     .extent_beside_rail(cx.extent(), tree.auto_rail_width(), cx.window, cx.app);
-            let dock = topology::pixels(tree.clone(), extent);
+            let dock = if tree.engine.is_some() {
+                crate::shell::presets::bridge::project(&tree, extent)
+            } else {
+                topology::pixels(tree.clone(), extent)
+            };
             cx.shell.backend.update(cx.app, |b, app| {
                 if let Some(name) = selected_tab(&tree.center) {
                     let groups =

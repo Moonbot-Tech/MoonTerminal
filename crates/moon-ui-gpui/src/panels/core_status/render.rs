@@ -278,7 +278,7 @@ impl Render for CoreStatusView {
             .flatten();
 
         v_flex()
-            .id("core-status-panel")
+            .id(self.block.element_id("core-status-panel"))
             .size_full()
             .relative()
             .min_w(px(0.0))
@@ -296,8 +296,23 @@ impl Render for CoreStatusView {
             // Facet skin: the body stays unfilled so the dock's own surface shows through, and
             // the rules between the bands fade toward the panel edges.
             .when(!design::is_facet(cx), |this| this.bg(rgb(p.table_body)))
-            .child(strip)
-            .child(core_bar)
+            .child(
+                if let Some(message) = self.block.missing(
+                    self.backend.read(cx),
+                    &self.effective_scope(self.backend.read(cx)),
+                ) {
+                    crate::panels::footer_row(cx)
+                        .child(crate::panels::common::whole_rows::figure(
+                            div().flex_none().child(message),
+                        ))
+                        .into_any_element()
+                } else {
+                    strip.into_any_element()
+                },
+            )
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(core_bar)
+            })
             .child(design::panel_rule(
                 cx,
                 p,

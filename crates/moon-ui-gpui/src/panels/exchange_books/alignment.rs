@@ -69,26 +69,10 @@ impl Band {
 }
 
 impl ExchangeBooksPanel {
-    /// Resolve the current strip, including after a workspace replaces the previous one.
-    pub(super) fn charts(&self, cx: &App) -> Option<gpui::Entity<crate::chart_tabs::ChartTabs>> {
-        self.backend
-            .upgrade()?
-            .read(cx)
-            .preset_charts
-            .get(&self.group)?
-            .upgrade()
-    }
-
-    /// Use the same live geometry at dispatch as at paint, including scale and scroll bounds.
-    pub(super) fn current_band(&self, cx: &App) -> Option<Band> {
-        self.dock.as_ref()?;
+    /// A hidden chooser has no plot on which to place orders.
+    pub(super) fn current_band(&self, source: &super::source::Source) -> Option<Band> {
         self.model.visible().next()?;
-        let instrument = self.model.instrument.as_ref()?;
-        let (slot, scale, axis) =
-            self.charts(cx)?
-                .read(cx)
-                .book_axis(instrument.chart.core, &instrument.market, cx)?;
-        Band::beside(slot, self.scroll.bounds(), axis, scale, cx)
+        source.band
     }
 
     /// Read the prepared axis once after layout. A changed band triggers another render,
@@ -102,9 +86,11 @@ impl ExchangeBooksPanel {
         window.on_next_frame(move |_, cx| {
             let _ = panel.update(cx, |this, cx| {
                 this.tracking = false;
-                if !this.gate.defer_if_inactive() && this.sync_plot(cx) {
-                    this.poll(cx);
-                    cx.notify();
+                if !this.gate.defer_if_inactive() {
+                    let source = this.source(cx);
+                    if this.source_changed(&source) || this.current_band(&source) != this.band {
+                        this.poll(cx);
+                    }
                 }
             });
         });
@@ -112,21 +98,31 @@ impl ExchangeBooksPanel {
 
     /// Retained GPU frames can move the axis without redrawing this panel. The existing
     /// market timer also samples it so an isolated pan or zoom cannot leave a stale scale.
-    pub(super) fn sync_plot(&mut self, cx: &mut App) -> bool {
+    pub(super) fn sync_plot(
+        &mut self,
+        source: &super::source::Source,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.dock.is_none() {
             return false;
         }
-        let band = self.current_band(cx);
-        let charts = self.charts(cx);
+        let band = self.current_band(source);
+        let charts = source.host.as_ref();
         if self.band == band
             && (band.is_none()
                 || self.release_inset.as_ref().map(|r| r.owner)
-                    == charts.as_ref().map(|c| c.entity_id()))
+                    == source.host.as_ref().map(|view| view.entity_id()))
         {
             return false;
         }
         if let (Some(band), Some(charts)) = (band, charts) {
-            self.reserve_inset(band, &charts, crate::chart_tabs::ChartTabs::align_book, cx);
+            let book = cx.entity_id();
+            self.reserve_inset(
+                band,
+                charts,
+                move |tabs, gaps, cx| tabs.align_book(book, gaps, cx),
+                cx,
+            );
         } else {
             self.stop_tracking(cx);
         }
@@ -138,7 +134,7 @@ impl ExchangeBooksPanel {
         &mut self,
         band: Band,
         charts: &gpui::Entity<T>,
-        align: fn(&mut T, Option<[f32; 2]>, &mut Context<T>),
+        align: impl Fn(&mut T, Option<[f32; 2]>, &mut Context<T>) + 'static,
         cx: &mut App,
     ) {
         if self

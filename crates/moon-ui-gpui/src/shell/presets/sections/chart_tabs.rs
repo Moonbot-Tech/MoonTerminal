@@ -12,14 +12,23 @@ pub(in crate::shell::presets) fn strip(
     group: &str,
     cx: &App,
 ) -> Option<Entity<ChartTabs>> {
-    backend.read(cx).preset_charts.get(group)?.upgrade()
+    let b = backend.read(cx);
+    let name = crate::persistence::chart_persist::FIRST_HOST;
+    if crate::chart_tabs::blocks::chart(b, group, name).is_some() {
+        return None;
+    }
+    b.preset_charts.get(group)?.named(name)
 }
 
 /// Only Custom inputs reopen automatically. Regular routes retain settings after close.
 pub(in crate::shell::presets) fn saved(group: &str, specs: &[ChartTabSpec]) -> Vec<TabKind> {
     let mut kinds = vec![TabKind::Main];
     for s in specs.iter().filter(|s| {
-        s.group == group && s.num != 0 && s.detached.is_none() && s.compare_anchor.is_none()
+        s.host == crate::persistence::chart_persist::FIRST_HOST
+            && s.group == group
+            && s.num != 0
+            && s.detached.is_none()
+            && s.compare_anchor.is_none()
     }) {
         if s.custom_coins
             .as_ref()

@@ -271,3 +271,162 @@ fn a_filtered_server_keeps_its_fleet_number() {
 fn cyrillic_server_names_compare_by_numeric_suffix_regardless_of_case() {
     assert!(natural_cmp("сервер 2", "Сервер 10").is_lt());
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::STATUS_KEYS;
+    assert_eq!(STATUS_KEYS, super::table::order_keys());
+}
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, w, cx| {
+            let panel = cx.new(|cx| {
+                super::CoreStatusView::for_block(
+                    b.clone(),
+                    instance("CoreStatus~ab12"),
+                    false,
+                    w,
+                    cx,
+                )
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "CoreStatus~ab12",
+            state,
+            moon_core::config::presets::sections::columns::STATUS_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// Flat reads its mask on every frame, so sharing it also requires a repaint.
+#[test]
+fn table_follow_status_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_status_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first = cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                });
+                let copy = cx.new(|cx| {
+                    super::CoreStatusView::for_block(
+                        b.clone(),
+                        instance("CoreStatus~ab12"),
+                        false,
+                        w,
+                        cx,
+                    )
+                });
+                (first, copy)
+            });
+            let painted = std::rc::Rc::new(std::cell::Cell::new(false));
+            let observed = painted.clone();
+            let _subscription = t
+                .app
+                .update(|cx| cx.observe(&copy, move |_, _| observed.set(true)));
+            first.update(&mut t.app, |p, cx| p.toggle_flat_column("ping", cx));
+            assert!(painted.get(), "copy was not notified");
+            copy.read_with(&t.app, |p, cx| {
+                assert!(p.user_hidden_columns(cx).contains("ping"))
+            });
+        },
+    );
+}
+
+/// Row selection can only narrow the table's core scope, including a conflicting rail.
+#[test]
+fn tablefix_status_recipients() {
+    use crate::panels::common::tests::with_panel;
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_status_recipients"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                })
+            });
+            let recipients = |t: &mut crate::panels::common::tests::PanelTest| {
+                t.step(|b, _, cx| {
+                    let p = panel.read(cx);
+                    p.selected_or_visible(p.effective_scope(b.read(cx)).ids())
+                })
+            };
+            panel.update(&mut t.app, |p, cx| p.toggle_core(Some(2), cx));
+            assert_eq!(recipients(t), [2]);
+            t.publish(
+                "CoreStatus",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            panel.update(&mut t.app, |p, cx| {
+                p.toggle_core(Some(1), cx);
+                p.toggle_core(Some(3), cx);
+            });
+            assert_eq!(recipients(t), [1, 3]);
+            t.rail(2);
+            t.publish(
+                "CoreStatus",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1,3]}}}),
+            );
+            assert!(recipients(t).is_empty());
+            t.rail(1);
+            assert_eq!(recipients(t), [1]);
+        },
+    );
+}
+
+/// Check real core status figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                })
+            });
+
+            t.check_figures(panel, None, 5);
+        },
+    );
+}
+
+/// A pinned pair in AUTO must be distinguishable from the unrestricted Overview.
+#[test]
+fn table_copy_pinned_pair_caption() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_copy_pinned_pair_caption"),
+        |t| {
+            t.rail(999);
+            let _locale = crate::test_locale::force("en");
+            t.publish(
+                "CoreStatus",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1,3]}}}),
+            );
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                })
+            });
+            panel.read_with(&t.app, |p, cx| {
+                let scope = p.frame_scope(p.backend.read(cx));
+                assert!(scope.workspace_owned);
+                assert_eq!(scope.owned_label.as_deref(), Some("Cores: 2"));
+            });
+        },
+    );
+}

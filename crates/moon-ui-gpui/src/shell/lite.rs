@@ -78,7 +78,11 @@ impl Shell {
         // Auto workspace leaves panels out of the dock without detaching them.
         if control == LiteControl::DetectsGear
             && !self.dock.update(cx, |dock, dock_cx| {
-                dock.activate_panel_by_name("Detects", window, dock_cx)
+                dock.topology_by_name(dock_cx)
+                    .panel_names()
+                    .iter()
+                    .find(|name| crate::persistence::panel_meta::base(name) == "Detects")
+                    .is_some_and(|name| dock.activate_panel_by_name(name, window, dock_cx))
             })
         {
             window.push_notification(

@@ -303,7 +303,7 @@ struct Backend {
     /// Only the first accepted snapshot after publishing a preset may defer dock writes.
     preset_switch_pending: bool,
     /// Live docked chart controllers by group, without extending their window lifetimes.
-    preset_charts: HashMap<String, gpui::WeakEntity<chart_tabs::ChartTabs>>,
+    preset_charts: HashMap<String, chart_tabs::hosts::ChartHosts>,
     /// Share the display choice across dock and detached readers without retaining a reader.
     preset_books: HashMap<String, gpui::WeakEntity<Option<moon_core::config::BookKind>>>,
     /// Live exchange books panels of every window, asked by New Long / New Short.
@@ -359,12 +359,14 @@ struct Backend {
     auto_dock_dirty: bool,
     /// Group owning the latest time-axis super-zoom hotkey step.
     super_zoom_group: Option<String>,
+    super_zoom_host: String,
     /// Direction of the latest time-axis step.
     super_zoom_in: bool,
     /// Revision consumed by the addressed group's active chart tab.
     super_zoom_rev: u64,
     /// Window group whose Main stack should switch its active chart for the `switch_charts` hotkey.
     switch_charts_group: Option<String>,
+    switch_charts_host: String,
     /// Active-chart switch-request revision, incremented on every hotkey press.
     /// The addressed group's `ChartTabs` advances the Main-stack chart when this grows.
     switch_charts_rev: u64,
@@ -380,6 +382,7 @@ struct Backend {
     market_switch_seq: u64,
     /// Window group whose Main stack should close its active chart for the built-in Esc binding.
     close_active_chart_group: Option<String>,
+    close_active_chart_host: String,
     /// Active-chart close-request revision, incremented on Esc.
     /// The addressed group's `ChartTabs` closes its active Main chart when this grows.
     close_active_chart_rev: u64,
@@ -567,7 +570,7 @@ struct Backend {
     detached_panel_windows: HashMap<(String, String), WindowHandle<Root>>,
     /// Requests to return a chart tab to its strip after its detached window closes, as
     /// `(group, number, bucket)`. The group's `ChartTabs` consumes each request and reattaches it.
-    chart_repin_request: Vec<(String, u32, moon_core::config::ChartBucket)>,
+    chart_repin_request: Vec<(String, String, u32, moon_core::config::ChartBucket)>,
     /// ⧉ "apply to all" requests from detached chart windows, which cannot access group stacks.
     /// The group's `ChartTabs` consumes them. ONE queue for every popup that has the button, because
     /// each press is fully described by its value set; requests originating within `ChartTabs` are

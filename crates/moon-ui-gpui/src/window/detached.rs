@@ -36,6 +36,7 @@ use rust_i18n::t;
 use crate::Backend;
 use crate::panels::StubPanel;
 use crate::panels::registry;
+use crate::persistence::panel_meta::base;
 use moon_core::config::paths;
 
 /// Persisted description of one detached panel window: panel name, source group, and geometry.
@@ -132,7 +133,7 @@ impl DetachedSpec {
         panel: String,
     ) -> Self {
         let mut spec = Self::new(group, panel);
-        if spec.panel == "ExchangeBooks" {
+        if base(&spec.panel) == "ExchangeBooks" {
             spec.book_kind = backend
                 .read(app)
                 .preset_books
@@ -316,7 +317,7 @@ pub(crate) fn save_all_to_path(list: &[DetachedSpec], path: &Path) -> bool {
 
 /// True for panels that can be moved into a detached OS window.
 pub fn supports_panel(name: &str) -> bool {
-    registry::supports(name)
+    registry::supports(base(name))
 }
 
 /// Build a fresh dock-panel instance by name for Classic repinning or temporary Auto hosting.
@@ -340,7 +341,24 @@ pub fn build_panel(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Rc<dyn PanelView>> {
-    let kind = registry::find(name)?;
+    let kind = registry::find(base(name))?;
+    if base(name) != name {
+        let epoch = backend.read(cx).epoch;
+        crate::persistence::dock_persist::register_instances(cx, backend, epoch, [name.to_owned()]);
+        let state = backend
+            .read(cx)
+            .dock_states
+            .get(group)
+            .and_then(|stored| stored.hidden.get(name))
+            .cloned()
+            .unwrap_or_else(|| {
+                crate::persistence::dock_persist::panel_state_with_group(name, group)
+            });
+        return match state.to_item(window, cx) {
+            moon_ui::DockItem::Panel(panel) => Some(panel),
+            _ => None,
+        };
+    }
     Some(kind.build_docked(backend, group, None, window, cx))
 }
 
@@ -768,9 +786,33 @@ pub fn spawn(
         // Build the panel in detached-window mode from the registry. Known panels supply their
         // view and any header auto-width reset binding; an unknown name falls back to a stub.
         let mut widths_reset: Option<(&'static str, Entity<moon_ui::MoonDataTableState>)> = None;
-        let content: AnyView = match registry::find(spec.panel.as_str()) {
+        let content: AnyView = match registry::find(base(&spec.panel)) {
             Some(kind) => {
-                let detached = kind.build_detached(&backend, &spec.group, window, cx);
+                let detached = if let Some(copy) =
+                    moon_core::config::presets::ids::kind_of(&spec.panel)
+                        .filter(|_| spec.panel != kind.name)
+                {
+                    let block = crate::panels::instance::BlockCx {
+                        group: spec.group.clone(),
+                        name: spec.panel.clone(),
+                    };
+                    let info = backend
+                        .read(cx)
+                        .dock_states
+                        .get(&spec.group)
+                        .and_then(|state| state.hidden.get(&spec.panel))
+                        .map(|state| state.info.clone())
+                        .unwrap_or_else(|| {
+                            crate::persistence::dock_persist::panel_state_with_group(
+                                &spec.panel,
+                                &spec.group,
+                            )
+                            .info
+                        });
+                    registry::build_copy(copy, &backend, &block, &info, true, window, cx).content
+                } else {
+                    kind.build_detached(&backend, &spec.group, window, cx)
+                };
                 widths_reset = detached.widths_reset;
                 detached.view
             }

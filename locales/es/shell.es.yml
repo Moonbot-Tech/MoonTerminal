@@ -619,6 +619,7 @@ chart.strip.lock_anchor_tip: "Líder de precio de la comparación. Clic para ter
 chart.strip.broom_tip: "Dejar solo los libros de órdenes en los otros gráficos"
 chart.strip.broom_on_tip: "Devolver los gráficos a los demás"
 chart.tab.custom: "Conjunto %{n}"
+chart.tab.missing_set: "No se encontró el conjunto %{n}"
 chart.tab.rename: "Nombre"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---

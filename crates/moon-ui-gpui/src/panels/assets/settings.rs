@@ -103,24 +103,25 @@ impl AssetsView {
     ) -> MoonPopover {
         let open = self.wallet_settings_open;
         let view = cx.entity();
-        let mut popover = MoonPopover::new("assets-wallets-settings-popover")
-            .placement(MoonPopoverPlacement::BottomEnd)
-            .close_on_content_click(false)
-            .open(open)
-            .on_open_change({
-                let view = view.clone();
-                move |open, _window, app| {
-                    view.update(app, |this, cx| {
-                        this.wallet_settings_open = open;
-                        cx.notify();
-                    });
-                }
-            })
-            .trigger(popup_gear_trigger(
-                "assets-wallets-settings",
-                t!(SETTINGS_TITLE).to_string(),
-                open,
-            ));
+        let mut popover =
+            MoonPopover::new(self.block.element_id("assets-wallets-settings-popover"))
+                .placement(MoonPopoverPlacement::BottomEnd)
+                .close_on_content_click(false)
+                .open(open)
+                .on_open_change({
+                    let view = view.clone();
+                    move |open, _window, app| {
+                        view.update(app, |this, cx| {
+                            this.wallet_settings_open = open;
+                            cx.notify();
+                        });
+                    }
+                })
+                .trigger(popup_gear_trigger(
+                    "assets-wallets-settings",
+                    t!(SETTINGS_TITLE).to_string(),
+                    open,
+                ));
         // Built ONLY while open: `MoonPopover` takes its content eagerly, so a shut popover would
         // otherwise rebuild the group box and its checkbox on every repaint of the section.
         if !open {

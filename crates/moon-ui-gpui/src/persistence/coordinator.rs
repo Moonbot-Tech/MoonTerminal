@@ -397,7 +397,7 @@ impl PersistenceSink for FilePersistenceSink {
 
     /// Serialize and atomically write chart specifications on this worker.
     fn save_charts(&mut self, charts: &[ChartTabSpec]) -> bool {
-        super::chart_persist::save_all(charts)
+        super::chart_persist::save_writable(charts)
     }
 
     /// Serialize and atomically write captured local drawings on this worker.

@@ -641,7 +641,11 @@ pub(super) fn summary_group(
     } else {
         p.text_muted
     };
-    let figure = |v: f64| amount(scope_amount_text(&totals, v), color, cx).flex_none();
+    let figure = |v: f64| {
+        crate::panels::common::whole_rows::figure(
+            amount(scope_amount_text(&totals, v), color, cx).flex_none(),
+        )
+    };
     h_flex()
         .id("assets-balance-summary")
         .items_center()
@@ -672,7 +676,9 @@ pub(super) fn summary_group(
                 .gap(design::ui_px(cx, 5.0))
                 .child(caption(format!("/ {}", t!("assets.balances_total")), p, cx).flex_none())
                 .child(figure(totals.total))
-                .children(tail.into_iter().map(|f| caption(f, p, cx).flex_none())),
+                .children(tail.into_iter().map(|f| {
+                    crate::panels::common::whole_rows::figure(caption(f, p, cx).flex_none())
+                })),
         )
 }
 

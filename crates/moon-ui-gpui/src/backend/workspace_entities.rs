@@ -599,6 +599,9 @@ impl Backend {
         self.group_windows.remove(&group)?;
         self.manual_fits.remove(&group);
         self.preset_charts.remove(&group);
+        self.initialize_main_chart_target(&group, None);
+        self.set_main_open_markets(&group, Vec::new());
+        self.set_chart_books(&group, Vec::new());
         self.opening_group_windows.remove(&group);
         crate::workspace::close_workspace_owner(&mut self.workspace_focus, &group);
         self.publish_workspace_revision(cx);

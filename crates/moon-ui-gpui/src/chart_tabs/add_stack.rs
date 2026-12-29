@@ -38,6 +38,12 @@ use moon_core::session::CoreId;
 /// model, where moving the mouse over one chart repainted every overlay.
 pub(crate) struct AddChartStack {
     backend: Entity<Backend>,
+    /// Saved sets keep their original address across loans and detachments.
+    pub(super) origin_host: String,
+    /// Replace the previous strip's subscription when the same stack changes hands.
+    pub(super) strip_observer: Option<Subscription>,
+    /// The displayed coin is a preset projection until the saved membership is restored.
+    pub(super) symbolic: bool,
     /// Group whose Auto rail authorizes actions in every chart owned by this stack.
     workspace_group: String,
     num: u32,
@@ -155,6 +161,8 @@ pub(crate) struct AddChartStack {
     /// the stack. Geometry writes this set before host visibility is applied, and a hide keeps
     /// it so a later reveal can restore that subset when a cached ancestor skips the range callback.
     viewport_visible: HashSet<EntityId>,
+    /// Last host-gated set applied to panels. List measurement can change a panel's own flag.
+    applied_visible: HashSet<EntityId>,
 }
 
 impl AddChartStack {
@@ -178,6 +186,9 @@ impl AddChartStack {
     ) -> Self {
         Self {
             backend,
+            origin_host: crate::persistence::chart_persist::FIRST_HOST.to_owned(),
+            strip_observer: None,
+            symbolic: false,
             workspace_group,
             num,
             epoch,
@@ -221,6 +232,7 @@ impl AddChartStack {
             scroll: MoonVirtualListScrollHandle::new(),
             host_visible: true,
             viewport_visible: HashSet::new(),
+            applied_visible: HashSet::new(),
         }
     }
 
@@ -1199,21 +1211,23 @@ impl AddChartStack {
         }
     }
 
-    /// Push `host_visible` AND remembered viewport membership to every child.
-    ///
-    /// Args:
-    ///     cx: Stack context used to update child panels.
-    ///
-    /// Returns:
-    ///     Nothing. The remembered set is not changed.
-    fn apply_viewport_visibility(&self, cx: &mut Context<Self>) {
+    /// Restore every child after layout, but publish only changes to the visible command targets.
+    fn apply_viewport_visibility(&mut self, cx: &mut Context<Self>) {
+        let mut applied = HashSet::new();
         for entry in &self.charts {
-            let visible = self.host_visible
-                && !entry.vacated
-                && self.viewport_visible.contains(&entry.panel.entity_id());
+            let id = entry.panel.entity_id();
+            let visible =
+                self.host_visible && !entry.vacated && self.viewport_visible.contains(&id);
+            if visible {
+                applied.insert(id);
+            }
             entry
                 .panel
                 .update(cx, |panel, pcx| panel.set_scene_visible(visible, pcx));
+        }
+        if self.applied_visible != applied {
+            self.applied_visible = applied;
+            cx.notify();
         }
     }
 
@@ -1276,6 +1290,7 @@ impl Render for AddChartStack {
         let palette = moon_ui::MoonPalette::active(cx);
         if self.charts.is_empty() {
             self.viewport_visible.clear();
+            self.applied_visible.clear();
             // The cover is not optional here: a detached window has `Root=NoFill` and no own
             // pass, so without it the white window backing shows through. Only the mark on it
             // follows the switch, and both come from one builder so that cannot be got wrong.
@@ -1326,6 +1341,7 @@ impl Render for AddChartStack {
         // report a range, so those routes are the geometry the next reveal is allowed to restore.
         if !(scroll && !compress && !horizontal) {
             self.remember_mounted_children();
+            self.apply_viewport_visibility(cx);
         }
         let entity = cx.entity();
         let p = palette;

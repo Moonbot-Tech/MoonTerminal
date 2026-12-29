@@ -49,6 +49,7 @@ fn a_scale_step_starts_at_the_pick_and_updates_only_the_active_tab() {
                             t.pick_active_scale(Some(0.10), c);
                             t.backend.update(c, |_, b| {
                                 b.emit(crate::chart_tabs::ScaleStep {
+                                    host: "ChartTabs".into(),
                                     window: window.window_handle(),
                                     up: true,
                                 })

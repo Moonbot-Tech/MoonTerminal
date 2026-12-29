@@ -51,6 +51,7 @@ moon-core/src/config/paths.rs | "не удалось создать директ
 moon-core/src/config/paths.rs | "перенос {name} в cfg/ не удался: {e}" | Bundled configuration filename.
 moon-core/src/config/paths.rs | r"\\.\pipe\MoonBotClassic-{folder}-{user}" | Windows named pipe endpoint built from an instance token.
 moon-core/src/config/paths.rs | r"\\.\pipe\MoonTerminal-ai-{folder}-{user}" | Windows named pipe endpoint built from an instance token.
+moon-core/src/config/presets/sections/blocks.rs | "settings do not match {name}" | Validated panel instance name.
 moon-core/src/config/tab_badges.rs | "{panel}/{group}" | Badge persistence key.
 moon-core/src/config/tab_badges.rs | "{panel}/{group}/{core}" | Badge persistence key.
 moon-core/src/config/theme_legacy.rs | "{} не прочитан: {e}",path.display() | Application directory or theme under the registered data root.
@@ -243,7 +244,7 @@ moon-ui-gpui/src/chart_tabs/main_stack/empty.rs | "main-empty-frame-{}",stack.gr
 moon-ui-gpui/src/chart_tabs/main_stack/empty.rs | "main-empty-{group}-{part}" | Chart element id.
 moon-ui-gpui/src/chart_tabs/main_stack/render.rs | "main-chart-stack-{}",self.group | Chart element id.
 moon-ui-gpui/src/chart_tabs/mod.rs | "{n}-{group}" | Chart element id.
-moon-ui-gpui/src/chart_tabs/windows.rs | "MoonTerminal — {}",chart_pane_label(&backend,&group,n,&bucket,cx) | Chart window title.
+moon-ui-gpui/src/chart_tabs/windows.rs | "MoonTerminal — {}",chart_pane_label(&backend,&group,&origin,n,&bucket,cx) | Chart window title.
 moon-ui-gpui/src/chartdx/text/labels/arb.rs | " \u{b7} {core_name}" | Rendered chart text.
 moon-ui-gpui/src/chrome/market_badge.rs | "header-market-dex-{}",deployer.name | Market picker item and control id.
 moon-ui-gpui/src/chrome/market_badge.rs | "{} {}\n\n{}",t!("header.market.dex_switch_question",core=request.core_na | Confirmation dialog body.
@@ -255,6 +256,8 @@ moon-ui-gpui/src/panels/chart/arb_open.rs | "{name} · {}",target.group | Render
 moon-ui-gpui/src/panels/common.rs | "detach panel failed {} panel={name}: {err:#}",moon_core::feed::group_label(&group) | Built-in panel type identifier.
 moon-ui-gpui/src/panels/core_status/servers_view.rs | "cs-cores-{}",group.key.tree_id() | Core tree element id.
 moon-ui-gpui/src/panels/report/trade_log/view.rs | "{} — {} · {} · #{}",t!("report.trade_log.title"),this.request.core_name,this.request.coin,this.request.task_id | Report table, tooltip and window text.
+moon-ui-gpui/src/persistence/chart_persist.rs | "{label} serialization failed: {error}" | Fixed chart document label.
+moon-ui-gpui/src/persistence/chart_persist.rs | "{label} write failed: {error}" | Fixed chart document label.
 moon-ui-gpui/src/persistence/table_persist.rs | "report-table-v2:{group}:dock" | Table persistence key.
 moon-ui-gpui/src/presets/builtin.rs | "invalid built-in preset {:?}",file.path() | Bundled preset asset name.
 moon-ui-gpui/src/settings/import_preview/wording.rs | "{group}: {tp}" | Import preview text.

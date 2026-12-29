@@ -30,6 +30,13 @@ use moon_core::config::{ReportFilterPrefs, TableSortPreference};
 use moon_ui::{MoonButton, MoonDataTableState};
 
 use crate::Backend;
+use crate::panels::instance::BlockCx;
+use moon_core::config::presets::ids::{BlockKind, is_copy, kind_of};
+use moon_core::config::presets::sections::blocks::{
+    BlockEntry, BlockSettings, ReportBlock, TableBlock, TableCores,
+};
+use moon_core::config::presets::sections::columns::TableColumns;
+use std::cell::RefCell;
 
 /// Preset visibility is shared, but drag order is independent in each docked report.
 pub(crate) fn report_order_id(group: &str) -> String {
@@ -50,7 +57,7 @@ pub(crate) fn report_order(layout: &moon_core::config::WindowLayout, group: &str
         .unwrap_or_default()
 }
 
-/// Wake docked tables after the shared visibility and group order have both been updated.
+/// Wake docked tables after shared visibility or group order changes.
 pub(crate) struct PresetColumns {
     pub group: String,
     pub orders: Vec<String>,
@@ -60,6 +67,11 @@ pub(crate) struct PresetColumns {
 }
 
 impl gpui::EventEmitter<PresetColumns> for Backend {}
+
+/// A manual visibility change affects only followers of this shared dock context.
+struct DockVisibility(String);
+
+impl gpui::EventEmitter<DockVisibility> for Backend {}
 
 /// Returns a context-qualified storage ID for a table and its sibling preferences.
 ///
@@ -88,9 +100,9 @@ pub fn base_of(ctx_id: &str) -> Option<&str> {
 ///
 /// This is the button equivalent of Shift+double-clicking a divider. `id` must uniquely identify
 /// the button element. Persistence occurs when the state observer subsequently calls [`persist`].
-pub fn reset_button(id: &'static str, state: &Entity<MoonDataTableState>) -> AnyElement {
+pub fn reset_button(id: impl Into<SharedString>, state: &Entity<MoonDataTableState>) -> AnyElement {
     let state = state.clone();
-    MoonButton::new(SharedString::from(id))
+    MoonButton::new(Into::<SharedString>::into(id))
         .ghost()
         .label("⤢")
         .tooltip(rust_i18n::t!("tables.reset_widths").to_string())
@@ -162,11 +174,15 @@ pub fn visible(backend: &Backend, id: &str) -> Option<Vec<String>> {
 /// Callers invoke this after a visibility toggle. Updates the in-memory layout and marks
 /// `layout_dirty` only when the list differs. This function does not reject an empty list; callers
 /// must keep at least one column visible to avoid persisting an unusable empty table.
+/// Manual dock edits wake followers without publishing a group column order.
 pub fn set_visible(backend: &Entity<Backend>, id: &str, keys: Vec<String>, cx: &mut App) {
-    backend.update(cx, |b, _| {
+    backend.update(cx, |b, cx| {
         if b.layout.table_visible_columns.get(id) != Some(&keys) {
             b.layout.table_visible_columns.insert(id.to_string(), keys);
             b.layout_dirty = true;
+            if id.ends_with(":dock") {
+                cx.emit(DockVisibility(id.to_owned()));
+            }
         }
     });
 }
@@ -492,3 +508,327 @@ fn update_column_order(
 
 #[cfg(test)]
 mod tests;
+
+impl BlockCx {
+    /// Global wallets and scoped trade popups have no dock key, even in an unnamed group.
+    pub(crate) fn standalone() -> Self {
+        Self {
+            name: String::new(),
+            group: String::new(),
+        }
+    }
+
+    /// Copies inherit unconfigured visibility and order from the original context.
+    fn defaults_id<'a>(&self, id: &'a str) -> std::borrow::Cow<'a, str> {
+        if is_copy(&self.name)
+            && let Some(base) = base_of(id)
+                .and_then(|key| key.strip_suffix(&self.name))
+                .and_then(|key| key.strip_suffix(':'))
+        {
+            return ctx_id(base, id.ends_with(":win")).into();
+        }
+        id.into()
+    }
+
+    /// GPUI scopes descendant ids at the nearest named ancestor.
+    pub(crate) fn element_id(&self, base: &'static str) -> SharedString {
+        if is_copy(&self.name) {
+            format!("{base}:{}", self.name).into()
+        } else {
+            base.into()
+        }
+    }
+
+    /// Resolve on every read so a retained panel follows a preset switch.
+    pub(crate) fn entry<'a>(&self, b: &'a Backend) -> Option<&'a BlockEntry> {
+        if self.name.is_empty() {
+            return None;
+        }
+        b.block(&self.group, &self.name)
+            .filter(|entry| entry.settings.is_some())
+    }
+
+    /// A named copy inherits legacy defaults only until the user edits it.
+    pub(crate) fn writes_block(&self, b: &Backend) -> bool {
+        is_copy(&self.name) || self.entry(b).is_some()
+    }
+
+    /// Report nests its common fields beside its own filters.
+    pub(crate) fn table<'a>(&self, b: &'a Backend) -> Option<&'a TableBlock> {
+        match self.entry(b)?.settings.as_ref()? {
+            BlockSettings::Table(t) => Some(t),
+            BlockSettings::Report(r) => Some(&r.table),
+            _ => None,
+        }
+    }
+
+    /// Missing settings leave legacy toolbars visible.
+    pub(crate) fn filters_visible(&self, b: &Backend) -> bool {
+        self.table(b).and_then(|t| t.filter_row).unwrap_or(true)
+    }
+
+    /// Orders and Alerts keep their dock columns until the first window preference is saved.
+    pub(crate) fn visible(&self, b: &Backend, id: &str) -> Option<Vec<String>> {
+        self.table(b)
+            .and_then(|t| t.columns.as_ref())
+            .map(|c| c.visible.clone())
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                let context = self.defaults_id(id);
+                visible(b, &context).or_else(|| match context.as_ref() {
+                    "orders-table:win" => visible(b, "orders-table:dock"),
+                    "alerts-table:win" => visible(b, "alerts-table:dock"),
+                    _ => None,
+                })
+            })
+    }
+
+    /// A portable order follows a panel across dock and detached contexts.
+    pub(crate) fn order(&self, b: &Backend, live: &[&str]) -> Option<Vec<SharedString>> {
+        let keys = &self.table(b)?.columns.as_ref()?.order;
+        (!keys.is_empty()).then(|| {
+            merge_column_order(keys, live)
+                .into_iter()
+                .map(Into::into)
+                .collect()
+        })
+    }
+
+    /// Restore the picker and seed the table without issuing a drag notification.
+    pub(crate) fn restore_table(
+        &self,
+        backend: &Entity<Backend>,
+        table: &Entity<MoonDataTableState>,
+        selection: Option<&mut HashSet<u64>>,
+        source: TableSource<'_>,
+        cx: &mut App,
+    ) -> (String, Vec<SharedString>) {
+        let b = backend.read(cx);
+        if let Some(selection) = selection {
+            self.restore_selection(b, selection);
+        }
+        let id = self.table_id(source.base, source.detached);
+        let fallback_id = self.defaults_id(&id);
+        let order = self.order(b, source.keys).unwrap_or_else(|| {
+            if !source.detached
+                && let Some(dock) = source.dock_order
+            {
+                return dock.to_vec();
+            }
+            restored_order(b, &fallback_id, source.keys)
+        });
+        let widths = saved(b, &id);
+        table.update(cx, |state, _| {
+            state.column_widths = widths;
+            state.column_order.clone_from(&order);
+        });
+        (id, order)
+    }
+}
+
+/// A dock may own its order separately from the detached layout.
+pub(crate) struct TableSource<'a> {
+    pub base: &'static str,
+    pub detached: bool,
+    pub keys: &'a [&'a str],
+    pub dock_order: Option<&'a [SharedString]>,
+}
+
+/// Remember only the settings this view has consumed. Header and label edits are independent.
+pub(crate) struct TableBinding {
+    block: BlockCx,
+    shown: RefCell<(Option<BlockSettings>, Option<u64>)>,
+}
+
+impl std::ops::Deref for TableBinding {
+    type Target = BlockCx;
+
+    /// Reads always resolve against the current workspace.
+    fn deref(&self) -> &BlockCx {
+        &self.block
+    }
+}
+
+impl TableBinding {
+    /// Seed the comparison before the first backend notification can arrive.
+    pub(crate) fn new(block: BlockCx, b: &Backend) -> Self {
+        let shown = Self::snapshot(&block, b);
+        Self {
+            block,
+            shown: RefCell::new(shown),
+        }
+    }
+
+    /// A symbolic active pick also changes when the window changes core.
+    fn active(block: &BlockCx, b: &Backend) -> Option<u64> {
+        block
+            .table(b)
+            .filter(|t| t.cores == TableCores::Active)
+            .and_then(|_| b.active_trade_core(&block.group))
+    }
+
+    /// Clone the portable fields only on a real load or edit.
+    fn snapshot(block: &BlockCx, b: &Backend) -> (Option<BlockSettings>, Option<u64>) {
+        (
+            block.entry(b).and_then(|e| e.settings.clone()),
+            Self::active(block, b),
+        )
+    }
+
+    /// Dock dumps can run while the backend itself is leased.
+    pub(crate) fn owns_display(&self) -> bool {
+        self.shown.borrow().0.is_some()
+    }
+
+    /// A feed wake or our own publication must not reset text inputs or rerun a query.
+    pub(crate) fn observe_table<P: 'static>(
+        &self,
+        backend: &Entity<Backend>,
+        cx: &mut gpui::Context<P>,
+        identity: fn(&P) -> &TableBinding,
+        reload: fn(&mut P, BlockCx, &mut gpui::Context<P>),
+    ) {
+        cx.observe(backend, move |panel, backend, cx| {
+            let b = backend.read(cx);
+            let binding = identity(panel);
+            let current = binding.entry(b).and_then(|e| e.settings.as_ref());
+            let changed = {
+                let shown = binding.shown.borrow();
+                shown.0.as_ref() != current || shown.1 != Self::active(binding, b)
+            };
+            if changed {
+                let block = binding.block.clone();
+                reload(panel, block, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// Resolve the current context on delivery, since a retained tab can detach or gain settings.
+    pub(crate) fn observe_visibility<P: 'static>(
+        backend: &Entity<Backend>,
+        cx: &mut gpui::Context<P>,
+        context: fn(&P) -> (&TableBinding, &str),
+        apply: fn(&mut P, &mut gpui::Context<P>),
+    ) {
+        cx.subscribe(
+            backend,
+            move |panel, backend, event: &DockVisibility, cx| {
+                let (block, id) = context(panel);
+                if block.entry(backend.read(cx)).is_none() && block.defaults_id(id) == event.0 {
+                    apply(panel, cx);
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+    }
+
+    /// Record the resulting entry before GPUI delivers the queued backend notification.
+    pub(crate) fn edit_settings(
+        &self,
+        backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
+        cx: &mut App,
+        edit: impl FnOnce(&mut BlockSettings),
+    ) -> bool {
+        if !self.writes_block(backend.read(cx)) {
+            return false;
+        }
+        backend.update(cx, |b, cx| {
+            // Only a Classic picker owns its selection. The AUTO rail and chart stay live.
+            let initial = if self.table(b).is_none()
+                && b.workspace_mode(&self.group) == moon_core::config::WorkspaceMode::Classic
+                && let Some(picker) = picker
+            {
+                let Some(cores) = TableCores::from_selection(picker) else {
+                    return;
+                };
+                cores
+            } else {
+                TableCores::All
+            };
+            b.edit_block(
+                &self.group,
+                &self.name,
+                |entry| {
+                    let settings = entry.settings.get_or_insert_with(|| {
+                        let table = TableBlock {
+                            cores: initial,
+                            real: None,
+                            filter_row: None,
+                            columns: None,
+                        };
+                        if kind_of(&self.name) == Some(BlockKind::Report) {
+                            BlockSettings::Report(ReportBlock {
+                                table,
+                                filters: None,
+                                show_comment: None,
+                            })
+                        } else {
+                            BlockSettings::Table(table)
+                        }
+                    });
+                    edit(settings);
+                },
+                cx,
+            );
+            self.shown.replace(Self::snapshot(self, b));
+        });
+        true
+    }
+
+    /// Edit common fields without replacing a Report's filters.
+    pub(crate) fn edit_table(
+        &self,
+        backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
+        cx: &mut App,
+        edit: impl FnOnce(&mut TableBlock),
+    ) -> bool {
+        self.edit_settings(backend, picker, cx, |settings| match settings {
+            BlockSettings::Table(table) => edit(table),
+            BlockSettings::Report(report) => edit(&mut report.table),
+            _ => {}
+        })
+    }
+
+    /// Never publish an instance's column choice to the profile.
+    pub(crate) fn set_visible(
+        &self,
+        backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
+        id: &str,
+        keys: Vec<String>,
+        cx: &mut App,
+    ) {
+        if self.writes_block(backend.read(cx)) {
+            self.edit_table(backend, picker, cx, |t| {
+                t.columns.get_or_insert_with(TableColumns::default).visible = keys;
+            });
+        } else {
+            set_visible(backend, id, keys, cx);
+        }
+    }
+
+    /// Consume an order notification only for a journal-owned table. A resize is not a drag.
+    pub(crate) fn save_order(
+        &self,
+        backend: &Entity<Backend>,
+        picker: Option<&HashSet<u64>>,
+        state: &Entity<MoonDataTableState>,
+        seen: &mut Vec<SharedString>,
+        cx: &mut App,
+    ) -> bool {
+        if !self.writes_block(backend.read(cx)) {
+            return false;
+        }
+        if remember_column_order(seen, &state.read(cx).column_order) {
+            self.edit_table(backend, picker, cx, |t| {
+                t.columns.get_or_insert_with(TableColumns::default).order =
+                    seen.iter().map(ToString::to_string).collect();
+            });
+        }
+        true
+    }
+}

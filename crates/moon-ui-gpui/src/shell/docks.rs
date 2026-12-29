@@ -18,6 +18,7 @@ use moon_core::config::{GroupLayout, WorkspaceMode};
 
 use crate::Backend;
 use crate::panels::registry::{self, home_ordered_names};
+use crate::persistence::panel_meta::base;
 use crate::window::detached;
 
 use super::Shell;
@@ -32,7 +33,7 @@ pub(crate) const CHART_SIBLING: &str = "ChartTabs";
 
 /// One registry lookup governs opening beside charts and permanent removal on close.
 pub(super) fn on_demand_panel(name: &str) -> Option<&'static registry::DockPanelKind> {
-    registry::find(name).filter(|kind| kind.home_order.is_none())
+    registry::find(base(name)).filter(|kind| kind.home_order.is_none())
 }
 
 /// One-shot request to put a panel into a MANUAL group's dock.
@@ -75,27 +76,32 @@ fn insert_beside_charts(
 ) {
     let name = panel.panel_name(cx);
     dock.update(cx, |area, cx| {
+        let names = area.topology_by_name(cx).panel_names();
+        let chart = names
+            .iter()
+            .find(|n| base(n) == CHART_SIBLING)
+            .map_or(CHART_SIBLING, String::as_str);
         if area.insert_panel_beside_sibling(
             panel.clone(),
             &[],
-            &[CHART_SIBLING],
+            &[chart],
             1,
             DockSplitPlacement::Right,
             split
                 .filter(|s| s.placement <= 1 && s.size > 0.)
                 .map(|s| s.size)
-                .or_else(|| crate::presets::builtin::column_width(&name)),
+                .or_else(|| crate::presets::builtin::column_width(base(&name))),
             split
                 .filter(|s| {
                     s.placement <= 1
                         && s.sibling_size > 0.
-                        && s.slot_panels.iter().any(|name| name == CHART_SIBLING)
+                        && s.slot_panels.iter().any(|name| name == chart)
                 })
                 .map(|s| s.sibling_size),
             window,
             cx,
         ) {
-            area.activate_panel_by_name(CHART_SIBLING, window, cx);
+            area.activate_panel_by_name(chart, window, cx);
         } else {
             insert_at_home(area, panel, window, cx);
         }
@@ -110,8 +116,9 @@ fn insert_at_home(
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) {
-    let home = home_ordered_names();
-    if !area.insert_panel_into_home_tabs(panel.clone(), home.len(), home, window, cx) {
+    let names = area.topology_by_name(cx).panel_names();
+    let home = home_anchors(&names);
+    if !area.insert_panel_into_home_tabs(panel.clone(), home.len(), &home, window, cx) {
         area.add_panel(panel, DockPlacement::Bottom, None, window, cx);
     }
 }
@@ -130,7 +137,24 @@ fn insert_at_home(
 /// placement still takes priority when that panel is repinned.
 fn dock_home_priority(name: &str) -> usize {
     let order = home_ordered_names();
-    order.iter().position(|n| *n == name).unwrap_or(order.len())
+    order
+        .iter()
+        .position(|n| *n == base(name))
+        .unwrap_or(order.len())
+}
+
+/// MoonUI identifies a home strip by exact names, so include copies among its anchors.
+fn home_anchors(names: &[String]) -> Vec<&str> {
+    let home = home_ordered_names();
+    home.iter()
+        .copied()
+        .chain(
+            names
+                .iter()
+                .map(String::as_str)
+                .filter(|n| base(n) != *n && home.contains(&base(n))),
+        )
+        .collect()
 }
 
 /// Return whether a `{group}:{panel}` placement key belongs to `group` exactly.
@@ -415,7 +439,7 @@ impl Shell {
                 }
                 let state = dock.read(app).dump(app);
                 // The new window uses its own order. Keep only the dock's order for repinning.
-                let dock_order = match panel_name.as_str() {
+                let dock_order = match base(&panel_name) {
                     "Orders" | "Alerts" => dumped_panel(&state, &panel_name)
                         .and_then(|info| info.get("column_order"))
                         .cloned(),
@@ -502,6 +526,19 @@ impl Shell {
                         fit.tab_removed(&panel_name);
                     }
                 });
+                // Remaining bases still describe the full row. Project the smaller membership
+                // before its layout event can mistake the old pixels for a divider edit.
+                if super::presets::bridge::marked(
+                    &backend.read(app).presets,
+                    &group,
+                    moon_core::config::presets::PresetMode::Manual,
+                ) {
+                    let _ = shell.update(app, |this, cx| {
+                        this.refit_dock(window, cx);
+                        let state = this.dock.read(cx).dump(cx);
+                        this.backend.update(cx, |b, _| b.store_manual_edit(group.clone(), state));
+                    });
+                }
                 // Raised only after the move is complete, so the window the user is about to look at
                 // is already backed by a recorded spec and an emptied dock slot. On macOS a window
                 // created on another display otherwise stays hidden until the next app activation.
@@ -593,7 +630,7 @@ impl Shell {
                 .detached
                 .retain(|spec| !(spec.group == group && spec.panel == panel_name));
             backend.detached_dirty = true;
-            if matches!(panel_name, "Orders" | "Alerts")
+            if matches!(base(panel_name), "Orders" | "Alerts")
                 && let Some(dock) = backend.dock_states.get_mut(&group)
             {
                 backend.dock_dirty |= dock.hidden.remove(panel_name).is_some();
@@ -766,7 +803,7 @@ fn strip_names(node: &PanelState) -> Option<Vec<String>> {
         let names: Vec<String> = node.children.iter().map(|c| c.panel_name.clone()).collect();
         if names
             .iter()
-            .any(|n| home_ordered_names().contains(&n.as_str()))
+            .any(|n| home_ordered_names().contains(&base(n)))
         {
             return Some(names);
         }
@@ -990,7 +1027,7 @@ fn restore_panel_to_home_tabs(
             None => tab_ix.unwrap_or_else(|| dock_home_priority(panel_name)),
         };
         dock_log(&format!("[dock] restore {log_group} panel={panel_name}: -> ix={ix}, inserting"));
-        if !area.insert_panel_into_home_tabs(panel.clone(), ix, home_ordered_names(), window, cx) {
+        if !area.insert_panel_into_home_tabs(panel.clone(), ix, &home_anchors(&strip), window, cx) {
             dock_log(&format!(
                 "[dock] restore {log_group} panel={panel_name}: home-tab insert failed, add_panel(Bottom) fallback"
             ));

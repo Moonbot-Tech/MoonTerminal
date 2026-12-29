@@ -181,6 +181,24 @@ impl super::ChartTabs {
         if !apply.targets.any() {
             return;
         }
+        for other in self.peer_strips(cx) {
+            other.update(cx, |peer, cx| {
+                if apply.mode == ApplyMode::Tabs {
+                    peer.write_into_kinds(apply.clone(), cx);
+                } else {
+                    peer.apply_x_ppm(&apply, cx);
+                    if apply.mode == ApplyMode::SetDefault {
+                        let mut local = apply.clone();
+                        local.x_ppm = None;
+                        local.values.retain(|v| v.global_slot().is_none());
+                        if !local.values.is_empty() {
+                            peer.write_into_kinds(local, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }
         match apply.mode {
             ApplyMode::SetDefault | ApplyMode::ResetDefault(_) => self.set_kind_defaults(apply, cx),
             ApplyMode::Tabs => self.write_into_kinds(apply, cx),
@@ -243,6 +261,7 @@ impl super::ChartTabs {
                     specs_changed |= clear_spec_slot(*slot, spec);
                 }
             }
+            super::blocks::clear_views(b, targets, &slots, bcx);
             if moved {
                 b.layout_dirty = true;
             }
@@ -332,6 +351,9 @@ impl super::ChartTabs {
                     set_stack_setting!(s, c, v.clone());
                 }
             });
+            if include_detached {
+                self.remember_values(&self.host, 0, None, &values, cx);
+            }
             self.upsert_spec(cx, 0, &ChartBucket::Shared, |s| {
                 for v in &values {
                     v.clone().write_spec(s);
@@ -347,22 +369,69 @@ impl super::ChartTabs {
             let Some(requested) = values_for(false, stack.read(cx).default_kind()) else {
                 continue;
             };
+            let origin = self.setting_origin(num, &bucket, &stack, cx);
             let values = applicable(
                 requested.as_ref(),
                 false,
-                self.is_custom_tab(num, &bucket, cx),
+                self.is_custom_tab(&origin, num, &bucket, cx),
             );
             stack.update(cx, |s, c| {
                 for v in &values {
                     set_stack_setting!(s, c, v.clone());
                 }
             });
-            self.upsert_spec(cx, num, &bucket, move |s| {
-                for v in &values {
-                    v.clone().write_spec(s);
-                }
-            });
+            if include_detached {
+                self.remember_values(&origin, num, Some(&stack), &values, cx);
+            }
+            super::common::upsert_spec(
+                &self.backend,
+                &self.group,
+                &origin,
+                num,
+                &bucket,
+                cx,
+                move |s| {
+                    for v in &values {
+                        v.clone().write_spec(s);
+                    }
+                },
+            );
         }
+    }
+
+    /// A window held for another strip must be addressed by the actual stack.
+    fn setting_origin(
+        &self,
+        num: u32,
+        bucket: &ChartBucket,
+        stack: &Entity<super::AddChartStack>,
+        cx: &App,
+    ) -> String {
+        if stack.read(cx).detached {
+            stack.read(cx).origin_host.clone()
+        } else {
+            self.stack_origin(num, bucket, cx).to_owned()
+        }
+    }
+
+    /// Keep a block's view in sync when the press came from another strip.
+    fn remember_values(
+        &self,
+        origin: &str,
+        num: u32,
+        stack: Option<&Entity<super::AddChartStack>>,
+        values: &[StackSetting],
+        cx: &mut Context<Self>,
+    ) {
+        if super::blocks::chart(self.backend.read(cx), &self.group, origin).is_none() {
+            return;
+        }
+        let current = self.view_for_stack(stack, cx);
+        self.backend.update(cx, |b, c| {
+            for value in values {
+                super::blocks::remember_setting(b, &self.group, origin, num, &current, value, c);
+            }
+        });
     }
 
     /// Copy the candle popup's X scale, when it sent one, to the targeted stacks and the stored
@@ -379,7 +448,16 @@ impl super::ChartTabs {
             if targets.has(stack.read(cx).default_kind()) {
                 stack.update(cx, |s, c| s.set_x_ppm(Some(ppm), true, c));
                 if stack.read(cx).detached {
-                    self.upsert_spec(cx, *num, bucket, |s| s.x_ppm = Some(ppm));
+                    let origin = stack.read(cx).origin_host.clone();
+                    super::common::upsert_spec(
+                        &self.backend,
+                        &self.group,
+                        &origin,
+                        *num,
+                        bucket,
+                        cx,
+                        |s| s.x_ppm = Some(ppm),
+                    );
                 }
             }
         }
@@ -474,6 +552,7 @@ impl super::ChartTabs {
                 // CREATING a spec for a tab that never had one.
                 continue;
             }
+            let origin = self.setting_origin(num, &bucket, &stack, cx);
             match clear.targets.has(kind) {
                 true => {
                     stack.update(cx, |s, c| {
@@ -481,17 +560,33 @@ impl super::ChartTabs {
                             slot.clear_on_stack(s, c);
                         }
                     });
-                    self.upsert_spec(cx, num, &bucket, move |s| {
-                        for (slot, _) in &held {
-                            clear_spec_slot(*slot, s);
-                        }
-                    });
+                    super::common::upsert_spec(
+                        &self.backend,
+                        &self.group,
+                        &origin,
+                        num,
+                        &bucket,
+                        cx,
+                        move |s| {
+                            for (slot, _) in &held {
+                                clear_spec_slot(*slot, s);
+                            }
+                        },
+                    );
                 }
-                false => self.upsert_spec(cx, num, &bucket, move |s| {
-                    for (_, value) in held {
-                        value.write_spec(s);
-                    }
-                }),
+                false => super::common::upsert_spec(
+                    &self.backend,
+                    &self.group,
+                    &origin,
+                    num,
+                    &bucket,
+                    cx,
+                    move |s| {
+                        for (_, value) in held {
+                            value.write_spec(s);
+                        }
+                    },
+                ),
             }
         }
     }
@@ -501,7 +596,7 @@ impl super::ChartTabs {
     /// Asked of both the strip and the spec: a custom tab torn off into a window has left
     /// `self.custom` for `self.detached`, where nothing distinguishes it from an ordinary
     /// AddToChart window except the market list its spec still carries.
-    fn is_custom_tab(&self, num: u32, bucket: &ChartBucket, cx: &App) -> bool {
+    fn is_custom_tab(&self, origin: &str, num: u32, bucket: &ChartBucket, cx: &App) -> bool {
         if self.custom.iter().any(|(n, b, _)| *n == num && b == bucket) {
             return true;
         }
@@ -509,7 +604,7 @@ impl super::ChartTabs {
             .read(cx)
             .chart_specs
             .iter()
-            .any(|s| s.matches(&self.group, num, bucket) && s.custom_coins.is_some())
+            .any(|s| s.matches(&self.group, origin, num, bucket) && s.custom_coins.is_some())
     }
 
     /// This group's stacks, wherever they live: Add tabs, custom tabs, detached windows.

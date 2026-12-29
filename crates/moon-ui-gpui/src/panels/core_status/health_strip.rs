@@ -325,7 +325,7 @@ fn health_chip(
                     .child(count.to_string()),
             ),
     );
-    chip.child(
+    chip.child(crate::panels::common::whole_rows::figure(
         MoonTag::new()
             .variant(MoonTagVariant::Tinted)
             .radius(MoonTagRadius::Small)
@@ -334,7 +334,7 @@ fn health_chip(
             .selected(selected)
             .on_click(id, on_click)
             .child(label),
-    )
+    ))
 }
 
 #[cfg(test)]

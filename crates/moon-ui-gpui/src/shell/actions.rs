@@ -65,7 +65,7 @@ impl Shell {
             (&self.sell_input, text)
         } else {
             let value = b.write_aligned_order_sizes(group).0[ix];
-            self.size_edit = Some((b.manual().manual_write_core(b.active_trade_core(group)), ix));
+            self.size_edit = Some((b.size_owner(group), ix));
             (&self.size_input, value.to_string())
         };
         self.pending_preset_selection = Some(input.clone());
@@ -76,14 +76,20 @@ impl Shell {
         cx.notify();
     }
 
-    /// A detect can switch the active core between a keypress and the next frame.
-    /// Keep a shared group editor but never move typed values into another set.
+    /// A moving mark cannot interrupt a focused editor. A disabled or reassigned private
+    /// generation must still close it before a write could fall through to the group.
     pub(super) fn reconcile_presets(&mut self, cx: &App) {
         let b = self.backend.read(cx);
         if self.size_edit.is_some_and(|(owner, _)| {
-            owner
-                != b.manual()
-                    .manual_write_core(b.active_trade_core(&self.group))
+            owner != b.size_owner(&self.group)
+                && (!b
+                    .preset_charts
+                    .get(&self.group)
+                    .is_some_and(|h| h.live().nth(1).is_some())
+                    || owner.is_some_and(|core| {
+                        !b.workspace_action_allows_core(Some(&self.group), core)
+                            || b.manual().manual_write_core(owner) != owner
+                    }))
         }) {
             self.size_edit = None;
         }
@@ -512,9 +518,12 @@ impl Shell {
         use crate::hotkeys::HotkeyAction;
         let group = self.group.clone();
 
+        let host = |close| self.backend.read(cx).chart_key_host(&group, close);
         match action {
             HotkeyAction::SuperZoomIn | HotkeyAction::SuperZoomOut => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |b, bcx| {
+                    b.super_zoom_host = host;
                     b.super_zoom_group = Some(group.clone());
                     b.super_zoom_in = matches!(action, HotkeyAction::SuperZoomIn);
                     b.super_zoom_rev = b.super_zoom_rev.wrapping_add(1);
@@ -523,8 +532,10 @@ impl Shell {
                 true
             }
             HotkeyAction::ScalePlus | HotkeyAction::ScaleMinus => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |_, bcx| {
                     bcx.emit(crate::chart_tabs::ScaleStep {
+                        host,
                         window: window.window_handle(),
                         up: matches!(action, HotkeyAction::ScalePlus),
                     });
@@ -550,8 +561,10 @@ impl Shell {
                 true
             }
             HotkeyAction::StepChartTab { forward } => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |_, bcx| {
                     bcx.emit(crate::chart_tabs::TabStep {
+                        host,
                         window: window.window_handle(),
                         forward,
                     });
@@ -560,7 +573,9 @@ impl Shell {
             }
             // Advance this group's active fullscreen Main chart through a dedicated group revision.
             HotkeyAction::SwitchCharts => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |b, bcx| {
+                    b.switch_charts_host = host;
                     b.switch_charts_group = Some(group.clone());
                     b.switch_charts_rev = b.switch_charts_rev.wrapping_add(1);
                     bcx.notify();
@@ -572,7 +587,8 @@ impl Shell {
             // with the pointer on no chart, the one chart the tab stands for is. The Exchange books
             // panel under the pointer comes before all of them.
             HotkeyAction::NewLong | HotkeyAction::NewShort => {
-                let target = self.chart_fallback(window, cx);
+                let target =
+                    self.chart_fallback(self.backend.read(cx).window_target(&group), window, cx);
                 crate::hotkeys::new_long(
                     &self.backend,
                     matches!(action, HotkeyAction::NewShort),
@@ -615,7 +631,9 @@ impl Shell {
             // Built-in Escape closes this group's active Main chart in either presentation. As in
             // Moonbot, it leaves drawing mode enabled and does not close the group or detached window.
             HotkeyAction::CloseActiveChart => {
+                let Some(host) = host(true) else { return true };
                 self.backend.update(cx, |b, bcx| {
+                    b.close_active_chart_host = host;
                     b.close_active_chart_group = Some(group.clone());
                     b.close_active_chart_rev = b.close_active_chart_rev.wrapping_add(1);
                     // ChartTabs consumes this revision through its Backend observer. Without an
@@ -625,11 +643,17 @@ impl Shell {
                 true
             }
             other => {
-                let own = self.chart_fallback(window, cx);
                 let target = if other.addresses_market() {
-                    let Some(target) =
-                        crate::hotkeys::aimed_target(&self.backend, &group, own, false, &press, cx)
-                    else {
+                    let (own, authority) = self.backend.read(cx).window_aim(&group);
+                    let own = self.chart_fallback(own, window, cx);
+                    let Some(target) = crate::hotkeys::aimed_target(
+                        &self.backend,
+                        &group,
+                        own,
+                        authority,
+                        &press,
+                        cx,
+                    ) else {
                         return true;
                     };
                     if crate::hotkeys::refuse_several_charts(other, &target, press.repeat, cx) {
@@ -648,10 +672,15 @@ impl Shell {
     }
 
     /// Both market entry and chart-targeted commands wait for a fresh hit after losing a book.
-    fn chart_fallback(&self, window: &Window, cx: &App) -> crate::hotkeys::WindowTarget {
+    fn chart_fallback(
+        &self,
+        target: crate::hotkeys::WindowTarget,
+        window: &Window,
+        cx: &App,
+    ) -> crate::hotkeys::WindowTarget {
         use crate::hotkeys::WindowTarget;
         let b = self.backend.read(cx);
-        match b.window_target(&self.group) {
+        match target {
             WindowTarget::Market(market) => b
                 .chart_pointer_guard
                 .fallback(window.window_handle(), Some(market))

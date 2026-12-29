@@ -37,13 +37,16 @@ const TABS_GAP: f32 = 4.0;
 /// presses ordered and gives a newly restored dock no saved request to replay.
 pub(crate) struct TabStep {
     pub(crate) window: AnyWindowHandle,
+    pub(crate) host: String,
     pub(crate) forward: bool,
 }
 
 impl EventEmitter<TabStep> for crate::Backend {}
 
+/// Change the scale on exactly one strip of this window.
 pub(crate) struct ScaleStep {
     pub(crate) window: AnyWindowHandle,
+    pub(crate) host: String,
     pub(crate) up: bool,
 }
 
@@ -169,7 +172,12 @@ pub(super) fn drop_tab<T>(
 impl ChartTabs {
     /// Resolve against the live strip, never a saved index or an entry in the detached list.
     pub(super) fn step_tab(&mut self, step: &TabStep, window: &mut Window, cx: &mut Context<Self>) {
-        let tabs = strip_tabs(&self.add, &self.custom).map(|(tab, _)| tab);
+        if step.host != self.host || !self.docked(cx) {
+            return;
+        }
+        let tabs = strip_tabs(&self.add, &self.custom)
+            .filter(|(tab, _)| self.includes_tab(tab))
+            .map(|(tab, _)| tab);
         if let Some(tab) = step.target(self.window_handle, self.host_visible, tabs, &self.active) {
             // A second step can arrive before any fresh pointer hit. Its new frame must own
             // the next hit even though the first step already retired the old hover.
@@ -220,6 +228,11 @@ impl ChartTabs {
     }
 }
 
+/// Keep Main first whenever the strip has one.
+pub(super) fn shortcut_index(tabs: &[Option<Tab>]) -> usize {
+    usize::from(tabs.first() == Some(&Some(Tab::Main)))
+}
+
 impl Render for ChartTabs {
     /// Renders the chart tabs and the grouped toolbar shared by the docked chart surface.
     ///
@@ -247,6 +260,7 @@ impl Render for ChartTabs {
         // How much room the tabs want, which the foldable buttons must leave them.
         let mut tab_widths = Vec::new();
         let (mut tab_keys, mut items): (Vec<_>, Vec<_>) = strip_tabs(&self.add, &self.custom)
+            .filter(|(tab, _)| self.includes_tab(tab))
             .map(|(tab, panel)| {
                 let label = match &tab {
                     Tab::Main => "Main".to_string(),
@@ -273,9 +287,10 @@ impl Render for ChartTabs {
                 (Some(tab), item)
             })
             .unzip();
-        tab_keys.insert(1, None);
-        items.insert(1, MoonTabItem::new("+").closable(false));
-        tab_widths.insert(1, strip_fit::tab_width(cx, "+", None, false));
+        let shortcut = shortcut_index(&tab_keys);
+        tab_keys.insert(shortcut, None);
+        items.insert(shortcut, MoonTabItem::new("+").closable(false));
+        tab_widths.insert(shortcut, strip_fit::tab_width(cx, "+", None, false));
         let tab_keys = Rc::new(tab_keys);
         let view = cx.entity();
         // Match the strip height to `fit_height` so UI or font scaling keeps its underline aligned.
@@ -329,11 +344,13 @@ impl Render for ChartTabs {
                 let view = view.clone();
                 move |tab_id, app| {
                     view.update(app, |this, cx| {
-                        drop_tab(&mut this.add, &mut this.custom, &mut this.active, &tab_id);
-                        // Fully close a custom tab: its label and persisted spec go with its stack.
-                        if let Tab::Custom(n, _) = tab_id {
-                            this.remove_custom_spec(n, cx);
+                        // Resolve the lender before dropping the stack that holds its address.
+                        if let Tab::Custom(n, bucket) = &tab_id {
+                            this.remove_custom_spec(*n, bucket, cx);
                         }
+                        this.forget_tab(&tab_id, cx);
+                        drop_tab(&mut this.add, &mut this.custom, &mut this.active, &tab_id);
+                        this.select_available();
                         this.sync_strip_selection(cx);
                     });
                 }
@@ -683,69 +700,79 @@ impl Render for ChartTabs {
             .pr(design::ui_px(cx, 6.0))
             .gap(design::ui_px(cx, design::CHROME_GAP))
             .children(sections);
+        let slot = self.book_slot.clone();
+        self.painted_book_insets = self.book_insets;
         v_flex()
             .size_full()
             .relative()
             .child(
-                // Tabs yield (`flex_1 min_w_0`); the right chrome cluster is a real flex sibling,
-                // not an overlay. This row does not clip: hanging coin/figstyle layers are lifted.
-                //
-                // The ROW paints the surface, not the strip alone. `MoonTabStrip`'s root fills
-                // `shell_high` across its OWN width, and since it became an in-flow `w_full`
-                // sibling of the cluster that width is only the `flex_1` slot — so behind the
-                // toolbar the unpainted ancestors showed through, which in the dark theme reads as
-                // a black band around the figure combo and the gear. The same token here, once, on
-                // the container both of them sit in, so the seam is invisible in every theme.
-                //
-                // Facet skin: `MoonTabStrip` paints no fill there, and neither does the row, so
-                // tabs and toolbar stand on the window's own ground the way the rail beside them
-                // does.
-                h_flex()
-                    .h(px(strip_h))
-                    .w_full()
-                    .min_w_0()
-                    .relative()
-                    .items_center()
-                    .when(!facet, |row| row.bg(rgb(p_strip.shell_high)))
-                    // ...and the same for the hairline that closes the row against the chart:
-                    // `MoonTabStrip` draws its own, `w_full` of ITS width, so it stopped at the
-                    // seam too. Continued here in the strip's own idiom and values. It is the
-                    // FIRST child on purpose — a `Div` paints its background, then its children in
-                    // order, so the strip's opaque fill covers this one on the left and redraws it
-                    // identically, while the cluster (no background of its own, and every widget in
-                    // it centred well above the last pixel) simply lets it through on the right.
-                    // Nothing stacks, and no alpha is drawn twice.
-                    //
-                    // Facet skin: the line is a rule fading toward both ends of the ROW, in the
-                    // strip's own ink, and the only one: the strip's own rule is turned off there
-                    // (`bottom_rule`), so nothing adds up over the tabs.
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(0.0))
-                            .bottom(px(0.0))
-                            .w_full()
-                            .h(px(1.0))
-                            .map(|line| {
-                                if facet {
-                                    line.child(moon_ui::fading_rule_h(design::facet_ink(
-                                        p_strip,
-                                        design::FACET_PANEL_RULE,
-                                    )))
-                                } else {
-                                    line.bg(rgba_from(p_strip.border, 0.78))
-                                }
-                            }),
-                    )
-                    .child(div().flex_1().min_w_0().h_full().child(strip))
-                    .child(folding)
-                    .child(right_cluster),
+                canvas(move |bounds, _, _| slot.set(bounds), |_, _, _, _| ())
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
             )
+            .when(self.strip_visible(), |root| {
+                root.child(
+                    // Tabs yield (`flex_1 min_w_0`); the right chrome cluster is a real flex sibling,
+                    // not an overlay. This row does not clip: hanging coin/figstyle layers are lifted.
+                    //
+                    // The ROW paints the surface, not the strip alone. `MoonTabStrip`'s root fills
+                    // `shell_high` across its OWN width, and since it became an in-flow `w_full`
+                    // sibling of the cluster that width is only the `flex_1` slot — so behind the
+                    // toolbar the unpainted ancestors showed through, which in the dark theme reads as
+                    // a black band around the figure combo and the gear. The same token here, once, on
+                    // the container both of them sit in, so the seam is invisible in every theme.
+                    //
+                    // Facet skin: `MoonTabStrip` paints no fill there, and neither does the row, so
+                    // tabs and toolbar stand on the window's own ground the way the rail beside them
+                    // does.
+                    h_flex()
+                        .h(px(strip_h))
+                        .w_full()
+                        .min_w_0()
+                        .relative()
+                        .items_center()
+                        .when(!facet, |row| row.bg(rgb(p_strip.shell_high)))
+                        // ...and the same for the hairline that closes the row against the chart:
+                        // `MoonTabStrip` draws its own, `w_full` of ITS width, so it stopped at the
+                        // seam too. Continued here in the strip's own idiom and values. It is the
+                        // FIRST child on purpose — a `Div` paints its background, then its children in
+                        // order, so the strip's opaque fill covers this one on the left and redraws it
+                        // identically, while the cluster (no background of its own, and every widget in
+                        // it centred well above the last pixel) simply lets it through on the right.
+                        // Nothing stacks, and no alpha is drawn twice.
+                        //
+                        // Facet skin: the line is a rule fading toward both ends of the ROW, in the
+                        // strip's own ink, and the only one: the strip's own rule is turned off there
+                        // (`bottom_rule`), so nothing adds up over the tabs.
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .bottom(px(0.0))
+                                .w_full()
+                                .h(px(1.0))
+                                .map(|line| {
+                                    if facet {
+                                        line.child(moon_ui::fading_rule_h(design::facet_ink(
+                                            p_strip,
+                                            design::FACET_PANEL_RULE,
+                                        )))
+                                    } else {
+                                        line.bg(rgba_from(p_strip.border, 0.78))
+                                    }
+                                }),
+                        )
+                        .child(div().flex_1().min_w_0().h_full().child(strip))
+                        .child(folding)
+                        .child(right_cluster),
+                )
+            })
             .child(
                 div()
                     .track_focus(&self.body_focus)
-                    .pt(px(self.book_insets[0]))
-                    .pb(px(self.book_insets[1]))
+                    .pt(px(self.painted_book_insets[0]))
+                    .pb(px(self.painted_book_insets[1]))
                     .flex_1()
                     .w_full()
                     .min_h(px(0.0))

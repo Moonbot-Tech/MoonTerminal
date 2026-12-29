@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use moon_core::data::OrderBookModel;
 use moon_core::feed::ConnStatus;
@@ -79,6 +79,7 @@ impl Ledger {
 /// The chart address and its raw tokens must both agree before reusing a grid.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Instrument {
+    pub(super) host: Option<(gpui::EntityId, bool)>,
     pub(super) chart: ChartMarket,
     pub(super) market: String,
 }
@@ -190,10 +191,9 @@ impl Catalog {
         b: &Backend,
         source: &MarketDataSource,
         group: &str,
+        selected: &super::source::Source,
     ) -> Result<Instrument, PanelState> {
-        let target = b
-            .books_target_ref(group)
-            .map(|(core, market)| (core, market.to_owned()));
+        let target = selected.target.clone();
         if self.target != target {
             *self = Self {
                 target: target.clone(),
@@ -227,6 +227,7 @@ impl Catalog {
             return Err(PanelState::Loading);
         }
         Ok(Instrument {
+            host: selected.id(),
             chart: ChartMarket {
                 core,
                 venue,
@@ -259,8 +260,10 @@ impl Catalog {
         b: &Backend,
         source: &MarketDataSource,
         group: &str,
+        selected: &super::source::Source,
+        prefs: super::settings::Preferences,
     ) -> BooksViewModel {
-        let instrument = self.main(b, source, group);
+        let instrument = self.main(b, source, group, selected);
         let chart = instrument.as_ref().ok().map(|i| &i.chart);
         // Even without a target, so a quiet poll sees the published set as already read.
         self.read_books(
@@ -359,11 +362,16 @@ impl Catalog {
             Ok(instrument) => instrument,
             Err(state) => {
                 let mut model = BooksViewModel {
+                    pair: if state == PanelState::NoChart {
+                        "—".into()
+                    } else {
+                        String::new()
+                    },
                     state,
                     venues: rows(None, &[]),
                     ..Default::default()
                 };
-                model.project(b.layout.book_venues.as_ref());
+                model.project(prefs.venues.as_ref());
                 return model;
             }
         };
@@ -401,7 +409,7 @@ impl Catalog {
                 state = PanelState::OneCore;
             }
         }
-        let picks = venues::picks(b.layout.book_cores(group), &b.config.servers);
+        let picks = prefs.picks;
         let columns = select_columns(&specs, &facts, &picks, venues);
         let mut model = BooksViewModel {
             state,
@@ -415,7 +423,7 @@ impl Catalog {
             columns,
         };
         // A press-time resolve must use exactly the same ordered grid inputs as a poll.
-        model.project(b.layout.book_venues.as_ref());
+        model.project(prefs.venues.as_ref());
         model
     }
 }
@@ -892,7 +900,7 @@ impl BookColumn {
     }
 
     /// Never borrow another picker's market when the selected catalog is still unresolved.
-    fn market(&self) -> Option<&str> {
+    pub(super) fn market(&self) -> Option<&str> {
         match &self.selected.listing {
             Listing::Listed { market, .. } => Some(market),
             Listing::Loading | Listing::NotListed => None,
@@ -1223,17 +1231,6 @@ impl BooksViewModel {
         column.target(b.session.store(), instrument, grid, tick, revision)
     }
 
-    /// A later order on this book does not identify the click that submitted it.
-    pub(super) fn queued(&mut self, target: &OrderTarget) {
-        if let Some(column) = self
-            .columns
-            .iter_mut()
-            .find(|c| c.binding.as_deref() == Some(target))
-        {
-            column.queued = Some((target.incarnation, Instant::now()));
-        }
-    }
-
     /// Refresh only visible depth. Hold the chart scale on a transient disconnection.
     pub(super) fn sample(
         &mut self,
@@ -1258,13 +1255,6 @@ impl BooksViewModel {
         self.grid = grid;
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
-            column.queued = column.queued.filter(|&(incarnation, at)| {
-                at.elapsed() < Duration::from_secs(2)
-                    && feed
-                        .store
-                        .core(column.selected.core)
-                        .is_some_and(|data| data.operation_incarnation() == incarnation)
-            });
             if self.chooser.prefs.off.contains(&column.selected.venue)
                 || (!column.selected.connected && self.grid == column.sampled_grid)
             {

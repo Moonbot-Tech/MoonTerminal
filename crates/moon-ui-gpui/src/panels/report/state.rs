@@ -432,6 +432,21 @@ impl ReportPanel {
         next: &mut moon_core::config::presets::PresetState,
         undo_open: Option<bool>,
     ) -> bool {
+        // The section adapters have already installed incoming blocks on the live backend.
+        if previous
+            .live_auto
+            .blocks
+            .entries
+            .get("Report")
+            .is_some_and(|entry| {
+                matches!(
+                    entry.settings,
+                    Some(moon_core::config::presets::sections::blocks::BlockSettings::Report(_))
+                )
+            })
+        {
+            return false;
+        }
         let switched = previous.active_auto != next.active_auto;
         let first = previous.pending_auto_apply && !next.pending_auto_apply;
         let reset = previous.reset_generation != next.reset_generation
@@ -457,8 +472,8 @@ impl ReportPanel {
     }
 
     /// A retained dock can change modes or receive a reset without reconstructing the panel.
-    fn sync_open_positions(&mut self, cx: &Context<Self>) -> bool {
-        if self.scoped || self.detached {
+    pub(super) fn sync_open_positions(&mut self, cx: &Context<Self>) -> bool {
+        if self.scoped || self.detached || self.block.entry(self.backend.read(cx)).is_some() {
             return false;
         }
         let b = self.backend.read(cx);
@@ -537,7 +552,10 @@ impl ReportPanel {
                         return;
                     }
                     if let Some(show_comment) = preference {
-                        this.show_comment = show_comment;
+                        this.legacy_comment = show_comment;
+                        this.show_comment = this
+                            .block_comment(this.backend.read(cx))
+                            .unwrap_or(show_comment);
                         cx.notify();
                     }
                 });
@@ -586,7 +604,11 @@ impl ReportPanel {
                     // a dock preference. A newer panel edit still outranks this read.
                     if let Some(keys) = visible {
                         let keys = Self::preset_visible_columns(&keys);
-                        if allow_app_visible && !this.detached {
+                        this.legacy_visible = keys.iter().cloned().collect();
+                        if allow_app_visible
+                            && !this.detached
+                            && !this.block.writes_block(this.backend.read(cx))
+                        {
                             this.backend.update(cx, |b, _| {
                                 if b.presets_writable {
                                     b.presets_dirty |=
@@ -608,7 +630,13 @@ impl ReportPanel {
                                 }
                             });
                         }
-                        if apply_visible {
+                        if apply_visible
+                            && this
+                                .block
+                                .table(this.backend.read(cx))
+                                .and_then(|t| t.columns.as_ref())
+                                .is_none_or(|c| c.visible.is_empty())
+                        {
                             this.visible = keys.into_iter().collect();
                         }
                     }
@@ -622,11 +650,14 @@ impl ReportPanel {
                         });
                     }
                     if apply_comment {
-                        this.show_comment = if this.detached {
+                        this.legacy_comment = if this.detached {
                             detached_comment
                         } else {
                             dock_comment
                         };
+                        this.show_comment = this
+                            .block_comment(this.backend.read(cx))
+                            .unwrap_or(this.legacy_comment);
                     }
                     let publish_cores = this.last_metadata_at.is_none();
                     if publish_cores {
@@ -745,7 +776,12 @@ impl ReportPanel {
             Self::preset_visible_columns(&[]).into_iter().collect();
         let init_cols = Vec::new();
         let (sort_key, sort_desc) = ("buydate".to_string(), true);
-        let widths_id = crate::persistence::table_persist::ctx_id("report-table-v2", false);
+        let block = if scope.is_some() {
+            BlockCx::standalone()
+        } else {
+            BlockCx::first(BlockKind::Report, &group)
+        };
+        let widths_id = block.table_id("report-table-v2", false);
         if let Some(base) = crate::persistence::table_persist::base_of(&widths_id) {
             backend.update(cx, |b, _| {
                 b.layout_dirty |= Self::migrate_ctx_visible(&mut b.layout, base)
@@ -781,6 +817,15 @@ impl ReportPanel {
         // The cache skips a resize or a click, so another open report on this id keeps its drag.
         cx.observe(&table_state, |this, state, cx| {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
+            if this.block.save_order(
+                &this.backend,
+                Some(&this.sel_cores),
+                &state,
+                &mut this.col_order_cache,
+                cx,
+            ) {
+                return;
+            }
             let order_id = if this.detached {
                 this.widths_id.clone()
             } else {
@@ -796,19 +841,26 @@ impl ReportPanel {
         })
         .detach();
 
+        crate::persistence::table_persist::TableBinding::observe_visibility(
+            &backend,
+            cx,
+            |p| (&p.block, &p.widths_id),
+            Self::follow_columns,
+        );
         cx.subscribe(
             &backend,
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
-                if this.detached {
+                if this.detached || this.block.entry(this.backend.read(cx)).is_some() {
                     return;
                 }
                 if event.report_visibility {
-                    this.preference_revisions.visible =
-                        this.preference_revisions.visible.wrapping_add(1);
-                    this.apply_ctx_columns(cx);
+                    this.follow_columns(cx);
                     cx.notify();
                 }
-                if event.report && event.group == this.group {
+                if event.report
+                    && event.group == this.group
+                    && !moon_core::config::presets::ids::is_copy(&this.block.name)
+                {
                     let order = crate::persistence::table_persist::report_order(
                         &this.backend.read(cx).layout,
                         &this.group,
@@ -1101,10 +1153,12 @@ impl ReportPanel {
                 period_bucket_for_scope(this.workspace_scope(this.backend.read(cx)).as_ref());
             if period_bucket != this.last_period_bucket {
                 this.last_period_bucket = period_bucket;
-                if let Some(stored) = crate::persistence::table_persist::report_filters(
-                    this.backend.read(cx),
-                    &filters_ctx_id(this.detached),
-                ) {
+                // Only an instance with its own filters can keep typed dates across buckets.
+                if (!this.block.owns_display() || !this.uses_typed_period())
+                    && let Some(stored) = this
+                        .block_filters(this.backend.read(cx), &filters_ctx_id(this.detached))
+                        .as_ref()
+                {
                     this.period = apply_period_from_prefs(stored, period_bucket, this.period);
                 }
             }
@@ -1159,6 +1213,7 @@ impl ReportPanel {
         let seen_row_rejections: HashMap<u64, u64> =
             row_rejection_counts(backend.read(cx)).into_iter().collect();
         let mut this = Self {
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             display_zone,
             // Seeded from the backend rather than left as the identity: a panel opened on a fleet
@@ -1232,6 +1287,7 @@ impl ReportPanel {
             // the same reason as `show_open` above.
             period_basis: db::PeriodBasis::CloseDate,
             scoped: scope.is_some(),
+            legacy_comment: show_comment,
             show_comment,
             comment_metadata_loaded: false,
             preference_revisions: expected_revisions,
@@ -1248,6 +1304,7 @@ impl ReportPanel {
             generation_refresh: query::GenerationRefreshGate::default(),
             last_metadata_at: None,
             last_strategy_scope: None,
+            legacy_visible: visible.clone(),
             visible,
             table_state,
             col_order_cache,
@@ -1271,6 +1328,16 @@ impl ReportPanel {
         // Before the first render, so the query that render issues is already the restored one.
         // The panel is built docked here; a window re-reads under its own context in
         // `mark_table_detached`.
+        if !this.scoped {
+            this.observe_block(cx);
+            if this.block.entry(this.backend.read(cx)).is_some() {
+                this.apply_ctx_columns(cx);
+                this.load_block_order(cx);
+                this.show_comment = this
+                    .block_comment(this.backend.read(cx))
+                    .unwrap_or(this.show_comment);
+            }
+        }
         this.restore_persisted_filters(cx);
         this.sync_open_positions(cx);
         this.last_workspace_scope = this.report_scope(this.backend.read(cx));
@@ -1472,10 +1539,10 @@ impl ReportPanel {
         }
         self.from_query = None;
         self.to_query = None;
-        if let Some(stored) = crate::persistence::table_persist::report_filters(
-            self.backend.read(cx),
-            &filters_ctx_id(self.detached),
-        ) {
+        if let Some(stored) = self
+            .block_filters(self.backend.read(cx), &filters_ctx_id(self.detached))
+            .as_ref()
+        {
             self.period = apply_period_from_prefs(stored, self.last_period_bucket, self.period);
         }
         self.bounds_pending = false;
@@ -1593,10 +1660,9 @@ impl ReportPanel {
         let period_bucket =
             period_bucket_for_scope(self.workspace_scope(self.backend.read(cx)).as_ref());
         self.last_period_bucket = period_bucket;
-        let Some(stored) = crate::persistence::table_persist::report_filters(
-            self.backend.read(cx),
-            &filters_ctx_id(self.detached),
-        ) else {
+        let Some(stored) =
+            self.block_filters(self.backend.read(cx), &filters_ctx_id(self.detached))
+        else {
             return false;
         };
         let current = ReportFilterSet {
@@ -1609,7 +1675,10 @@ impl ReportPanel {
             strategy_name_mask: self.strategy_name_mask.clone(),
             enabled_strategies_only: self.enabled_strategies_only,
         };
-        let applied = applied_filters(stored, period_bucket, current.clone());
+        let mut applied = applied_filters(&stored, period_bucket, current.clone());
+        if self.uses_typed_period() {
+            applied.period = Period::All;
+        }
         // Restored verbatim; a set that no longer intersects the Overview scope falls back to the
         // whole scope at every read, so it can never empty the Report.
         let overview_cores: HashSet<u64> = stored
@@ -1649,7 +1718,7 @@ impl ReportPanel {
     pub(crate) fn mark_table_detached(&mut self, cx: &mut Context<Self>) {
         self.detached = true;
         self.autopilot = false;
-        self.widths_id = crate::persistence::table_persist::ctx_id("report-table-v2", true);
+        self.widths_id = self.block.table_id("report-table-v2", true);
         let mut saved =
             crate::persistence::table_persist::saved(self.backend.read(cx), &self.widths_id);
         complete_widths(&mut saved, &self.cols);
@@ -1670,6 +1739,9 @@ impl ReportPanel {
         // Unlike the widths and the comment pane, these are FILTERS: adopting the window context's
         // set changes which trades the panel shows, so the result must be re-read rather than
         // relabelled.
+        if self.block.writes_block(self.backend.read(cx)) {
+            self.load_block_order(cx);
+        }
         if self.restore_persisted_filters(cx) {
             self.request_requery(cx);
         }
@@ -1732,14 +1804,23 @@ impl ReportPanel {
         true
     }
 
+    /// Only All delegates the period to typed bounds. A menu pick can leave dormant dates.
+    pub(super) fn uses_typed_period(&self) -> bool {
+        self.period == Period::All && (self.from_query.is_some() || self.to_query.is_some())
+    }
+
+    /// Invalidate outstanding preference loads when the dock changes its visible set.
+    fn follow_columns(&mut self, cx: &mut Context<Self>) {
+        self.preference_revisions.visible = self.preference_revisions.visible.wrapping_add(1);
+        self.apply_ctx_columns(cx);
+    }
+
     /// Apply a saved per-context visible-column set for `widths_id`, when non-empty.
     ///
     /// Docked `:dock` and detached `:win` modes have distinct shared-storage entries. An empty set
     /// leaves the current selection intact rather than producing an empty table.
     pub(super) fn apply_ctx_columns(&mut self, cx: &App) {
-        if let Some(keys) =
-            crate::persistence::table_persist::visible(self.backend.read(cx), &self.widths_id)
-        {
+        if let Some(keys) = self.block.visible(self.backend.read(cx), &self.widths_id) {
             let set: HashSet<String> = keys.into_iter().collect();
             if !set.is_empty() {
                 self.visible = set;
@@ -1760,8 +1841,9 @@ impl ReportPanel {
             .map(|c| c.to_string())
             .collect();
         if !keys.is_empty() {
-            crate::persistence::table_persist::set_visible(
+            self.block.set_visible(
                 &self.backend,
+                Some(&self.sel_cores),
                 &self.widths_id,
                 keys,
                 cx,
@@ -1799,6 +1881,9 @@ impl ReportPanel {
                     .collect();
             if state.column_order != next {
                 state.column_order = next;
+                if self.block.writes_block(self.backend.read(cx)) {
+                    self.col_order_cache.clone_from(&state.column_order);
+                }
                 cx.notify();
             }
         });
@@ -1824,7 +1909,9 @@ impl ReportPanel {
             .into_iter()
             .map(str::to_string)
             .collect::<Vec<_>>();
-        schedule_report_preference(cx, ReportPreferenceWrite::Visible(visible));
+        if !self.block.writes_block(self.backend.read(cx)) {
+            schedule_report_preference(cx, ReportPreferenceWrite::Visible(visible));
+        }
         self.save_ctx_columns(cx);
     }
 }

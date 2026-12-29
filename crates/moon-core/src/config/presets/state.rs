@@ -1,11 +1,12 @@
 //! Active presets and remembered edits, separate from the live workspace stores.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::SectionCodec;
+use super::sections::blocks::{AUTO_BLOCKS, BLOCKS, BlocksSection};
 use super::sections::{auto_dock::AUTO_DOCK, manual_dock::MANUAL_DOCK};
+use super::{CODECS, DockEngine, SectionCodec, format_of};
 use super::{
     MINE_AUTO, MINE_MANUAL, PRESET_FORMAT_VERSION, PresetId, PresetMode, SectionScope, Sections,
     codec,
@@ -45,10 +46,77 @@ pub enum DockBasis {
     Host,
 }
 
+/// Facts that the native dock dump cannot represent, retained even on a mode flip.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveWorkspace {
+    #[serde(deserialize_with = "live_engine")]
+    pub engine: Option<DockEngine>,
+    #[serde(deserialize_with = "live_blocks")]
+    pub blocks: BlocksSection,
+    pub pending_add: BTreeSet<String>,
+}
+
+/// Ignore an unsupported layout engine without abandoning the group's selection.
+fn live_engine<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<DockEngine>, D::Error> {
+    let raw = serde_json::Value::deserialize(de)?;
+    Ok(Option::<DockEngine>::deserialize(raw).unwrap_or_else(|_| {
+        log::warn!("ignoring invalid live dock engine");
+        None
+    }))
+}
+
+/// A live journal recovers valid siblings even when a panel has an unknown setting.
+fn live_blocks<'de, D: serde::Deserializer<'de>>(de: D) -> Result<BlocksSection, D::Error> {
+    use super::ids::kind_of;
+    use super::sections::blocks::BlockEntry;
+    use serde_json::Value;
+    let raw = Value::deserialize(de)?;
+    let mut blocks = BlocksSection::default();
+    if let Some(entries) = raw.get("entries").and_then(Value::as_object) {
+        for (name, value) in entries {
+            match BlockEntry::decode_checked(name, value) {
+                Ok(entry) if blocks.entries.len() < 64 => {
+                    blocks.entries.insert(name.clone(), entry);
+                }
+                _ => log::warn!("ignoring invalid or excess live block"),
+            }
+        }
+    } else if raw.get("entries").is_some() || !raw.is_object() {
+        log::warn!("ignoring invalid live block collection");
+    }
+    if let Some(shown) = raw.get("shown").and_then(Value::as_array) {
+        for item in shown {
+            if let Some(name) = item
+                .as_str()
+                .filter(|n| kind_of(n).is_some() && blocks.shown.len() < 64)
+            {
+                blocks.shown.push(name.to_owned());
+            } else {
+                log::warn!("ignoring invalid or excess open panel");
+            }
+        }
+    } else if raw.get("shown").is_some() {
+        log::warn!("ignoring invalid open panel list");
+    }
+    Ok(blocks)
+}
+
+impl LiveWorkspace {
+    /// Omit the entire record for untouched legacy workspaces.
+    pub fn is_empty(&self) -> bool {
+        self.engine.is_none() && self.blocks.is_empty() && self.pending_add.is_empty()
+    }
+}
+
 /// Each window owns its manual selection and local edits in either mode.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GroupPresets {
+    #[serde(skip_serializing_if = "LiveWorkspace::is_empty")]
+    pub live_manual: LiveWorkspace,
+    #[serde(skip_serializing_if = "LiveWorkspace::is_empty")]
+    pub live_auto: LiveWorkspace,
     pub active_manual: PresetId,
     pub applied_manual: Option<u64>,
     /// Main and Custom restore from local inputs. An explicit Add request needs a one-shot flag.
@@ -73,6 +141,8 @@ impl Default for GroupPresets {
     /// Preserve the live workspace when a group has no saved selection.
     fn default() -> Self {
         Self {
+            live_manual: LiveWorkspace::default(),
+            live_auto: LiveWorkspace::default(),
             active_manual: MINE_MANUAL.into(),
             applied_manual: None,
             pending_auto_add: false,
@@ -101,7 +171,7 @@ pub struct UndoEntry {
 }
 
 /// A protected file must never trigger the first-run preset path.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum LoadResult {
     Absent,
     Loaded(Box<PresetState>),
@@ -109,14 +179,20 @@ pub enum LoadResult {
 }
 
 /// Per-window selections and edits, with independent migration snapshots.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PresetState {
+    #[serde(skip_serializing_if = "LiveWorkspace::is_empty")]
+    pub live_auto: LiveWorkspace,
     pub format: u32,
     pub groups: HashMap<String, GroupPresets>,
     /// Definitions are separate files. The journal stores only edits and selections.
     #[serde(skip)]
     pub users: Vec<super::Preset>,
+    /// A file may declare a higher number than its sections require. An older reader
+    /// would still refuse that file and repair the selection away.
+    #[serde(skip)]
+    pub user_formats: std::collections::BTreeMap<String, u32>,
     pub imported: HashSet<PresetId>,
     pub highlight_picker: bool,
     /// Rebuild the transient picker projection only when shared authorities change.
@@ -142,12 +218,14 @@ pub struct PresetState {
 }
 
 impl Default for PresetState {
-    /// Initialize an empty profile at the current wire version.
+    /// Unnumbered legacy journals and empty profiles both start at version one.
     fn default() -> Self {
         Self {
-            format: PRESET_FORMAT_VERSION,
+            format: 1,
+            live_auto: LiveWorkspace::default(),
             groups: HashMap::new(),
             users: Vec::new(),
+            user_formats: Default::default(),
             imported: HashSet::new(),
             highlight_picker: false,
             revision: 0,
@@ -186,7 +264,7 @@ impl PresetState {
             Err(_) => return LoadResult::Unreadable,
         };
         match serde_json::from_str::<Self>(&text) {
-            Ok(state) if state.format == PRESET_FORMAT_VERSION => {
+            Ok(state) if (1..=PRESET_FORMAT_VERSION).contains(&state.format) => {
                 return LoadResult::Loaded(Box::new(state));
             }
             Ok(state) => log::warn!("unsupported presets.json format {}", state.format),
@@ -196,9 +274,48 @@ impl PresetState {
         LoadResult::Unreadable
     }
 
+    /// An older reader repairs missing user selections. Protect the journal whenever
+    /// any referenced definition, memory or live workspace needs a newer reader.
+    pub(super) fn wire_format(&self) -> u32 {
+        let mut version = if self.live_auto.is_empty() { 1 } else { 2 };
+        let mut referenced = HashSet::from([&self.active_auto]);
+        for group in self.groups.values() {
+            if !group.live_manual.is_empty() || !group.live_auto.is_empty() {
+                version = version.max(2);
+            }
+            referenced.insert(&group.active_manual);
+        }
+        for (id, sections) in self
+            .groups
+            .values()
+            .flat_map(|g| &g.memory)
+            .chain(&self.auto_memory)
+            .chain(&self.profile_memory)
+            .chain(&self.auto_baselines)
+            .chain(self.baselines.values().flatten())
+        {
+            referenced.insert(id);
+            version = version.max(format_of(sections));
+        }
+        for user in &self.users {
+            if referenced.contains(&user.id) {
+                version = version.max(format_of(&user.sections));
+                if let Some(number) = self.user_formats.get(&user.id.0) {
+                    version = version.max(*number);
+                }
+            }
+        }
+        version
+    }
+
     /// Atomically persist the snapshot and report failures for deferred retry.
     pub fn save(&self) -> bool {
-        let bytes = match serde_json::to_vec_pretty(self) {
+        let mut snapshot = std::borrow::Cow::Borrowed(self);
+        let format = self.wire_format();
+        if format != self.format {
+            snapshot.to_mut().format = format;
+        }
+        let bytes = match serde_json::to_vec_pretty(snapshot.as_ref()) {
             Ok(bytes) => bytes,
             Err(error) => {
                 log::warn!("could not serialize presets.json: {error}");
@@ -266,6 +383,18 @@ impl PresetState {
             }
         }
         defaults.retain(|key, _| codec(key).is_some());
+        let mode = if defaults.contains_key(AUTO_DOCK.key()) {
+            PresetMode::Auto
+        } else {
+            PresetMode::Manual
+        };
+        for section in CODECS {
+            if section.modes().contains(&mode) && !defaults.contains_key(section.key()) {
+                if let Some(value) = section.implicit(&defaults) {
+                    defaults.insert(section.key().into(), value);
+                }
+            }
+        }
         defaults
     }
 
@@ -407,9 +536,16 @@ impl PresetState {
         for (key, value) in &mut defaults {
             adjust(key, value);
         }
-        self.remembered(group, id, &defaults)
+        let remembered = self.remembered(group, id, &defaults);
+        let shared = remembered
+            .get(AUTO_BLOCKS.key())
+            .or_else(|| defaults.get(AUTO_BLOCKS.key()));
+        remembered
             .iter()
             .any(|(key, value)| match defaults.get(key) {
+                Some(base) if key == BLOCKS.key() => {
+                    !BlocksSection::equivalent_over(base, value, shared)
+                }
                 Some(base) => codec(key).is_some_and(|c| !c.equivalent(base, value)),
                 // Reset cannot change a section omitted by a partial definition.
                 None => defaults.is_empty() && !self.users.iter().any(|p| &p.id == id),
@@ -479,3 +615,6 @@ impl PresetState {
         Some((undo.group, undo.preset))
     }
 }
+
+#[cfg(test)]
+mod tests;

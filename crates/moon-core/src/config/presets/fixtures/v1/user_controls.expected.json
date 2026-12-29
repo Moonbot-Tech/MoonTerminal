@@ -1,0 +1,113 @@
+{
+  "1094x606": {
+    "panels": {
+      "ChartTabs": [
+        1,
+        1,
+        758,
+        604
+      ],
+      "Detects": [
+        767,
+        30,
+        326,
+        575
+      ]
+    },
+    "tabs": [],
+    "closed": [],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "toolbar.size_buttons",
+      "toolbar.take_profit",
+      "toolbar.live",
+      "toolbar.strategies",
+      "toolbar.settings",
+      "chart.coin_search",
+      "chart.scale"
+    ],
+    "size_buttons": 3,
+    "sell_buttons": 0,
+    "silence_hidden_hotkeys": true,
+    "chart_tabs": null,
+    "chart_view": null,
+    "columns": null,
+    "exchange_books": null,
+    "rail_width": null
+  },
+  "1600x900": {
+    "panels": {
+      "ChartTabs": [
+        1,
+        1,
+        1112,
+        898
+      ],
+      "Detects": [
+        1121,
+        30,
+        478,
+        869
+      ]
+    },
+    "tabs": [],
+    "closed": [],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "toolbar.size_buttons",
+      "toolbar.take_profit",
+      "toolbar.live",
+      "toolbar.strategies",
+      "toolbar.settings",
+      "chart.coin_search",
+      "chart.scale"
+    ],
+    "size_buttons": 3,
+    "sell_buttons": 0,
+    "silence_hidden_hotkeys": true,
+    "chart_tabs": null,
+    "chart_view": null,
+    "columns": null,
+    "exchange_books": null,
+    "rail_width": null
+  },
+  "2560x1440": {
+    "panels": {
+      "ChartTabs": [
+        1,
+        1,
+        1784,
+        1438
+      ],
+      "Detects": [
+        1793,
+        30,
+        766,
+        1409
+      ]
+    },
+    "tabs": [],
+    "closed": [],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "toolbar.size_buttons",
+      "toolbar.take_profit",
+      "toolbar.live",
+      "toolbar.strategies",
+      "toolbar.settings",
+      "chart.coin_search",
+      "chart.scale"
+    ],
+    "size_buttons": 3,
+    "sell_buttons": 0,
+    "silence_hidden_hotkeys": true,
+    "chart_tabs": null,
+    "chart_view": null,
+    "columns": null,
+    "exchange_books": null,
+    "rail_width": null
+  }
+}

@@ -60,21 +60,46 @@ fn published_chart_books_follow_the_visible_tab_and_the_book_toggle() {
         assert!(collect.contains(part), "drawn_books must consult {part}");
     }
     assert_eq!(collect.matches(".drawn_book()").count(), 2);
-    assert!(braced_body(&books, "fn sync_chart_books(").contains("set_chart_books(&self.group"));
+    let sync = braced_body(&books, "fn sync_chart_books(");
+    assert!(
+        sync.contains("let books = self.drawn_books(cx)")
+            && sync.contains("b.publish_host_books(&self.group, &self.host, books)")
+    );
+    let backend = code_only(&read_backend());
+    let publish = braced_body(&backend, "fn publish_host_books(");
+    assert!(
+        in_order(
+            publish,
+            &[
+                "self.preset_charts.get_mut(group)",
+                "hosts.by_name.get_mut(host)",
+                "state.books = books",
+                "let merged = hosts.merged(true)",
+                "self.set_chart_books(group, merged)",
+            ]
+        ),
+        "a strip must replace only its own books before publishing the group union"
+    );
 
     let geom = code_only(&read_src("panels/chart/geom.rs"));
     let drawn = braced_body(&geom, "fn drawn_book(");
     assert!(drawn.contains("!self.historical && self.orderbook_drawn()"));
 
-    let tabs = code_only(&read_src("chart_tabs/mod.rs"));
-    for caller in [
-        "fn initialize_main_chart_target(",
-        "fn sync_main_chart_target(",
-        "fn set_active(",
+    let tabs = code_only(&read_unsplit("chart_tabs/mod.rs"));
+    let merged = braced_body(&tabs, "fn merged(");
+    assert!(merged.contains("self.live()") && merged.contains("if books { &s.books }"));
+    for (caller, next) in [
+        ("fn set_active(", "self.sync_main_chart_target(cx)"),
+        (
+            "fn initialize_main_chart_target(",
+            "self.publish_host(true, cx)",
+        ),
+        ("fn sync_main_chart_target(", "self.publish_host(false, cx)"),
+        ("fn publish_host(", "self.sync_chart_books(cx)"),
     ] {
         assert!(
-            braced_body(&tabs, caller).contains("self.sync_chart_books(cx)"),
-            "{caller} must republish the drawn books"
+            braced_body(&tabs, caller).contains(next),
+            "{caller} must republish the drawn books via {next}"
         );
     }
 }

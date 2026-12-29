@@ -100,7 +100,7 @@ impl Backend {
         self.queue_open_on_main(target, ChartHistoryScope::Default, tf, None, false);
     }
 
-    /// Resolve and queue one Main request with immutable optional producer authority.
+    /// Opening a coin updates the legacy book even when the originating table covers it.
     pub(super) fn queue_open_on_main(
         &mut self,
         target: (CoreId, String),
@@ -118,6 +118,19 @@ impl Backend {
         else {
             return;
         };
+        if self.hidden_without_book(&group, true)
+            || self
+                .preset_charts
+                .get(&group)
+                .is_some_and(|h| h.ordered && h.order.is_empty())
+        {
+            if self.workspace_mode(&group) != moon_core::config::WorkspaceMode::AutoTrading
+                || self.presets.live_auto.engine.is_some()
+            {
+                return;
+            }
+            self.request_chart_tabs_after_main_open(&group);
+        }
         self.open_main_request
             .request(target, history, tf, group, authority_group, activate);
     }

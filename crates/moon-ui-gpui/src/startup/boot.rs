@@ -474,15 +474,18 @@ pub(crate) fn new_backend(
         auto_dock_automatic_persistence_allowed: auto_dock_startup.automatic_persistence_allowed,
         auto_dock_dirty: false,
         super_zoom_group: None,
+        super_zoom_host: crate::persistence::chart_persist::FIRST_HOST.to_owned(),
         super_zoom_in: true,
         super_zoom_rev: 0,
         switch_charts_group: None,
+        switch_charts_host: crate::persistence::chart_persist::FIRST_HOST.to_owned(),
         switch_charts_rev: 0,
         close_all_charts_rev: 0,
         center_chart_rev: 0,
         market_switch_log: Vec::new(),
         market_switch_seq: 0,
         close_active_chart_group: None,
+        close_active_chart_host: crate::persistence::chart_persist::FIRST_HOST.to_owned(),
         close_active_chart_rev: 0,
         close_marks: Default::default(),
         follow: true,
@@ -656,6 +659,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
 
     // Register panel factories used to restore dock layouts (PanelRegistry is global).
     dock_persist::register_panels(cx, backend.clone(), epoch);
+    let names = dock_persist::instance_names(backend.read(cx));
+    dock_persist::register_instances(cx, &backend, epoch, names);
 
     // Tab over an order line cancels the order, matching Del. MoonRoot binds the "tab" key to
     // the root::Tab action (focus_next), and GPUI dispatches actions BEFORE on_key_down, ahead
@@ -756,7 +761,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                 // Their queued repins go too, for the same reason as the panels' below: no
                 // `ChartTabs` for this group survives to drain them, so they would wait for a
                 // future window of the same name and be replayed against it.
-                b.chart_repin_request.retain(|(g, _, _)| *g != group);
+                b.chart_repin_request.retain(|(g, _, _, _)| *g != group);
                 // The group's detached PANEL windows are OS-owned by the window that just closed
                 // and die with it. `take_windows` unregisters them first, so their release
                 // cannot queue a repin into a dock that no longer exists — such a request would

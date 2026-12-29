@@ -381,6 +381,7 @@ pub(crate) use set_stack_setting;
 pub(super) fn upsert_spec(
     backend: &Entity<Backend>,
     group: &str,
+    host: &str,
     num: u32,
     bucket: &ChartBucket,
     cx: &mut App,
@@ -388,7 +389,13 @@ pub(super) fn upsert_spec(
 ) {
     let group = group.to_string();
     backend.update(cx, |b, _| {
-        chart_persist::upsert(&mut b.chart_specs, &group, num, bucket, f);
+        let tab = super::blocks::tab_id(b, &group, host, num);
+        chart_persist::upsert(&mut b.chart_specs, &group, host, num, bucket, |s| {
+            if let Some(tab) = tab {
+                s.tab = tab;
+            }
+            f(s);
+        });
         b.chart_specs_dirty = true;
     });
 }
@@ -447,8 +454,12 @@ pub(super) trait LayoutPopupHost: super::apply_row::ApplyRowHost + Sized + 'stat
     fn source_x_ppm(&self, cx: &App) -> Option<f32>;
     fn backend(&self) -> &Entity<Backend>;
     fn spec_group(&self) -> &str;
+    /// Owning strip, including while its tab lives in a separate window.
+    fn spec_host<'a>(&'a self, cx: &'a App) -> &'a str;
     /// Target persistence key: `(num, bucket)`.
     fn spec_key(&self) -> (u32, ChartBucket);
+    /// Snapshot the live popup target when an edit first materializes its preset view.
+    fn block_view(&self, cx: &App) -> moon_core::config::presets::sections::chart_view::KindView;
     /// Current target layout: `(mode, height_fit, height_scroll)`.
     fn current_layout(&self, cx: &App) -> (Option<StackLayoutMode>, Option<u16>, Option<u16>);
     fn current_orientation(&self, cx: &App) -> Option<StackOrientation>;
@@ -640,9 +651,18 @@ pub(super) trait LayoutPopupHost: super::apply_row::ApplyRowHost + Sized + 'stat
     fn apply_tab_setting(&mut self, v: StackSetting, cx: &mut Context<Self>) {
         self.set_on_stacks(v.clone(), cx);
         let (num, bucket) = self.spec_key();
+        let host = self.spec_host(cx).to_owned();
+        let view = super::blocks::chart(self.backend().read(cx), self.spec_group(), &host)
+            .map(|_| self.block_view(cx));
+        if let Some(view) = view {
+            self.backend().update(cx, |b, c| {
+                super::blocks::remember_setting(b, self.spec_group(), &host, num, &view, &v, c);
+            });
+        }
         upsert_spec(
             self.backend(),
             self.spec_group(),
+            &host,
             num,
             &bucket,
             cx,

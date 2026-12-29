@@ -10,9 +10,9 @@ use moon_core::config::presets::{
     Axis, PresetMode, PresetNode as Node, PresetState, PresetTopology, Sections, codec,
 };
 
-use super::factory;
 use super::sections::manual_dock::{self, available};
 use super::topology::{Extent, settle};
+use super::{bridge, factory, fit::dividers, topology};
 use crate::panels::registry::home_ordered_names;
 use crate::shell::Shell;
 use crate::shell::docks::CLASSIC_PANEL_EXTENT;
@@ -56,7 +56,7 @@ impl Shell {
         let detached = self.preset_detached(cx);
         let ctx = self.lease(mode, window, cx);
         let extent = ctx.extent();
-        let Some(tree) = ctx
+        let Some(mut tree) = ctx
             .capture_live_dock(mode)
             .and_then(|dock| serde_json::from_value::<PresetTopology>(dock).ok())
             .filter(|tree| tree.panel_names().iter().any(|own| own == name))
@@ -71,6 +71,16 @@ impl Shell {
         };
         let before = self.backend.read(cx).manual_fits.get(&group).cloned();
         let book = tree.clone();
+        let marked = tree.engine.is_some();
+        if marked {
+            if let Some(group) = self.backend.read(cx).presets.groups.get(&group) {
+                for shown in &group.live_manual.blocks.shown {
+                    tree.select_tab(shown);
+                }
+            }
+            super::bridge::register(&self.backend, &tree, cx);
+        }
+        let guard = marked.then(|| self.begin_auto_topology_application());
         let hidden = &mut self.preset_hidden;
         let fit = self.dock.update(cx, |dock, app| {
             manual_dock::redock(
@@ -86,6 +96,9 @@ impl Shell {
                 |name| crate::persistence::dock_persist::panel_state_with_group(name, &group),
             )
         });
+        if let Some(guard) = guard {
+            self.finish_auto_topology_application(guard, cx);
+        }
         let Some(fit) = fit else { return false };
         // The window may carry the style of the preset it was detached under.
         if name == "ExchangeBooks"
@@ -94,9 +107,15 @@ impl Shell {
         {
             manual_dock::apply_book(&book, &style, cx);
         }
-        self.backend.update(cx, |b, _| {
-            b.manual_fits.insert(group, fit);
-        });
+        if marked {
+            let state = self.dock.read(cx).dump(cx);
+            self.backend
+                .update(cx, |b, _| b.store_manual_edit(group, state));
+        } else {
+            self.backend.update(cx, |b, _| {
+                b.manual_fits.insert(group, fit);
+            });
+        }
         true
     }
 }
@@ -111,9 +130,14 @@ pub(super) fn manual_reference(state: &PresetState, group: &str) -> Option<Prese
 
 /// Remember the dock just before a panel leaves it for a window of its own. Every later capture
 /// reads the panel's slot from here, after a restart too.
-fn remember_dock(state: &mut PresetState, group: &str, dock: serde_json::Value) {
+pub(in crate::shell) fn remember_dock(
+    state: &mut PresetState,
+    group: &str,
+    dock: serde_json::Value,
+) {
     let id = state.active(group, PresetMode::Manual);
     state.remember(group, &id, Sections::from([("manual_dock".into(), dock)]));
+    state.invalidate_rows();
 }
 
 /// Record the book style picked in the panel's own window as an edit of the active preset, as
@@ -152,6 +176,36 @@ pub(super) fn keep(
     }
     let mut rest = reference.clone();
     available(&mut rest, &missing, false);
+    if live.engine.is_some() && bridge::same_structure(&rest, &live) {
+        if rest != live {
+            let pixels = topology::named_pixels(&bridge::project(&rest, extent));
+            let areas = bridge::areas(&pixels, extent);
+            merge_sizes(
+                &mut reference.center,
+                &live.center,
+                &pixels.center,
+                &missing,
+                areas[0],
+            );
+            for (i, original, next, bases) in [
+                (1, &mut reference.left, &live.left, &pixels.left),
+                (2, &mut reference.right, &live.right, &pixels.right),
+                (3, &mut reference.bottom, &live.bottom, &pixels.bottom),
+            ] {
+                if let (Some((node, size)), Some((child, f)), Some((px, _))) =
+                    (original, next, bases)
+                {
+                    *size = *f;
+                    if let Node::Panel { fixed_px, .. } = node {
+                        *fixed_px = self::fixed_px(child);
+                    }
+                    merge_sizes(node, child, px, &missing, areas[i]);
+                }
+            }
+            reference.exchange_books = live.exchange_books.or(reference.exchange_books);
+        }
+        return reference;
+    }
     if same(rest, live.clone(), extent) {
         reference.exchange_books = live.exchange_books.or(reference.exchange_books);
         return reference;
@@ -193,8 +247,123 @@ pub(super) fn keep(
             add_row(&mut live, node, Some(size));
         }
     }
-    roots(&mut live).for_each(normalize);
+    let marked = live.engine.is_some();
+    roots(&mut live).for_each(|root| normalize(root, marked));
     live
+}
+
+/// Copy a release through temporarily collapsed parents. Only a previously
+/// fully sized split borrowed hidden space equally from all its visible slots.
+fn merge_sizes(original: &mut Node, live: &Node, pixels: &Node, missing: &[String], area: Extent) {
+    use moon_core::config::presets::allocate::{
+        minimum, native_lengths, required, reservation_share,
+    };
+    let Node::Split { axis, children, .. } = original else {
+        return;
+    };
+    let visible: Vec<_> = children
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (node, _))| (!all_in(node, missing)).then_some(i))
+        .collect();
+    if let [only] = visible.as_slice() {
+        merge_sizes(&mut children[*only].0, live, pixels, missing, area);
+        return;
+    }
+    let (
+        Node::Split { children: next, .. },
+        Node::Split {
+            children: bases, ..
+        },
+    ) = (live, pixels)
+    else {
+        return;
+    };
+    let d = usize::from(*axis == Axis::Vertical);
+    let gap = dividers(2);
+    let lengths = native_lengths(
+        &bases.iter().map(|(_, size)| *size).collect::<Vec<_>>(),
+        area[d],
+        gap,
+    );
+    let reserved = children
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !visible.contains(i))
+        .filter_map(|(_, (_, f))| *f)
+        .sum::<f32>();
+    // A chart below comfort can fill the last share on release. With a hidden
+    // sibling it must still take the remainder when that sibling returns.
+    let implicit = if d == 0
+        && visible.len() < children.len()
+        && next
+            .iter()
+            .all(|(node, f)| f.is_some() || fixed_px(node).is_some())
+    {
+        visible.iter().zip(next).find_map(|(&i, (node, f))| {
+            (children[i].1.is_none()
+                && f.is_some()
+                && required(node, gap)[d] > minimum(node, gap)[d])
+                .then_some(i)
+        })
+    } else {
+        None
+    };
+    let offset = if implicit.is_some() {
+        0.
+    } else {
+        reservation_share(next, *axis, reserved)
+    };
+    let mut increases = Vec::new();
+    for ((&i, (child, f)), ((px, _), length)) in
+        visible.iter().zip(next).zip(bases.iter().zip(lengths))
+    {
+        let (node, size) = &mut children[i];
+        let mut adjusted = if implicit == Some(i) { None } else { *f };
+        if offset > 0.
+            && let Some(value) = &mut adjusted
+            && *value > 0.
+        {
+            *value -= offset;
+            if size.is_some_and(|old| (old - *value).abs() <= 1e-6) {
+                adjusted = *size;
+            }
+        }
+        let increase = adjusted.unwrap_or_default() - size.unwrap_or_default();
+        if increase > 0. {
+            increases.push((i, increase));
+        }
+        *size = adjusted;
+        if let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = node {
+            *fixed_px = self::fixed_px(child);
+        }
+        let mut inner = area;
+        inner[d] = length;
+        merge_sizes(node, child, px, missing, inner);
+    }
+    let mut excess = children.iter().filter_map(|(_, size)| *size).sum::<f32>() - 1.;
+    if excess <= 1e-6 || area[d] <= 0. {
+        return;
+    }
+    for (i, (child, size)) in children.iter_mut().enumerate() {
+        if !visible.contains(&i)
+            && let Some(size) = size
+        {
+            let paid = excess.min((*size - minimum(child, gap)[d] / area[d]).max(0.));
+            *size -= paid;
+            excess -= paid;
+        }
+    }
+    for (i, increase) in increases {
+        if excess <= 1e-6 {
+            break;
+        }
+        if let Some(size) = &mut children[i].1 {
+            let cap = excess.min(increase);
+            *size -= cap;
+            excess -= cap;
+        }
+    }
 }
 
 /// Put `name` back into a snapshot that was taken while the panel stood in its own window, at the
@@ -236,7 +405,10 @@ pub(super) fn from_layout(
         .get(&key)
         .filter(|left| !left.is_empty());
     let home = home_ordered_names();
-    let at = home.iter().position(|n| *n == name).unwrap_or(home.len());
+    let at = home
+        .iter()
+        .position(|n| *n == crate::persistence::panel_meta::base(name))
+        .unwrap_or(home.len());
     let before = home[..at].iter().rev().map(|name| (*name, false));
     let after = home.iter().skip(at + 1).map(|name| (*name, true));
     let neighbours: Vec<_> = left
@@ -331,7 +503,7 @@ fn restore(node: &Node, missing: &[String], live: &mut PresetTopology) {
 
 /// Add the tab `name` next to the first neighbour that is still in `tree`. Each neighbour says
 /// whether the tab stands before it.
-fn join_strip(
+pub(in crate::shell) fn join_strip(
     tree: &mut PresetTopology,
     neighbours: &[(&str, bool)],
     name: &str,
@@ -470,15 +642,15 @@ pub(super) fn fixed_px(node: &Node) -> Option<f32> {
 }
 
 /// A returning slot can take a split past its whole extent, which the format rejects.
-fn normalize(node: &mut Node) {
+pub(super) fn normalize(node: &mut Node, marked: bool) {
     let Node::Split { children, .. } = node else {
         return;
     };
     let total = children.iter().filter_map(|(_, size)| *size).sum::<f32>();
     for (child, size) in children {
-        if total > 1. {
+        if total > 1. + if marked { 1e-6 } else { 0. } {
             size.iter_mut().for_each(|size| *size /= total);
         }
-        normalize(child);
+        normalize(child, marked);
     }
 }

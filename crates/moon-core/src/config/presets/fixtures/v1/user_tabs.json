@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "id": "user.00000000-0000-4000-8000-000000000001",
+  "name": {
+    "text": "Saved tabs"
+  },
+  "description": {
+    "text": ""
+  },
+  "mode": "manual",
+  "sections": {
+    "chart_tabs": [
+      "main",
+      "add",
+      "custom"
+    ],
+    "chart_view": {
+      "add_to": {
+        "orderbook_enabled": false,
+        "show_zone": true
+      },
+      "compare": {
+        "chart_graphics": {
+          "book_kind": "ladder"
+        },
+        "orderbook_enabled": true,
+        "show_zone": false
+      },
+      "main": {
+        "chart_graphics": {
+          "book_kind": "bars"
+        },
+        "orderbook_enabled": true,
+        "show_zone": true
+      },
+      "main_detects": true
+    },
+    "manual_dock": {
+      "center": {
+        "axis": "horizontal",
+        "children": [
+          [
+            {
+              "kind": "panel",
+              "name": "ChartTabs"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "panel",
+              "name": "ExchangeBooks"
+            },
+            0.28
+          ]
+        ],
+        "kind": "split"
+      }
+    },
+    "mode": "manual"
+  }
+}

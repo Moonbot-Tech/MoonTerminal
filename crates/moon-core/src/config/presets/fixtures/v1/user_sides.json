@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "id": "user.00000000-0000-4000-8000-000000000003",
+  "name": {
+    "text": "Saved sides"
+  },
+  "description": {
+    "text": ""
+  },
+  "mode": "manual",
+  "sections": {
+    "manual_dock": {
+      "bottom": [
+        {
+          "kind": "panel",
+          "name": "Orders"
+        },
+        0.25
+      ],
+      "bottom_closed": true,
+      "center": {
+        "kind": "panel",
+        "name": "ChartTabs"
+      },
+      "exchange_books": "ladder",
+      "left": [
+        {
+          "active": "Log",
+          "kind": "tabs",
+          "panels": [
+            "Coins",
+            "Log"
+          ]
+        },
+        0.2
+      ],
+      "right": [
+        {
+          "kind": "panel",
+          "name": "ExchangeBooks"
+        },
+        0.26
+      ]
+    },
+    "mode": "manual"
+  }
+}

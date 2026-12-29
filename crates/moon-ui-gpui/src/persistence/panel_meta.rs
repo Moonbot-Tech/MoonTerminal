@@ -10,14 +10,20 @@
 //! one map ensures that a panel cannot be localized on one surface and remain English on another.
 
 use gpui::SharedString;
+use moon_core::config::presets::ids::kind_of;
 use rust_i18n::t;
+
+/// Use the kind for shared presentation and registry policy, never for a placement key.
+pub(crate) fn base(name: &str) -> &str {
+    kind_of(name).map_or(name, |kind| kind.panel_name())
+}
 
 /// The localized label for a panel, or `None` when the name is not a known dock panel.
 ///
 /// `None` is meaningful: MoonUI falls back to `panel_name()` for the tab label, which is the right
 /// behaviour for runtime-named panels (the stub) and for surfaces that carry their own title.
 pub(crate) fn tab_label(name: &str) -> Option<SharedString> {
-    let label = match name {
+    let label = match base(name) {
         "Orders" => t!("dock.tab.orders"),
         "Assets" => t!("dock.tab.assets"),
         "Log" => t!("dock.tab.log"),
@@ -61,5 +67,5 @@ pub(crate) const DETECTS_STRIP_HEIGHT: f32 = 26.0;
 
 /// The own height of a one-line panel, `None` for a panel that fills its slot.
 pub(crate) fn strip_height(name: &str) -> Option<f32> {
-    (name == "DetectsStrip").then_some(DETECTS_STRIP_HEIGHT)
+    (base(name) == "DetectsStrip").then_some(DETECTS_STRIP_HEIGHT)
 }

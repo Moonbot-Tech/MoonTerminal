@@ -25,6 +25,10 @@ mod view;
 mod tests;
 
 pub(crate) use sort::executed;
+mod block;
+
+use crate::panels::instance::BlockCx;
+use moon_core::config::presets::ids::BlockKind;
 use sort::{apply_main_lift, sort_or_reuse_entries};
 pub(super) use table::{side_label, side_word};
 use view::{
@@ -332,6 +336,7 @@ fn prepare_entries(
 
 /// Panel displaying open orders for one core group.
 pub struct OrdersPanel {
+    block: crate::persistence::table_persist::TableBinding,
     pub(super) backend: Entity<Backend>,
     pub(super) group: String,
     pub(super) view: OrdersViewState,
@@ -374,6 +379,10 @@ pub struct OrdersPanel {
     /// Last persisted column-order list, preventing selection or resize notifications from dumping
     /// the dock unless that list actually changed.
     col_order_cache: Vec<SharedString>,
+    /// Retain the dock payload separately so an entry never overwrites it.
+    dock_order: Vec<SharedString>,
+    dock_columns: u32,
+    dock_kind: OrderKind,
     /// Context-qualified column-storage ID: `orders-table:dock` or `orders-table:win`.
     /// [`Self::mark_table_detached`] switches detached windows to `:win`, keeping widths per mode.
     widths_id: String,
@@ -409,6 +418,8 @@ impl crate::controls::CoreComboHost for OrdersPanel {
 
     /// Rebuild the cached rows against the new filter and repaint.
     fn after_core_selection_change(&mut self, cx: &mut Context<Self>) {
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         let backend = self.backend.clone();
         self.rebuild_cache(backend.read(cx));
         cx.notify();
@@ -432,17 +443,16 @@ impl OrdersPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::without_cached_rows(backend, group, window, cx);
-        this.apply_ctx_columns(cx);
-        this.apply_ctx_sort(cx);
-        let backend = this.backend.clone();
-        this.rebuild_cache(backend.read(cx));
+        let block = BlockCx::first(BlockKind::Orders, &group);
+        let mut this = Self::without_cached_rows(backend, block.clone(), window, cx);
+        this.set_block(block, cx);
         this
     }
 
+    /// Install identity before any observer or cache can consult the first table.
     fn without_cached_rows(
         backend: Entity<Backend>,
-        group: String,
+        block: BlockCx,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -525,13 +535,14 @@ impl OrdersPanel {
         // Column reordering and resizing mutate `table_state` and emit `notify`. Observe those
         // changes and dump the dock to `docks.json` only when `column_order` changes. The dump reads
         // this panel, so defer it until after the current borrow, as in `mutate`.
-        let widths_id = crate::persistence::table_persist::ctx_id("orders-table", false);
+        let group = block.group.clone();
+        let widths_id = block.table_id("orders-table", false);
         let saved_widths = crate::persistence::table_persist::saved(backend.read(cx), &widths_id);
         let initial_order = backend
             .read(cx)
             .dock_states
             .get(&group)
-            .and_then(|stored| stored.hidden.get("Orders"))
+            .and_then(|stored| stored.hidden.get(&block.name))
             .map(|orders| persist::column_order_from_info(&orders.info))
             .unwrap_or_default();
         let table_state = cx.new(|_| {
@@ -543,6 +554,15 @@ impl OrdersPanel {
         cx.observe(&table_state, |this, state, cx| {
             // A column resize mutates `table_state`; persist widths through the shared storage.
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
+            if this.block.save_order(
+                &this.backend,
+                Some(&this.sel_cores),
+                &state,
+                &mut this.col_order_cache,
+                cx,
+            ) {
+                return;
+            }
             if this.widths_id.ends_with(":win") {
                 crate::persistence::table_persist::persist_order(
                     &this.backend,
@@ -553,8 +573,10 @@ impl OrdersPanel {
                 );
             } else if state.read(cx).column_order != this.col_order_cache {
                 this.col_order_cache = state.read(cx).column_order.clone();
-                if this.backend.read(cx).workspace_mode(&this.group)
-                    == moon_core::config::WorkspaceMode::AutoTrading
+                this.dock_order.clone_from(&this.col_order_cache);
+                if !moon_core::config::presets::ids::is_copy(&this.block.name)
+                    && this.backend.read(cx).workspace_mode(&this.group)
+                        == moon_core::config::WorkspaceMode::AutoTrading
                 {
                     let keys: Vec<_> = this
                         .col_order_cache
@@ -576,7 +598,8 @@ impl OrdersPanel {
         })
         .detach();
         Self::observe_preset_columns(&backend, cx);
-        let mut this = Self {
+        let this = Self {
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             group,
             view: OrdersViewState::default(),
@@ -595,6 +618,9 @@ impl OrdersPanel {
             table_state,
             row_scroll: moon_ui::MoonVirtualListScrollHandle::new(),
             widths_id,
+            dock_order: initial_order.clone(),
+            dock_columns: OrdersViewState::default().columns,
+            dock_kind: OrdersViewState::default().kind,
             col_order_cache: initial_order,
             highlight: Rc::new(HashSet::new()),
             stop_overlay: std::collections::HashMap::new(),
@@ -603,9 +629,7 @@ impl OrdersPanel {
             dock: None,
             focus: cx.focus_handle(),
         };
-        // A panel created while a filter is on air joins it: a tab detached, re-docked or restored
-        // from a saved layout must not be the one surface still showing every core.
-        this.adopt_broadcast_core_filter(cx);
+        this.observe_block(cx);
         this
     }
 
@@ -674,7 +698,7 @@ impl OrdersPanel {
         } else {
             RetainedCoreScope::Explicit(&retained)
         };
-        b.effective_workspace_scope(&self.group, retained)
+        self.block.scope(b, retained)
     }
 
     /// Build this panel's scope marker.
@@ -727,6 +751,8 @@ impl OrdersPanel {
         if !crate::controls::toggle_core_selection(&mut self.sel_cores, id) {
             return;
         }
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         let backend = self.backend.clone();
         self.rebuild_cache(backend.read(cx));
         cx.notify();
@@ -763,6 +789,8 @@ impl OrdersPanel {
             .map(|(id, _)| id)
             .collect();
         if crate::controls::toggle_exchange_cores(&mut self.sel_cores, &available, exchange_cores) {
+            self.block
+                .save_selection(&self.backend, &mut self.sel_cores, cx);
             let backend = self.backend.clone();
             self.rebuild_cache(backend.read(cx));
             cx.notify();
@@ -788,6 +816,8 @@ impl OrdersPanel {
             return;
         }
         self.sel_cores = crate::controls::next_core_filter(&self.sel_cores, &[id], false);
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         let backend = self.backend.clone();
         self.rebuild_cache(backend.read(cx));
         cx.notify();
@@ -807,6 +837,9 @@ impl OrdersPanel {
     /// Returns:
     ///     Whether the retained Classic filter changed.
     fn adopt_broadcast_core_filter(&mut self, cx: &App) -> bool {
+        if self.block.entry(self.backend.read(cx)).is_some() {
+            return false;
+        }
         let b = self.backend.read(cx);
         let broadcast = b.core_filter();
         // Nothing published and nothing retained is the whole life of a terminal where the feature
@@ -932,23 +965,7 @@ impl OrdersPanel {
     /// Called immediately after construction by the detached-window path. It reloads widths and
     /// visible columns for that mode so docked and detached views keep independent settings.
     pub(crate) fn mark_table_detached(&mut self, cx: &mut Context<Self>) {
-        self.widths_id = crate::persistence::table_persist::ctx_id("orders-table", true);
-        self.col_order_cache = crate::persistence::table_persist::restored_order(
-            self.backend.read(cx),
-            &self.widths_id,
-            &OrdCol::ALL.map(OrdCol::key),
-        );
-        let saved =
-            crate::persistence::table_persist::saved(self.backend.read(cx), &self.widths_id);
-        self.table_state.update(cx, |s, c| {
-            s.column_widths = saved;
-            s.column_order = self.col_order_cache.clone();
-            c.notify();
-        });
-        self.apply_ctx_columns(cx);
-        self.apply_ctx_sort(cx);
-        let backend = self.backend.clone();
-        self.rebuild_cache(backend.read(cx));
-        cx.notify();
+        self.widths_id = self.block.table_id("orders-table", true);
+        self.set_block(self.block.clone(), cx);
     }
 }

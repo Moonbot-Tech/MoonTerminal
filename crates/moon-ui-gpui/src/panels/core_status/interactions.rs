@@ -263,8 +263,7 @@ impl CoreStatusView {
                     ascending: *ascending,
                 }
             });
-            let id =
-                crate::persistence::table_persist::ctx_id("core-status-problems", self.detached);
+            let id = self.block.table_id("core-status-problems", self.detached);
             crate::persistence::table_persist::set_sort(&self.backend, &id, preference, cx);
             cx.notify();
         }
@@ -292,6 +291,8 @@ impl CoreStatusView {
         if !crate::controls::toggle_core_selection(&mut self.sel_cores, id) {
             return;
         }
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         self.rebuild_cache(cx);
         cx.notify();
     }
@@ -309,6 +310,9 @@ impl CoreStatusView {
     /// Returns:
     ///     Nothing; a broadcast about other scopes and an unchanged selection both rebuild nothing.
     pub(super) fn adopt_broadcast_core_filter(&mut self, cx: &mut Context<Self>) {
+        if self.block.entry(self.backend.read(cx)).is_some() {
+            return;
+        }
         let broadcast = self.backend.read(cx).core_filter().clone();
         // Nothing published and nothing retained: leave before paying for the scope's core list.
         if broadcast.is_empty() && self.sel_cores.is_empty() {
@@ -363,6 +367,8 @@ impl CoreStatusView {
             .map(|(id, _)| id)
             .collect();
         if crate::controls::toggle_exchange_cores(&mut self.sel_cores, &available, exchange_cores) {
+            self.block
+                .save_selection(&self.backend, &mut self.sel_cores, cx);
             self.rebuild_cache(cx);
             cx.notify();
         }
@@ -486,12 +492,21 @@ impl CoreStatusView {
             self.core_selection.clear();
             // Inside the change gate on purpose: re-selecting the current mode writes nothing and
             // cannot arm a layout flush, matching the width and sort maps beside it.
-            crate::persistence::table_persist::set_core_status_mode(
-                &self.backend,
-                &super::mode_ctx_id(self.detached),
-                mode.code(),
-                cx,
-            );
+            if moon_core::config::presets::ids::is_copy(&self.block.name) {
+                crate::persistence::table_persist::set_core_status_mode(
+                    &self.backend,
+                    &self.block.table_id("core-status-mode", self.detached),
+                    mode.code(),
+                    cx,
+                );
+            } else {
+                crate::persistence::table_persist::set_core_status_mode(
+                    &self.backend,
+                    &super::mode_ctx_id(self.detached),
+                    mode.code(),
+                    cx,
+                );
+            }
         }
         self.health_filter = None;
         cx.notify();
@@ -573,7 +588,7 @@ impl CoreStatusView {
             return;
         }
         let widths_id = self.widths_id.clone();
-        let stored = crate::persistence::table_persist::visible(self.backend.read(cx), &widths_id);
+        let stored = self.block.visible(self.backend.read(cx), &widths_id);
         let mut set: HashSet<String> = match stored.as_ref() {
             None => order.iter().copied().map(str::to_string).collect(),
             Some(keys) => {
@@ -600,7 +615,8 @@ impl CoreStatusView {
             .filter(|column| set.contains(*column))
             .map(str::to_string)
             .collect();
-        crate::persistence::table_persist::set_visible(&self.backend, &widths_id, keys, cx);
+        self.block
+            .set_visible(&self.backend, Some(&self.sel_cores), &widths_id, keys, cx);
         cx.notify();
     }
 

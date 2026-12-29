@@ -51,7 +51,11 @@ fn alerts_should_rebuild(
     changed || step == GateStep::Rebuild || (step == GateStep::Repaint && has_unresolved_coin)
 }
 
+mod block;
+
+use crate::panels::instance::BlockCx;
 use model::{AlCol, AlertsViewState, ArmFilter, FigRow, KindFilter, sort_rows};
+use moon_core::config::presets::ids::BlockKind;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -89,6 +93,7 @@ const NO_STRATEGY: &str = "—";
 
 /// Panel listing every figure drawn on this group's cores.
 pub struct AlertsPanel {
+    block: crate::persistence::table_persist::TableBinding,
     backend: Entity<Backend>,
     group: String,
     /// Filters, sort and visible columns — everything persisted about the view.
@@ -125,6 +130,9 @@ pub struct AlertsPanel {
     /// Last persisted column order, so a resize or selection notification does not dump the dock
     /// unless the order actually changed.
     col_order_cache: Vec<SharedString>,
+    /// Original dock fields stay dormant while an entry owns the table.
+    dock_order: Vec<SharedString>,
+    dock_columns: u32,
     /// Context-qualified column-storage ID: `alerts-table:dock` or `alerts-table:win`.
     widths_id: String,
     /// Dock area used by the detach button, assigned in `on_added_to`.
@@ -146,6 +154,8 @@ impl crate::controls::CoreComboHost for AlertsPanel {
 
     /// Refresh the alert rows against the new filter.
     fn after_core_selection_change(&mut self, cx: &mut Context<Self>) {
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         self.refresh(cx);
     }
 }
@@ -158,7 +168,13 @@ impl AlertsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(backend, group, None, window, cx)
+        Self::for_block(
+            backend,
+            BlockCx::first(BlockKind::Figures, &group),
+            None,
+            window,
+            cx,
+        )
     }
 
     /// Reconstructs the panel from `docks.json`, replaying the persisted view state.
@@ -169,7 +185,13 @@ impl AlertsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(backend, group, Some(info), window, cx)
+        Self::for_block(
+            backend,
+            BlockCx::first(BlockKind::Figures, &group),
+            Some(info),
+            window,
+            cx,
+        )
     }
 
     /// The one constructor both entry points end in.
@@ -177,9 +199,9 @@ impl AlertsPanel {
     /// Written as one function rather than as `restored` calling `new` and fixing it up, because
     /// that shape rebuilt the whole row set twice on every restored panel — once for the default
     /// view and again for the saved one — and each rebuild takes the market-source lock per core.
-    fn build(
+    pub(crate) fn for_block(
         backend: Entity<Backend>,
-        group: String,
+        block: BlockCx,
         info: Option<&PanelInfo>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -229,7 +251,8 @@ impl AlertsPanel {
         let display_time_revision = backend.read(cx).display_time_revision.clone();
         cx.observe(&display_time_revision, |_this, _revision, cx| cx.notify())
             .detach();
-        let widths_id = crate::persistence::table_persist::ctx_id(TABLE_ID, false);
+        let group = block.group.clone();
+        let widths_id = block.table_id(TABLE_ID, false);
         let saved_widths = floored_widths(crate::persistence::table_persist::saved(
             backend.read(cx),
             &widths_id,
@@ -243,6 +266,15 @@ impl AlertsPanel {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
             // Compared against the borrow; the clone happens only when it really moved, and this
             // fires on every frame of a width drag.
+            if this.block.save_order(
+                &this.backend,
+                Some(&this.sel_cores),
+                &state,
+                &mut this.col_order_cache,
+                cx,
+            ) {
+                return;
+            }
             if this.widths_id.ends_with(":win") {
                 crate::persistence::table_persist::persist_order(
                     &this.backend,
@@ -253,12 +285,14 @@ impl AlertsPanel {
                 );
             } else if state.read(cx).column_order != this.col_order_cache {
                 this.col_order_cache = state.read(cx).column_order.clone();
+                this.dock_order.clone_from(&this.col_order_cache);
                 let view = cx.entity();
                 cx.defer(move |app| Self::persist(&view, app));
             }
         })
         .detach();
         let mut this = Self {
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             group,
             view: info.map(view_from_info).unwrap_or_default(),
@@ -273,12 +307,14 @@ impl AlertsPanel {
             settings_for: None,
             table_state,
             col_order_cache: Vec::new(),
+            dock_order: Vec::new(),
+            dock_columns: 0,
             widths_id,
             dock: None,
             focus: cx.focus_handle(),
         };
         // A per-context visible-column set in shared storage outranks the one in `docks.json`.
-        this.apply_ctx_columns(cx);
+        this.dock_columns = this.view.columns;
         let order = info
             .or_else(|| {
                 this.backend
@@ -286,20 +322,14 @@ impl AlertsPanel {
                     .dock_states
                     .get(&this.group)?
                     .hidden
-                    .get("Alerts")
+                    .get(&this.block.name)
                     .map(|p| &p.info)
             })
             .map(column_order_from_info)
             .unwrap_or_default();
-        if !order.is_empty() {
-            this.col_order_cache = order.clone();
-            this.table_state.update(cx, |s, _| s.column_order = order);
-        }
-        // A panel created while a filter is on air joins it, so a detached or restored tab is not
-        // the one surface still showing every core.
-        this.adopt_broadcast_core_filter(cx);
-        this.reload(cx);
-        this.sync_table_sort(cx);
+        this.dock_order = order;
+        this.observe_block(cx);
+        this.set_block(this.block.clone(), cx);
         this
     }
 
@@ -527,7 +557,14 @@ impl AlertsPanel {
                 // canonical order costs a manual arrangement that the toggle was already redrawing.
                 this.col_order_cache.clear();
                 this.table_state.update(cx, |s, _| s.column_order.clear());
-                if this.widths_id.ends_with(":win") {
+                if this.block.writes_block(this.backend.read(cx)) {
+                    this.block
+                        .edit_table(&this.backend, Some(&this.sel_cores), cx, |table| {
+                            if let Some(columns) = &mut table.columns {
+                                columns.order.clear();
+                            }
+                        });
+                } else if this.widths_id.ends_with(":win") {
                     crate::persistence::table_persist::set_order(
                         &this.backend,
                         &this.widths_id,
@@ -538,6 +575,18 @@ impl AlertsPanel {
                 this.save_ctx_columns(cx);
             }
             if sort_changed {
+                if this.block.writes_block(this.backend.read(cx)) {
+                    let sort = moon_core::config::TableSortPreference {
+                        column: this.view.sort.key().into(),
+                        ascending: this.view.sort_asc,
+                    };
+                    crate::persistence::table_persist::set_sort(
+                        &this.backend,
+                        &this.widths_id,
+                        Some(sort),
+                        cx,
+                    );
+                }
                 this.sync_table_sort(cx);
             }
             if rows_changed {
@@ -565,9 +614,7 @@ impl AlertsPanel {
 
     /// Applies a saved per-context visible-column set, when it holds recognized keys.
     fn apply_ctx_columns(&mut self, cx: &App) {
-        if let Some(keys) =
-            crate::persistence::table_persist::visible(self.backend.read(cx), &self.widths_id)
-        {
+        if let Some(keys) = self.block.visible(self.backend.read(cx), &self.widths_id) {
             let mask = keys
                 .iter()
                 .filter_map(|k| AlCol::from_key(k))
@@ -590,7 +637,13 @@ impl AlertsPanel {
             .iter()
             .map(|c| c.key().to_string())
             .collect();
-        crate::persistence::table_persist::set_visible(&self.backend, &self.widths_id, keys, cx);
+        self.block.set_visible(
+            &self.backend,
+            Some(&self.sel_cores),
+            &self.widths_id,
+            keys,
+            cx,
+        );
     }
 
     /// Dumps the dock layout so the view state survives a reopen. View changes emit no `DockEvent`,
@@ -630,7 +683,7 @@ impl AlertsPanel {
         } else {
             RetainedCoreScope::Explicit(&retained)
         };
-        b.effective_workspace_scope(&self.group, retained)
+        self.block.scope(b, retained)
     }
 
     /// Toggle the retained Classic core filter, or do nothing while Auto owns the selector.
@@ -654,6 +707,8 @@ impl AlertsPanel {
         if !crate::controls::toggle_core_selection(&mut self.sel_cores, id) {
             return;
         }
+        self.block
+            .save_selection(&self.backend, &mut self.sel_cores, cx);
         self.refresh(cx);
     }
 
@@ -670,6 +725,9 @@ impl AlertsPanel {
     /// Returns:
     ///     Nothing; a broadcast about other groups and an unchanged selection both refresh nothing.
     fn adopt_broadcast_core_filter(&mut self, cx: &mut Context<Self>) {
+        if self.block.entry(self.backend.read(cx)).is_some() {
+            return;
+        }
         let broadcast = self.backend.read(cx).core_filter().clone();
         // Nothing published and nothing retained: leave before paying for the group's core list.
         if broadcast.is_empty() && self.sel_cores.is_empty() {
@@ -713,6 +771,8 @@ impl AlertsPanel {
             .map(|(id, _)| id)
             .collect();
         if crate::controls::toggle_exchange_cores(&mut self.sel_cores, &available, exchange_cores) {
+            self.block
+                .save_selection(&self.backend, &mut self.sel_cores, cx);
             self.refresh(cx);
         }
     }
@@ -725,23 +785,8 @@ impl AlertsPanel {
     /// Switches a newly created detached panel to the `:win` column-storage context, so a docked
     /// tab and a window keep separate widths and column sets.
     pub(crate) fn mark_table_detached(&mut self, cx: &mut Context<Self>) {
-        self.widths_id = crate::persistence::table_persist::ctx_id(TABLE_ID, true);
-        let saved = floored_widths(crate::persistence::table_persist::saved(
-            self.backend.read(cx),
-            &self.widths_id,
-        ));
-        self.apply_ctx_columns(cx);
-        self.col_order_cache = crate::persistence::table_persist::restored_order(
-            self.backend.read(cx),
-            &self.widths_id,
-            &AlCol::ALL.map(AlCol::key),
-        );
-        self.table_state.update(cx, |s, c| {
-            s.column_widths = saved;
-            s.column_order = self.col_order_cache.clone();
-            c.notify();
-        });
-        self.refresh(cx);
+        self.widths_id = self.block.table_id(TABLE_ID, true);
+        self.set_block(self.block.clone(), cx);
     }
 }
 
@@ -868,6 +913,16 @@ impl Panel for AlertsPanel {
         crate::persistence::panel_meta::panel_title(self.panel_name())
     }
     fn dump(&self, cx: &App) -> PanelState {
+        let owned = self.block.owns_display();
+        let mut view = self.view;
+        if owned {
+            view.columns = self.dock_columns;
+        }
+        let order = if owned {
+            &self.dock_order
+        } else {
+            &self.table_state.read(cx).column_order
+        };
         PanelState {
             panel_name: "Alerts".to_string(),
             children: Vec::new(),
@@ -878,16 +933,12 @@ impl Panel for AlertsPanel {
                 // Stable keys rather than an enum index, so the column list may be reordered.
                 "sort": self.view.sort.key(),
                 "sort_asc": self.view.sort_asc,
-                "columns": self
-                    .view
+                "columns": view
                     .visible_columns()
                     .iter()
                     .map(|c| c.key())
                     .collect::<Vec<_>>(),
-                "column_order": self
-                    .table_state
-                    .read(cx)
-                    .column_order
+                "column_order": order
                     .iter()
                     .map(|k| k.to_string())
                     .collect::<Vec<_>>(),
@@ -909,11 +960,11 @@ impl Panel for AlertsPanel {
     ) -> Option<Vec<AnyElement>> {
         Some(vec![
             crate::persistence::table_persist::reset_button(
-                "alerts-reset-widths",
+                self.block.element_id("alerts-reset-widths"),
                 &self.table_state,
             ),
             crate::panels::detach_button(
-                "Alerts",
+                self.block.name.clone(),
                 self.group.clone(),
                 self.backend.clone(),
                 self.dock.clone(),
@@ -957,7 +1008,7 @@ impl Render for AlertsPanel {
             .min_h(px(0.0))
             .child(self.table(p, cx));
         v_flex()
-            .id("alerts-panel")
+            .id(self.block.element_id("alerts-panel"))
             .size_full()
             // The same surface every other table panel sits on. It used to be `shell`, which is
             // half a tone off and reads as a different panel next to Orders or Report.
@@ -967,7 +1018,9 @@ impl Render for AlertsPanel {
             .font_family(design::mono())
             .text_size(design::t_body(cx))
             .track_focus(&self.focus)
-            .child(self.toolbar(cx))
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(self.toolbar(cx))
+            })
             // The hairline Orders and Report draw between their filters and their table.
             .child(design::panel_rule(
                 cx,

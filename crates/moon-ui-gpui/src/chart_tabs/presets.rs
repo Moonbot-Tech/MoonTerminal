@@ -13,6 +13,18 @@ use moon_core::market::CandleViewCfg;
 use super::{ChartTabs, common::StackSetting};
 use crate::persistence::chart_persist::{self, ChartTabSpec};
 
+/// Expand a preset view without inventing values for missing switches.
+pub(super) fn kind_settings(view: &KindView) -> Vec<StackSetting> {
+    let mut values = vec![
+        StackSetting::CandleView(view.candle_view),
+        StackSetting::Graphics(view.chart_graphics),
+        StackSetting::Labels((*view.chart_labels).clone()),
+    ];
+    values.extend(view.orderbook_enabled.map(StackSetting::Orderbook));
+    values.extend(view.show_zone.map(StackSetting::ShowZone));
+    values
+}
+
 /// Use the same inheritance for live stacks and saved routes. A migration-only candle
 /// switch must never reach the portable chart codec.
 pub(crate) fn kind_view(
@@ -33,6 +45,19 @@ pub(crate) fn kind_view(
         orderbook_enabled: Some(orderbook.unwrap_or(true)),
         show_zone: Some(zone.unwrap_or(true)),
     }
+}
+
+/// Snapshot the actual stack, including values inherited before a preset supplied a view.
+pub(super) fn stack_view(stack: &super::AddChartStack, layout: &WindowLayout) -> KindView {
+    kind_view(
+        layout,
+        stack.default_kind(),
+        stack.candle_view(),
+        stack.chart_graphics(),
+        stack.chart_labels(),
+        stack.orderbook_enabled(),
+        stack.show_zone(),
+    )
 }
 
 /// The display settings of one docked tab.
@@ -96,7 +121,11 @@ pub(crate) fn additions(
     let mut result = Vec::new();
     let local = || {
         specs.iter().filter(|s| {
-            s.group == group && s.num != 0 && s.detached.is_none() && s.compare_anchor.is_none()
+            s.host == chart_persist::FIRST_HOST
+                && s.group == group
+                && s.num != 0
+                && s.detached.is_none()
+                && s.compare_anchor.is_none()
         })
     };
     if wanted.contains(&TabKind::Add) && !present.contains(&TabKind::Add) {
@@ -105,7 +134,7 @@ pub(crate) fn additions(
         } else {
             let used: std::collections::HashSet<_> = specs
                 .iter()
-                .filter(|s| s.group == group)
+                .filter(|s| s.host == chart_persist::FIRST_HOST && s.group == group)
                 .map(|s| s.num)
                 .collect();
             if let Some(n) = (1..=u32::MAX).find(|n| !used.contains(n)) {
@@ -136,16 +165,7 @@ fn settings(view: &ChartViews, main: bool, kind: ChartTabKind) -> Option<Vec<Sta
     } else {
         &view.add_to
     };
-    let mut values = Vec::new();
-    if let Some(k) = source {
-        values.extend([
-            StackSetting::CandleView(k.candle_view),
-            StackSetting::Graphics(k.chart_graphics),
-            StackSetting::Labels((*k.chart_labels).clone()),
-        ]);
-        values.extend(k.orderbook_enabled.map(StackSetting::Orderbook));
-        values.extend(k.show_zone.map(StackSetting::ShowZone));
-    }
+    let mut values = source.as_ref().map(kind_settings).unwrap_or_default();
     if main {
         values.extend(view.main_detects.map(StackSetting::MainDetects));
     }
@@ -154,15 +174,24 @@ fn settings(view: &ChartViews, main: bool, kind: ChartTabKind) -> Option<Vec<Sta
 
 /// Closed Auto groups have no live strip to update. Preserve every other spec field.
 pub(crate) fn update_closed(specs: &mut Vec<ChartTabSpec>, group: &str, view: &ChartViews) -> bool {
-    if !specs.iter().any(|s| s.group == group && s.num == 0)
+    if !specs
+        .iter()
+        .any(|s| s.host == chart_persist::FIRST_HOST && s.group == group && s.num == 0)
         && (view.main.is_some() || view.main_detects.is_some())
     {
-        chart_persist::upsert(specs, group, 0, &ChartBucket::Shared, |_| {});
+        chart_persist::upsert(
+            specs,
+            group,
+            chart_persist::FIRST_HOST,
+            0,
+            &ChartBucket::Shared,
+            |_| {},
+        );
     }
     let mut changed = false;
     for spec in specs
         .iter_mut()
-        .filter(|s| s.group == group && s.detached.is_none())
+        .filter(|s| s.host == chart_persist::FIRST_HOST && s.group == group && s.detached.is_none())
     {
         if let Some(values) = settings(view, spec.num == 0, super::apply_all::spec_kind(spec)) {
             for setting in values {
@@ -192,12 +221,33 @@ impl ChartTabs {
     pub(super) fn restore_pending_preset_tabs(&mut self, cx: &mut Context<Self>) {
         let pending = self.backend.update(cx, |b, _| {
             let mode = b.workspace_mode(&self.group);
-            let pending = b.presets_writable && take_pending_add(&mut b.presets, &self.group, mode);
+            let pending = b.presets_writable
+                && if self.host == chart_persist::FIRST_HOST {
+                    take_pending_add(&mut b.presets, &self.group, mode)
+                } else {
+                    b.presets.groups.get_mut(&self.group).is_some_and(|g| {
+                        let live = match mode {
+                            moon_core::config::WorkspaceMode::Classic => &mut g.live_manual,
+                            moon_core::config::WorkspaceMode::AutoTrading => &mut g.live_auto,
+                        };
+                        live.pending_add.remove(&self.host)
+                    })
+                };
             b.presets_dirty |= pending;
             pending
         });
-        if pending {
+        if !pending {
+            return;
+        }
+        if self.host == chart_persist::FIRST_HOST {
             self.add_preset_tabs(&[TabKind::Add], cx);
+        } else if self.add.is_empty() {
+            let bucket = ChartBucket::Shared;
+            let panel = self.restored_add_stack(1, bucket.clone(), cx);
+            self.watch_regular_stack_target(&panel, cx);
+            self.add.push((1, bucket, panel));
+            self.sync_inactive_chart_visibility(cx);
+            cx.notify();
         }
     }
 
@@ -215,7 +265,7 @@ impl ChartTabs {
         if self.custom.iter().any(|(n, b, s)| {
             s.read(cx).default_kind() != ChartTabKind::Compare
                 && specs.iter().any(|spec| {
-                    spec.matches(&self.group, *n, b)
+                    spec.matches(&self.group, &s.read(cx).origin_host, *n, b)
                         && spec.custom_coins.as_ref().is_some_and(|c| !c.is_empty())
                 })
         }) {
@@ -230,6 +280,20 @@ impl ChartTabs {
         representative(self.tab_views(cx), self.main.read(cx).main_detects_on())
     }
 
+    /// Resolve Main's live view without looking up a spec that may predate the current stack.
+    pub(super) fn main_view(&self, cx: &App) -> KindView {
+        let main = self.main.read(cx);
+        kind_view(
+            &self.backend.read(cx).layout,
+            main.default_kind(),
+            main.candle_view(),
+            main.chart_graphics(),
+            main.chart_labels(),
+            main.orderbook_enabled(),
+            main.show_zone(),
+        )
+    }
+
     /// Main, then the active stack, then the others in strip order.
     pub(crate) fn tab_views(&self, cx: &App) -> Vec<TabView> {
         let layout = &self.backend.read(cx).layout;
@@ -238,15 +302,7 @@ impl ChartTabs {
         let mut tabs = vec![TabView {
             main: true,
             kind,
-            view: kind_view(
-                layout,
-                kind,
-                main.candle_view(),
-                main.chart_graphics(),
-                main.chart_labels(),
-                main.orderbook_enabled(),
-                main.show_zone(),
-            ),
+            view: self.main_view(cx),
         }];
         let active = self.active_stack();
         let stacks = self.add.iter().chain(&self.custom).map(|(_, _, s)| s);
@@ -256,15 +312,7 @@ impl ChartTabs {
             TabView {
                 main: false,
                 kind,
-                view: kind_view(
-                    layout,
-                    kind,
-                    stack.candle_view(),
-                    stack.chart_graphics(),
-                    stack.chart_labels(),
-                    stack.orderbook_enabled(),
-                    stack.show_zone(),
-                ),
+                view: stack_view(stack, layout),
             }
         }));
         tabs
@@ -282,10 +330,7 @@ impl ChartTabs {
             match addition {
                 Addition::Add(n, bucket) => {
                     if self.add_stack(n, &bucket).is_some()
-                        || self
-                            .detached
-                            .iter()
-                            .any(|(id, b, _)| *id == n && b == &bucket)
+                        || self.detached_slot(&self.host, n, &bucket, cx).is_some()
                     {
                         continue;
                     }

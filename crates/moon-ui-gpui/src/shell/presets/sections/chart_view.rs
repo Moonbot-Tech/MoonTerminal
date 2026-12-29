@@ -19,7 +19,11 @@ pub(in crate::shell::presets) fn closed_tabs(
     let blank = ChartTabSpec::new(group.to_owned(), 0, ChartBucket::Shared);
     let mut docked: Vec<_> = specs
         .iter()
-        .filter(|s| s.group == group && s.detached.is_none())
+        .filter(|s| {
+            s.host == crate::persistence::chart_persist::FIRST_HOST
+                && s.group == group
+                && s.detached.is_none()
+        })
         .collect();
     if docked.iter().all(|s| s.num != 0) {
         docked.push(&blank);
@@ -53,7 +57,12 @@ pub(in crate::shell::presets) fn saved(
 ) -> ChartViews {
     let main_detects = specs
         .iter()
-        .find(|s| s.group == group && s.detached.is_none() && s.num == 0)
+        .find(|s| {
+            s.host == crate::persistence::chart_persist::FIRST_HOST
+                && s.group == group
+                && s.detached.is_none()
+                && s.num == 0
+        })
         .and_then(|s| s.main_detects);
     representative(
         closed_tabs(group, layout, specs),
@@ -70,6 +79,15 @@ pub(crate) fn apply_views(
     keep_tabs: bool,
     cx: &mut App,
 ) {
+    if crate::chart_tabs::blocks::chart(
+        backend.read(cx),
+        group,
+        crate::persistence::chart_persist::FIRST_HOST,
+    )
+    .is_some()
+    {
+        return;
+    }
     if let Some(tabs) = chart_tabs::strip(backend, group, cx) {
         tabs.update(cx, |tabs, app| {
             if keep_tabs {

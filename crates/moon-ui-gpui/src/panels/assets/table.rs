@@ -237,7 +237,8 @@ impl AssetsView {
     ///
     /// Global and Classic group views expose the retained multi-selection. Group Auto renders a
     /// non-interactive pinned scope chip naming the effective workspace label instead of the
-    /// selector, leaving Classic state unchanged.
+    /// selector, leaving Classic state unchanged. Classic counts the available members of
+    /// the retained pick, even when none remain.
     ///
     /// Args:
     ///     cores: Scoped cores in canonical display order.
@@ -246,7 +247,10 @@ impl AssetsView {
     /// Returns:
     ///     Interactive retained-scope selector or non-interactive pinned scope chip.
     pub(super) fn core_combo(&self, cores: &OrderedCores, cx: &Context<Self>) -> impl IntoElement {
-        let scope = self.effective_scope(self.backend.read(cx));
+        let b = self.backend.read(cx);
+        let scope = self
+            .effective_scope(b)
+            .map(|scope| self.block.header_scope(b, scope));
         let workspace_owned = scope
             .as_ref()
             .is_some_and(EffectiveCoreScope::is_workspace_owned);
@@ -255,9 +259,11 @@ impl AssetsView {
             .map(|scope| scope.ids().iter().copied().collect())
             .unwrap_or_default();
         let pinned_label = scope.as_ref().and_then(|scope| match scope.label() {
-            crate::workspace::EffectiveScopeLabel::Overview => {
-                Some(t!("workspace.overview").to_string())
-            }
+            crate::workspace::EffectiveScopeLabel::Overview => Some(self.block.overview_label(
+                b,
+                scope.ids(),
+                |n| t!("assets.cores_n", n = n).to_string(),
+            )),
             crate::workspace::EffectiveScopeLabel::Core(core) => cores
                 .iter()
                 .find(|(id, _)| *id == core)
@@ -288,6 +294,8 @@ impl AssetsView {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 crate::controls::PINNED_SCOPE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&label);
             crate::panels::pinned_scope_host("assets-core-tip", "assets-core", label, width, p, cx)
         } else {
             let view = cx.entity();
@@ -302,7 +310,12 @@ impl AssetsView {
                 selection,
                 crate::controls::CoreAllRowMode::ImplicitOrComplete,
                 t!("assets.all_cores").to_string(),
-                |n| t!("assets.cores_n", n = n).to_string(),
+                |n| {
+                    let label = t!("assets.cores_n", n = n).to_string();
+                    #[cfg(test)]
+                    crate::panels::common::tests::record_scope_label(&label);
+                    label
+                },
                 170.0,
                 extras,
                 cx,
@@ -344,6 +357,16 @@ impl AssetsView {
     /// [`super::balances::summary_group`]).
     pub(super) fn footer(&self, cx: &Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
+        let b = self.backend.read(cx);
+        if let Some(scope) = self.effective_scope(b)
+            && let Some(message) = self.block.missing(b, &scope)
+        {
+            return crate::panels::footer_row(cx).overflow_hidden().child(
+                crate::panels::common::whole_rows::figure(
+                    crate::panels::footer_caption(message, p, cx).flex_none(),
+                ),
+            );
+        }
         let count = self.cached_entries.len();
         let excluded = self.cached_value_excluded;
         // Σ is muted the moment it stops covering every counted row, and becomes a dash when it
@@ -377,25 +400,31 @@ impl AssetsView {
                         p,
                         cx,
                     ))
-                    .child(crate::panels::footer_value(format!("{count}"), p, cx))
-                    .child(super::balances::amount(
-                        format!("Σ {sigma}"),
-                        if excluded == 0 {
-                            p.text_soft
-                        } else {
-                            p.text_muted
-                        },
-                        cx,
+                    .child(crate::panels::common::whole_rows::figure(
+                        crate::panels::footer_value(format!("{count}"), p, cx).flex_none(),
+                    ))
+                    .child(crate::panels::common::whole_rows::figure(
+                        super::balances::amount(
+                            format!("Σ {sigma}"),
+                            if excluded == 0 {
+                                p.text_soft
+                            } else {
+                                p.text_muted
+                            },
+                            cx,
+                        ),
                     )),
             )
             .child(div().flex_1())
             .child(design::vline(cx, 12.0, p.border))
-            .child(super::balances::summary_group(
-                &self.cached_aggs,
-                &HashSet::new(),
-                self.cached_scope_marker.as_ref(),
-                cx.entity().downgrade(),
-                cx,
+            .child(crate::panels::common::whole_rows::figure(
+                super::balances::summary_group(
+                    &self.cached_aggs,
+                    &HashSet::new(),
+                    self.cached_scope_marker.as_ref(),
+                    cx.entity().downgrade(),
+                    cx,
+                ),
             ))
     }
 
@@ -1330,12 +1359,13 @@ pub(super) fn assets_table(
     let p = MoonPalette::active(cx);
     let row_cols = visible.clone();
 
-    crate::panels::common::data_table_host(
+    crate::panels::common::whole_rows::host(
         SharedString::from(format!("{id}-host")),
         empty,
         empty_msg,
         p,
         cx,
+        None,
         MoonDataTable::new(id, row_count, move |ix, _window, app| {
             let e = &table_rows[ix];
             // Hyperliquid orders and catalog markets use indexed names such as `@151`, while

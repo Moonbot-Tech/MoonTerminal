@@ -18,6 +18,7 @@ impl MainChartStack {
     pub(in crate::chart_tabs) fn new(
         backend: Entity<Backend>,
         group: String,
+        host: String,
         focus_open: Option<(CoreId, String)>,
         epoch: f64,
         theme: ChartTheme,
@@ -26,6 +27,7 @@ impl MainChartStack {
         let mut this = Self {
             backend,
             group,
+            host,
             epoch,
             theme,
             charts: Vec::new(),
@@ -63,6 +65,7 @@ impl MainChartStack {
             max_charts_evict: None,
             measured: Rc::new(Cell::new(Size::default())),
             host_visible: true,
+            applied_visible: HashSet::new(),
             scroll: MoonVirtualListScrollHandle::new(),
         };
         if let Some((core, market)) = focus_open {

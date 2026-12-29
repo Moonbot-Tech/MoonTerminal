@@ -17,8 +17,8 @@ impl EventEmitter<ChartRested> for Backend {}
 /// Watches for one pause of the pointer over one chart.
 #[derive(Default)]
 pub(super) struct PointerRest {
-    /// The pointer moved since the running wait began.
-    moved: bool,
+    /// Executor time also follows the deterministic test clock.
+    deadline: Option<std::time::Instant>,
     /// The running wait; dropping it cancels the rest.
     wait: Option<Task<()>>,
 }
@@ -31,19 +31,30 @@ impl PointerRest {
 }
 
 impl ChartPanel {
+    /// A virtual stack keeps offscreen children alive after their scene has been hidden.
+    pub(crate) fn accepts_pointer_rest(&self) -> bool {
+        self.scene_visible
+    }
+
     /// Count one pointer move over the chart. It runs at the mouse-move rate, so a wait already
     /// running is only told to start over.
     pub(super) fn note_pointer_move(&mut self, cx: &mut Context<Self>) {
-        self.pointer_rest.moved = true;
+        let executor = cx.background_executor().clone();
+        let mut deadline = executor.now() + HOVER_DWELL;
+        self.pointer_rest.deadline = Some(deadline);
         if self.pointer_rest.wait.is_some() {
             return;
         }
-        let executor = cx.background_executor().clone();
         self.pointer_rest.wait = Some(cx.spawn(async move |this, cx| {
             loop {
-                executor.timer(HOVER_DWELL).await;
+                executor
+                    .timer(deadline.saturating_duration_since(executor.now()))
+                    .await;
                 let waiting = this.update(cx, |this, cx| {
-                    if std::mem::take(&mut this.pointer_rest.moved) {
+                    if let Some(next) = this.pointer_rest.deadline
+                        && next > executor.now()
+                    {
+                        deadline = next;
                         return true;
                     }
                     this.pointer_rest.wait = None;

@@ -34,13 +34,32 @@ impl LogPanel {
         sources: &[LogSourceItem],
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let (effective_source, _, workspace_owned) =
+        let b = self.backend.read(cx);
+        let owned = self.uses_entry(b);
+        let live_only = self.live_only(b);
+        let (mut effective_source, _, workspace_owned) =
             self.effective_selection(self.backend.read(cx));
         let venues = self.backend.read(cx).session.core_venues();
-        let cur = sources
-            .iter()
-            .find(|s| s.source == effective_source)
-            .map(|s| s.display.clone())
+        let scope = (owned && effective_source == LogSource::Aggregate)
+            .then(|| self.block.scope(b, RetainedCoreScope::All));
+        let count = scope
+            .as_ref()
+            .and_then(|scope| self.block.overview_count(b, scope.ids()));
+        // Only the caption follows the rail when it excludes the configured rows.
+        if workspace_owned
+            && let Some(scope) = scope
+            && let EffectiveScopeLabel::Core(id) = self.block.header_scope(b, scope).label()
+        {
+            effective_source = LogSource::Core(id);
+        }
+        let cur = count
+            .map(|n| t!("common.core_pick.group_cores_n", n = n).to_string())
+            .or_else(|| {
+                sources
+                    .iter()
+                    .find(|s| s.source == effective_source)
+                    .map(|s| s.display.clone())
+            })
             .unwrap_or_else(|| match &effective_source {
                 LogSource::Core(core) => format!("#{core}"),
                 // A live member captions the full venue — its DEX suffix included, and its own
@@ -66,6 +85,8 @@ impl LogPanel {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 SOURCE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&cur);
             return crate::panels::pinned_scope_host(
                 "log-source-tip",
                 "log-source",
@@ -87,11 +108,14 @@ impl LogPanel {
         let mut items = Vec::with_capacity(sources.len() + sections.len() + 1);
         for (index, item) in sources
             .iter()
-            .filter(|item| !matches!(item.source, LogSource::Core(_)))
+            .filter(|item| {
+                !matches!(item.source, LogSource::Core(_))
+                    && (!live_only || !matches!(item.source, LogSource::Local))
+            })
             .enumerate()
         {
             let source = item.source.clone();
-            let selected = source == effective_source;
+            let selected = source == effective_source && count.is_none();
             let item_view = view.clone();
             items.push(
                 MoonMenuItem::with_key(format!("ls-pseudo-{index}"), item.display.clone())
@@ -107,7 +131,7 @@ impl LogPanel {
         }
         for (section_index, (venue, members)) in sections.into_iter().enumerate() {
             let exchange_label = crate::controls::venue_section_label(venue);
-            if let Some(venue) = venue {
+            if let Some(venue) = venue.filter(|_| !live_only) {
                 let exchange = venue.id;
                 let selected = matches!(&effective_source, LogSource::Exchange(current) if *current == exchange);
                 let item_view = view.clone();

@@ -93,12 +93,13 @@ impl ReportPanel {
             )
             .into_any_element()
         };
-        crate::panels::common::data_table_host(
+        crate::panels::common::whole_rows::host(
             "rep-table-host",
             row_count == 0,
             empty_text,
             p,
             cx,
+            None,
             MoonDataTable::new("report-table", row_count, move |ri, _window, _app| {
                 columns::report_data_row(
                     ri,
@@ -159,6 +160,7 @@ impl ReportPanel {
         .into_any_element()
     }
 
+    /// Persist the copy's sort under its local table id without changing other Reports.
     pub(super) fn set_report_sort(&mut self, col: &str, sort_desc: bool, cx: &mut Context<Self>) {
         if self.sort_key == col && self.sort_desc == sort_desc {
             return;
@@ -170,13 +172,25 @@ impl ReportPanel {
             state.set_sort(col.to_string(), !sort_desc);
         });
         let sort_key = self.sort_key.clone();
-        schedule_report_preference(
-            cx,
-            ReportPreferenceWrite::Sort {
-                key: sort_key,
-                desc: sort_desc,
-            },
-        );
+        if self.block.writes_block(self.backend.read(cx)) {
+            crate::persistence::table_persist::set_sort(
+                &self.backend,
+                &self.widths_id,
+                Some(moon_core::config::TableSortPreference {
+                    column: sort_key,
+                    ascending: !sort_desc,
+                }),
+                cx,
+            );
+        } else {
+            schedule_report_preference(
+                cx,
+                ReportPreferenceWrite::Sort {
+                    key: sort_key,
+                    desc: sort_desc,
+                },
+            );
+        }
         self.request_requery(cx);
     }
 }
@@ -222,11 +236,11 @@ impl Panel for ReportPanel {
     ) -> Option<Vec<AnyElement>> {
         Some(vec![
             crate::persistence::table_persist::reset_button(
-                "report-reset-widths",
+                self.block.element_id("report-reset-widths"),
                 &self.table_state,
             ),
             crate::panels::detach_button(
-                "Report",
+                self.block.name.clone(),
                 self.group.clone(),
                 self.backend.clone(),
                 self.dock.clone(),
@@ -620,13 +634,29 @@ impl Render for ReportPanel {
         let marker = self.scope_marker(self.backend.read(cx));
         // The full-summary flag is on the snapshot, captured with its filter. A live scope read
         // here would label the previous totals with the selection the user just made.
-        let facts = totals::footer_facts(
+        let mut facts = totals::footer_facts(
             self.data.data().map(Arc::as_ref),
             matches!(self.data, LoadState::Failed(_)),
             &self.valuation_status,
             moon_core::util::now_unix_ms_i64(),
             marker.as_ref(),
         );
+        let b = self.backend.read(cx);
+        if let Some(scope) = self.report_scope(b)
+            && (scope.ids().is_empty() || self.data.data().is_none())
+            && let Some(message) = self.block.missing(b, &scope)
+        {
+            facts.essential = vec![totals::FooterFact {
+                text: message,
+                spelled: None,
+                tone: totals::FactTone::Soft,
+                bold: false,
+                tip: None,
+                section_start: false,
+            }];
+            facts.tail.clear();
+            facts.trailing.clear();
+        }
         let base_tip = totals::footer_tooltip(&facts);
         // The closing hint line lives in the tooltip only, never on the row itself.
         let tip: SharedString = match &marker {
@@ -655,6 +685,9 @@ impl Render for ReportPanel {
             };
             let el = div()
                 .id(index)
+                .when(fact.spelled.is_some() && index == 0, |el| {
+                    el.debug_selector(|| "report-total-count".into())
+                })
                 .flex_none()
                 .text_size(body)
                 .text_color(rgb(color))
@@ -693,12 +726,9 @@ impl Render for ReportPanel {
                 .items_center()
                 .gap_2()
                 .tooltip(crate::panels::common::text_tooltip(tip))
-                .children(
-                    group
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, fact)| fact_el(index, fact)),
-                )
+                .children(group.into_iter().enumerate().map(|(index, fact)| {
+                    crate::panels::common::whole_rows::figure(fact_el(index, fact))
+                }))
         };
         // Head and tail are DIRECT children of the row, never nested in a shared box. Nested, the
         // wrapper would take a zero flex basis and be allocated only the width the commands leave,
@@ -726,6 +756,7 @@ impl Render for ReportPanel {
                 .ml_auto()
         });
         let totals = crate::panels::footer_row(cx)
+            .overflow_hidden()
             .when(selection_actions.is_some(), |row| {
                 row.bg(rgba_from(p.accent, 0.08))
             })
@@ -748,7 +779,7 @@ impl Render for ReportPanel {
             .children(selection_actions);
 
         let root = v_flex()
-            .id("report-panel")
+            .id(self.block.element_id("report-panel"))
             .size_full()
             .relative()
             .track_focus(&self.focus)
@@ -779,7 +810,9 @@ impl Render for ReportPanel {
                     cx,
                 ))
             })
-            .child(filters)
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(filters)
+            })
             .child(design::panel_rule(
                 cx,
                 p,

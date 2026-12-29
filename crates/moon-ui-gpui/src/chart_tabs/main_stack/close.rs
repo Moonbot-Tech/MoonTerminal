@@ -29,6 +29,22 @@ impl MainChartStack {
         .detach();
     }
 
+    /// A tiled Main may have a rested chart other than its fullscreen selection.
+    pub(in crate::chart_tabs) fn close_shown(
+        &mut self,
+        pane: EntityId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = self.charts.iter().position(|e| e.panel.entity_id() == pane) else {
+            return false;
+        };
+        if !self.show_stack && self.active != Some(index) {
+            return false;
+        }
+        self.active = Some(index);
+        self.close_active(cx)
+    }
+
     /// Close the active Main chart for Escape in either fullscreen or tiled-stack presentation.
     /// Remaining charts return to stack view with the chart that replaced the removed slot active.
     ///

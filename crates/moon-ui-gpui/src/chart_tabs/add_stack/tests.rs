@@ -1,8 +1,20 @@
-//! Synthetic measurements of render-order ownership costs.
+//! Add stack behavior and synthetic measurements of render-order ownership costs.
 
 use std::hint::black_box;
 use std::rc::Rc;
 use std::time::Instant;
+
+impl super::AddChartStack {
+    /// Mount both entries before the first scroll.
+    pub(in crate::chart_tabs) fn show_both_tiles(&mut self, cx: &mut gpui::Context<Self>) {
+        self.sync_stack_visible_ordered(0..2, &[0, 1], cx);
+    }
+
+    /// Drive the same viewport callback as a vertical list with two unpinned charts.
+    pub(in crate::chart_tabs) fn show_second_tile(&mut self, cx: &mut gpui::Context<Self>) {
+        self.sync_stack_visible_ordered(1..2, &[0, 1], cx);
+    }
+}
 
 /// Measures the cost of copying chart slots versus sharing them across render closures.
 #[test]
@@ -74,3 +86,4 @@ fn probe_startup_chart_restore_lookups() {
 }
 
 mod closed_anchor;
+mod scroll;

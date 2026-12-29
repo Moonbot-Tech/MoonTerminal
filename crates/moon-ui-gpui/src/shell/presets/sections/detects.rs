@@ -13,14 +13,25 @@ impl SectionGlue for Detects {
 
     /// Read this group's current display settings.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
-        serde_json::to_value(cx.shell.backend.read(cx.app).detects_view.group(&cx.group)).ok()
+        let b = cx.shell.backend.read(cx.app);
+        if b.block_for_mode(&cx.group, "Detects", cx.mode)
+            .and_then(|e| e.settings.as_ref())
+            .is_some()
+        {
+            return None;
+        }
+        serde_json::to_value(b.detects_view.group(&cx.group)).ok()
     }
 
     /// Wake the panel even if only its card size changed.
     fn apply(&self, value: &Value, cx: &mut PresetCx<'_, '_>) -> ApplyReport {
         if let Ok(view) = serde_json::from_value(value.clone()) {
             cx.shell.backend.update(cx.app, |b, app| {
-                if b.detects_view.group(&cx.group) != view {
+                if b.block_for_mode(&cx.group, "Detects", cx.mode)
+                    .and_then(|e| e.settings.as_ref())
+                    .is_none()
+                    && b.detects_view.group(&cx.group) != view
+                {
                     b.detects_view.set_group(&cx.group, view);
                     b.detects_view_dirty = true;
                     app.notify();

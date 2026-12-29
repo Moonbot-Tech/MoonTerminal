@@ -3,6 +3,7 @@
 //! renderer lives in [`super::stack`].
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,6 +34,7 @@ use moon_core::session::CoreId;
 pub(crate) struct MainChartStack {
     backend: Entity<Backend>,
     group: String,
+    host: String,
     epoch: f64,
     theme: ChartTheme,
     charts: Vec<ChartStackEntry>,
@@ -116,6 +118,8 @@ pub(crate) struct MainChartStack {
     /// rendered stack is present. Prune and virtual-list callbacks AND this flag, so a hidden
     /// host cannot be switched back on by a local visibility update.
     host_visible: bool,
+    /// Visible panel identities at the last application, independent of speculative tile renders.
+    applied_visible: HashSet<EntityId>,
     scroll: MoonVirtualListScrollHandle,
 }
 

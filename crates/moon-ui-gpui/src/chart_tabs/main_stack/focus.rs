@@ -228,6 +228,7 @@ impl MainChartStack {
         if visible {
             self.sync_visibility(cx);
         } else {
+            self.applied_visible.clear();
             for entry in &self.charts {
                 entry.panel.update(cx, |panel, pcx| {
                     panel.set_main_stack_scroll(false);
@@ -245,11 +246,17 @@ impl MainChartStack {
     /// Returns:
     ///     Nothing. A hidden host forces every child off.
     pub(super) fn sync_visibility(&mut self, cx: &mut Context<Self>) {
+        if !self.show_stack || !self.host_visible {
+            self.applied_visible.clear();
+        }
         for (ix, entry) in self.charts.iter().enumerate() {
             // In a visible stack the virtual list owns visibility. Resetting every tile here
             // during detect ingest would cancel a live gesture on one that never left the frame.
             let visible = self.host_visible && Some(ix) == self.active;
             let stack_scroll = self.show_stack;
+            if !stack_scroll && visible {
+                self.applied_visible.insert(entry.panel.entity_id());
+            }
             entry.panel.update(cx, |panel, pcx| {
                 panel.set_main_stack_scroll(stack_scroll);
                 if !stack_scroll || !self.host_visible {
@@ -259,26 +266,45 @@ impl MainChartStack {
         }
     }
 
-    /// Apply one virtual-list window to stack-mode children, gated by the host.
-    ///
-    /// Args:
-    ///     range: Display indexes the virtual list currently paints.
-    ///     cx: Stack context used to update child panels.
-    ///
-    /// Returns:
-    ///     Nothing. Fullscreen ignores the window. A hidden host forces every child in the
-    ///     window off.
+    /// Reapply the range even when unchanged: measuring the first tile can wake its panel.
+    /// Only a change of visible identities needs another publication by the strip.
     pub(super) fn sync_stack_visible_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
         if !self.show_stack {
             return;
         }
+        let mut applied = HashSet::new();
         for (ix, entry) in self.charts.iter().enumerate() {
             let visible = self.host_visible && range.contains(&ix);
+            if visible {
+                applied.insert(entry.panel.entity_id());
+            }
             entry.panel.update(cx, |panel, pcx| {
                 panel.set_main_stack_scroll(true);
                 panel.set_scene_visible(visible, pcx);
             });
         }
+        if self.applied_visible != applied {
+            self.applied_visible = applied;
+            cx.notify();
+        }
+    }
+
+    /// Take open markets out of a parked host without invoking a user's close operation.
+    pub(in crate::chart_tabs) fn take_markets(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Vec<(CoreId, String)> {
+        let markets = self
+            .charts
+            .drain(..)
+            .filter(|e| !e.vacated)
+            .map(|e| (e.core, e.market))
+            .collect();
+        self.active = None;
+        self.show_stack = false;
+        self.sync_compare(cx);
+        self.publish(cx);
+        markets
     }
 
     /// Publish the non-vacant markets currently open in this Main stack.
@@ -299,8 +325,9 @@ impl MainChartStack {
             .filter(|e| !e.vacated)
             .map(|e| (e.core, e.market.clone()))
             .collect();
-        self.backend
-            .update(cx, |b, _| b.set_main_open_markets(&self.group, open));
+        self.backend.update(cx, |b, _| {
+            b.publish_open_markets(&self.group, &self.host, open)
+        });
     }
 
     /// Republish everything derived from which charts exist and which one is selected.

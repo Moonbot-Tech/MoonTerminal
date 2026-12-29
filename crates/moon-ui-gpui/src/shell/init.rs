@@ -81,12 +81,19 @@ impl Shell {
             .get(&group)
             .filter(|s| is_compatible_version(s.dock.version))
             .map(|s| {
-                let fit = super::presets::DockFit::restored(&s.shares);
+                let fit = (!super::presets::bridge::marked(
+                    &backend.read(cx).presets,
+                    &group,
+                    moon_core::config::presets::PresetMode::Manual,
+                ))
+                .then(|| super::presets::DockFit::restored(&s.shares));
                 (s.dock.clone(), fit)
             });
 
         if let Some((state, fit)) = saved {
-            backend.update(cx, |b, _| b.manual_fits.insert(group.clone(), fit));
+            if let Some(fit) = fit {
+                backend.update(cx, |b, _| b.manual_fits.insert(group.clone(), fit));
+            }
             dock.update(cx, |area, cx| {
                 if let Err(e) = area.load(state, window, cx) {
                     log::warn!(
@@ -242,6 +249,18 @@ impl Shell {
         })
         .detach();
 
+        cx.subscribe(
+            &backend,
+            |this, _, event: &super::presets::AutoDockCopied, _| {
+                this.copy_editor_projection(
+                    moon_core::config::presets::PresetMode::Auto,
+                    &event.source,
+                    &event.copy,
+                );
+            },
+        )
+        .detach();
+
         // Shared Auto topology, rail width and rail folds have a separate channel: edits in one
         // group must update every other open Auto Shell without waking all scoped panel queries.
         let auto_layout_revision = backend.read(cx).auto_workspace_layout_revision();
@@ -279,8 +298,16 @@ impl Shell {
             window,
             |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
+                    if this.backend.read(cx).presets.live_auto.engine.is_some() {
+                        this.sync_editor_auto(event.0.clone(), None, true, window, cx);
+                        this.backend
+                            .update(cx, |b, _| b.set_auto_dock_shares(Vec::new()));
+                        return;
+                    }
                     this.sync_auto_dock_topology(None, window, cx);
+                    // Refit the initiating window's pixels to this window's shares.
                     this.auto_fit.remember_preset(&event.0);
+                    this.refit_dock(window, cx);
                     this.save_auto_shares(cx);
                     this.dock.update(cx, |dock, app| {
                         super::presets::sections::manual_dock::activate_layout(
@@ -321,6 +348,7 @@ impl Shell {
                         return;
                     }
                     DockEvent::PanelActivated { panel_name } => {
+                        this.remember_editor_tab(panel_name, cx);
                         if let Some(panel_name) = super::workspace::auto_workspace_tab_to_persist(
                             auto,
                             this.applying_auto_topology,
@@ -365,10 +393,14 @@ impl Shell {
                         if this.dock_dragging.get() && !cx.has_active_drag() {
                             return;
                         }
+                        this.sync_chart_hosts(cx);
                         if this.picker.invalidate() {
                             cx.notify();
                         }
                     }
+                }
+                if this.remember_editor_change(window, cx) {
+                    return;
                 }
                 if auto {
                     if !super::workspace::auto_workspace_topology_is_persistable(
@@ -421,6 +453,7 @@ impl Shell {
                 // the window comes back, which is the safe side of this trade.
                 this.modifier_watch.forget();
                 this.dock_dragging.set(false);
+                this.editor.press = None;
                 // The cancel hold dies with focus for the same reason the modifier snapshot does.
                 this.backend.update(cx, |b, _| b.cancel_hold.clear());
             }
@@ -453,14 +486,15 @@ impl Shell {
         cx.subscribe(&size_input, |this, inp, ev: &MoonInputEvent, cx| {
             if matches!(ev, MoonInputEvent::Change) {
                 this.reconcile_presets(cx);
-                let Some((_, ix)) = this.size_edit else {
+                let Some((owner, ix)) = this.size_edit else {
                     return;
                 };
                 if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f64>()
                     && v > 0.0
                 {
                     this.backend.update(cx, |b, bcx| {
-                        b.set_order_size_value(&this.group, ix, v);
+                        b.manual_mut()
+                            .set_order_size_value(&this.group, owner, ix, v);
                         b.order_size_rev = b.order_size_rev.wrapping_add(1);
                         bcx.notify();
                     });
@@ -584,6 +618,7 @@ impl Shell {
             classic_dock_layout: None,
             classic_only_panels: Vec::new(),
             preset_hidden: Vec::new(),
+            chart_hosts: None,
             first_preset_scheduled: false,
             dock_extent: Default::default(),
             auto_only_panels: Vec::new(),
@@ -594,6 +629,7 @@ impl Shell {
             workspace_scroll: Default::default(),
             auto_fit: Default::default(),
             dock_dragging: Default::default(),
+            editor: Default::default(),
             applying_auto_topology: false,
             auto_topology_guard_generation: 0,
             rail_split: crate::controls::held_split::HeldSplit::new(cx),
@@ -664,6 +700,7 @@ impl Shell {
         // Every Shell is constructed from its saved/default Classic dock first. Persisted Auto then
         // captures that local named layout and applies the process-wide topology before first frame.
         shell.apply_workspace_mode(initial_workspace_mode, window, cx);
+        shell.sync_chart_hosts(cx);
         shell.defer_first_preset(window, cx);
         shell
     }

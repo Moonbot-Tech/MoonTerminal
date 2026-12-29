@@ -23,16 +23,26 @@ use moon_core::session::CoreId;
 pub(super) fn save_custom_charts(
     backend: &Entity<Backend>,
     group: &str,
+    host: &str,
     num: u32,
     bucket: &ChartBucket,
     stack: &Entity<AddChartStack>,
     cx: &mut App,
 ) {
-    let Some(spec) = backend
-        .read(cx)
+    let b = backend.read(cx);
+    if stack.read(cx).symbolic
+        || (b
+            .preset_charts
+            .get(group)
+            .is_some_and(|h| h.named(host).is_some())
+            && !super::blocks::stores_coins(b, group, host, num))
+    {
+        return;
+    }
+    let Some(spec) = b
         .chart_specs
         .iter()
-        .find(|s| s.matches(group, num, bucket) && s.custom_coins.is_some())
+        .find(|s| s.matches(group, host, num, bucket) && s.custom_coins.is_some())
     else {
         return;
     };
@@ -46,7 +56,7 @@ pub(super) fn save_custom_charts(
         || spec.compare_anchor != anchor
         || spec.compare_orderbook_only != broom
     {
-        super::common::upsert_spec(backend, group, num, bucket, cx, |s| {
+        super::common::upsert_spec(backend, group, host, num, bucket, cx, |s| {
             s.custom_coins = Some(coins);
             s.compare_anchor = anchor;
             s.compare_orderbook_only = broom;
@@ -168,6 +178,7 @@ impl ChartTabs {
         market: String,
         cx: &mut Context<Self>,
     ) {
+        self.choose_coin(core, &market, cx);
         match self.active.clone() {
             Tab::Main => self.main.update(cx, |m, c| {
                 m.open_or_focus(core, market, crate::backend::ChartHistoryScope::Default, c)
@@ -221,8 +232,10 @@ impl ChartTabs {
             return;
         }
         let coins = std::mem::take(&mut self.coin_selected);
-        let num = self.next_custom_num;
-        self.next_custom_num += 1;
+        let Some(num) = self.issue_custom(cx) else {
+            return;
+        };
+        self.add_set(num, &ChartBucket::Shared, cx);
         let label = t!("chart.tab.custom", n = num - CUSTOM_NUM_BASE + 1).to_string();
         let bucket = ChartBucket::Shared;
         let stack = cx.new(|_| {
@@ -250,11 +263,10 @@ impl ChartTabs {
         }
         // Pin charts immediately to protect them from TTL closure.
         stack.update(cx, |s, c| s.pin_all(c));
-        self.custom.push((num, bucket.clone(), stack.clone()));
+        self.watch_custom_stack(num, &bucket, &stack, cx);
+        self.custom.push((num, bucket.clone(), stack));
         self.active = Tab::Custom(num, bucket.clone());
         self.persist_custom(cx, num, &bucket, coins, label);
-        // Watch composition and re-persist whenever a chart is closed or added.
-        self.watch_custom_stack(num, &bucket, &stack, cx);
         // Clear the field and popup; the selection went into the tab.
         self.close_chart_popup(ChartPopup::Coin, cx);
         self.sync_inactive_chart_visibility(cx);
@@ -490,6 +502,64 @@ impl ChartTabs {
             .map(|(_, tab)| tab.clone())
     }
 
+    /// A fixed Main redirects ordinary requests to a single-market tab, never a comparison.
+    pub(super) fn open_single(
+        &mut self,
+        core: CoreId,
+        market: String,
+        history: crate::backend::ChartHistoryScope,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        let target = (core, market);
+        let existing = self
+            .custom
+            .iter()
+            .find(|(num, _, stack)| {
+                super::blocks::stores_coins(self.backend.read(cx), &self.group, &self.host, *num)
+                    && stack.read(cx).compare_anchor().is_none()
+                    && stack.read(cx).coins(cx).as_slice() == std::slice::from_ref(&target)
+            })
+            .cloned();
+        let (num, bucket, stack) = match existing {
+            Some(tab) => tab,
+            None => self.ordinary_tab(vec![target.clone()], cx)?,
+        };
+        let panel = stack
+            .read(cx)
+            .chart_panels()
+            .find(|panel| panel.read(cx).active_target().as_ref() == Some(&target))?
+            .clone();
+        panel.update(cx, |p, c| p.apply_history_scope(core, target.1, history, c));
+        self.show_custom_tab(num, bucket, cx);
+        Some(panel.read(cx).focus_handle(cx))
+    }
+
+    /// Keep displaced charts in a normal pinned tab without changing the preset or focus.
+    pub(super) fn ordinary_tab(
+        &mut self,
+        coins: Vec<(CoreId, String)>,
+        cx: &mut Context<Self>,
+    ) -> Option<(u32, ChartBucket, Entity<AddChartStack>)> {
+        let num = self.issue_custom(cx)?;
+        let bucket = ChartBucket::Shared;
+        let stack = self.restored_add_stack(num, bucket.clone(), cx);
+        stack.update(cx, |s, c| {
+            s.set_hold_vacated(false);
+            s.set_orientation(Some(StackOrientation::Horizontal), c);
+            for (core, market) in &coins {
+                s.add_coin(*core, market, coin_search::MANUAL_COIN_TTL_MS, c);
+            }
+            s.pin_all(c);
+        });
+        let label = t!("chart.tab.custom", n = num - CUSTOM_NUM_BASE + 1).to_string();
+        self.persist_custom(cx, num, &bucket, coins, label);
+        self.watch_custom_stack(num, &bucket, &stack, cx);
+        let tab = (num, bucket, stack);
+        self.custom.push(tab.clone());
+        self.refresh_orderbook_gates(cx);
+        Some(tab)
+    }
+
     /// Make a custom tab the active one and bring everything that follows the active tab along.
     fn show_custom_tab(&mut self, num: u32, bucket: ChartBucket, cx: &mut Context<Self>) {
         self.active = Tab::Custom(num, bucket);
@@ -578,8 +648,10 @@ impl ChartTabs {
         broom: bool,
         cx: &mut Context<Self>,
     ) {
-        let num = self.next_custom_num;
-        self.next_custom_num += 1;
+        let Some(num) = self.issue_custom(cx) else {
+            return;
+        };
+        self.add_set(num, &ChartBucket::Shared, cx);
         let bucket = ChartBucket::Shared;
         let stack = cx.new(|_| {
             AddChartStack::new(
@@ -600,13 +672,13 @@ impl ChartTabs {
             s.pin_all(c);
             s.restore_compare(Some(anchor.clone()), broom, c);
         });
-        self.custom.push((num, bucket.clone(), stack.clone()));
+        self.watch_custom_stack(num, &bucket, &stack, cx);
+        self.custom.push((num, bucket.clone(), stack));
         self.persist_custom(cx, num, &bucket, coins, label);
         self.upsert_spec(cx, num, &bucket, move |s| {
             s.compare_anchor = Some(anchor);
             s.compare_orderbook_only = broom;
         });
-        self.watch_custom_stack(num, &bucket, &stack, cx);
         self.show_custom_tab(num, bucket, cx);
     }
 
@@ -640,23 +712,37 @@ impl ChartTabs {
         });
     }
 
-    /// Remove a custom-tab spec from `charts.json`; closing the tab deletes its saved state.
-    pub(super) fn remove_custom_spec(&self, n: u32, cx: &mut Context<Self>) {
-        let group = self.group.clone();
+    /// Only a lent set changes the address of a docked tab. A held window has
+    /// its own origin and cannot claim this strip's Add of the same number.
+    pub(super) fn stack_origin<'a>(&'a self, n: u32, bucket: &ChartBucket, cx: &'a App) -> &'a str {
+        self.custom
+            .iter()
+            .find(|(num, b, _)| *num == n && b == bucket)
+            .map_or(&self.host, |(_, _, stack)| &stack.read(cx).origin_host)
+    }
+
+    /// A delayed close callback must not remove a record already returned to its owner.
+    pub(super) fn remove_custom_spec(&self, n: u32, bucket: &ChartBucket, cx: &mut Context<Self>) {
+        let Some((_, _, stack)) = self
+            .custom
+            .iter()
+            .find(|(num, b, _)| *num == n && b == bucket)
+        else {
+            return;
+        };
+        let origin = stack.read(cx).origin_host.clone();
         self.backend.update(cx, |b, _| {
             let before = b.chart_specs.len();
-            b.chart_specs
-                .retain(|s| !(s.group == group && s.num == n && s.custom_coins.is_some()));
+            b.chart_specs.retain(|s| {
+                !(s.matches(&self.group, &origin, n, bucket) && s.custom_coins.is_some())
+            });
             if b.chart_specs.len() != before {
                 b.chart_specs_dirty = true;
             }
         });
     }
 
-    /// Observe custom-stack changes and re-persist tickers when its composition changes, updating
-    /// `custom_coins` after a chart is closed or added on a saved tab. While the stack is detached
-    /// into `self.detached`, the window host owns the changes;
-    /// after repinning into the strip, this subscription becomes relevant again.
+    /// Bind a newly created stack to its permanent address.
     pub(super) fn watch_custom_stack(
         &self,
         num: u32,
@@ -664,14 +750,46 @@ impl ChartTabs {
         stack: &Entity<AddChartStack>,
         cx: &mut Context<Self>,
     ) {
+        stack.update(cx, |s, _| s.origin_host.clone_from(&self.host));
+        self.observe_set(num, bucket, stack, cx);
+    }
+
+    /// A stack has one strip observer. Its window handles edits until it is pinned back.
+    pub(super) fn observe_set(
+        &self,
+        num: u32,
+        bucket: &ChartBucket,
+        stack: &Entity<AddChartStack>,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = stack.read(cx).origin_host.clone();
+        self.backend.update(cx, |b, _| {
+            let hosts = b.preset_charts.entry(self.group.clone()).or_default();
+            hosts.track_set(&origin, num, bucket, stack);
+        });
         let bk = bucket.clone();
-        cx.observe(stack, move |this, stack, cx| {
+        let observer = cx.observe(stack, move |this, stack, cx| {
             if this.add_stack(num, &bk).as_ref() == Some(&stack) {
-                save_custom_charts(&this.backend, &this.group, num, &bk, &stack, cx);
+                save_custom_charts(&this.backend, &this.group, &origin, num, &bk, &stack, cx);
             }
             this.sync_active_stack(stack, cx);
-        })
-        .detach();
+        });
+        stack.update(cx, |s, _| s.strip_observer = Some(observer));
+    }
+
+    /// After startup Main may lend screen space to a saved set with no live or parked owner.
+    pub(super) fn restore_absent_sets(&mut self, cx: &mut Context<Self>) {
+        if !self.owns_main(cx) {
+            return;
+        }
+        let count = self.custom.len();
+        self.restore_sets(None, true, cx);
+        if count != self.custom.len() {
+            self.select_available();
+            self.sync_inactive_chart_visibility(cx);
+            self.sync_main_chart_target(cx);
+            cx.notify();
+        }
     }
 
     /// Restore custom tabs from `charts.json` specs containing `custom_coins`: create each stack,
@@ -687,8 +805,20 @@ impl ChartTabs {
         only: Option<(u32, ChartBucket)>,
         cx: &mut Context<Self>,
     ) {
+        self.restore_sets(only, false, cx);
+    }
+
+    /// Check parked strips and stacks in transit before constructing any panel from disk.
+    fn restore_sets(
+        &mut self,
+        only: Option<(u32, ChartBucket)>,
+        absent: bool,
+        cx: &mut Context<Self>,
+    ) {
         #[allow(clippy::type_complexity)]
         let specs: Vec<(
+            String,
+            bool,
             u32,
             ChartBucket,
             Vec<(CoreId, String)>,
@@ -711,29 +841,46 @@ impl ChartTabs {
             (Option<bool>, Option<bool>),
             (Option<u8>, Option<bool>, Option<u16>),
         )> = {
-            let all = &self.backend.read(cx).chart_specs;
-            all.iter()
+            let b = self.backend.read(cx);
+            let hosts = b.preset_charts.get(&self.group);
+            b.chart_specs
+                .iter()
                 .filter(|s| {
                     s.group == self.group
+                        && if absent {
+                            s.host != self.host && hosts.is_some_and(|h| !h.owns_strip(&s.host))
+                        } else {
+                            s.host == self.host
+                        }
+                        && !hosts.is_some_and(|h| h.has_set(&s.host, s.num, &s.bucket()))
                         && s.detached.is_none()
+                        && self.add_stack(s.num, &s.bucket()).is_none()
                         && only
                             .as_ref()
                             .is_none_or(|(n, b)| s.num == *n && s.bucket() == *b)
                 })
                 .filter_map(|s| {
-                    s.custom_coins.clone().map(|coins| {
+                    s.custom_coins.as_ref().map(|coins| {
+                        let symbolic =
+                            !absent && !super::blocks::stores_coins(b, &self.group, &s.host, s.num);
                         (
+                            s.host.clone(),
+                            symbolic,
                             s.num,
                             s.bucket(),
-                            coins,
+                            if symbolic { Vec::new() } else { coins.clone() },
                             s.scale,
                             (s.layout_mode, s.layout_height_fit, s.layout_height_scroll),
                             s.layout_orientation,
                             s.orderbook_enabled,
                             s.show_zone,
                             s.auto_pin,
-                            s.compare_anchor.clone(),
-                            s.compare_orderbook_only,
+                            if symbolic {
+                                None
+                            } else {
+                                s.compare_anchor.clone()
+                            },
+                            !symbolic && s.compare_orderbook_only,
                             s.price_axis_pos,
                             s.time_axis_visible,
                             s.line_labels,
@@ -750,6 +897,8 @@ impl ChartTabs {
                 .collect()
         };
         for (
+            origin,
+            symbolic,
             num,
             bucket,
             coins,
@@ -783,6 +932,8 @@ impl ChartTabs {
                 )
             });
             stack.update(cx, |s, c| {
+                s.origin_host = origin;
+                s.symbolic = symbolic;
                 s.set_hold_vacated(false);
                 s.set_orientation(Some(orientation.unwrap_or(StackOrientation::Horizontal)), c);
                 if scale.is_some() {
@@ -838,9 +989,8 @@ impl ChartTabs {
             if anchor.is_some() || broom {
                 stack.update(cx, |s, c| s.restore_compare(anchor.clone(), broom, c));
             }
-            self.watch_custom_stack(num, &bucket, &stack, cx);
+            self.observe_set(num, &bucket, &stack, cx);
             self.custom.push((num, bucket, stack));
-            self.next_custom_num = self.next_custom_num.max(num.saturating_add(1));
         }
         if !self.custom.is_empty() {
             self.refresh_orderbook_gates(cx);

@@ -425,3 +425,203 @@ fn a_first_start_fits_the_columns_to_the_tab(cx: &mut TestAppContext) {
         &[1_902.0, 330.0, 500.0],
     );
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::COIN_KEYS;
+    assert_eq!(
+        COIN_KEYS,
+        super::facts::columns()
+            .map(|column| column.0)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+}
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, _w, cx| {
+            let panel = cx.new(|cx| {
+                let mut panel = super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx);
+                panel.set_block(instance("Coins~ab12"), cx);
+                panel
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "Coins~ab12",
+            state,
+            moon_core::config::presets::sections::columns::COIN_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// Hiding the sort header must also move the copy's arrow to a visible column.
+#[test]
+fn table_follow_coins_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_coins_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, _, cx| {
+                let first =
+                    cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx));
+                let copy = cx.new(|cx| {
+                    let mut p = super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx);
+                    p.set_block(instance("Coins~ab12"), cx);
+                    p
+                });
+                (first, copy)
+            });
+            first.update(&mut t.app, |p, cx| {
+                p.choose_columns(ColumnChoice::Toggle("d3h"), cx)
+            });
+            copy.read_with(&t.app, |p, cx| {
+                assert!(!p.visible.contains("d3h"));
+                assert_eq!(p.sort.key, "coin");
+                assert!(p.block.entry(p.backend.read(cx)).is_none());
+            });
+        },
+    );
+}
+
+/// Bare Coins previously stored only visibility and sort, even on a header resize.
+#[test]
+fn tablefix_bare_coins_keeps_legacy_bytes() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_bare_coins_keeps_legacy_bytes"),
+        |t| {
+            let panel = t.step(|b, _, cx| {
+                cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx))
+            });
+            t.step(|_, _, cx| {
+                let state = panel.read(cx).table_state.clone();
+                state.update(cx, |s, cx| {
+                    s.column_widths.insert("coin".into(), 98.);
+                    s.column_order = vec!["d3h".into(), "coin".into()];
+                    cx.notify();
+                });
+            });
+            t.step(|b, _, cx| {
+                let b = b.read(cx);
+                assert!(
+                    b.layout.table_column_order.is_empty()
+                        && b.layout.table_column_widths.is_empty()
+                );
+                assert!(!b.presets_dirty);
+            });
+        },
+    );
+}
+
+/// Check real coins figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, _w, cx| {
+                cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx))
+            });
+            t.publish(
+                "Coins",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            t.backend.update(&mut t.app, |b, _| {
+                let store = b.session.store_mut();
+                store.ensure(1);
+                store.core_mut(1).expect("configured").status = moon_core::feed::ConnStatus::Ready;
+            });
+            panel.update(&mut t.app, |p, _| {
+                p.rows = std::rc::Rc::new(vec![row("XALPHA", 1., 1.)]);
+                p.order = std::rc::Rc::new(vec![0]);
+                p.loaded_for = Some(1);
+            });
+            t.check_figures(panel, Some("coins-total-count"), 1);
+        },
+    );
+}
+
+/// Dragging a column must not turn a dormant monitor filter into a fixed chart core.
+#[test]
+fn table_copy_coins_ignores_monitor() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_copy_coins_ignores_monitor"),
+        |t| {
+            t.backend
+                .update(&mut t.app, |b, cx| b.set_core_filter([2].into(), cx));
+            let panel = t.step(|b, _, cx| {
+                cx.new(|cx| {
+                    let mut p = super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx);
+                    p.set_block(instance("Coins~ab12"), cx);
+                    p
+                })
+            });
+            let state = panel.read_with(&t.app, |p, _| p.table_state.clone());
+            t.drag(
+                "Coins~ab12",
+                state,
+                moon_core::config::presets::sections::columns::COIN_KEYS,
+            );
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(
+                    p.block.table(p.backend.read(cx)).expect("settings").cores,
+                    moon_core::config::presets::sections::blocks::TableCores::All
+                );
+            });
+        },
+    );
+}
+
+/// Cached rows from a previous scan must not advertise a count or exchange during a gap.
+#[test]
+fn table_regression_coins_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_coins_footer"),
+        |t| {
+            let panel = t.step(|b, _, cx| {
+                cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx))
+            });
+            let core = panel.read_with(&t.app, |p, cx| {
+                p.followed_core(p.backend.read(cx)).expect("scope")
+            });
+            for (ready, loaded) in [(false, true), (true, false), (true, true)] {
+                if ready {
+                    t.backend.update(&mut t.app, |b, _| {
+                        let store = b.session.store_mut();
+                        store.ensure(core);
+                        store.core_mut(core).expect("configured").status =
+                            moon_core::feed::ConnStatus::Ready;
+                    });
+                }
+                panel.update(&mut t.app, |p, cx| {
+                    p.rows = std::rc::Rc::new(vec![row("XALPHA", 1., 1.)]);
+                    p.order = std::rc::Rc::new(vec![0]);
+                    p.loaded_for = loaded.then_some(core);
+                    cx.notify();
+                });
+                let mut visual = t.draw_panel(panel.clone());
+                for id in ["coins-total-count", "coins-footer-exchange"] {
+                    assert_eq!(
+                        visual.debug_bounds(id).is_some(),
+                        ready && loaded,
+                        "{id} {ready} {loaded}"
+                    );
+                }
+            }
+        },
+    );
+}

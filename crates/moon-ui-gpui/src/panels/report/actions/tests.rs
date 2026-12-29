@@ -159,3 +159,38 @@ fn delete_and_restore_revalidate_every_target_before_dispatch() {
         .expect("delete/restore dispatch must remain present");
     assert!(authority < guard && guard < dispatch);
 }
+
+/// A row on one core must still offer the entire copy's scope to the blacklist menu.
+#[test]
+fn table_copy_report_ban_recipients() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_copy_report_ban_recipients"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| {
+                    let mut p = super::ReportPanel::new(b.clone(), "UNIT_01".into(), w, cx);
+                    p.set_block(instance("Report~ab12"), cx);
+                    p
+                })
+            });
+            for (cores, expected) in [
+                (serde_json::json!({"uids":[1]}), vec![1]),
+                (serde_json::json!("all"), vec![1, 2, 3]),
+            ] {
+                t.publish(
+                    "Report~ab12",
+                    serde_json::json!({"settings":{"kind":"report","table":{"cores":cores}}}),
+                );
+                panel.update(&mut t.app, |p, cx| {
+                    p.cols = std::rc::Rc::new(vec!["coin".into()]);
+                    super::super::tests::publish_row(p, cx);
+                    let menu = p.row_menu_context(0, None, cx).expect("published row");
+                    assert_eq!(menu.core, 1);
+                    assert_eq!(menu.selected_cores, expected);
+                });
+            }
+        },
+    );
+}

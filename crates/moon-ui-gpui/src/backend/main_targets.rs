@@ -2,7 +2,7 @@
 
 use super::ChartHistoryScope;
 use crate::Backend;
-use crate::hotkeys::WindowTarget;
+use crate::hotkeys::{ExitScope, WindowTarget};
 use gpui::Context;
 use moon_core::config::WorkspaceMode;
 use moon_core::config::auto_figures::TfId;
@@ -20,6 +20,106 @@ pub(crate) struct TabCharts {
 }
 
 impl Backend {
+    /// Called by the dock after construction, reorder, parking or removal.
+    pub(crate) fn sync_chart_hosts(
+        &mut self,
+        group: &str,
+        ordered: &[String],
+        parked: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let hosts = self.preset_charts.entry(group.to_owned()).or_default();
+        if hosts.ordered && hosts.order == ordered && hosts.parked == parked && !hosts.ready() {
+            return;
+        }
+        let removed = hosts.reorder(ordered, parked);
+        hosts.refresh_mark(self.group_windows.get(group).copied().map(Into::into), cx);
+        self.refresh_chart_window(group, true);
+        let backend = cx.entity();
+        let group = group.to_owned();
+        cx.defer(move |app| {
+            crate::chart_tabs::hosts::handover(&backend, &group, removed, app);
+        });
+        cx.notify();
+    }
+
+    /// Main belongs to the first block declaring it, independent of pointer activity.
+    pub(crate) fn main_host<'a>(&'a self, group: &str) -> Option<&'a str> {
+        let hosts = self.preset_charts.get(group)?;
+        hosts
+            .live()
+            .find(|(name, _)| crate::chart_tabs::blocks::has_main(self, group, name))
+            .or_else(|| hosts.live().next())
+            .map(|(name, _)| name)
+    }
+
+    /// View keys still reach a sole strip behind a dock tab or a visible legacy book.
+    /// Only navigation may choose Main when several strips are ambiguous.
+    pub(crate) fn chart_key_host(&self, group: &str, close: bool) -> Option<String> {
+        let hosts = self.preset_charts.get(group)?;
+        if self.hidden_without_book(group, false) {
+            return None;
+        }
+        let mut live = hosts.live();
+        let (name, _) = live.next()?;
+        if live.next().is_none() {
+            return Some(name.to_owned());
+        }
+        if let Some(active) = hosts.active() {
+            return Some(active.host.clone());
+        }
+        let mut visible = hosts.live().filter(|(_, s)| s.visible);
+        let first = visible.next()?.0;
+        if visible.next().is_none() {
+            return Some(first.to_owned());
+        }
+        (!close)
+            .then(|| self.main_host(group).map(str::to_owned))
+            .flatten()
+    }
+
+    /// Project the leading strip onto the original header, books and scope APIs.
+    pub(crate) fn refresh_chart_window(&mut self, group: &str, initial: bool) {
+        let Some(hosts) = self.preset_charts.get(group) else {
+            return;
+        };
+        let state = self
+            .main_host(group)
+            .and_then(|name| hosts.by_name.get(name));
+        let target = state.and_then(|s| s.target.clone());
+        let tab = state.and_then(|s| s.tab.clone());
+        if initial {
+            let open = hosts.merged(false);
+            let books = hosts.merged(true);
+            self.set_main_open_markets(group, open);
+            self.set_chart_books(group, books);
+            self.initialize_main_chart_target(group, target);
+        } else if tab.is_none() {
+            self.set_main_chart_target(group, target);
+        }
+        if let Some(tab) = tab {
+            self.set_tab_charts(group, tab);
+        }
+    }
+
+    /// Rebuild Orders' list only when a stack publishes its own membership.
+    pub(crate) fn publish_open_markets(
+        &mut self,
+        group: &str,
+        host: &str,
+        markets: Vec<(CoreId, String)>,
+    ) {
+        let Some(hosts) = self.preset_charts.get_mut(group) else {
+            return;
+        };
+        let Some(state) = hosts.by_name.get_mut(host) else {
+            return;
+        };
+        state.open = markets;
+        let open = hosts.merged(false);
+        self.set_main_open_markets(group, open);
+    }
+
     /// Return whether a live core currently belongs to a Main window group.
     ///
     /// Args:
@@ -252,8 +352,38 @@ impl Backend {
             .map(|(core, market)| (core, market.to_owned()))
     }
 
-    /// Borrow that target only while its live core remains in the owning group.
+    /// Only opening a coin may reach a covered reader. Keys require an active
+    /// dock tab or a live detached window, even while a detached spec survives.
+    pub(super) fn hidden_without_book(&self, group: &str, include_covered: bool) -> bool {
+        let Some(hosts) = self.preset_charts.get(group).filter(|h| h.legacy_hidden) else {
+            return false;
+        };
+        if self.workspace_mode(group) != WorkspaceMode::Classic
+            || !crate::panels::ExchangeBooksPanel::follows_legacy_strip(self, group)
+        {
+            return true;
+        }
+        let name = moon_core::config::presets::ids::BlockKind::Books.panel_name();
+        let visible = hosts
+            .visible_book
+            .as_ref()
+            .and_then(|book| book.upgrade())
+            .is_some()
+            || self
+                .detached_panel_windows
+                .keys()
+                .any(|(owner, panel)| owner == group && panel == name);
+        !(visible
+            || include_covered
+                && crate::persistence::dock_persist::docked_panels(&self.dock_states)
+                    .contains(&(group, name)))
+    }
+
+    /// Borrow the visible target only while its live core remains in the owning group.
     pub(crate) fn main_chart_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
+        if self.hidden_without_book(group, false) {
+            return None;
+        }
         let shown = match self.tab_charts.get(group) {
             Some(TabCharts { keys, .. }) => match keys {
                 WindowTarget::Market(market) => Some(market),
@@ -262,6 +392,39 @@ impl Backend {
             None => self.main_chart_targets.get(group),
         };
         self.live_target(group, shown)
+    }
+
+    /// Use the same published mark as the chart accent. When it vanishes the
+    /// sole remaining pane can still identify a market without inheriting the mark.
+    pub(crate) fn header_chart(&self, group: &str) -> Option<(CoreId, &str)> {
+        let hosts = self.preset_charts.get(group)?;
+        hosts.live().nth(1)?;
+        let pane = hosts.active().or_else(|| {
+            let mut visible = hosts.visible_panes();
+            let first = visible.next()?;
+            visible.next().is_none().then_some(first)
+        });
+        let market = pane.map(|p| &p.market).or_else(|| {
+            hosts
+                .live()
+                .filter(|(_, s)| s.visible && !s.numbered)
+                .find_map(|(_, s)| {
+                    s.target
+                        .as_ref()
+                        .filter(|market| s.panes.iter().any(|p| &p.market == *market))
+                })
+        });
+        self.live_target(group, market)
+    }
+
+    /// The AUTO rail takes precedence over a marked chart of another core.
+    pub(crate) fn header_chart_core(&self, group: &str) -> Option<CoreId> {
+        let (core, _) = self.header_chart(group)?;
+        if self.workspace_mode(group) == WorkspaceMode::AutoTrading {
+            self.scoped_trade_core(group)
+        } else {
+            self.core_displayed_in_group(group, core).then_some(core)
+        }
     }
 
     /// The last chart that led the group, even while an ordinary tab covers it. Only the header's
@@ -273,17 +436,76 @@ impl Backend {
     /// Borrow the coin the Exchange books panel shows: the window's own target, or on a tab of
     /// several charts the one the pointer last rested on.
     pub(crate) fn books_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
-        match self.tab_charts.get(group) {
-            Some(tab) => self.live_target(group, tab.books.as_ref()),
-            None => self.main_chart_target_ref(group),
+        if self.hidden_without_book(group, false) {
+            return None;
         }
+        let followed = self
+            .preset_charts
+            .get(group)
+            .filter(|hosts| hosts.live().nth(1).is_some())
+            .and_then(|hosts| hosts.active())
+            .map(|chart| &chart.market);
+        let books = followed.or_else(|| self.tab_charts.get(group)?.books.as_ref());
+        if books.is_some() || self.tab_charts.contains_key(group) {
+            self.live_target(group, books)
+        } else {
+            self.main_chart_target_ref(group)
+        }
+    }
+
+    /// A final editor strip can outlive the leading tab publication it replaced.
+    pub(crate) fn single_editor_strip(
+        &self,
+        group: &str,
+    ) -> Option<&crate::chart_tabs::hosts::HostState> {
+        let mut live = self.preset_charts.get(group)?.live();
+        let (name, state) = live.next()?;
+        if live.next().is_some() {
+            return None;
+        }
+        let marked = match self.workspace_mode(group) {
+            WorkspaceMode::Classic => self
+                .presets
+                .groups
+                .get(group)
+                .is_some_and(|g| g.live_manual.engine.is_some()),
+            WorkspaceMode::AutoTrading => self.presets.live_auto.engine.is_some(),
+        };
+        (marked || name != crate::persistence::chart_persist::FIRST_HOST).then_some(state)
     }
 
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
     pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
-        match self.tab_charts.get(group).map(|tab| &tab.keys) {
-            Some(WindowTarget::SeveralCharts) => WindowTarget::SeveralCharts,
-            _ => self.main_chart_target(group).into(),
+        self.window_aim(group).0
+    }
+
+    /// Resolve scope and target from the same publication, including the last editor strip.
+    pub(crate) fn window_aim(&self, group: &str) -> (WindowTarget, ExitScope) {
+        let none = (WindowTarget::NoChart, ExitScope::Workspace);
+        if self.hidden_without_book(group, false) {
+            return none;
+        }
+        let (target, scope) = if let Some(hosts) = self.preset_charts.get(group)
+            && hosts.live().take(2).count() != 1
+        {
+            hosts.window_target()
+        } else if let Some(strip) = self.single_editor_strip(group) {
+            if !strip.visible {
+                return (WindowTarget::NoChart, ExitScope::Covered);
+            }
+            match &strip.tab {
+                Some(tab) => (tab.keys.clone(), ExitScope::Independent),
+                None => (strip.target.clone().into(), ExitScope::Workspace),
+            }
+        } else {
+            match self.tab_charts.get(group) {
+                Some(tab) => (tab.keys.clone(), ExitScope::Independent),
+                None => (self.main_chart_target(group).into(), ExitScope::Workspace),
+            }
+        };
+        match target {
+            WindowTarget::Market((core, _)) if !self.core_belongs_to_group(group, core) => none,
+            other => (other, scope),
         }
     }
 

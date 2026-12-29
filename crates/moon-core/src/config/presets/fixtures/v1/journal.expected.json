@@ -1,0 +1,455 @@
+{
+  "GROUP_A": {
+    "auto": "user.00000000-0000-4000-8000-000000000005",
+    "manual": "builtin.arbitrage",
+    "resolved": {
+      "builtin.arbitrage": {
+        "chart_tabs": [
+          "main"
+        ],
+        "chart_view": {
+          "main": {
+            "chart_graphics": {
+              "book_kind": "bars"
+            },
+            "orderbook_enabled": true,
+            "show_zone": true
+          },
+          "main_detects": false
+        },
+        "lite": {
+          "cfg": {
+            "on": false
+          },
+          "silence_hidden_hotkeys": false
+        },
+        "manual_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "kind": "panel",
+                  "name": "ChartTabs"
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "ExchangeBooks"
+                },
+                0.28
+              ]
+            ],
+            "kind": "split"
+          },
+          "exchange_books": "bars"
+        },
+        "mode": "manual"
+      },
+      "builtin.full_auto": {
+        "auto_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "active": "Report",
+                  "kind": "tabs",
+                  "panels": [
+                    "ChartTabs",
+                    "Report",
+                    "Log"
+                  ]
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.36
+              ]
+            ],
+            "kind": "split"
+          },
+          "rail_width": 236
+        },
+        "chart_tabs": [
+          "main"
+        ],
+        "chart_view": {
+          "main": {
+            "orderbook_enabled": true,
+            "show_zone": true
+          },
+          "main_detects": false
+        },
+        "lite": {
+          "cfg": {
+            "on": false
+          },
+          "silence_hidden_hotkeys": false
+        },
+        "mode": "auto"
+      },
+      "mine.auto": {
+        "auto_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "active": "Report",
+                  "kind": "tabs",
+                  "panels": [
+                    "ChartTabs",
+                    "Report",
+                    "Log"
+                  ]
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.36
+              ]
+            ],
+            "kind": "split"
+          },
+          "rail_width": 304
+        },
+        "chart_tabs": [
+          "main"
+        ]
+      },
+      "mine.manual": {
+        "chart_tabs": [
+          "main",
+          "add"
+        ],
+        "manual_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "kind": "panel",
+                  "name": "ChartTabs"
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "ExchangeBooks"
+                },
+                0.28
+              ]
+            ],
+            "kind": "split"
+          }
+        }
+      },
+      "user.00000000-0000-4000-8000-000000000004": {
+        "columns": {
+          "orders": {
+            "order": [
+              "token",
+              "pnl",
+              "core",
+              "size"
+            ],
+            "visible": [
+              "pnl",
+              "size"
+            ]
+          },
+          "report": {
+            "order": [
+              "coin",
+              "core_name",
+              "closedate",
+              "buydate"
+            ],
+            "visible": [
+              "buydate",
+              "coin"
+            ]
+          }
+        },
+        "manual_dock": {
+          "center": {
+            "axis": "vertical",
+            "children": [
+              [
+                {
+                  "kind": "panel",
+                  "name": "Report"
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.3
+              ]
+            ],
+            "kind": "split"
+          }
+        },
+        "mode": "manual"
+      },
+      "user.00000000-0000-4000-8000-000000000005": {
+        "auto_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "active": "Report",
+                  "kind": "tabs",
+                  "panels": [
+                    "ChartTabs",
+                    "Report",
+                    "Log"
+                  ]
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.36
+              ]
+            ],
+            "kind": "split"
+          },
+          "rail_width": 236
+        },
+        "mode": "auto"
+      }
+    }
+  },
+  "GROUP_B": {
+    "auto": "user.00000000-0000-4000-8000-000000000005",
+    "manual": "user.00000000-0000-4000-8000-000000000004",
+    "resolved": {
+      "builtin.full_auto": {
+        "auto_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "active": "Report",
+                  "kind": "tabs",
+                  "panels": [
+                    "ChartTabs",
+                    "Report",
+                    "Log"
+                  ]
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.36
+              ]
+            ],
+            "kind": "split"
+          },
+          "rail_width": 236
+        },
+        "chart_tabs": [
+          "main"
+        ],
+        "chart_view": {
+          "main": {
+            "orderbook_enabled": true,
+            "show_zone": true
+          },
+          "main_detects": false
+        },
+        "lite": {
+          "cfg": {
+            "on": false
+          },
+          "silence_hidden_hotkeys": false
+        },
+        "mode": "auto"
+      },
+      "mine.auto": {
+        "auto_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "active": "Report",
+                  "kind": "tabs",
+                  "panels": [
+                    "ChartTabs",
+                    "Report",
+                    "Log"
+                  ]
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.36
+              ]
+            ],
+            "kind": "split"
+          },
+          "rail_width": 304
+        },
+        "chart_tabs": [
+          "main",
+          "add"
+        ]
+      },
+      "mine.manual": {
+        "manual_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "kind": "panel",
+                  "name": "ChartTabs"
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "ExchangeBooks"
+                },
+                0.28
+              ]
+            ],
+            "kind": "split"
+          },
+          "exchange_books": "ladder"
+        }
+      },
+      "user.00000000-0000-4000-8000-000000000004": {
+        "columns": {
+          "orders": {
+            "order": [
+              "pnl",
+              "size",
+              "token",
+              "core"
+            ],
+            "visible": [
+              "pnl",
+              "size"
+            ]
+          },
+          "report": {
+            "order": [
+              "closedate",
+              "coin",
+              "buydate",
+              "core_name"
+            ],
+            "visible": [
+              "buydate",
+              "coin"
+            ]
+          }
+        },
+        "lite": {
+          "cfg": {
+            "controls": {
+              "chart.graphics": false,
+              "chart.history": false,
+              "header.balance": false,
+              "header.ticker": false,
+              "panels.detects_gear": false,
+              "toolbar.leverage": false,
+              "toolbar.screener": false,
+              "toolbar.take_profit": true
+            },
+            "on": true,
+            "sell_buttons": 0,
+            "size_buttons": 3
+          },
+          "silence_hidden_hotkeys": true
+        },
+        "manual_dock": {
+          "center": {
+            "axis": "vertical",
+            "children": [
+              [
+                {
+                  "kind": "panel",
+                  "name": "Report"
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.3
+              ]
+            ],
+            "kind": "split"
+          }
+        },
+        "mode": "manual"
+      },
+      "user.00000000-0000-4000-8000-000000000005": {
+        "auto_dock": {
+          "center": {
+            "axis": "horizontal",
+            "children": [
+              [
+                {
+                  "active": "Report",
+                  "kind": "tabs",
+                  "panels": [
+                    "ChartTabs",
+                    "Report",
+                    "Log"
+                  ]
+                },
+                null
+              ],
+              [
+                {
+                  "kind": "panel",
+                  "name": "Orders"
+                },
+                0.36
+              ]
+            ],
+            "kind": "split"
+          },
+          "rail_width": 236
+        },
+        "mode": "auto"
+      }
+    }
+  }
+}

@@ -27,6 +27,8 @@ pub(crate) static GLUES: &[&dyn SectionGlue] = &[
     &sections::mode::Mode,
     &sections::manual_dock::ManualDock,
     &sections::auto_dock::AutoDock,
+    &sections::blocks::Blocks,
+    &sections::blocks::AutoBlocks,
     &sections::chart_tabs::Tabs,
     &sections::chart_view::View,
     &sections::columns::Columns,

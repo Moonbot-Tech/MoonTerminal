@@ -69,10 +69,20 @@ impl Backend {
             })
     }
 
-    /// See [`ManualEdit::set_order_size_value`]; the write goes to the group's active trading
-    /// core when that core keeps its own generation.
+    /// A marked pane overrides size ownership without moving core-wide commands.
+    pub(crate) fn size_core(&self, group: &str) -> Option<CoreId> {
+        self.header_chart_core(group)
+            .or_else(|| self.active_trade_core(group))
+    }
+
+    /// Keep a private editor tied to the generation it was opened on.
+    pub(crate) fn size_owner(&self, group: &str) -> Option<CoreId> {
+        self.manual().manual_write_core(self.size_core(group))
+    }
+
+    /// Write to the same generation the size strip reads.
     pub(crate) fn set_order_size_value(&mut self, group: &str, ix: usize, value: f64) {
-        let active = self.active_trade_core(group);
+        let active = self.size_core(group);
         self.manual_mut()
             .set_order_size_value(group, active, ix, value);
     }
@@ -162,10 +172,10 @@ impl Backend {
         self.manual().effective_order_size_state(group, core)
     }
 
-    /// See [`ManualView::write_aligned_order_sizes`], against the group's active trading core.
+    /// Seed wheel and inline edits from the current size owner.
     pub(crate) fn write_aligned_order_sizes(&self, group: &str) -> ([f64; 6], usize) {
         self.manual()
-            .write_aligned_order_sizes(group, self.active_trade_core(group))
+            .write_aligned_order_sizes(group, self.size_core(group))
     }
 
     /// See [`ManualView::effective_group_exit`].
@@ -183,10 +193,9 @@ impl Backend {
             .write_aligned_group_exit(group, self.active_trade_core(group))
     }
 
-    /// See [`ManualEdit::set_order_size_sel`]; the write goes to the group's active trading core
-    /// when that core keeps its own generation.
+    /// Size keys and clicks select the same generation.
     pub(crate) fn set_order_size_sel(&mut self, group: &str, ix: usize) {
-        let active = self.active_trade_core(group);
+        let active = self.size_core(group);
         self.manual_mut().set_order_size_sel(group, active, ix);
     }
 

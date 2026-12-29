@@ -25,6 +25,8 @@ enum Catalog {
     Live(moonproto::MoonClientSnapshot),
     /// The sample catalog of a capture run (`fixture::sample`), carrying its version.
     Sample(u64),
+    #[cfg(feature = "test-support")]
+    Seeded(Vec<String>),
 }
 
 impl MarketDataSource {
@@ -37,6 +39,13 @@ impl MarketDataSource {
         let (client, exchange) = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.core_provider.get(&core).copied()?;
+            #[cfg(feature = "test-support")]
+            if let Some(markets) = inner.seeded.get(&provider) {
+                return Some(CatalogLookup {
+                    catalog: Catalog::Seeded(markets.keys().cloned().collect()),
+                    exchange: inner.exchange_of_provider(provider),
+                });
+            }
             let client = inner.clients.get(&provider).and_then(SharedMoonClient::get);
             (client, inner.exchange_of_provider(provider))
         };
@@ -57,12 +66,24 @@ impl CatalogLookup {
         match &self.catalog {
             Catalog::Live(snapshot) => snapshot.markets().markets_version(),
             Catalog::Sample(version) => *version,
+            #[cfg(feature = "test-support")]
+            Catalog::Seeded(markets) => markets.len() as u64,
         }
     }
 
     /// Resolve a raw coin and quote together in this catalog, independent of the account quote
     /// and of any autocomplete limit. An indexed or folded market can have an unrelated name.
     pub fn exact_pair(&self, coin: &str, quote: &str) -> Option<String> {
+        #[cfg(feature = "test-support")]
+        if let Catalog::Seeded(markets) = &self.catalog {
+            return markets
+                .iter()
+                .find(|market| {
+                    let label = label_in(None, market, self.exchange);
+                    label.coin == coin && label.quote == quote
+                })
+                .cloned();
+        }
         let Catalog::Live(snapshot) = &self.catalog else {
             return crate::fixture::sample::exact_pair(coin, quote);
         };

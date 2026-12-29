@@ -1030,3 +1030,434 @@ fn dock_orders_origin_shows_both_sources(cx: &mut gpui::TestAppContext) {
         },
     );
 }
+
+/// Two live Orders copies share a GPUI element tree.
+struct OrderPair([gpui::Entity<super::OrdersPanel>; 2]);
+
+impl gpui::Render for OrderPair {
+    /// Each half has enough height for the real toolbar and rows.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        moon_ui::v_flex().size_full().children(
+            self.0
+                .iter()
+                .map(|view| gpui::div().flex_1().min_h(gpui::px(0.)).child(view.clone())),
+        )
+    }
+}
+
+/// Intersect the portable core with the AUTO rail before counting either kind of order.
+#[test]
+fn two_blocks_keep_disjoint_rows_and_footer_counts() {
+    use super::{BlockCx, OrdersPanel};
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px, size};
+    use moon_core::config::WorkspaceMode;
+    use moon_core::config::presets::sections::blocks::BlockEntry;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::two_blocks_keep_disjoint_rows_and_footer_counts"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                let group = backend.update(&mut app, |b, _| {
+                    *b.session.store_mut() = fixtures::core_store(2, 0, 7, 0, 0);
+                    let group = b.config.servers[0].group.clone();
+                    // Production registers the opening window before constructing its first panel.
+                    b.opening_group_windows.insert(group.clone());
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(group.clone(), WorkspaceMode::AutoTrading);
+                    assert_eq!(b.group_workspace_scope(&group).ids().len(), 2);
+                    for (name, id) in [("Orders", 1), ("Orders~ab12", 2), ("Orders~lost", 77)] {
+                        let entry: BlockEntry = serde_json::from_value(serde_json::json!({
+                            "settings":{"kind":"table","cores":{"uids":[id]},"real":"real"}
+                        }))
+                        .expect("table block");
+                        b.presets
+                            .live_auto
+                            .blocks
+                            .entries
+                            .insert(name.into(), entry);
+                    }
+                    group
+                });
+                let window = app.open_window(size(px(1000.), px(480.)), |window, cx| {
+                    let info = moon_ui::PanelInfo::panel(serde_json::json!({"group":group}));
+                    let mut build = |name: &str, cx: &mut gpui::App| {
+                        cx.new(|cx| {
+                            let block = BlockCx {
+                                group: group.clone(),
+                                name: name.into(),
+                            };
+                            OrdersPanel::for_block(backend.clone(), block, &info, window, cx)
+                        })
+                    };
+                    let a = build("Orders", cx);
+                    let b = build("Orders~ab12", cx);
+                    let lost = build("Orders~lost", cx);
+                    let rows = |p: &OrdersPanel| {
+                        p.cached_entries.iter().map(|e| e.core).collect::<Vec<_>>()
+                    };
+                    assert_eq!(rows(a.read(cx)), [1, 1]);
+                    assert_eq!(a.read(cx).count_real, 2);
+                    assert_eq!(rows(b.read(cx)), [2]);
+                    assert_eq!(b.read(cx).count_real, 1);
+                    let reason = |p: &OrdersPanel, cx: &gpui::App| {
+                        let backend = backend.read(cx);
+                        p.block.missing(backend, &p.effective_scope(backend))
+                    };
+                    assert_eq!(reason(lost.read(cx), cx).as_deref(), Some("— No core"));
+                    backend.update(cx, |b, _| {
+                        b.layout
+                            .auto_workspace_core_by_group
+                            .insert(group.clone(), 1);
+                    });
+                    for panel in [&a, &b] {
+                        panel.update(cx, |p, cx| p.rebuild_cache(backend.read(cx)));
+                    }
+                    assert_eq!(rows(a.read(cx)), [1, 1]);
+                    assert!(rows(b.read(cx)).is_empty());
+                    assert_eq!(
+                        reason(b.read(cx), cx).as_deref(),
+                        Some("— Core outside selection")
+                    );
+                    let source = backend.read(cx);
+                    let second = b.read(cx);
+                    assert_eq!(
+                        second
+                            .block
+                            .header_scope(source, second.effective_scope(source))
+                            .ids(),
+                        &[1]
+                    );
+                    moon_ui::Root::new(cx.new(|_| OrderPair([a, b])), window, cx)
+                });
+                let mut view = gpui::VisualTestContext::from_window(window.into(), &app);
+                for _ in 0..3 {
+                    view.update(|window, cx| {
+                        let _ = window.draw(cx);
+                    });
+                }
+                let top = view.debug_bounds("orders-panel").expect("first panel");
+                let bottom = view
+                    .debug_bounds("orders-panel:Orders~ab12")
+                    .expect("second panel");
+                assert!(top.bottom() <= bottom.top() && bottom.bottom() <= gpui::px(480.));
+            });
+        },
+    );
+}
+
+/// Walking a dock by kind instead of by bare name would capture the copy's order.
+#[test]
+fn shared_columns_skip_a_leading_copy() {
+    use crate::persistence::dock_persist::StoredDock;
+    use crate::shell::presets::sections::columns;
+    use moon_ui::{PanelInfo, PanelState};
+    let mut dock = StoredDock::default();
+    let panel = |name, key: &str| {
+        PanelState::new(name).info(PanelInfo::panel(serde_json::json!({"column_order":[key]})))
+    };
+    dock.dock.center = PanelState::new("Tabs")
+        .info(PanelInfo::tabs(0))
+        .child(panel("Orders~ab12", "size"))
+        .child(panel("Orders", "side"));
+    let saved = columns::saved(&Default::default(), "A", Some(&dock));
+    assert_eq!(saved.orders.order, ["side"]);
+}
+
+/// An explicit All must outlive a restore over the dock's default Real.
+#[test]
+fn tablefix_all_orders_survives_reload() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_all_orders_survives_reload"),
+        |t| {
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            let panel = t.step(|b, w, cx| {
+                let info = moon_ui::PanelInfo::panel(serde_json::json!({"kind":1}));
+                let panel = cx.new(|cx| {
+                    super::OrdersPanel::for_block(b.clone(), instance("Orders"), &info, w, cx)
+                });
+                super::OrdersPanel::mutate(&panel, cx, |view| view.kind = super::OrderKind::All);
+                panel
+            });
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Orders"), cx);
+                assert!(p.view.kind == super::OrderKind::All);
+            });
+        },
+    );
+}
+
+/// Check real orders figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+
+            t.check_figures(panel, None, 1);
+        },
+    );
+}
+
+/// Preserve exchange picks, independent display filters and the AUTO intersection in the menu.
+#[test]
+fn tablefix_orders_picker_and_recipients() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_orders_picker_and_recipients"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            let row = crate::test_support::fixtures::order_row(0, &[]);
+            let recipients = |p: &super::OrdersPanel, cx: &gpui::App| {
+                super::table::row_coin_menu(p, p.backend.read(cx), 1, &row).selected_cores
+            };
+            panel.update(&mut t.app, |p, cx| {
+                p.toggle_core(Some(2), cx);
+                assert_eq!(recipients(p, cx), [2]);
+            });
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            panel.update(&mut t.app, |p, cx| {
+                p.toggle_exchange_cores(vec![1, 3], cx);
+                p.set_block(instance("Orders"), cx);
+                p.coin_query = "NO_MATCH".into();
+                assert_eq!(recipients(p, cx), [1, 3]);
+                p.toggle_core(Some(3), cx);
+                assert_eq!(recipients(p, cx), [1]);
+            });
+            t.rail(2);
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
+            );
+            panel.read_with(&t.app, |p, cx| assert!(recipients(p, cx).is_empty()));
+            t.rail(1);
+            panel.read_with(&t.app, |p, cx| assert_eq!(recipients(p, cx), [1]));
+        },
+    );
+}
+
+/// AUTO overview must name the one configured core even without a rail choice.
+#[test]
+fn tablefix_pinned_header_in_overview() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(module_path!(), "::tablefix_pinned_header_in_overview"),
+        |t| {
+            t.rail(999);
+            t.publish(
+                "Orders",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
+            );
+            t.step(|b, _, cx| {
+                let b = b.read(cx);
+                let block = instance("Orders");
+                let scope = block.scope(b, crate::workspace::RetainedCoreScope::All);
+                assert_eq!(
+                    block.header_scope(b, scope).label(),
+                    crate::workspace::EffectiveScopeLabel::Core(1)
+                );
+            });
+        },
+    );
+}
+
+/// A retained copy must show the same columns that a restart would restore.
+#[test]
+fn table_copy_orders_visibility_follows_preset() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_orders_visibility_follows_preset"
+        ),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                let info = moon_ui::PanelInfo::panel(serde_json::json!({}));
+                cx.new(|cx| {
+                    super::OrdersPanel::for_block(b.clone(), instance("Orders~ab12"), &info, w, cx)
+                })
+            });
+            t.publish_visibility();
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(
+                    p.view
+                        .visible_columns()
+                        .iter()
+                        .map(|col| col.key())
+                        .collect::<Vec<_>>(),
+                    ["side"]
+                );
+                assert!(p.block.entry(p.backend.read(cx)).is_none());
+            });
+        },
+    );
+}
+
+/// Recreate the copy from its own journal with an independent order on each core.
+#[test]
+fn table_copy_orders_ban_and_restarted_totals() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    use moon_core::config::presets::{LoadResult, PresetState};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_orders_ban_and_restarted_totals"
+        ),
+        |t| {
+            let open = |t: &mut crate::panels::common::tests::PanelTest| {
+                t.step(|b, w, cx| {
+                    let info = moon_ui::PanelInfo::panel(serde_json::json!({"kind":1}));
+                    cx.new(|cx| {
+                        super::OrdersPanel::for_block(
+                            b.clone(),
+                            instance("Orders~ab12"),
+                            &info,
+                            w,
+                            cx,
+                        )
+                    })
+                })
+            };
+            t.backend.update(&mut t.app, |b, _| {
+                *b.session.store_mut() = crate::test_support::fixtures::core_store(3, 0, 6, 0, 0);
+            });
+            let panel = open(t);
+            panel.update(&mut t.app, |p, cx| {
+                let recipients = |p: &super::OrdersPanel, cx: &gpui::App| {
+                    let clicked = p
+                        .cached_entries
+                        .iter()
+                        .find(|e| e.core == 1)
+                        .expect("real order");
+                    let menu = super::table::row_coin_menu(p, p.backend.read(cx), 1, &clicked.row);
+                    assert!(!menu.coin.is_empty());
+                    menu.selected_cores
+                };
+                p.toggle_core(Some(1), cx);
+                assert_eq!(recipients(p, cx), [1]);
+                p.toggle_core(None, cx);
+                assert_eq!(recipients(p, cx), [1, 2, 3]);
+                p.toggle_core(Some(1), cx);
+                p.toggle_core(Some(3), cx);
+            });
+            drop(panel);
+            for exchange in [false, true] {
+                if exchange {
+                    open(t).update(&mut t.app, |p, cx| {
+                        p.toggle_core(None, cx);
+                        p.toggle_exchange_cores(vec![1, 3], cx);
+                    });
+                }
+                t.backend.update(&mut t.app, |b, _| {
+                    assert!(b.presets.save());
+                    let LoadResult::Loaded(saved) = PresetState::load() else {
+                        panic!("journal missing")
+                    };
+                    b.presets = *saved;
+                });
+                open(t).read_with(&t.app, |p, _| {
+                    let mut cores = p.cached_entries.iter().map(|e| e.core).collect::<Vec<_>>();
+                    cores.sort_unstable();
+                    assert_eq!(cores, [1, 3]);
+                    assert_eq!(p.count_real, 2);
+                    assert_eq!(p.sel_cores, [1, 3].into());
+                });
+            }
+        },
+    );
+}
+
+/// A hand-hidden column must disappear immediately in an untouched copy.
+#[test]
+fn table_regression_orders_menu() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::{AppContext as _, IntoElement as _};
+    with_panel(
+        concat!(module_path!(), "::table_regression_orders_menu"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first =
+                    cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx));
+                let copy = cx.new(|cx| {
+                    super::OrdersPanel::for_block(
+                        b.clone(),
+                        instance("Orders~ab12"),
+                        &moon_ui::PanelInfo::panel(serde_json::json!({})),
+                        w,
+                        cx,
+                    )
+                });
+                (first, copy)
+            });
+            let trigger = first.clone();
+            t.choose(
+                move |app| trigger.update(app, |p, cx| p.columns_menu(cx).into_any_element()),
+                "orders-columns:menu:item:1",
+            );
+            for panel in [first, copy] {
+                panel.read_with(&t.app, |p, cx| {
+                    assert!(!p.view.shows(OrdCol::Core));
+                    assert!(p.view.shows(OrdCol::Side));
+                    assert!(!p.block.owns_display());
+                    assert!(p.block.entry(p.backend.read(cx)).is_none());
+                });
+            }
+        },
+    );
+}
+
+/// The first detached window inherits the dock mask. A saved window mask then takes precedence.
+#[test]
+fn table_regression_orders_detach() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_orders_detach"),
+        |t| {
+            let first = t.step(|b, w, cx| {
+                cx.new(|cx| super::OrdersPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            let hidden = OrdCol::Core.bit() | OrdCol::Side.bit();
+            t.step(|_, _, cx| super::OrdersPanel::mutate(&first, cx, |v| v.columns &= !hidden));
+            let expected = first.read_with(&t.app, |p, _| p.view.columns);
+            for name in ["Orders", "Orders~ab12"] {
+                let window = t.detached::<super::OrdersPanel>(name);
+                window.read_with(&t.app, |p, _| {
+                    assert_eq!(p.view.columns, expected, "{name}")
+                });
+            }
+            let window = t.detached::<super::OrdersPanel>("Orders");
+            t.step(|_, _, cx| super::OrdersPanel::mutate(&window, cx, |v| v.columns |= hidden));
+            let reopened = t.detached::<super::OrdersPanel>("Orders");
+            reopened.read_with(&t.app, |p, _| assert_eq!(p.view.columns, expected | hidden));
+        },
+    );
+}

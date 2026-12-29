@@ -5,6 +5,72 @@ use crate::shell::docks;
 use crate::shell::presets::DockReset;
 
 impl Shell {
+    /// Publish both dock membership and mode parking, including an initially empty dock.
+    pub(in crate::shell) fn sync_chart_hosts(&mut self, cx: &mut Context<Shell>) {
+        use moon_core::config::presets::ids::{BlockKind, kind_of};
+        let dock = self.dock.read(cx).topology_by_name(cx);
+        crate::panels::instance::twin_label::sync(&self.group, &dock, &self.backend, cx);
+        let ordered: Vec<_> = dock
+            .panel_names()
+            .into_iter()
+            .filter(|name| kind_of(name) == Some(BlockKind::Chart))
+            .collect();
+        let backend = self.backend.read(cx);
+        let parked = if let Some(classic) = &self.classic_dock_layout {
+            classic.panel_names()
+        } else if backend.presets.live_auto.engine.is_some()
+            && let Some(auto) = backend.auto_dock_topology()
+        {
+            // Before the first AUTO visit no entities exist for its private strips.
+            auto.panel_names()
+        } else {
+            self.editor.parked_charts.clone()
+        };
+        self.editor.parked_charts = parked
+            .into_iter()
+            .filter(|name| kind_of(name) == Some(BlockKind::Chart) && !ordered.contains(name))
+            .collect();
+        let mode = backend.workspace_mode(&self.group);
+        let legacy_hidden = ordered.is_empty()
+            && mode == WorkspaceMode::Classic
+            && !bridge::marked(&backend.presets, &self.group, PresetMode::Manual)
+            && backend
+                .preset_charts
+                .get(&self.group)
+                .is_some_and(|h| h.by_name.contains_key(BlockKind::Chart.panel_name()));
+        if legacy_hidden {
+            // The retained Main belongs to the manual book even if AUTO just used it.
+            self.editor
+                .parked_charts
+                .retain(|name| name != BlockKind::Chart.panel_name());
+        }
+        if self.chart_hosts.as_ref() == Some(&ordered)
+            && self
+                .backend
+                .read(cx)
+                .preset_charts
+                .get(&self.group)
+                .is_some_and(|hosts| {
+                    hosts.parked == self.editor.parked_charts
+                        && hosts.legacy_hidden == legacy_hidden
+                })
+        {
+            return;
+        }
+        self.backend.update(cx, |b, cx| {
+            let hosts = b.preset_charts.entry(self.group.clone()).or_default();
+            if hosts.legacy_hidden != legacy_hidden {
+                hosts.legacy_hidden = legacy_hidden;
+                hosts.ordered = false;
+            }
+            // Legacy chart settings and detects still belong to the hidden first strip.
+            let legacy = [BlockKind::Chart.panel_name().to_owned()];
+            let names = if legacy_hidden { &legacy[..] } else { &ordered };
+            b.sync_chart_hosts(&self.group, names, &self.editor.parked_charts, cx);
+        });
+        self.chart_hosts = Some(ordered);
+    }
+
     /// Start the blocking exchange-logo cache prewarm off-thread exactly once for this Shell.
     ///
     /// Args:
@@ -53,6 +119,7 @@ impl Shell {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        self.sync_chart_hosts(cx);
         let shell = cx.entity().downgrade();
         defer_auto_topology_guard_release(shell, generation, cx);
     }
@@ -110,9 +177,20 @@ impl Shell {
         self.drain_dock_open_requests(window, cx);
 
         if let Some(surface) = surface {
-            self.sync_auto_dock_topology(Some(surface.panel_name()), window, cx);
+            // Opening a coin reveals its receiving strip, never a new sibling of that strip.
+            let name = if surface == crate::workspace::AutoWorkspaceSurface::ChartTabs {
+                let b = self.backend.read(cx);
+                match b.main_host(&self.group) {
+                    Some(host) => host.to_owned(),
+                    None if bridge::marked(&b.presets, &self.group, PresetMode::Auto) => return,
+                    None => surface.panel_name().to_owned(),
+                }
+            } else {
+                surface.panel_name().to_owned()
+            };
+            self.sync_auto_dock_topology(Some(&name), window, cx);
             self.dock.update(cx, |dock, cx| {
-                dock.activate_panel_by_name(surface.panel_name(), window, cx);
+                dock.activate_panel_by_name(&name, window, cx);
             });
         }
     }

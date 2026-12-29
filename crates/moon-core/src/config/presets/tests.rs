@@ -5,6 +5,9 @@ use serde_json::json;
 use super::*;
 use crate::config::{LiteCfg, ProfileAge, WindowLayout, toml_io};
 
+mod blocks;
+mod v1_golden;
+
 /// A truncated file must fail before any settings are returned.
 #[test]
 fn malformed_file_is_refused() {
@@ -13,8 +16,15 @@ fn malformed_file_is_refused() {
 
 /// A version check limited to future files would accidentally accept version zero.
 #[test]
-fn only_the_current_format_is_accepted() {
-    for version in [0, 2] {
+fn accepts_only_supported_formats() {
+    for version in [1, 2] {
+        let file = json!({
+            "format": version, "id": "user.sample", "name": {"text": "Test"},
+            "mode": "manual", "sections": {}
+        });
+        assert!(parse_preset(&file.to_string()).is_ok());
+    }
+    for version in [0, PRESET_FORMAT_VERSION + 1] {
         let file = json!({
             "format": version, "id": "builtin.scalping", "name": {"key": "presets.name.scalping"},
             "mode": "manual", "sections": {}
@@ -492,10 +502,20 @@ fn shared_auto_has_one_selection_and_dock() {
         |_| Sections::new(),
     );
     assert_eq!(state.active("B", PresetMode::Manual).0, MINE_MANUAL);
-    assert_eq!(state.resolved("B", &mine, |_| Sections::new()), edit);
-    assert_eq!(state.reset("B", &mine, |_| Sections::new()), dock);
+    let with_defaults = |mut sections: Sections| {
+        for key in ["blocks", "auto_blocks"] {
+            sections.insert(key.into(), json!({"entries": {}, "shown": []}));
+        }
+        sections
+    };
+    let edited = with_defaults(edit);
+    assert_eq!(state.resolved("B", &mine, |_| Sections::new()), edited);
+    assert_eq!(
+        state.reset("B", &mine, |_| Sections::new()),
+        with_defaults(dock)
+    );
     state.undo_reset(state.reset_generation).expect("undo");
-    assert_eq!(state.resolved("B", &mine, |_| Sections::new()), edit);
+    assert_eq!(state.resolved("B", &mine, |_| Sections::new()), edited);
 }
 
 /// A shared visibility edit must not overwrite another window's column order.
@@ -568,7 +588,9 @@ fn only_remembered_keys_override_factory_sections() {
     assert!(!state.group_mut("A").memory.contains_key(&a));
     let edit = Sections::from([("lite".into(), json!({"cfg": {"on": true}}))]);
     let plan = state.switch_plan("A", mode, &a, edit.clone(), factory);
-    assert_eq!(plan, defaults);
+    let mut expected = defaults.clone();
+    expected.insert("blocks".into(), json!({"entries": {}, "shown": []}));
+    assert_eq!(plan, expected);
     let partial = state.switch_plan("A", mode, &b, Sections::new(), factory);
     assert_eq!(partial.get("lite"), edit.get("lite"));
     assert_eq!(partial.get("manual_dock"), defaults.get("manual_dock"));
@@ -580,7 +602,8 @@ fn unreadable_state_is_distinct_from_absence_and_protected() {
     let dir = tempfile::tempdir().expect("private config");
     let path = dir.path().join("presets.json");
     assert_eq!(PresetState::load_from(&path), LoadResult::Absent);
-    for input in ["{", r#"{"format":2}"#] {
+    let future = json!({"format": PRESET_FORMAT_VERSION + 1}).to_string();
+    for input in ["{", r#"{"format":0}"#, future.as_str()] {
         std::fs::write(&path, input).expect("fixture");
         assert_eq!(PresetState::load_from(&path), LoadResult::Unreadable);
         assert!(toml_io::write_atomic(&path, b"{}", "presets.json").is_err());

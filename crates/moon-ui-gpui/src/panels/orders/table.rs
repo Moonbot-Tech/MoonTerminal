@@ -9,84 +9,63 @@ use moon_core::util::fmt;
 use rust_i18n::t;
 use std::collections::HashSet;
 
-/// Open the shared coin context menu for an order row from its token or strategy cell.
-///
-/// The menu's selected cores come from the panel's effective workspace scope, so Auto actions
-/// cannot target a retained Classic selection hidden behind the pinned selector.
-///
-/// Args:
-///     core: Core that owns the clicked order.
-///     market: Order market used by navigation and sell actions.
-///     coin: Core-native token spelling used by blacklist actions.
-///     row: The painted row, naming the order and the phase it shows.
-///     strat_id: Optional strategy identity for strategy actions.
-///     strat_name: Optional strategy display name.
-///     short: Whether the order represents a short position.
-///     view: Owning group Orders panel.
-///     pos: Window-coordinate popup position.
-///     window: Window that owns the context menu.
-///     app: Application context used to snapshot live scope and open the menu.
-///
-/// Returns:
-///     Nothing; an applicable menu is opened at `pos`.
-#[allow(clippy::too_many_arguments)]
+/// Open the menu on the row's stored order phase and the panel's current recipients.
 fn open_row_coin_menu(
     core: CoreId,
-    market: String,
-    coin: String,
     row: &OrderRow,
-    strat_id: Option<u64>,
-    strat_name: Option<String>,
-    short: bool,
     view: &Entity<OrdersPanel>,
     pos: Point<Pixels>,
     window: &mut Window,
     app: &mut App,
 ) {
     app.stop_propagation();
-    let (backend, workspace_group) = {
-        let panel = view.read(app);
-        (panel.backend.clone(), panel.group.clone())
-    };
-    let (selected_cores, core_name, order) = {
-        let b = backend.read(app);
-        let sessions = b.session.sessions();
-        let selected = view.read(app).effective_scope(b).ids().to_vec();
-        let name = sessions
+    let panel = view.read(app);
+    let ctx = row_coin_menu(panel, panel.backend.read(app), core, row);
+    crate::controls::open_coin_menu(ctx, panel.backend.clone(), pos, window, app);
+}
+
+/// Both token and strategy cells hand the menu the same snapshot at click time.
+pub(super) fn row_coin_menu(
+    panel: &OrdersPanel,
+    b: &Backend,
+    core: CoreId,
+    row: &OrderRow,
+) -> CoinMenuCtx {
+    let workspace_group = panel.group.clone();
+    let sessions = b.session.sessions();
+    let core_name = sessions
+        .iter()
+        .find(|s| s.id == core)
+        .map(|s| s.name.clone())
+        .unwrap_or_default();
+    // The table shares a row across publications while its fields hold still, so the target is
+    // the stored order's — but only for the phase this row shows; otherwise the menu opens
+    // without the order's own actions.
+    let order = b.session.store().core(core).and_then(|data| {
+        data.orders
             .iter()
-            .find(|s| s.id == core)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
-        // The table shares a row across publications while its fields hold still, so the target is
-        // the stored order's — but only for the phase this row shows; otherwise the menu opens
-        // without the order's own actions.
-        let order = b.session.store().core(core).and_then(|data| {
-            data.orders
-                .iter()
-                .find(|stored| stored.uid == row.uid && stored.status == row.status)
-                .map(|stored| stored.target)
-        });
-        (selected, name, order)
-    };
-    let ctx = CoinMenuCtx {
+            .find(|stored| stored.uid == row.uid && stored.status == row.status)
+            .map(|stored| stored.target)
+    });
+    let strat_id = (row.strat_id != 0).then_some(row.strat_id);
+    CoinMenuCtx {
         core,
         core_name,
-        market,
-        coin,
-        selected_cores,
+        market: row.market.clone(),
+        coin: row.coin.clone(),
+        selected_cores: panel.effective_scope(b).ids().to_vec(),
         strat_id,
-        strat_name,
+        strat_name: strat_id.map(|_| row.strat.clone()),
         order,
         workspace_group: Some(workspace_group),
         // A table row is not a specific chart leg, so its order section offers Edit and Cancel.
         side: None,
-        short,
+        short: row.is_short,
         origin: CoinMenuOrigin::OrderTable,
         history: None,
         report: None,
         screener_copy: Vec::new(),
-    };
-    crate::controls::open_coin_menu(ctx, backend, pos, window, app);
+    }
 }
 
 /// The table of the filtered rows, on the panel's own column state and scroll position.
@@ -121,12 +100,13 @@ pub(super) fn orders_table(
     );
     let row_cols = visible.clone();
 
-    crate::panels::common::data_table_host(
+    crate::panels::common::whole_rows::host(
         "orders-table-host",
         empty,
         scope_marker::scope_empty_text(Some(&marker), t!("orders.empty").to_string()),
         p,
         cx,
+        Some(panel.row_scroll.clone()),
         MoonDataTable::new("orders-table", row_count, move |ix, _window, _app| {
             order_table_row(
                 &table_rows[ix],
@@ -139,7 +119,6 @@ pub(super) fn orders_table(
         })
         .columns(visible.iter().map(|c| column_def(*c)).collect::<Vec<_>>())
         .state(state)
-        .track_scroll(&panel.row_scroll)
         .style(design::table_style(p))
         .on_sort(move |key, ascending, _window, app| {
             let key = key.to_string();
@@ -692,12 +671,6 @@ fn strat_cell(e: &OrderEntry, view: &Entity<OrdersPanel>, p: MoonPalette) -> Moo
     let uid = r.uid;
     let row = e.row.clone();
     let strat_id = r.strat_id;
-    // The strategy KIND, passed to the coin menu as its strategy label. Named to disambiguate from
-    // the order's user-assigned `strat_name` field rendered by `strat_name_cell`.
-    let strat_kind = r.strat.clone();
-    let market_menu = r.market.clone();
-    let coin_menu = r.coin.clone();
-    let short = r.is_short;
     let view = view.clone();
     let view_menu = view.clone();
     let el = div()
@@ -717,19 +690,7 @@ fn strat_cell(e: &OrderEntry, view: &Entity<OrdersPanel>, p: MoonPalette) -> Moo
         .on_mouse_down(
             MouseButton::Right,
             move |e: &MouseDownEvent, window, app| {
-                open_row_coin_menu(
-                    core,
-                    market_menu.clone(),
-                    coin_menu.clone(),
-                    &row,
-                    Some(strat_id),
-                    Some(strat_kind.clone()),
-                    short,
-                    &view_menu,
-                    e.position,
-                    window,
-                    app,
-                );
+                open_row_coin_menu(core, &row, &view_menu, e.position, window, app);
             },
         );
     MoonDataCell::element(el)
@@ -774,18 +735,12 @@ fn token_cell(
 ) -> impl IntoElement + 'static {
     // The feed resolved this with the core's own exchange rules; see `OrderRow::coin`.
     let token = e.row.coin.clone();
-    let coin = token.clone();
     let core = e.core;
     let market = e.row.market.clone();
     let uid = e.row.uid;
     let row = e.row.clone();
-    let strat_id = (e.row.strat_id != 0).then_some(e.row.strat_id);
-    // The strategy KIND label for the coin menu; see the note in `strat_cell`.
-    let strat_kind = strat_id.map(|_| e.row.strat.clone());
-    let short = e.row.is_short;
     let view = view.clone();
     let view_menu = view.clone();
-    let market_menu = market.clone();
 
     div()
         .id(SharedString::from(format!("ord-tok-{core}-{uid}")))
@@ -815,19 +770,7 @@ fn token_cell(
         .on_mouse_down(
             MouseButton::Right,
             move |e: &MouseDownEvent, window, app| {
-                open_row_coin_menu(
-                    core,
-                    market_menu.clone(),
-                    coin.clone(),
-                    &row,
-                    strat_id,
-                    strat_kind.clone(),
-                    short,
-                    &view_menu,
-                    e.position,
-                    window,
-                    app,
-                );
+                open_row_coin_menu(core, &row, &view_menu, e.position, window, app);
             },
         )
 }

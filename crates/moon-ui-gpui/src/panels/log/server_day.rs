@@ -150,11 +150,10 @@ fn megabytes(bytes: u64) -> String {
 impl LogPanel {
     /// The configured core behind the effective source, when its address can carry server commands.
     ///
-    /// `None` under an Auto workspace: Auto pins the panel to Live, so a pulled day could be
-    /// fetched there and never opened.
+    /// Live-only panels cannot open a pulled day.
     fn server_core(&self, b: &Backend) -> Option<ServerCore> {
         let (source, _, workspace_owned) = self.effective_selection(b);
-        if workspace_owned {
+        if workspace_owned || self.live_only(b) {
             return None;
         }
         let LogSource::Core(id) = source else {
@@ -274,8 +273,9 @@ impl LogPanel {
         }
         if let Some(file) = landed {
             self.open_pulled_file(file, cx);
-        } else if let Some(file) = replaced.filter(|file| self.file == LogFile::Named(file.clone()))
-        {
+        } else if let Some(file) = replaced.filter(|file| {
+            self.effective_selection(backend.read(cx)).1 == LogFile::Named(file.clone())
+        }) {
             // Pulled by another panel over the file this one shows: its index points into the
             // file that was replaced.
             self.open_pulled_file(file, cx);
@@ -304,10 +304,10 @@ impl LogPanel {
         }
     }
 
-    /// Show a day that just landed, re-reading it when it replaced the file already on screen.
+    /// Compare with the effective file so a dormant selection cannot swallow a pulled day.
     fn open_pulled_file(&mut self, file: String, cx: &mut Context<Self>) {
         let target = LogFile::Named(file);
-        if self.file != target {
+        if self.effective_selection(self.backend.read(cx)).1 != target {
             self.set_file(target, cx);
             return;
         }

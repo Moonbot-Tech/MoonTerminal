@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{PRESET_FORMAT_VERSION, Preset, PresetName, codec};
+use super::{PRESET_FORMAT_VERSION, Preset, PresetName, Sections, codec};
 
 /// Bound the work and allocation of parsing an imported file.
 pub const MAX_PRESET_BYTES: usize = 1 << 20;
@@ -40,7 +40,14 @@ impl std::error::Error for PresetError {}
 
 /// External files may supply user text, never a reserved identity or a translation key.
 pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
-    let preset = parse_local_preset(text)?;
+    let (mut preset, _) = parse_user_file(text)?;
+    sanitize_blocks(&mut preset);
+    Ok(preset)
+}
+
+/// Both external and locally created definitions must have plain user identities.
+pub(super) fn parse_user_file(text: &str) -> Result<(Preset, u32), PresetError> {
+    let (preset, version) = parse_envelope(text)?;
     if preset
         .id
         .0
@@ -53,11 +60,16 @@ pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
             "expected a user preset with plain text".into(),
         ));
     }
-    Ok(preset)
+    Ok((preset, version))
 }
 
 /// Local definitions may also reference shipped names and translations.
 pub fn parse_local_preset(text: &str) -> Result<Preset, PresetError> {
+    parse_envelope(text).map(|(preset, _)| preset)
+}
+
+/// Keep the actual envelope number for the catalogue even if the payload needs less.
+fn parse_envelope(text: &str) -> Result<(Preset, u32), PresetError> {
     if text.len() > MAX_PRESET_BYTES {
         return Err(PresetError::Malformed("preset exceeds 1 MiB".into()));
     }
@@ -68,7 +80,7 @@ pub fn parse_local_preset(text: &str) -> Result<Preset, PresetError> {
     }
     let version: Version =
         serde_json::from_str(text).map_err(|e| PresetError::Malformed(e.to_string()))?;
-    if version.format != PRESET_FORMAT_VERSION {
+    if !(1..=PRESET_FORMAT_VERSION).contains(&version.format) {
         return Err(PresetError::UnsupportedFormat(version.format));
     }
     let file: PresetFile =
@@ -87,14 +99,50 @@ pub fn parse_local_preset(text: &str) -> Result<Preset, PresetError> {
                 })?;
         }
     }
-    Ok(file.preset)
+    Ok((file.preset, file.format))
 }
 
-/// Write all sections, including unknown ones, for local storage.
+/// Only imported definitions lose machine-specific instance preferences.
+pub(super) fn sanitize_blocks(preset: &mut Preset) {
+    use super::SectionCodec;
+    use super::sections::blocks::{AUTO_BLOCKS, BLOCKS};
+    for section in [&BLOCKS, &AUTO_BLOCKS] {
+        if let Some(value) = preset.sections.get_mut(section.key()) {
+            section.sanitize(value);
+        }
+    }
+}
+
+/// Compute the oldest compatible reader from the sections actually being saved.
+pub fn format_of(sections: &Sections) -> u32 {
+    sections
+        .iter()
+        .filter_map(|(key, value)| Some(codec(key)?.format(value)))
+        .max()
+        .unwrap_or(1)
+}
+
+/// Keep reset targets out of portable definitions when they carry no preferences.
+pub(super) fn without_implicit(preset: &Preset) -> std::borrow::Cow<'_, Preset> {
+    let mut result = std::borrow::Cow::Borrowed(preset);
+    for (key, value) in &preset.sections {
+        if codec(key)
+            .and_then(|c| c.implicit(&preset.sections))
+            .as_ref()
+            == Some(value)
+        {
+            result.to_mut().sections.remove(key);
+        }
+    }
+    result
+}
+
+/// Write local choices including unknown sections, without synthetic reset targets.
 pub fn to_json(preset: &Preset) -> String {
+    let definition = without_implicit(preset);
     serde_json::to_string_pretty(&PresetFile {
-        format: PRESET_FORMAT_VERSION,
-        preset,
+        format: format_of(&definition.sections),
+        preset: definition.as_ref(),
     })
     .expect("preset fields are JSON values with string keys")
 }

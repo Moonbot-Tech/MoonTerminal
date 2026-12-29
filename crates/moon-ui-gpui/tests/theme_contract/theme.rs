@@ -360,7 +360,7 @@ fn popover_contents_do_not_paint_a_second_surface() {
         (
             "panels/detects/popup.rs",
             "panels/detects/popup.rs",
-            r#".id("detects-view-popup")"#,
+            r#".id(this.block.element_id("detects-view-popup"))"#,
         ),
         // The header's quiet-mode ("sleep") gear. Declared beside the toggle in `chrome/quiet.rs`,
         // built on Shell because its time fields are retained `MoonInputState` entities.

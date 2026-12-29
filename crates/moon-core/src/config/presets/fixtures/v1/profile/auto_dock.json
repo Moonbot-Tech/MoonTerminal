@@ -1,0 +1,24 @@
+{
+  "center": {
+    "kind": "split",
+    "horizontal": true,
+    "sizes": [
+      null,
+      440
+    ],
+    "items": [
+      {
+        "kind": "tabs",
+        "names": [
+          "ChartTabs",
+          "Report",
+          "Log"
+        ]
+      },
+      {
+        "kind": "panel",
+        "name": "Orders"
+      }
+    ]
+  }
+}

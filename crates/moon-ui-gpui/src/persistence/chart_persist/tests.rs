@@ -3,6 +3,35 @@
 
 use super::*;
 
+/// A protected companion must not requeue every successful primary write.
+#[test]
+fn sealed_companion_does_not_retry_the_primary() {
+    use crate::persistence::coordinator::{PersistenceCoordinator, PersistenceSnapshot};
+    crate::test_support::fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::sealed_companion_does_not_retry_the_primary"
+        ),
+        || {
+            assert!(save_all(&[]));
+            let path = paths::chart_hosts_path();
+            let future = r#"{"version":2,"charts":[]}"#;
+            std::fs::write(&path, future).unwrap();
+            let mut tabs = load_all();
+            tabs.push(ChartTabSpec::new("UNIT_01".into(), 0, ChartBucket::Shared));
+            for scale in [0.1, 0.2] {
+                tabs[0].scale = Some(scale);
+                let mut worker = PersistenceCoordinator::start();
+                assert!(worker.dispatch(PersistenceSnapshot::empty().with_charts(tabs.clone())));
+                let ack = worker.finish_pending().unwrap();
+                assert!(!ack.failed().charts);
+                assert_eq!(load_all()[0].scale, Some(scale));
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), future);
+            }
+        },
+    );
+}
+
 /// A startup fallback must not erase saved tabs when a parse or read failure later disappears.
 #[test]
 fn failed_chart_load_does_not_replace_stored_tabs() {
@@ -184,4 +213,72 @@ fn detached_chart_native_state_survives_json_with_legacy_defaults() {
         assert_eq!(restored.origin, point(px(400.0), px(260.0)));
         assert_eq!(restored.size, size(px(900.0), px(620.0)));
     }
+}
+
+/// A legacy save may replace the bare file without ever learning about the second host.
+#[test]
+fn copies_survive_a_legacy_save_and_join_the_uid_remap() {
+    use crate::test_support::fixtures;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::copies_survive_a_legacy_save_and_join_the_uid_remap"
+        ),
+        || {
+            let mut specs = vec![ChartTabSpec::new("UNIT_01".into(), 1, ChartBucket::Core(1))];
+            let legacy = serde_json::to_string_pretty(&specs).unwrap();
+            assert!(!legacy.contains("\"host\"") && !legacy.contains("\"tab\""));
+            assert!(save_all(&specs));
+            assert_eq!(
+                std::fs::read_to_string(paths::charts_path()).unwrap(),
+                legacy
+            );
+            assert!(!paths::chart_hosts_path().exists());
+            upsert(
+                &mut specs,
+                "UNIT_01",
+                "ChartTabs~copy",
+                1,
+                &ChartBucket::Core(1),
+                |s| {
+                    s.tab = "add".into();
+                    s.scale = Some(8.);
+                },
+            );
+            assert!(save_all(&specs));
+            assert_eq!(
+                std::fs::read_to_string(paths::charts_path()).unwrap(),
+                legacy
+            );
+            std::fs::write(paths::charts_path(), "[]").unwrap();
+            let mut copies = load_all();
+            assert_eq!(copies.len(), 1);
+            assert_eq!(copies[0].host, "ChartTabs~copy");
+            assert_eq!(copies[0].tab, "add");
+            assert_eq!(copies[0].scale, Some(8.));
+            let mut config = fixtures::app_config(1);
+            config.servers[0].uid = 42;
+            remap_core_ids(&mut copies, &config.servers);
+            assert_eq!(max_core_uid(&copies), Some(42));
+        },
+    );
+}
+
+/// A newer companion stays byte-identical across a delayed save of the fallback.
+#[test]
+fn a_newer_host_format_is_sealed() {
+    crate::test_support::fixtures::in_own_data_dir(
+        concat!(module_path!(), "::a_newer_host_format_is_sealed"),
+        || {
+            assert!(save_all(&[]));
+            let path = paths::chart_hosts_path();
+            std::fs::write(&path, "").unwrap();
+            assert!(load_all().is_empty());
+            assert!(!moon_core::config::is_sealed(&path));
+            let future = r#"{"version":2,"charts":[]}"#;
+            std::fs::write(&path, future).unwrap();
+            assert!(!save_all(&load_all()));
+            assert_eq!(std::fs::read_to_string(path).unwrap(), future);
+        },
+    );
 }

@@ -47,6 +47,7 @@ pub(super) fn switch(style: &Entity<Option<BookKind>>, kind: BookKind) -> Div {
 pub(super) struct Header {
     pub pair: bool,
     pub order: Option<String>,
+    order_width: f32,
     pub tip: String,
 }
 
@@ -91,7 +92,15 @@ impl Header {
         } else {
             String::new()
         };
-        Self { pair, order, tip }
+        let order_width = order
+            .as_deref()
+            .map_or(0., |text| measure(text, -4., 400., true));
+        Self {
+            pair,
+            order,
+            order_width,
+            tip,
+        }
     }
 
     /// The gear also carries the complete values when neither fits.
@@ -134,6 +143,7 @@ impl Header {
                         .id("books-order-size")
                         .debug_selector(|| "books-order-size".into())
                         .flex_none()
+                        .min_w(px(self.order_width))
                         .text_size(design::t_body_step_px(cx, -4.))
                         .text_color(rgb(p.text_soft))
                         .tooltip(text_tooltip(self.tip.clone()))

@@ -25,7 +25,7 @@ pub mod meta;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use aim::{WindowTarget, aimed_target, refuse_several_charts};
+pub(crate) use aim::{ExitScope, WindowTarget, aimed_target, refuse_several_charts};
 
 use std::time::Instant;
 

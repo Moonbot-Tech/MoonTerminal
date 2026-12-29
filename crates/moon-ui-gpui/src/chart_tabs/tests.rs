@@ -51,8 +51,14 @@ fn chart_tab_steps_follow_the_strip_across_buckets_without_wrapping() {
 fn factory_add_chart_uses_the_coin_picker() {
     use super::popup_slot::{ChartPopup, PopupSlot};
     let strip = include_str!("strip.rs");
-    assert!(strip.contains("tab_keys.insert(1, None)"));
-    assert!(strip.contains(r#"items.insert(1, MoonTabItem::new("+").closable(false))"#));
+    use super::strip::shortcut_index;
+    assert_eq!(shortcut_index(&[Some(Tab::Main)]), 1);
+    assert_eq!(shortcut_index(&[Some(Tab::Add(1, ChartBucket::Shared))]), 0);
+    assert_eq!(shortcut_index(&[]), 0);
+    assert!(strip.contains("let shortcut = shortcut_index(&tab_keys)"));
+    assert!(strip.contains("tab_keys.insert(shortcut, None)"));
+    assert!(strip.contains(r#"items.insert(shortcut, MoonTabItem::new("+").closable(false))"#));
+    assert!(strip.contains("tab_widths.insert(shortcut,"));
     let shortcut = strip
         .split_once("let Some(tab_id) = tab_id else {")
         .expect("shortcut")

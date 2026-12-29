@@ -54,7 +54,7 @@ impl Render for LogPanel {
             .px_2()
             .py_1();
         controls = controls.child(self.source_combo(&sources, cx));
-        if !is_agg {
+        if !is_agg && !self.live_only(self.backend.read(cx)) {
             controls = controls
                 .child(
                     div()
@@ -141,6 +141,13 @@ impl Render for LogPanel {
         // Build the tail-oriented virtualized list or its empty-state message.
         let weak = cx.entity().downgrade();
         let body: AnyElement = if self.buf.visible() == 0 {
+            let b = self.backend.read(cx);
+            let missing = if total == 0 && self.uses_entry(b) {
+                self.block
+                    .missing(b, &self.block.scope(b, RetainedCoreScope::All))
+            } else {
+                None
+            };
             let msg = if total == 0 {
                 t!("dock.log.empty").to_string()
             } else {
@@ -153,7 +160,10 @@ impl Render for LogPanel {
                 .items_center()
                 .justify_center()
                 .text_color(rgb(p.text_soft))
-                .child(msg)
+                .when(missing.is_some(), |view| {
+                    view.debug_selector(|| "log-missing-source".into())
+                })
+                .child(missing.unwrap_or(msg))
                 .into_any_element()
         } else {
             let scroll = self.scroll.clone();
@@ -230,7 +240,7 @@ impl Render for LogPanel {
         };
 
         v_flex()
-            .id("log-panel")
+            .id(self.block.element_id("log-panel"))
             .size_full()
             // The same body colour Orders and Report paint their roots with. Without it the panel
             // showed the dock's own surface and read as a different kind of window.
@@ -259,7 +269,9 @@ impl Render for LogPanel {
                 MouseButton::Left,
                 cx.listener(|t, _ev: &MouseUpEvent, _w, _cx| t.release_press()),
             )
-            .child(controls)
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(controls)
+            })
             .child(crate::design::panel_rule(
                 cx,
                 p,

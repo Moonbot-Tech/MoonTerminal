@@ -5,27 +5,35 @@ use super::*;
 impl OrdersPanel {
     /// Listen only in the dock context so detached tables keep their own widths and columns.
     pub(super) fn observe_preset_columns(backend: &Entity<Backend>, cx: &mut Context<Self>) {
+        crate::persistence::table_persist::TableBinding::observe_visibility(
+            backend,
+            cx,
+            |p| (&p.block, &p.widths_id),
+            Self::follow_columns,
+        );
         cx.subscribe(
             backend,
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
-                if this.widths_id
-                    != crate::persistence::table_persist::ctx_id("orders-table", false)
+                if this.widths_id.ends_with(":win")
+                    || this.block.entry(this.backend.read(cx)).is_some()
                 {
                     return;
                 }
                 if event.orders_visibility {
-                    this.apply_ctx_columns(cx);
-                    let backend = this.backend.clone();
-                    this.rebuild_cache(backend.read(cx));
+                    this.follow_columns(cx);
                     cx.notify();
                 }
-                if this.group == event.group && !event.orders.is_empty() {
+                if this.group == event.group
+                    && !event.orders.is_empty()
+                    && !moon_core::config::presets::ids::is_copy(&this.block.name)
+                {
                     let known = OrdCol::ALL.map(OrdCol::key);
                     let order = crate::persistence::table_persist::merge_column_order(
                         &event.orders,
                         &known,
                     );
                     this.col_order_cache = order.into_iter().map(SharedString::from).collect();
+                    this.dock_order.clone_from(&this.col_order_cache);
                     this.table_state.update(cx, |state, _| {
                         state.column_order = this.col_order_cache.clone()
                     });
@@ -36,6 +44,13 @@ impl OrdersPanel {
             },
         )
         .detach();
+    }
+
+    /// A shared visibility edit changes the projected cells without moving the headers.
+    fn follow_columns(&mut self, cx: &mut Context<Self>) {
+        self.apply_ctx_columns(cx);
+        let backend = self.backend.clone();
+        self.rebuild_cache(backend.read(cx));
     }
 
     /// Capture the retained Classic order when Auto owns the live dock.
@@ -71,7 +86,24 @@ impl OrdersPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::without_cached_rows(backend, group, window, cx);
+        Self::for_block(
+            backend,
+            BlockCx::first(BlockKind::Orders, &group),
+            info,
+            window,
+            cx,
+        )
+    }
+
+    /// Restore one instance from its own payload before materializing any rows.
+    pub(crate) fn for_block(
+        backend: Entity<Backend>,
+        block: BlockCx,
+        info: &PanelInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::without_cached_rows(backend, block.clone(), window, cx);
         this.view = view_from_info(info);
         // The coin filter persists beside the view's other filters. `set_value` emits no Change, so
         // the mirror is set by hand; the rebuild below then filters by it.
@@ -87,19 +119,10 @@ impl OrdersPanel {
                 .update(cx, |input, cx| input.set_value(mask.clone(), window, cx));
             this.set_strategy_mask(mask);
         }
-        // A per-context visible-column set in shared storage overrides the legacy `docks.json` set.
-        // Without one, the legacy set remains as a migration seed until the first column toggle
-        // writes it to shared storage.
-        this.apply_ctx_columns(cx);
-        this.apply_ctx_sort(cx);
-        // Persist drag-defined column order separately because it is not part of the copyable view.
-        let order = column_order_from_info(info);
-        if order != this.col_order_cache {
-            this.col_order_cache = order.clone();
-            this.table_state.update(cx, |s, _| s.column_order = order);
-        }
-        let backend_for_restored_cache = this.backend.clone();
-        this.rebuild_cache(backend_for_restored_cache.read(cx));
+        this.dock_columns = this.view.columns;
+        this.dock_kind = this.view.kind;
+        this.dock_order = column_order_from_info(info);
+        this.set_block(block, cx);
         this
     }
 
@@ -141,9 +164,7 @@ impl OrdersPanel {
     /// invalid entry with no recognized keys leaves the current view intact rather than producing
     /// an empty table.
     pub(super) fn apply_ctx_columns(&mut self, cx: &App) {
-        if let Some(keys) =
-            crate::persistence::table_persist::visible(self.backend.read(cx), &self.widths_id)
-        {
+        if let Some(keys) = self.block.visible(self.backend.read(cx), &self.widths_id) {
             let mask = keys
                 .iter()
                 .filter_map(|k| OrdCol::from_key(k))
@@ -164,7 +185,13 @@ impl OrdersPanel {
             .iter()
             .map(|c| c.key().to_string())
             .collect();
-        crate::persistence::table_persist::set_visible(&self.backend, &self.widths_id, keys, cx);
+        self.block.set_visible(
+            &self.backend,
+            Some(&self.sel_cores),
+            &self.widths_id,
+            keys,
+            cx,
+        );
     }
 
     /// Mutate the copyable view state and, only when it changes, rebuild, repaint, and persist it.
@@ -177,6 +204,15 @@ impl OrdersPanel {
             f(&mut next);
             if next != this.view {
                 let cols_changed = next.columns != this.view.columns;
+                if next.kind != this.view.kind
+                    && !this
+                        .block
+                        .edit_table(&this.backend, Some(&this.sel_cores), cx, |table| {
+                            table.real = Some(next.kind.into());
+                        })
+                {
+                    this.dock_kind = next.kind;
+                }
                 if next
                     .header_sort
                     .is_some_and(|(column, _)| !next.shows(column))

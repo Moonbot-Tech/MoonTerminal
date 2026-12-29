@@ -26,6 +26,87 @@ pub const ORDER_KEYS: &[&str] = &[
     "strat_name",
 ];
 
+/// Public keys of the balance table.
+pub const ASSET_KEYS: &[&str] = &["core", "coin", "qty", "free", "value", "pnl", "actions"];
+
+/// Flat status table columns, independent of temporary width drops.
+pub const STATUS_KEYS: &[&str] = &[
+    "core",
+    "server",
+    "version",
+    "ping",
+    "ping_exch",
+    "cpu_proc",
+    "cpu_sys",
+    "cpus",
+    "mem_used",
+    "free_phys",
+    "api_key",
+    "api_quota",
+    "startup",
+    "tz_off",
+];
+
+/// All Screener fields available to the Coins panel.
+pub const COIN_KEYS: &[&str] = &[
+    "coin",
+    "d3h",
+    "d24h",
+    "vol24",
+    "market",
+    "exchange",
+    "core",
+    "type",
+    "listed",
+    "hvol",
+    "vol1m",
+    "vol3m",
+    "vol5m",
+    "ask",
+    "high1h",
+    "maxord",
+    "move24h",
+    "d1h",
+    "d15m",
+    "d1m",
+    "d72h",
+    "funding",
+    "markd",
+    "lev",
+    "step",
+    "orders",
+    "pnl",
+    "session_profit",
+    "pos",
+];
+
+/// Alert and figure columns.
+pub const ALERT_KEYS: &[&str] = &[
+    "alert", "core", "coin", "figure", "kind", "price", "time", "strategy", "actions",
+];
+
+/// News cards and log lines have no selectable table columns.
+pub const NEWS_KEYS: &[&str] = &[];
+/// Log entries are rendered as lines.
+pub const LOG_KEYS: &[&str] = &[];
+
+/// Only known fields from the matching table may cross the profile boundary.
+pub(super) fn table_keys(
+    kind: Option<crate::config::presets::ids::BlockKind>,
+) -> &'static [&'static str] {
+    use crate::config::presets::ids::BlockKind as K;
+    match kind {
+        Some(K::Orders) => ORDER_KEYS,
+        Some(K::Assets) => ASSET_KEYS,
+        Some(K::CoreStatus) => STATUS_KEYS,
+        Some(K::Coins) => COIN_KEYS,
+        Some(K::Figures) => ALERT_KEYS,
+        Some(K::News) => NEWS_KEYS,
+        Some(K::Log) => LOG_KEYS,
+        _ => &[],
+    }
+}
+
 /// Empty lists leave the corresponding table preference unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -284,13 +284,13 @@ impl CoreStatusView {
     /// drawing; the thresholds retune detection live.
     pub(super) fn warn_gear(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.entity();
-        let gear = MoonButton::new("core-status-warn-gear")
+        let gear = MoonButton::new(self.block.element_id("core-status-warn-gear"))
             .label("⚙")
             .variant(MoonButtonVariant::Ghost)
             .tooltip(t!("core_status.warn_cfg.title").to_string())
             .render();
 
-        let mut popover = MoonPopover::new("core-status-warn-popover")
+        let mut popover = MoonPopover::new(self.block.element_id("core-status-warn-popover"))
             // Open BELOW the gear, right edge aligned to it so the wide panel grows left into the
             // strip rather than off the right edge of the window. Downward is what the gear's own
             // position asks for: it sits on the tab strip at the TOP of the panel, so a popup above

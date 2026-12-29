@@ -37,6 +37,8 @@ pub use crate::feed::{
     CoreStartupStatus, CoreSysStatus, INIT_STEPS_TOTAL, ReportSyncProgress,
 };
 pub use commands::ReportEpochMissing;
+#[cfg(feature = "test-support")]
+pub use commands::{SentCoreCommand, take_sent_core_commands};
 pub(crate) use lifecycle::tape_listings;
 pub use moon_streamer::VIEW_REFRESH_MS as MOON_STREAMER_REFRESH_MS;
 pub use run_dispatch::{RunDispatch, RunSwitch, RunTarget};

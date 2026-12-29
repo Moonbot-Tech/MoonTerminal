@@ -110,7 +110,7 @@ impl Runtime {
             .opened_group
             .as_ref()
             .and_then(|group| backend.preset_charts.get(group))
-            .cloned();
+            .and_then(|hosts| hosts.first_weak());
         cx.defer(move |cx| {
             if let Some(tabs) = tabs {
                 let _ = tabs.update(cx, |tabs, cx| tabs.pick_active_scale(scale, cx));
@@ -136,7 +136,12 @@ impl Runtime {
             .chart_specs
             .iter()
             .find(|spec| {
-                spec.group == *group && spec.num == 0 && spec.bucket() == ChartBucket::Shared
+                spec.matches(
+                    group,
+                    crate::persistence::chart_persist::FIRST_HOST,
+                    0,
+                    &ChartBucket::Shared,
+                )
             })
             .and_then(|spec| spec.scale);
         if actual != expected {

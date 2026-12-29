@@ -3,6 +3,11 @@
 use super::*;
 use crate::controls::MetricTarget;
 
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(crate) use tests::size_rejection;
+
 /// The toolbar strip: an ordinary `Shell` child between the header and the dock, not a dock panel.
 /// It reads size and exit state from the window group, plus leverage and manual strategy from the
 /// active core. While a chart is hovered, manual-strategy applicability follows that chart's core
@@ -94,6 +99,8 @@ pub fn toolbar(
     };
     let RowState {
         follow,
+        size_matches_display,
+        size_core,
         write_matches_display,
         size_values,
         size_sel,
@@ -156,21 +163,17 @@ pub fn toolbar(
     // Lite draws the first N buttons of each strip; Full draws all six. The cells carry the count,
     // so the strip and the budget below draw and measure the same buttons.
     let mut shape = RowShape::of(lite);
-    shape.own_trade &= display_core.is_some();
+    shape.own_trade &= size_core.is_some();
     // Two whole-block notices, in priority order. The strips going non-interactive comes first: it
     // explains why nothing on this row can be clicked (goal A2 FIX-3). A core-config rejection is
     // next — the numbers on the row are local config with nothing to be stale about, but the gear
     // popup's write to this core can still have been refused, and this tooltip is where that fact
     // surfaces.
-    let manual_block_tip = (!write_matches_display)
-        .then(|| SharedString::from(t!("toolbar.core_manual_mismatch").to_string()))
-        .or_else(|| {
-            core_config_rejection_caption(
-                core_config_edit
-                    .as_ref()
-                    .and_then(|row| row.mismatches.as_ref()),
-            )
-        });
+    let manual_block_tip = |matches: bool, edit: Option<&moon_core_settings::CoreConfigEditRow>| {
+        (!matches)
+            .then(|| SharedString::from(t!("toolbar.core_manual_mismatch").to_string()))
+            .or_else(|| core_config_rejection_caption(edit.and_then(|row| row.mismatches.as_ref())))
+    };
     // The exchange ceiling on an order, kept permanently on the row rather than only inside the
     // leverage popover: it bounds every order the row above it composes, and a cap you have to open
     // a popup to see is a cap you check after sizing rather than before. It is the LOWER of the
@@ -263,7 +266,7 @@ pub fn toolbar(
                 .draws_own()
                 .then(|| {
                     own_trade_toggle(
-                        display_core,
+                        size_core,
                         size_source == ManualSource::CoreOwn,
                         backend,
                         design::theme_installs_roles(cx),
@@ -290,15 +293,15 @@ pub fn toolbar(
                         // `None` disables the strip when the displayed core and the write target
                         // disagree (goal A2 FIX-3) — a live control must not mutate a source other
                         // than the one this row just showed.
-                        write_matches_display.then(|| {
+                        size_matches_display.then(|| {
                             (
                                 group.to_string(),
-                                display_core.filter(|_| size_source == ManualSource::CoreOwn),
+                                size_core.filter(|_| size_source == ManualSource::CoreOwn),
                             )
                         }),
                         shell.clone(),
                     ),
-                    manual_block_tip.clone(),
+                    manual_block_tip(size_matches_display, core_config_edit.as_ref()),
                     inner_gap,
                     cx,
                 ),
@@ -435,7 +438,12 @@ pub fn toolbar(
                         fit.sell_caption.clone(),
                         p,
                         strip,
-                        manual_block_tip.clone(),
+                        manual_block_tip(
+                            write_matches_display,
+                            display_core
+                                .and_then(|id| backend.read(cx).session.store().core(id))
+                                .and_then(|data| data.core_config_edit.as_ref()),
+                        ),
                         inner_gap,
                         cx,
                     ),
@@ -758,13 +766,16 @@ pub(super) struct RowState {
     pub follow: bool,
     /// Whether a strip write right now lands on the source this row displays (goal A2 FIX-3).
     pub write_matches_display: bool,
+    /// The marked chart can own sizes while exits still follow the trading core.
+    pub size_core: Option<CoreId>,
+    pub size_matches_display: bool,
     /// The six effective order sizes.
     pub size_values: [f64; 6],
     /// The selected size slot, zero-based.
     pub size_sel: usize,
     /// Which generation the sizes come from.
     pub size_source: ManualSource,
-    /// The display core's retained core-config write attempt.
+    /// Retained edit for the core shown by the size strip.
     pub core_config_edit: Option<moon_core_settings::CoreConfigEditRow>,
     /// The TP button's readout.
     pub tp_value: String,
@@ -805,24 +816,21 @@ impl RowState {
         display_core: Option<CoreId>,
         manual_core: Option<CoreId>,
     ) -> Self {
-        // Whether a click, double-click, or Ctrl+wheel on the size/sell strips right now would
-        // write to the same source this row just displayed. `display_core` is hover-aware while
-        // the write always targets `manual_write_core` (-> `active_trade_core`, never hover-aware),
-        // so hovering a different chart in the same group can make the two disagree while the
-        // strip still renders as live. `false` here disables both strips below (goal A2 FIX-3).
+        // Check each strip against its own write destination, including on hover.
         let write_matches_display = b.manual_display_matches_write(group, display_core);
+        let size_core = b.header_chart_core(group).or(display_core);
+        let size_matches_display = b
+            .manual()
+            .manual_display_matches_write(b.size_core(group), size_core);
         // Sizes: [`Backend::effective_order_size_state`] is the one resolver every manual-trading
         // reader shares, so the row cannot reach a different "which core, which source" conclusion
         // than the choke point every write goes through. Both of its sources are local config this
         // terminal owns, so there is no freshness to report and nothing to wait for.
-        let (size_values, size_sel, size_source) =
-            b.effective_order_size_state(group, display_core);
+        let (size_values, size_sel, size_source) = b.effective_order_size_state(group, size_core);
         // Exits (TP/SL/sell presets): the exit twin of the sizes resolver above, resolved through
         // the same per-core-or-group choice so the two halves cannot disagree about the source.
         let (exit, _exit_source) = b.effective_group_exit(group, display_core);
-        // The display core's one retained core-config write attempt, for the rejection notice
-        // below. Read from the DISPLAY core so the tooltip describes the same core the row shows.
-        let core_config_edit = display_core
+        let core_config_edit = size_core
             .and_then(|core| b.session.store().core(core))
             .and_then(|data| data.core_config_edit.clone());
         // With IgnoreSellPrice on, the saved TP or selected S preset travels with
@@ -877,7 +885,7 @@ impl RowState {
                 )
             ),
         };
-        // Leverage is the Main chart market's per-core, per-market value from assets.
+        // Leverage belongs to the addressed chart's market.
         // `seed_value` rather than `current`: it carries the same "0 means not set" rule the
         // popup's own open guard uses, so the dash and the disabled button cannot disagree with it.
         let lev_value = TradeMetric::Lev
@@ -888,6 +896,8 @@ impl RowState {
             .map(|key| t!(key).to_string());
         Self {
             follow: b.follow,
+            size_core,
+            size_matches_display,
             write_matches_display,
             size_values,
             size_sel,

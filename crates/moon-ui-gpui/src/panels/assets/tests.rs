@@ -564,3 +564,118 @@ fn unsellable_assets_explain_the_action_and_spot_pnl_dashes() {
     assert!(spot_arm.contains("t!(\"assets.pnl.spot_unavailable\").to_string()"));
     assert!(pnl.contains("None=>MoonDataCell::text(\"–\").tone(MoonTone::Muted)"));
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::ASSET_KEYS;
+    assert_eq!(
+        ASSET_KEYS,
+        super::columns::AssetCol::ALL
+            .map(super::columns::AssetCol::key)
+            .as_slice()
+    );
+}
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, w, cx| {
+            let panel = cx.new(|cx| {
+                let mut panel =
+                    super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx);
+                panel.set_block(instance("Assets~ab12"), cx);
+                panel
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "Assets~ab12",
+            state,
+            moon_core::config::presets::sections::columns::ASSET_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// The docked copy receives a visibility change without losing its retained selection.
+#[test]
+fn table_follow_assets_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_assets_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first = cx.new(|cx| {
+                    super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                });
+                let copy = cx.new(|cx| {
+                    let mut p =
+                        super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx);
+                    p.set_block(instance("Assets~ab12"), cx);
+                    p.sel_cores.insert(2);
+                    p
+                });
+                (first, copy)
+            });
+            first.update(&mut t.app, |p, cx| p.toggle_col(super::AssetCol::Coin, cx));
+            copy.read_with(&t.app, |p, _| {
+                assert!(!p.visible_cols().contains(&super::AssetCol::Coin));
+                assert!(p.sel_cores.contains(&2));
+            });
+        },
+    );
+}
+
+/// Check real assets figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx))
+            });
+
+            t.check_figures(panel, None, 7);
+        },
+    );
+}
+
+/// A stopped member stays in the saved pick when another core is added from the live list.
+#[test]
+fn table_copy_assets_preserves_stopped_core() {
+    use crate::panels::common::tests::with_panel;
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_copy_assets_preserves_stopped_core"),
+        |t| {
+            t.publish(
+                "Assets",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1,77]}}}),
+            );
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            panel.update(&mut t.app, |p, cx| {
+                p.gate.set_active(true);
+                p.rebuild_cache(p.backend.read(cx));
+                assert_eq!(
+                    p.cached_cores.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                    [1]
+                );
+                p.toggle_core(Some(2), cx);
+                assert_eq!(
+                    p.block.table(p.backend.read(cx)).expect("settings").cores,
+                    moon_core::config::presets::sections::blocks::TableCores::Uids(vec![1, 2, 77])
+                );
+            });
+        },
+    );
+}

@@ -113,3 +113,131 @@ fn locale_change_moves_data_sig() {
     assert_ne!(en, locale_data_sig(18, "en"));
     assert_eq!(en, locale_data_sig(17, "en"));
 }
+
+/// A new live field must also survive import and export of this panel's columns.
+#[test]
+fn portable_columns_match_the_panel_catalogue() {
+    use moon_core::config::presets::sections::columns::ALERT_KEYS;
+    assert_eq!(
+        ALERT_KEYS,
+        super::model::AlCol::ALL
+            .map(super::model::AlCol::key)
+            .as_slice()
+    );
+}
+
+/// A header drag in a previously unconfigured copy must never change the bare table.
+#[test]
+fn tablefix_drag_in_copy() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(concat!(module_path!(), "::tablefix_drag_in_copy"), |t| {
+        let (panel, state) = t.step(|b, w, cx| {
+            let panel = cx.new(|cx| {
+                super::AlertsPanel::for_block(b.clone(), instance("Alerts~ab12"), None, w, cx)
+            });
+            let state = panel.read(cx).table_state.clone();
+            (panel, state)
+        });
+        t.drag(
+            "Alerts~ab12",
+            state,
+            moon_core::config::presets::sections::columns::ALERT_KEYS,
+        );
+        drop(panel);
+    });
+}
+
+/// Figures are local even while the selected core is offline.
+#[test]
+fn tablefix_local_figures_keep_their_count() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(module_path!(), "::tablefix_local_figures_keep_their_count"),
+        |t| {
+            t.publish(
+                "Alerts",
+                serde_json::json!({"settings":{"kind":"table","cores":"all"}}),
+            );
+            t.step(|b, _, cx| {
+                let b = b.read(cx);
+                let block = instance("Alerts");
+                let scope = block.scope(b, crate::workspace::RetainedCoreScope::All);
+                assert!(!scope.ids().is_empty());
+                assert!(block.missing(b, &scope).is_none());
+            });
+        },
+    );
+}
+
+/// Check real alerts figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::AlertsPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+
+            t.check_figures(panel, None, 3);
+        },
+    );
+}
+
+/// A shared mask reaches an untouched tab but cannot overwrite a detached or edited one.
+#[test]
+fn table_follow_alerts_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_alerts_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first =
+                    cx.new(|cx| super::AlertsPanel::new(b.clone(), "UNIT_01".into(), w, cx));
+                let copy = cx.new(|cx| {
+                    super::AlertsPanel::for_block(b.clone(), instance("Alerts~ab12"), None, w, cx)
+                });
+                (first, copy)
+            });
+            let window = t.detached::<super::AlertsPanel>("Alerts~cd34");
+            let core = super::AlCol::Core.bit();
+            let coin = super::AlCol::Coin.bit();
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&first, cx, |v| v.columns &= !core));
+            copy.read_with(&t.app, |p, _| assert_eq!(p.view.columns & core, 0));
+            window.read_with(&t.app, |p, _| assert_ne!(p.view.columns & core, 0));
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&copy, cx, |v| v.columns &= !coin));
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&first, cx, |v| v.columns |= core));
+            copy.read_with(&t.app, |p, _| assert_eq!(p.view.columns & (core | coin), 0));
+        },
+    );
+}
+
+/// The first detached window inherits the dock mask. A saved window mask then takes precedence.
+#[test]
+fn table_regression_alerts_detach() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_alerts_detach"),
+        |t| {
+            let first = t.step(|b, w, cx| {
+                cx.new(|cx| super::AlertsPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            let hidden = super::AlCol::Core.bit() | super::AlCol::Coin.bit();
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&first, cx, |v| v.columns &= !hidden));
+            let expected = first.read_with(&t.app, |p, _| p.view.columns);
+            for name in ["Alerts", "Alerts~ab12"] {
+                let window = t.detached::<super::AlertsPanel>(name);
+                window.read_with(&t.app, |p, _| {
+                    assert_eq!(p.view.columns, expected, "{name}")
+                });
+            }
+            let window = t.detached::<super::AlertsPanel>("Alerts");
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&window, cx, |v| v.columns |= hidden));
+            let reopened = t.detached::<super::AlertsPanel>("Alerts");
+            reopened.read_with(&t.app, |p, _| assert_eq!(p.view.columns, expected | hidden));
+        },
+    );
+}

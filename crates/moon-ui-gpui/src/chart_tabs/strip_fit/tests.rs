@@ -9,6 +9,23 @@ use moon_ui::{MoonTheme, h_flex};
 
 use super::{StripFold, StripNeeds, StripRoom, tab_width, tabs_width};
 
+/// An empty block and a shortcut-only block must fit without inventing a Main tab.
+#[gpui::test]
+fn short_strips_reserve_only_the_tabs_they_have(cx: &mut gpui::TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        );
+        let tabs = [tab_width(app, "+", None, false)];
+        for shown in [&tabs[..0], &tabs[..]] {
+            let needs = StripNeeds::beside_tabs(shown, 8., 4., &Default::default(), app);
+            assert_eq!(needs.floor, tabs_width(app, shown, 8., 4.));
+        }
+    });
+}
+
 /// At the minimum chart width the tool name must yield before the add-tab shortcut.
 #[gpui::test]
 fn minimum_strip_keeps_add_tab(cx: &mut gpui::TestAppContext) {

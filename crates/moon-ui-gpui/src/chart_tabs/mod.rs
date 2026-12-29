@@ -7,7 +7,10 @@
 //! The detached-tab OS-window subsystem, including detach, restore, repin, persistence, and
 //! `DetachedChartHost`, lives in [`windows`].
 
+pub(crate) mod active;
 mod add_stack;
+pub(crate) mod blocks;
+pub(crate) mod hosts;
 // `pub(crate)` because Backend queues a detached window's ⧉ press as `ApplyAllRequest`.
 pub(crate) mod apply_all;
 pub(crate) mod apply_row;
@@ -23,6 +26,7 @@ pub(crate) mod coin_search;
 mod common;
 mod custom;
 mod detached_host;
+mod displaced;
 pub(crate) use detached_host::DetachedChartHost;
 mod fig_tools;
 mod ingest;
@@ -280,6 +284,7 @@ enum Tab {
 /// `(number, bucket)` identities cannot collide.
 const CUSTOM_NUM_BASE: u32 = 100_000;
 
+/// One chart strip with preset bindings and any extra live charts opened by the user.
 pub struct ChartTabs {
     backend: Entity<Backend>,
     group: String,
@@ -292,8 +297,14 @@ pub struct ChartTabs {
     /// Custom tabs from multi-market selection, using the same tuple shape.
     /// Specs persist them while detect ingest does not populate them.
     custom: Vec<(u32, ChartBucket, Entity<AddChartStack>)>,
-    /// Next custom-tab number.
-    next_custom_num: u32,
+    /// Stable dock identity and the last chart entry applied to this strip.
+    host: String,
+    block: Option<moon_core::config::presets::sections::blocks::ChartBlock>,
+    bindings: Vec<(String, Tab)>,
+    /// An external open can need Main when the preset cannot store another tab.
+    runtime_main: bool,
+    parked: bool,
+    followed: Vec<(Tab, (CoreId, String))>,
     /// Markets checked in the search dropdown for Open in New Tab, each once, in the order they
     /// were checked: the new tab places its charts in that order and saves it.
     coin_selected: Vec<(CoreId, String)>,
@@ -313,6 +324,10 @@ pub struct ChartTabs {
     host_visible: bool,
     /// Space needed above and below the plot by a visible sibling book's chrome.
     book_insets: [f32; 2],
+    /// The last rendered padding may lag pending requests from sibling books.
+    painted_book_insets: [f32; 2],
+    book_requests: HashMap<EntityId, [f32; 2]>,
+    pub(crate) book_slot: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Number of markets already seen while each `(number, bucket)` tab was active.
     /// The badge is `pane_count - seen`; active tabs catch up and hide it, while inactive tabs
     /// retain their seen count so new detects increase the badge.
@@ -349,10 +364,6 @@ pub struct ChartTabs {
     /// Last observed `chart_x_sync_rev`; Shift+middle-click in this window applies the scale to all
     /// its stacks and persists `layout.chart_x_ppm_by_group`, exactly once.
     last_x_sync_rev: u64,
-    /// Detached tabs pending restoration from `charts.json`; regular Add tabs start empty for
-    /// ingest, while Custom tabs seed from their specs. The constructor begins restoration and
-    /// defers actual OS-window creation through `cx.defer`.
-    restore_pending: Vec<(u32, ChartBucket, chart_persist::WinGeom, Option<f32>)>,
     /// Group-window handle used by backend observers that lack `&mut Window`; opening, activating,
     /// and restoring detached windows must happen outside `render()`.
     window_handle: AnyWindowHandle,
@@ -410,17 +421,36 @@ impl ChartTabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let block = crate::panels::instance::BlockCx::first(
+            moon_core::config::presets::ids::BlockKind::Chart,
+            &group,
+        );
+        Self::for_block(backend, block, focus_open, epoch, theme, window, cx)
+    }
+
+    /// Restore a named chart host independently of every other block in the same window.
+    pub(crate) fn for_block(
+        backend: Entity<Backend>,
+        block: crate::panels::instance::BlockCx,
+        focus_open: Option<(CoreId, String)>,
+        epoch: f64,
+        theme: ChartTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let crate::panels::instance::BlockCx { group, name: host } = block;
         let main = cx.new(|cx| {
             MainChartStack::new(
                 backend.clone(),
                 group.clone(),
+                host.clone(),
                 focus_open,
                 epoch,
                 theme.clone(),
                 cx,
             )
         });
-        let initial_sig = chart_tabs_sig(backend.read(cx), &group);
+        let initial_sig = chart_tabs_sig(backend.read(cx), &group, &host);
         let fig_seen = fig_tools::FigState::read(backend.read(cx));
         let initial_auto_workspace_core = auto_workspace_chart_core(backend.read(cx), &group);
         let initial_main_target = main.read(cx).active_target(cx);
@@ -442,7 +472,7 @@ impl ChartTabs {
                 });
             }
         }
-        // Load Main scale (`number == 0`) and this group's detached tabs from `charts.json`.
+        // Load the Main settings before the first chart is shown.
         // Constructor-deferred restoration leaves Add tabs empty for ingest and seeds Custom from specs.
         #[allow(clippy::type_complexity)]
         let (
@@ -459,7 +489,6 @@ impl ChartTabs {
             main_chart_graphics,
             main_chart_labels,
             main_grid,
-            restore_pending,
         ): (
             Option<f32>,
             (Option<StackLayoutMode>, Option<u16>, Option<u16>),
@@ -474,10 +503,11 @@ impl ChartTabs {
             Option<moon_core::config::ChartGraphicsCfg>,
             Option<moon_core::config::ChartLabelsCfg>,
             (Option<u8>, Option<bool>, Option<u16>),
-            Vec<_>,
         ) = {
             let specs = &backend.read(cx).chart_specs;
-            let main_spec = specs.iter().find(|s| s.group == group && s.num == 0);
+            let main_spec = specs
+                .iter()
+                .find(|s| s.group == group && s.host == host && s.num == 0);
             let main_scale = main_spec.and_then(|s| s.scale);
             let main_layout = main_spec.map_or((None, None, None), |s| {
                 (s.layout_mode, s.layout_height_fit, s.layout_height_scroll)
@@ -495,11 +525,6 @@ impl ChartTabs {
             let main_grid = main_spec.map_or((None, None, None), |s| {
                 (s.layout_columns, s.layout_columns_exact, s.layout_min_slot)
             });
-            let pending = specs
-                .iter()
-                .filter(|s| s.group == group && s.num >= 1 && s.detached.is_some())
-                .map(|s| (s.num, s.bucket(), s.detached.unwrap(), s.scale))
-                .collect();
             (
                 main_scale,
                 main_layout,
@@ -514,7 +539,6 @@ impl ChartTabs {
                 main_chart_graphics,
                 main_chart_labels,
                 main_grid,
-                pending,
             )
         };
         // Main's detect switch and the cap that goes with it. Read apart from the tuple above only
@@ -522,7 +546,9 @@ impl ChartTabs {
         // at its cap does not spend one detect getting there.
         let (main_detects, main_cap) = {
             let specs = &backend.read(cx).chart_specs;
-            let main_spec = specs.iter().find(|s| s.group == group && s.num == 0);
+            let main_spec = specs
+                .iter()
+                .find(|s| s.group == group && s.host == host && s.num == 0);
             (
                 main_spec.and_then(|s| s.main_detects),
                 main_spec.map_or((None, None), |s| (s.max_charts, s.max_charts_evict)),
@@ -617,7 +643,11 @@ impl ChartTabs {
         })
         .detach();
         cx.subscribe(&backend, |this, _, step: &ScaleStep, cx| {
-            if step.window == this.window_handle {
+            if step.window == this.window_handle
+                && step.host == this.host
+                && (this.host_visible || !this.multiple_hosts(cx))
+                && this.docked(cx)
+            {
                 let scale = crate::controls::step_scale(this.active_scale_value(cx), step.up);
                 this.pick_active_scale(scale, cx);
             }
@@ -636,6 +666,27 @@ impl ChartTabs {
         .detach();
         cx.observe(&backend, |this, backend, cx| {
             // Drain apply-to-all requests from detached windows before the signature early return.
+            if !this.docked(cx) {
+                this.parked = true;
+                if !backend.read(cx).chart_repin_request.is_empty() {
+                    this.drain_chart_repin(cx);
+                }
+                return;
+            }
+            if std::mem::take(&mut this.parked) {
+                this.resume(backend.read(cx));
+                this.restore_custom_tabs(cx);
+                let display =
+                    crate::window::windowing::owner_display_id(Some(this.window_handle), cx);
+                this.restore_detached(display, cx);
+                let group = this.group.clone();
+                let state = backend.clone();
+                cx.defer(move |app| hosts::handover(&state, &group, Vec::new(), app));
+            }
+            this.sync_block(cx);
+            if this.has_pending_add(cx) {
+                this.restore_pending_preset_tabs(cx);
+            }
             this.drain_apply_all(cx);
             // And the defaults a press in ANY window set, which this window's stacks must stop
             // shadowing with overrides of their own.
@@ -651,8 +702,8 @@ impl ChartTabs {
             // Before the signature early return below: the drawing state is not part of the
             // signature, whose change re-runs everything that follows it.
             fig_tools::follow_fig_state(this, |this| &mut this.fig_seen, cx);
-            let sig = chart_tabs_sig(backend.read(cx), &this.group);
-            if sig == this.last_sig {
+            let sig = chart_tabs_sig(backend.read(cx), &this.group, &this.host);
+            if sig == this.last_sig && !this.has_chart_command(backend.read(cx)) {
                 return;
             }
             this.last_sig = sig;
@@ -670,7 +721,7 @@ impl ChartTabs {
             this.sync_main_chart_target(cx);
             this.sync_seen_for_active(cx);
             this.sync_inactive_chart_visibility(cx);
-            this.last_sig = chart_tabs_sig(backend.read(cx), &this.group);
+            this.last_sig = chart_tabs_sig(backend.read(cx), &this.group, &this.host);
             cx.notify();
         })
         .detach();
@@ -717,13 +768,21 @@ impl ChartTabs {
             main,
             add: Vec::new(),
             custom: Vec::new(),
-            next_custom_num: CUSTOM_NUM_BASE,
+            host,
+            block: None,
+            bindings: Vec::new(),
+            runtime_main: false,
+            parked: false,
+            followed: Vec::new(),
             coin_selected: Vec::new(),
             custom_gate_gen: HashMap::new(),
             detached: Vec::new(),
             active: Tab::Main,
             host_visible: true,
             book_insets: [0.; 2],
+            painted_book_insets: [0.; 2],
+            book_requests: HashMap::new(),
+            book_slot: Default::default(),
             seen: HashMap::new(),
             add_seq: HashMap::new(),
             last_sig: initial_sig,
@@ -740,7 +799,6 @@ impl ChartTabs {
             last_center_chart_rev: initial_center_chart_rev,
             last_close_active_chart_rev: initial_close_active_rev,
             last_x_sync_rev: initial_x_sync_rev,
-            restore_pending,
             window_handle: window.window_handle(),
             focus: cx.focus_handle(),
             body_focus: cx.focus_handle(),
@@ -760,15 +818,11 @@ impl ChartTabs {
         // only after `open_window` returns, so the deferred restore below has no addressable group
         // window and would put every restored chart on the primary display.
         let owner_display = crate::window::windowing::window_display_id(window, cx);
+        this.register_host(cx);
         this.restore_detached(owner_display, cx);
         this.restore_custom_tabs(cx);
+        this.sync_block(cx);
         this.restore_pending_preset_tabs(cx);
-        let strip = cx.entity().downgrade();
-        this.backend.update(cx, |b, _| {
-            b.preset_charts.insert(this.group.clone(), strip);
-        });
-        // A request can predate this group window. Consume it after the observers and child stacks
-        // exist, but leave startup window/tab presentation to Shell's seeded revision cursor.
         this.handle_open_request(false, cx);
         this.initialize_main_chart_target(cx);
         this.sync_super_zoom(cx);
@@ -802,6 +856,17 @@ impl ChartTabs {
         // counted in the popup footer.
         if prune_coin_selection_to_scope(&mut self.coin_selected, next) {
             self.close_chart_popup(ChartPopup::Coin, cx);
+        }
+        // A symbolic Main follows its definition, even when its core differs from the rail.
+        if !self.owns_main(cx)
+            || self.definition(&Tab::Main).is_some_and(|tab| {
+                !matches!(
+                    tab.coin,
+                    moon_core::config::presets::sections::blocks::CoinRef::Stack
+                )
+            })
+        {
+            return;
         }
         let current_target = self.main.read(cx).active_target(cx);
         let Some(target_core) = self
@@ -853,6 +918,9 @@ impl ChartTabs {
     /// Returns:
     ///     Nothing; requests owned by another group or replaced during the read phase stay intact.
     fn handle_open_request(&mut self, allow_window_activation: bool, cx: &mut Context<Self>) {
+        if !self.owns_main(cx) {
+            return;
+        }
         let pending = {
             let b = self.backend.read(cx);
             b.pending_open_main_request_for_group(self.group.as_str())
@@ -869,14 +937,26 @@ impl ChartTabs {
             // Report table, which is the ONE non-activating gesture that hands the chart the
             // keyboard below; every other `activate: false` producer — detect, log, screener,
             // plain table navigation — keeps the documented no-focus-change contract.
+            self.ensure_main(cx);
             let from_report = matches!(history, crate::backend::ChartHistoryScope::Report { .. });
-            self.main
-                .update(cx, |p, pcx| p.open_or_focus(core, market, history, pcx));
-            self.active = Tab::Main;
+            let focus = if self.main_accepts_external()
+                || self
+                    .main
+                    .read(cx)
+                    .active_target(cx)
+                    .is_some_and(|(id, coin)| id == core && coin == market)
+            {
+                self.main
+                    .update(cx, |p, pcx| p.open_or_focus(core, market, history, pcx));
+                self.active = Tab::Main;
+                self.main.read(cx).active_focus_handle(cx)
+            } else {
+                self.open_single(core, market, history, cx)
+            };
             if let Some(tf) = tf {
                 self.show_candles_of(tf, cx);
             }
-            self.last_sig = chart_tabs_sig(self.backend.read(cx), self.group.as_str());
+            self.last_sig = chart_tabs_sig(self.backend.read(cx), &self.group, &self.host);
             // Raise and focus Main for a live activating request from a chart double-click or
             // Alerts coin click; construction still consumes the request without stealing focus.
             if activate && allow_window_activation {
@@ -886,7 +966,7 @@ impl ChartTabs {
                 });
             } else if allow_window_activation
                 && from_report
-                && let Some(focus) = self.main.read(cx).active_focus_handle(cx)
+                && let Some(focus) = focus
             {
                 // The Report coin click must still hand the chart the keyboard. Escape is a
                 // window-root hotkey, so it reaches nothing while focus stays in the table that
@@ -924,6 +1004,9 @@ impl ChartTabs {
     /// Drain a detect context-menu request to open a new custom tab in comparison mode.
     /// The Backend atomically revalidates the captured producer authority before consumption.
     fn handle_open_compare_request(&mut self, cx: &mut Context<Self>) {
+        if !self.owns_main(cx) {
+            return;
+        }
         let req = self.backend.update(cx, |b, _| {
             b.take_open_compare_request_for_group(self.group.as_str())
         });
@@ -938,7 +1021,7 @@ impl ChartTabs {
                     self.open_on_exchanges(core, market, &exchanges, tf, cx)
                 }
             }
-            self.last_sig = chart_tabs_sig(self.backend.read(cx), self.group.as_str());
+            self.last_sig = chart_tabs_sig(self.backend.read(cx), &self.group, &self.host);
         }
     }
 
@@ -972,13 +1055,16 @@ impl ChartTabs {
                 );
             }
             self.active = Tab::Main;
-            self.last_sig = chart_tabs_sig(self.backend.read(cx), self.group.as_str());
+            self.last_sig = chart_tabs_sig(self.backend.read(cx), &self.group, &self.host);
             cx.notify();
         }
     }
 
     /// Return the active panel to display: Main or an AddToChart/Custom stack.
     fn active_element(&self) -> AnyElement {
+        if !self.includes_tab(&self.active) {
+            return div().size_full().into_any_element();
+        }
         match &self.active {
             Tab::Main => self.main.clone().into_any_element(),
             Tab::Add(n, bucket) | Tab::Custom(n, bucket) => self
@@ -1005,7 +1091,8 @@ impl ChartTabs {
         stack: &Entity<AddChartStack>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(stack, Self::sync_active_stack).detach();
+        let observer = cx.observe(stack, Self::sync_active_stack);
+        stack.update(cx, |s, _| s.strip_observer = Some(observer));
     }
 
     fn sync_active_stack(&mut self, stack: Entity<AddChartStack>, cx: &mut Context<Self>) {
@@ -1027,11 +1114,7 @@ impl ChartTabs {
     /// Returns:
     ///     Nothing; this one-time construction path updates runtime target state only.
     fn initialize_main_chart_target(&self, cx: &mut Context<Self>) {
-        let target = self.screen_target(cx).market();
-        self.backend.update(cx, |b, _| {
-            b.initialize_main_chart_target(&self.group, target)
-        });
-        self.sync_chart_books(cx);
+        self.publish_host(true, cx);
     }
 
     /// Publish a runtime target change after construction and update durable selection semantics.
@@ -1042,19 +1125,8 @@ impl ChartTabs {
     /// Returns:
     ///     Nothing; Backend decides whether the target core genuinely changed.
     fn sync_main_chart_target(&self, cx: &mut Context<Self>) {
-        let keys = self.screen_target(cx);
-        if self.leads_header(cx) {
-            let target = keys.market();
-            self.backend
-                .update(cx, |b, _| b.set_main_chart_target(&self.group, target));
-        } else {
-            let books = self.books_coin(cx);
-            let tab = crate::backend::TabCharts { keys, books };
-            self.backend
-                .update(cx, |b, _| b.set_tab_charts(&self.group, tab));
-        }
-        // Everything that moves the visible target can also change which books are on screen.
-        self.sync_chart_books(cx);
+        self.publish_host(false, cx);
+        self.remember_selection(cx);
     }
 
     /// Refresh the debug-only Main chart handle after Main itself changes.
@@ -1082,7 +1154,17 @@ impl ChartTabs {
 
     /// Return a tab label as number-group, number-group-core, or number-group-link.
     fn add_label(&self, n: u32, bucket: &ChartBucket, cx: &App) -> String {
-        chart_pane_label(&self.backend, &self.group, n, bucket, cx)
+        if let Some(n) = self.missing_set(n, bucket, cx) {
+            return t!("chart.tab.missing_set", n = n).to_string();
+        }
+        chart_pane_label(
+            &self.backend,
+            &self.group,
+            self.stack_origin(n, bucket, cx),
+            n,
+            bucket,
+            cx,
+        )
     }
 
     /// Mark attached stacks that are absent from the current GPUI scene so they do not run CPU
@@ -1099,7 +1181,7 @@ impl ChartTabs {
     ///     Nothing; `detached` is not visited.
     fn sync_inactive_chart_visibility(&self, cx: &mut Context<Self>) {
         let active = self.active.clone();
-        let host_visible = self.host_visible;
+        let host_visible = self.host_visible && self.docked(cx) && self.includes_tab(&active);
         self.main.update(cx, |panel, pcx| {
             panel.set_scene_visible(host_visible && matches!(active, Tab::Main), pcx);
         });
@@ -1129,7 +1211,8 @@ impl ChartTabs {
             (
                 b.super_zoom_rev,
                 b.super_zoom_in,
-                b.super_zoom_group.as_deref() == Some(&self.group),
+                b.super_zoom_group.as_deref() == Some(&self.group)
+                    && b.super_zoom_host == self.host,
             )
         };
         if rev == self.last_super_zoom_rev {
@@ -1157,7 +1240,8 @@ impl ChartTabs {
             let b = self.backend.read(cx);
             (
                 b.switch_charts_rev,
-                b.switch_charts_group.as_deref() == Some(&self.group),
+                b.switch_charts_group.as_deref() == Some(&self.group)
+                    && b.switch_charts_host == self.host,
             )
         };
         if rev == self.last_switch_charts_rev {
@@ -1257,7 +1341,8 @@ impl ChartTabs {
             let b = self.backend.read(cx);
             (
                 b.close_active_chart_rev,
-                b.close_active_chart_group.as_deref() == Some(&self.group),
+                b.close_active_chart_group.as_deref() == Some(&self.group)
+                    && b.close_active_chart_host == self.host,
             )
         };
         if rev == self.last_close_active_chart_rev {
@@ -1266,7 +1351,20 @@ impl ChartTabs {
         self.last_close_active_chart_rev = rev;
         if ours {
             let main_surface_active = self.host_visible && matches!(self.active, Tab::Main);
-            let closed = main_surface_active && self.main.update(cx, |s, scx| s.close_active(scx));
+            let pane = self
+                .backend
+                .read(cx)
+                .preset_charts
+                .get(&self.group)
+                .filter(|hosts| hosts.live().nth(1).is_some())
+                .and_then(|hosts| hosts.active())
+                .filter(|chart| chart.host == self.host)
+                .map(|chart| chart.pane.entity_id());
+            let closed = main_surface_active
+                && self.main.update(cx, |s, scx| match pane {
+                    Some(id) => s.close_shown(id, scx),
+                    None => s.close_active(scx),
+                });
             let group = self.group.clone();
             self.backend.update(cx, |backend, backend_cx| {
                 if backend.request_report_after_main_close(&group, closed, main_surface_active) {
@@ -1308,11 +1406,23 @@ impl ChartTabs {
             .book_axis(core, market)
     }
 
-    /// Reconcile the measured delta against the previous reservation, including resizes.
-    pub(crate) fn align_book(&mut self, gaps: Option<[f32; 2]>, cx: &mut Context<Self>) {
-        let next = gaps.map_or([0.; 2], |gaps| {
-            std::array::from_fn(|i| (self.book_insets[i] + gaps[i]).max(0.).round())
-        });
+    /// Every reader measures against the painted plot, even when another has requested a redraw.
+    pub(crate) fn align_book(
+        &mut self,
+        book: EntityId,
+        gaps: Option<[f32; 2]>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(gaps) = gaps {
+            self.book_requests.insert(
+                book,
+                std::array::from_fn(|i| (self.painted_book_insets[i] + gaps[i]).max(0.).round()),
+            );
+        } else {
+            self.book_requests.remove(&book);
+        }
+        let next =
+            std::array::from_fn(|i| self.book_requests.values().map(|r| r[i]).fold(0., f32::max));
         if self.book_insets != next {
             self.book_insets = next;
             cx.notify();
@@ -1368,7 +1478,7 @@ impl Panel for ChartTabs {
         }
         self.host_visible = active;
         self.sync_inactive_chart_visibility(cx);
-        self.sync_chart_books(cx);
+        self.sync_main_chart_target(cx);
     }
 }
 
@@ -1378,6 +1488,7 @@ impl Panel for ChartTabs {
 fn chart_pane_label(
     backend: &Entity<Backend>,
     group: &str,
+    host: &str,
     n: u32,
     bucket: &ChartBucket,
     cx: &App,
@@ -1386,11 +1497,15 @@ fn chart_pane_label(
     // of the raw 100000-series number; `custom_coins` in the spec identifies it.
     {
         let specs = &backend.read(cx).chart_specs;
-        if let Some(s) = specs.iter().find(|s| s.matches(group, n, bucket))
+        if let Some(s) = specs.iter().find(|s| s.matches(group, host, n, bucket))
             && s.custom_coins.is_some()
         {
             return s.custom_label.clone().unwrap_or_else(|| {
-                t!("chart.tab.custom", n = n - CUSTOM_NUM_BASE + 1).to_string()
+                t!(
+                    "chart.tab.custom",
+                    n = n.saturating_sub(CUSTOM_NUM_BASE) + 1
+                )
+                .to_string()
             });
         }
     }

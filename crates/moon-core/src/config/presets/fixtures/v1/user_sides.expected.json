@@ -1,0 +1,230 @@
+{
+  "1094x606": {
+    "panels": {
+      "ChartTabs": [
+        203,
+        1,
+        638,
+        604
+      ],
+      "ExchangeBooks": [
+        849,
+        30,
+        244,
+        575
+      ],
+      "Log": [
+        1,
+        30,
+        194,
+        575
+      ]
+    },
+    "tabs": [
+      {
+        "panels": [
+          "Coins",
+          "Log"
+        ],
+        "active": "Log"
+      }
+    ],
+    "closed": [
+      "Orders"
+    ],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "header.core_gear",
+      "header.balance",
+      "header.manual_strategy",
+      "header.ticker",
+      "header.quiet",
+      "header.clock",
+      "toolbar.own_trade",
+      "toolbar.size_buttons",
+      "toolbar.leverage",
+      "toolbar.take_profit",
+      "toolbar.sell_buttons",
+      "toolbar.live",
+      "toolbar.profit_monitor",
+      "toolbar.screener",
+      "toolbar.strategies",
+      "toolbar.analytics",
+      "toolbar.settings",
+      "chart.fig_tools",
+      "chart.coin_search",
+      "chart.history_all_cores",
+      "chart.scale",
+      "chart.gather_windows",
+      "chart.candles",
+      "chart.graphics",
+      "chart.history",
+      "chart.labels",
+      "chart.auto_figures",
+      "chart.volumes",
+      "chart.layout",
+      "panels.detects_gear"
+    ],
+    "size_buttons": 6,
+    "sell_buttons": 6,
+    "silence_hidden_hotkeys": false,
+    "chart_tabs": null,
+    "chart_view": null,
+    "columns": null,
+    "exchange_books": "ladder",
+    "rail_width": null
+  },
+  "1600x900": {
+    "panels": {
+      "ChartTabs": [
+        327,
+        1,
+        850,
+        898
+      ],
+      "ExchangeBooks": [
+        1185,
+        30,
+        414,
+        869
+      ],
+      "Log": [
+        1,
+        30,
+        318,
+        869
+      ]
+    },
+    "tabs": [
+      {
+        "panels": [
+          "Coins",
+          "Log"
+        ],
+        "active": "Log"
+      }
+    ],
+    "closed": [
+      "Orders"
+    ],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "header.core_gear",
+      "header.balance",
+      "header.manual_strategy",
+      "header.ticker",
+      "header.quiet",
+      "header.clock",
+      "toolbar.own_trade",
+      "toolbar.size_buttons",
+      "toolbar.leverage",
+      "toolbar.take_profit",
+      "toolbar.sell_buttons",
+      "toolbar.live",
+      "toolbar.profit_monitor",
+      "toolbar.screener",
+      "toolbar.strategies",
+      "toolbar.analytics",
+      "toolbar.settings",
+      "chart.fig_tools",
+      "chart.coin_search",
+      "chart.history_all_cores",
+      "chart.scale",
+      "chart.gather_windows",
+      "chart.candles",
+      "chart.graphics",
+      "chart.history",
+      "chart.labels",
+      "chart.auto_figures",
+      "chart.volumes",
+      "chart.layout",
+      "panels.detects_gear"
+    ],
+    "size_buttons": 6,
+    "sell_buttons": 6,
+    "silence_hidden_hotkeys": false,
+    "chart_tabs": null,
+    "chart_view": null,
+    "columns": null,
+    "exchange_books": "ladder",
+    "rail_width": null
+  },
+  "2560x1440": {
+    "panels": {
+      "ChartTabs": [
+        519,
+        1,
+        1369,
+        1438
+      ],
+      "ExchangeBooks": [
+        1896,
+        30,
+        664,
+        1409
+      ],
+      "Log": [
+        1,
+        30,
+        510,
+        1409
+      ]
+    },
+    "tabs": [
+      {
+        "panels": [
+          "Coins",
+          "Log"
+        ],
+        "active": "Log"
+      }
+    ],
+    "closed": [
+      "Orders"
+    ],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "header.core_gear",
+      "header.balance",
+      "header.manual_strategy",
+      "header.ticker",
+      "header.quiet",
+      "header.clock",
+      "toolbar.own_trade",
+      "toolbar.size_buttons",
+      "toolbar.leverage",
+      "toolbar.take_profit",
+      "toolbar.sell_buttons",
+      "toolbar.live",
+      "toolbar.profit_monitor",
+      "toolbar.screener",
+      "toolbar.strategies",
+      "toolbar.analytics",
+      "toolbar.settings",
+      "chart.fig_tools",
+      "chart.coin_search",
+      "chart.history_all_cores",
+      "chart.scale",
+      "chart.gather_windows",
+      "chart.candles",
+      "chart.graphics",
+      "chart.history",
+      "chart.labels",
+      "chart.auto_figures",
+      "chart.volumes",
+      "chart.layout",
+      "panels.detects_gear"
+    ],
+    "size_buttons": 6,
+    "sell_buttons": 6,
+    "silence_hidden_hotkeys": false,
+    "chart_tabs": null,
+    "chart_view": null,
+    "columns": null,
+    "exchange_books": "ladder",
+    "rail_width": null
+  }
+}

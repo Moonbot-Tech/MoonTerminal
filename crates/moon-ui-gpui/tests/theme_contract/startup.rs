@@ -286,7 +286,7 @@ fn live_classic_panel_names_outrank_stale_detached_records_in_auto() {
     assert!(
         names.contains("classic_panel_names.iter().cloned().collect::<HashSet<_>>()")
             && names.contains("spec.group == group")
-            && names.contains("!auto_classic_only_panel_names().contains(&spec.panel.as_str())")
+            && names.contains("!auto_classic_only_panel_names().contains(&base(&spec.panel))")
             && names.contains("accounted.insert(spec.panel.clone())"),
         "temporary Auto panels must exclude both shared Classic-only names and live dock names"
     );

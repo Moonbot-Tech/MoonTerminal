@@ -6,6 +6,9 @@
 //! by the chart tab strip and the Profit Monitor too, because a popup should look the same wherever
 //! it opens.
 
+pub(crate) mod table_scope;
+pub(crate) mod whole_rows;
+
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
@@ -1148,7 +1151,7 @@ pub(in crate::panels) mod tests;
 /// and records a unique `DetachedSpec` in `backend.detached`. `name` must be the stable panel
 /// identifier shared by `panel_name` and `DetachedSpec`.
 pub fn detach_button(
-    name: &'static str,
+    name: String,
     group: String,
     backend: Entity<Backend>,
     dock: Option<WeakEntity<DockArea>>,
@@ -1171,7 +1174,7 @@ pub fn detach_button(
             // six panels — went straight to `spawn`.
             if !crate::workspace::should_persist_normal_dock(
                 backend.read(app).workspace_mode(&group),
-            ) || !crate::window::detached::supports_panel(name)
+            ) || !crate::window::detached::supports_panel(&name)
                 || backend.read(app).quitting
             {
                 return;
@@ -1180,7 +1183,7 @@ pub fn detach_button(
             if let Some(dock) = dock.as_ref().and_then(|d| d.upgrade()) {
                 dock.update(app, |_, cx| {
                     cx.emit(moon_ui::DockEvent::DetachRequested {
-                        panel_name: name.into(),
+                        panel_name: name.clone().into(),
                     });
                 });
                 return;
@@ -1189,8 +1192,8 @@ pub fn detach_button(
             // building the spec: a second window for one `(group, panel)` takes over the handle map
             // and orphans the first, which can then never repin. The user clicking a second time is
             // asking to SEE that window, so raise it rather than doing nothing.
-            if backend.read(app).is_detached(&group, name) {
-                crate::window::detached::raise_existing(&backend, &group, name, app);
+            if backend.read(app).is_detached(&group, &name) {
+                crate::window::detached::raise_existing(&backend, &group, &name, app);
                 return;
             }
             let mut spec =

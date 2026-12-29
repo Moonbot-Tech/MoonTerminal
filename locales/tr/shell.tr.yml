@@ -619,6 +619,7 @@ chart.strip.lock_anchor_tip: "Karşılaştırmanın fiyat lideri. Bitirmek için
 chart.strip.broom_tip: "Diğer grafiklerde yalnız emir defterlerini göster"
 chart.strip.broom_on_tip: "Diğer grafiklerin çizimlerini geri getir"
 chart.tab.custom: "Takım %{n}"
+chart.tab.missing_set: "Takım %{n} bulunamadı"
 chart.tab.rename: "Ad"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---

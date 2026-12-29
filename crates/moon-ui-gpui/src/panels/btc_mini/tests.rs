@@ -557,3 +557,87 @@ impl Render for CaptionProbe {
         ))
     }
 }
+
+/// A copy's selector must update its journal entry even with no market catalogue.
+#[test]
+fn mini_coin_override_leaves_group_layout_alone() {
+    use crate::test_support::fixtures;
+    use moon_core::config::presets::sections::blocks::{BlockEntry, BlockSettings, BtcBlock};
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::mini_coin_override_leaves_group_layout_alone"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                backend.update(&mut app, |backend, _| {
+                    backend.presets_writable = true;
+                    backend
+                        .presets
+                        .group_mut("A")
+                        .live_manual
+                        .blocks
+                        .entries
+                        .insert(
+                            "BtcMini~ab12".into(),
+                            BlockEntry {
+                                settings: Some(BlockSettings::BtcMini(BtcBlock {
+                                    coin: MiniCoin::Eth,
+                                })),
+                                ..Default::default()
+                            },
+                        );
+                });
+                app.open_window(size(px(400.), px(180.)), |window, cx| {
+                    let panel = cx.new(|cx| {
+                        super::BtcMiniPanel::new(backend.clone(), "A".into(), window, cx)
+                    });
+                    panel.update(cx, |panel, cx| {
+                        panel.set_block(
+                            super::BlockCx {
+                                group: "A".into(),
+                                name: "BtcMini~ab12".into(),
+                            },
+                            cx,
+                        );
+                        assert_eq!(panel.held.coin, MiniCoin::Eth);
+                        panel.select(MiniCoin::Btc, cx);
+                        assert_eq!(panel.selected_coin(backend.read(cx)), MiniCoin::Btc);
+                    });
+                    assert!(!backend.read(cx).layout.mini_coin_by_group.contains_key("A"));
+                    moon_ui::Root::new(panel, window, cx)
+                });
+            });
+        },
+    );
+}
+
+/// Editing an inherited choice in a second tab must not publish it to the whole group.
+#[test]
+fn tablefix_first_edit_is_local() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::tablefix_first_edit_is_local"),
+        |t| {
+            t.step(|b, w, cx| {
+                let panel =
+                    cx.new(|cx| super::BtcMiniPanel::new(b.clone(), "UNIT_01".into(), w, cx));
+                panel.update(cx, |p, cx| {
+                    p.set_block(instance("BtcMini~ab12"), cx);
+                    p.select(moon_core::config::layout::MiniCoin::Eth, cx);
+                });
+                let b = b.read(cx);
+                assert!(!b.layout.mini_coin_by_group.contains_key("UNIT_01"));
+                assert!(
+                    b.block("UNIT_01", "BtcMini~ab12")
+                        .and_then(|e| e.settings.as_ref())
+                        .is_some()
+                );
+            });
+        },
+    );
+}

@@ -65,6 +65,7 @@ pub(super) fn captioned_strip(
 ) -> impl IntoElement {
     h_flex()
         .id(id)
+        .debug_selector(move || id.into())
         .flex_none()
         .gap(design::ui_px(cx, caption_gap))
         .children(caption.map(|text| strip_caption(text, p, cx)))

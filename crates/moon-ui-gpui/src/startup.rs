@@ -51,7 +51,8 @@ pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: Pers
     if failed.detects && !is_sealed(&paths::detects_view_path()) {
         backend.detects_view_dirty = true;
     }
-    if failed.charts && !is_sealed(&paths::charts_path()) {
+    // The writer excludes sealed files independently. A writable sibling can still need a retry.
+    if failed.charts {
         backend.chart_specs_dirty = true;
     }
     if failed.figures && !is_sealed(&paths::figures_path()) {

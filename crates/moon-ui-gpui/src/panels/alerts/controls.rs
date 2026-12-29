@@ -64,7 +64,8 @@ impl AlertsPanel {
     /// Returns:
     ///     Interactive Classic selector or non-interactive pinned scope chip.
     fn core_combo(&self, cx: &Context<Self>) -> AnyElement {
-        let scope = self.effective_scope(self.backend.read(cx));
+        let b = self.backend.read(cx);
+        let scope = self.block.header_scope(b, self.effective_scope(b));
         let workspace_owned = scope.is_workspace_owned();
         let effective_selection: HashSet<CoreId> = scope.ids().iter().copied().collect();
         let (cores, venues) = {
@@ -72,9 +73,11 @@ impl AlertsPanel {
             (self.group_cores(b), b.session.core_venues())
         };
         let pinned_label = match scope.label() {
-            crate::workspace::EffectiveScopeLabel::Overview => {
-                Some(t!("workspace.overview").to_string())
-            }
+            crate::workspace::EffectiveScopeLabel::Overview => Some(self.block.overview_label(
+                b,
+                scope.ids(),
+                |n| t!("alerts.cores_n", n = n).to_string(),
+            )),
             crate::workspace::EffectiveScopeLabel::Core(core) => cores
                 .iter()
                 .find(|(id, _)| *id == core)
@@ -105,6 +108,8 @@ impl AlertsPanel {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 crate::controls::PINNED_SCOPE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&label);
             crate::panels::pinned_scope_host(
                 "alerts-cores-tip",
                 "alerts-cores",
@@ -337,13 +342,14 @@ impl AlertsPanel {
                         }))
                         .render(),
                 )
-                .child(
+                .child(crate::panels::common::whole_rows::figure(
                     div()
+                        .flex_none()
                         .w(value_w)
                         .text_center()
                         .text_color(moon(p.text))
                         .child(val),
-                )
+                ))
                 .child(
                     MoonButton::new((id, 1u64))
                         .label("›")
@@ -408,12 +414,16 @@ impl AlertsPanel {
                     .text_color(moon(p.text_muted))
                     .child(t!("alerts.duration_hint").to_string()),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(moon(p.text_muted))
-                    .child(t!("alerts.count", n = self.rows.len()).to_string()),
-            )
+            .child(crate::panels::common::whole_rows::figure(
+                div().flex_none().text_color(moon(p.text_muted)).child(
+                    self.block
+                        .missing(
+                            self.backend.read(cx),
+                            &self.effective_scope(self.backend.read(cx)),
+                        )
+                        .unwrap_or_else(|| t!("alerts.count", n = self.rows.len()).to_string()),
+                ),
+            ))
     }
 
     /// Steps the persisted figure-alert card duration by five seconds.

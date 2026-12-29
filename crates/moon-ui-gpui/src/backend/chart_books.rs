@@ -26,6 +26,26 @@ impl ChartBooks {
 }
 
 impl Backend {
+    /// Replace this host's contribution without overwriting its siblings.
+    pub(crate) fn publish_host_books(
+        &mut self,
+        group: &str,
+        host: &str,
+        books: Vec<(CoreId, String)>,
+    ) {
+        let Some(hosts) = self.preset_charts.get_mut(group) else {
+            return;
+        };
+        let Some(state) = hosts.by_name.get_mut(host) else {
+            return;
+        };
+        if state.books != books {
+            state.books = books;
+            let merged = hosts.merged(true);
+            self.set_chart_books(group, merged);
+        }
+    }
+
     /// Publish the books beside the visible charts of one group window.
     pub(crate) fn set_chart_books(&mut self, group: &str, books: Vec<(CoreId, String)>) {
         self.chart_books.publish(group, books);

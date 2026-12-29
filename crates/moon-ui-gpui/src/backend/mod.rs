@@ -6,6 +6,7 @@ pub(crate) mod ai_access;
 pub(crate) mod ai_apps;
 pub(crate) mod ai_switch;
 mod alert_sound;
+mod blocks;
 pub(crate) mod connect_ai;
 pub(crate) mod core_cmds;
 pub(crate) mod core_move;

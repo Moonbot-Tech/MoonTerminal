@@ -176,7 +176,20 @@ impl SectionGlue for Columns {
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
         let b = cx.shell.backend.read(cx.app);
         let mut columns = saved(&b.layout, &cx.group, b.dock_states.get(&cx.group));
-        if cx.group == cx.shell.group {
+        let orders_owned = b
+            .block_for_mode(&cx.group, "Orders", cx.mode)
+            .and_then(|e| e.settings.as_ref())
+            .is_some();
+        if orders_owned {
+            columns.orders = TableColumns::default();
+        }
+        if b.block_for_mode(&cx.group, "Report", cx.mode)
+            .and_then(|e| e.settings.as_ref())
+            .is_some()
+        {
+            columns.report = TableColumns::default();
+        }
+        if !orders_owned && cx.group == cx.shell.group {
             let live = cx.shell.dock.read(cx.app).dump(cx.app);
             if let Some(info) = orders_info(&live) {
                 columns.orders.order = OrdersPanel::preset_columns(Some(info)).order;
@@ -187,8 +200,20 @@ impl SectionGlue for Columns {
 
     /// Update the retained dump too, as Auto cannot persist a Classic dock.
     fn apply(&self, value: &Value, cx: &mut PresetCx<'_, '_>) -> ApplyReport {
-        if let Ok(columns) = serde_json::from_value::<ColumnsSection>(value.clone()) {
+        if let Ok(mut columns) = serde_json::from_value::<ColumnsSection>(value.clone()) {
             cx.shell.backend.update(cx.app, |b, app| {
+                if b.block_for_mode(&cx.group, "Orders", cx.mode)
+                    .and_then(|e| e.settings.as_ref())
+                    .is_some()
+                {
+                    columns.orders = TableColumns::default();
+                }
+                if b.block_for_mode(&cx.group, "Report", cx.mode)
+                    .and_then(|e| e.settings.as_ref())
+                    .is_some()
+                {
+                    columns.report = TableColumns::default();
+                }
                 b.layout_dirty |= update(&mut b.layout, &cx.group, &columns);
                 if !columns.orders.order.is_empty() {
                     store_order(&mut b.dock_states, &cx.group, &columns.orders.order);

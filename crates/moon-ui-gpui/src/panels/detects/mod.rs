@@ -35,6 +35,8 @@ pub(crate) use moon_app::detects::{FEED_SEATS, feed_admits, newest_per_market};
 #[cfg(test)]
 mod tests;
 
+use crate::panels::instance::BlockCx;
+use moon_core::config::presets::ids::BlockKind;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -226,6 +228,7 @@ impl VisibleCards {
 
 /// Retain the group's detection queue and present it under the group's active preset.
 pub struct DetectsPanel {
+    block: BlockCx,
     backend: Entity<Backend>,
     group: String,
     /// Card dimensions can change without ingestion advancing.
@@ -313,7 +316,7 @@ impl DetectsPanel {
             let sig = detects_sig(backend.read(cx), &this.group);
             let view = this.view_cfg(cx);
             let mut changed = Self::view_changed(&mut this.last_view, view);
-            if sig != this.last_sig {
+            if sig != this.last_sig || view.show_add_to_chart != this.showed_add_to_chart {
                 this.last_sig = sig;
                 changed |= this.ingest(backend.read(cx), now);
             }
@@ -377,6 +380,14 @@ impl DetectsPanel {
             .detach();
         }
         let mut this = Self {
+            block: BlockCx::first(
+                if strip {
+                    BlockKind::DetectsStrip
+                } else {
+                    BlockKind::Detects
+                },
+                &group,
+            ),
             last_view: backend.read(cx).detects_view.group(&group),
             backend,
             group,
@@ -439,11 +450,25 @@ impl DetectsPanel {
     fn write_view(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut DetectViewCfg)) {
         let group = self.group.clone();
         let changed = self.backend.update(cx, |b, bcx| {
-            let mut cfg = b.detects_view.group(&group);
+            let mut cfg = self.block_view(b);
             let before = cfg;
             f(&mut cfg);
             if cfg == before {
                 return false;
+            }
+            if self.block.writes_block(b) {
+                use moon_core::config::presets::sections::blocks::{BlockSettings, DetectsBlock};
+                b.edit_block(
+                    &group,
+                    &self.block.name,
+                    |entry| {
+                        entry.settings = Some(BlockSettings::Detects(DetectsBlock {
+                            view: Box::new(cfg),
+                        }));
+                    },
+                    bcx,
+                );
+                return true;
             }
             b.detects_view.set_group(&group, cfg);
             b.detects_view_dirty = true;
@@ -459,7 +484,7 @@ impl DetectsPanel {
     /// History is scheduled separately after both sources have trimmed and expired cards are pruned.
     fn ingest(&mut self, b: &Backend, now_ms: f64) -> bool {
         let mut changed = false;
-        let show_add_to_chart = b.detects_view.shows_add_to_chart(&self.group);
+        let show_add_to_chart = self.block_view(b).show_add_to_chart;
         let replayed = show_add_to_chart && !self.showed_add_to_chart;
         if show_add_to_chart != self.showed_add_to_chart {
             self.showed_add_to_chart = show_add_to_chart;
@@ -721,9 +746,30 @@ impl DetectsPanel {
             .count()
     }
 
-    /// Returns this group's `detects_view.toml` display configuration or its default.
+    /// The display cursor may replay cards, but never emits feed actions.
+    pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
+        self.block = block;
+        self.last_view = self.view_cfg(cx);
+        let backend = self.backend.clone();
+        if self.ingest(backend.read(cx), now_unix_ms()) {
+            self.start_snapshots(cx);
+            self.arm_prune_timer(cx);
+        }
+        cx.notify();
+    }
+
+    /// Resolve appearance and routed-card visibility from the same layer.
+    fn block_view(&self, b: &Backend) -> DetectViewCfg {
+        use moon_core::config::presets::sections::blocks::BlockSettings;
+        match self.block.entry(b).and_then(|e| e.settings.as_ref()) {
+            Some(BlockSettings::Detects(cards)) => *cards.view,
+            _ => b.detects_view.group(&self.group),
+        }
+    }
+
+    /// The active card configuration, including a preset override.
     fn view_cfg(&self, cx: &App) -> DetectViewCfg {
-        self.backend.read(cx).detects_view.group(&self.group)
+        self.block_view(self.backend.read(cx))
     }
 }
 
@@ -943,7 +989,7 @@ impl Render for DetectsPanel {
         };
 
         v_flex()
-            .id("detects")
+            .id(self.block.element_id("detects"))
             .relative()
             .size_full()
             .min_h(px(0.0))

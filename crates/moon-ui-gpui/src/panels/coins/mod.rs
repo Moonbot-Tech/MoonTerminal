@@ -5,6 +5,10 @@
 
 mod facts;
 
+mod block;
+
+use crate::panels::instance::BlockCx;
+use moon_core::config::presets::ids::BlockKind;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -35,10 +39,12 @@ const TABLE_ID: &str = "coins-table";
 
 /// The Coins dock panel.
 pub struct CoinsPanel {
+    block: crate::persistence::table_persist::TableBinding,
     backend: Entity<Backend>,
     group: String,
     focus: FocusHandle,
     table_state: Entity<MoonDataTableState>,
+    col_order_cache: Vec<SharedString>,
     /// The accepted publication and the display order shared by painting and clicks.
     rows: Rc<Vec<table::Entry>>,
     order: Rc<Vec<usize>>,
@@ -66,7 +72,8 @@ impl CoinsPanel {
         detached: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let table_id = table_persist::ctx_id(TABLE_ID, detached);
+        let block = BlockCx::first(BlockKind::Coins, &group);
+        let table_id = block.table_id(TABLE_ID, detached);
         let visible = facts::visible_columns(table_persist::visible(backend.read(cx), &table_id));
         let sort = Sort::restore(
             table_persist::saved_sort(backend.read(cx), &table_id),
@@ -93,7 +100,17 @@ impl CoinsPanel {
             .detach();
         cx.observe(&workspace, |this, _, cx| this.bump_revision(cx))
             .detach();
+        cx.observe(&table_state, |this, state, cx| {
+            if this.block.writes_block(this.backend.read(cx)) {
+                table_persist::persist(&this.backend, &this.table_id, &state, cx);
+                this.block
+                    .save_order(&this.backend, None, &state, &mut this.col_order_cache, cx);
+            }
+        })
+        .detach();
         let mut this = Self {
+            col_order_cache: Vec::new(),
+            block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
             group,
             focus: cx.focus_handle(),
@@ -111,13 +128,26 @@ impl CoinsPanel {
             scan: None,
             rescan_pending: false,
         };
-        this.refresh(cx);
+        this.observe_block(cx);
+        this.set_block(this.block.clone(), cx);
         this
     }
 
     /// The core this panel follows, `None` when the window has none.
     fn followed_core(&self, b: &Backend) -> Option<CoreId> {
         let main = b.main_chart_target_ref(&self.group).map(|(core, _)| core);
+        if self.block.entry(b).is_some() {
+            let scope = self
+                .block
+                .scope(b, crate::workspace::RetainedCoreScope::All);
+            return main
+                .filter(|id| scope.contains(*id))
+                .or_else(|| {
+                    b.active_trade_core(&self.group)
+                        .filter(|id| scope.contains(*id))
+                })
+                .or_else(|| scope.ids().first().copied());
+        }
         facts::chart_core(
             main,
             main.is_some_and(|c| b.core_displayed_in_group(&self.group, c)),
@@ -276,8 +306,19 @@ impl CoinsPanel {
         let had_member_rows = facts::needs_member_rows(&self.visible);
         facts::choose_columns(&mut self.visible, choice);
         let keys = self.columns().map(|c| c.0.to_string()).collect();
-        table_persist::set_visible(&self.backend, &self.table_id, keys, cx);
-        if matches!(choice, ColumnChoice::Default) || !self.visible.contains(self.sort.key) {
+        self.block
+            .set_visible(&self.backend, None, &self.table_id, keys, cx);
+        self.reconcile_columns(had_member_rows, matches!(choice, ColumnChoice::Default), cx);
+    }
+
+    /// Local and inherited visibility changes need the same sort fallback and scan inputs.
+    fn reconcile_columns(
+        &mut self,
+        had_member_rows: bool,
+        reset_sort: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if reset_sort || !self.visible.contains(self.sort.key) {
             self.apply_sort(Sort::restore(None, &self.visible), cx);
         }
         if !had_member_rows && facts::needs_member_rows(&self.visible) {
@@ -396,6 +437,17 @@ impl Render for CoinsPanel {
         let group = self.group.clone();
         let rows = self.rows.clone();
         let (count_text, exchange_text) = facts::footer(rows.len(), &exchange);
+        let has_rows = !rows.is_empty();
+        let missing = if !has_rows {
+            self.block.missing(
+                b,
+                &self
+                    .block
+                    .scope(b, crate::workspace::RetainedCoreScope::All),
+            )
+        } else {
+            None
+        };
         let view = cx.entity();
         let body = match &state {
             CoinsState::NoCore => {
@@ -421,12 +473,13 @@ impl Render for CoinsPanel {
                 let row_columns = columns.clone();
                 // Exchange captions without logos: this panel loads none.
                 let style = table::RowStyle::new(cx, false);
-                crate::panels::common::data_table_host(
+                crate::panels::common::whole_rows::host(
                     "coins-table-host",
                     rows.is_empty(),
                     t!("screener.empty_no_data").to_string(),
                     p,
                     cx,
+                    None,
                     MoonDataTable::new(TABLE_ID, order.len(), move |ix, _w, _app| {
                         match order.get(ix).and_then(|i| rows.get(*i)) {
                             Some(entry) => table::coins_row(entry, &row_columns, &style).selected(
@@ -472,30 +525,50 @@ impl Render for CoinsPanel {
                 .into_any_element()
             }
         };
-        v_flex().size_full().min_h(px(0.0)).child(body).child(
-            crate::panels::common::panel_band(cx)
-                .font_family(design::ui_font())
-                .text_size(design::t_body(cx))
-                .text_color(rgb(p.text_muted))
-                .child(div().flex_none().child(self.columns_menu(cx)))
-                .when(matches!(state, CoinsState::Rows), |band| {
-                    band.child(div().flex_none().child(count_text))
-                        .child(div().flex_none().child("·"))
-                        .child(
-                            div()
-                                .id("coins-footer-exchange")
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .debug_selector(|| "coins-footer-exchange".into())
-                                .tooltip(crate::panels::common::text_tooltip_value(
-                                    exchange_text.clone(),
-                                ))
-                                .child(exchange_text),
-                        )
-                }),
-        )
+        v_flex()
+            .id(self.block.element_id("coins-panel"))
+            .size_full()
+            .min_h(px(0.0))
+            .child(body)
+            .child(
+                crate::panels::common::panel_band(cx)
+                    .font_family(design::ui_font())
+                    .text_size(design::t_body(cx))
+                    .text_color(rgb(p.text_muted))
+                    .when(self.block.filters_visible(b), |band| {
+                        band.child(div().flex_none().child(self.columns_menu(cx)))
+                    })
+                    .when_some(missing.clone(), |band, reason| {
+                        band.child(crate::panels::common::whole_rows::figure(
+                            div().flex_none().child(reason),
+                        ))
+                    })
+                    .when(
+                        missing.is_none() && matches!(state, CoinsState::Rows),
+                        |band| {
+                            band.child(crate::panels::common::whole_rows::figure(
+                                div()
+                                    .flex_none()
+                                    .debug_selector(|| "coins-total-count".into())
+                                    .child(count_text),
+                            ))
+                            .child(div().flex_none().child("·"))
+                            .child(
+                                div()
+                                    .id("coins-footer-exchange")
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .debug_selector(|| "coins-footer-exchange".into())
+                                    .tooltip(crate::panels::common::text_tooltip_value(
+                                        exchange_text.clone(),
+                                    ))
+                                    .child(exchange_text),
+                            )
+                        },
+                    ),
+            )
     }
 }
 

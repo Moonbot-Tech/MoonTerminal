@@ -2157,7 +2157,7 @@ fn the_panel_feeds_its_presses_and_row_clicks_to_the_double_click_tracker() {
     let render = code_only(include_str!("render.rs"));
     let body = braced_body(&render, "fn render(");
     let root_at = body
-        .find(".id(\"report-panel\")")
+        .find(".id(self.block.element_id(\"report-panel\"))")
         .expect("the panel root keeps its id");
     let root_end = root_at
         + body[root_at..]
@@ -2223,5 +2223,473 @@ fn an_open_report_keeps_configured_names_and_language() {
     assert!(
         braced_body(&state, "fn flush_strategy_select_sync(")
             .contains("|= locale_moved(&mut self.strategy_select_locale);")
+    );
+}
+
+/// A ready AUTO preset may update the shared switch without rewriting either entry.
+#[test]
+fn auto_reports_keep_opposite_open_position_choices() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px, size};
+    use moon_core::config::presets::PresetId;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::auto_reports_keep_opposite_open_position_choices"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                backend.update(&mut app, |b, _| {
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert("A".into(), WorkspaceMode::AutoTrading);
+                    for (name, show) in [("Report", true), ("Report~ab12", false)] {
+                        let entry = serde_json::from_value(serde_json::json!({"settings":{
+                            "kind":"report", "table":{"cores":"all"}, "filters":{"show_open":show}
+                        }}))
+                        .expect("report block");
+                        b.presets
+                            .live_auto
+                            .blocks
+                            .entries
+                            .insert(name.into(), entry);
+                    }
+                });
+                app.open_window(size(px(1000.), px(480.)), |window, cx| {
+                    let a = cx
+                        .new(|cx| super::ReportPanel::new(backend.clone(), "A".into(), window, cx));
+                    let b = cx.new(|cx| {
+                        let mut view =
+                            super::ReportPanel::new(backend.clone(), "A".into(), window, cx);
+                        view.set_block(
+                            super::BlockCx {
+                                group: "A".into(),
+                                name: "Report~ab12".into(),
+                            },
+                            cx,
+                        );
+                        view
+                    });
+                    backend.update(cx, |backend, _| {
+                        let previous = backend.presets.clone();
+                        backend.presets.active_auto = PresetId::builtin("full_auto");
+                        assert!(!super::ReportPanel::apply_preset_filters(
+                            &mut backend.layout,
+                            &previous,
+                            &mut backend.presets,
+                            None
+                        ));
+                    });
+                    for (panel, show) in [(&a, true), (&b, false)] {
+                        panel.update(cx, |panel, cx| {
+                            assert!(!panel.sync_open_positions(cx));
+                            assert_eq!(panel.show_open, show);
+                        });
+                    }
+                    moon_ui::Root::new(a, window, cx)
+                });
+            });
+        },
+    );
+}
+
+/// Make a retained Report without drawing a frame that could consume an extra query.
+fn retained_report(
+    t: &mut crate::panels::common::tests::PanelTest,
+) -> gpui::Entity<super::ReportPanel> {
+    use gpui::AppContext as _;
+    t.step(|b, w, cx| cx.new(|cx| super::ReportPanel::new(b.clone(), "UNIT_01".into(), w, cx)))
+}
+
+/// Publish an identifiable row so a lost query result cannot pass as a valid empty result.
+pub(super) fn publish_row(p: &mut super::ReportPanel, cx: &gpui::App) {
+    let key = super::selection::ReportRowKey::Replicated {
+        core_uid: 1,
+        rec_id: 11,
+    };
+    p.data.apply(Ok(super::ReportData {
+        filter: std::sync::Arc::new(p.filter(cx)),
+        rows: vec![vec![rusqlite::types::Value::Text("XALPHA".into())]],
+        core_uids: vec![1],
+        epochs: Default::default(),
+        row_keys: vec![Some(key)],
+        totals: moon_core::db::QuoteBreakdown::from_groups(vec![(None, 2., 1)]),
+        open: Default::default(),
+        valuation: moon_core::db::valuation::ValuationMode::Historical,
+        full_summary: false,
+        enabled_filter_bypassed: false,
+    }));
+    p.selection.select_all(&[Some(key)]);
+    p.needs_query = false;
+}
+
+/// Column edits keep both typed bounds, the published row and the cursor in a mid-mask edit.
+#[test]
+fn tablefix_report_edits_do_not_reload() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_report_edits_do_not_reload"),
+        |t| {
+            t.rail(1);
+            t.publish(
+                "Report",
+                serde_json::json!({"settings":{"kind":"report","table":{"cores":"all"}}}),
+            );
+            let panel = retained_report(t);
+            let dates = panel.update(&mut t.app, |p, cx| {
+                p.cols = std::rc::Rc::new(vec!["coin".into(), "buydate".into()]);
+                p.visible = p.cols.iter().cloned().collect();
+                p.apply_bound_change(
+                    super::Bound::From,
+                    Some("2025-01-03T08:30:00".parse().expect("from")),
+                    p.from.clone(),
+                    cx,
+                );
+                p.apply_bound_change(
+                    super::Bound::To,
+                    Some("2025-01-04T08:30:00".parse().expect("to")),
+                    p.to.clone(),
+                    cx,
+                );
+                publish_row(p, cx);
+                p.toggle_column("coin".into(), cx);
+                (p.from_query, p.to_query)
+            });
+            t.step(|_, w, cx| {
+                let p = panel.read(cx);
+                assert!(!p.needs_query && !p.visible.contains("coin"));
+                assert_eq!(p.data.data().expect("published row").core_uids, [1]);
+                assert_eq!((p.filter(cx).date_from, p.to_query), dates);
+                assert!(p.period == Period::All);
+                let input = p.strategy_name_mask_input.clone();
+                input.update(cx, |input, cx| {
+                    input.sync_value("AC", cx);
+                    input.set_cursor_offset(1, w, cx);
+                    input.insert("B", w, cx);
+                    cx.emit(moon_ui::MoonInputEvent::Change);
+                });
+            });
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.strategy_name_mask, "ABC");
+                assert_eq!(p.strategy_name_mask_input.read(cx).cursor_offset(), 2);
+            });
+            t.backend.update(&mut t.app, |b, cx| {
+                b.layout.auto_workspace_core_by_group.remove("UNIT_01");
+                b.workspace_revision().update(cx, |_, cx| cx.notify());
+            });
+            panel.read_with(&t.app, |p, _| {
+                assert!(p.last_period_bucket == ReportPeriodBucket::Overview);
+                assert!(p.period == Period::All);
+            });
+            t.publish("Report", serde_json::json!({"settings":{"kind":"report","table":{"cores":"active"},"filters":{"period":"today"}}}));
+            panel.read_with(&t.app, |p, cx| {
+                assert!(p.period == Period::All);
+                assert_eq!(p.filter(cx).date_from, dates.0);
+            });
+        },
+    );
+}
+
+/// Incoming settings invalidate stale rows and selected targets. Reconciliation is not a drag.
+#[test]
+fn tablefix_report_scope_order_and_recipients() {
+    crate::panels::common::tests::with_panel(
+        concat!(
+            module_path!(),
+            "::tablefix_report_scope_order_and_recipients"
+        ),
+        |t| {
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.toggle_core(Some(1), cx);
+                assert_eq!(p.effective_core_ids(p.backend.read(cx)), [1]);
+                p.cols = std::rc::Rc::new(vec!["coin".into(), "buydate".into()]);
+                publish_row(p, cx);
+            });
+            let entry = serde_json::json!({"settings":{"kind":"report","table":{"cores":"all","columns":{"order":["buydate"],"visible":["coin"]}}}});
+            t.publish("Report", entry.clone());
+            panel.update(&mut t.app, |p, cx| {
+                assert!(p.data.data().is_none() && p.selection.len() == 0);
+                let saved = serde_json::json!(p.backend.read(cx).block("UNIT_01", "Report"));
+                assert_eq!(
+                    saved.pointer("/settings/table/columns/order"),
+                    entry.pointer("/settings/table/columns/order")
+                );
+                p.toggle_core(Some(3), cx);
+                p.set_kind(ReportKind::All, cx);
+                assert_eq!(p.effective_core_ids(p.backend.read(cx)), [3]);
+            });
+            t.rail(2);
+            t.publish(
+                "Report",
+                serde_json::json!({"settings":{"kind":"report","table":{"cores":{"uids":[1,3]}}}}),
+            );
+            panel.read_with(&t.app, |p, cx| {
+                assert!(p.effective_core_ids(p.backend.read(cx)).is_empty())
+            });
+            t.rail(3);
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.effective_core_ids(p.backend.read(cx)), [3])
+            });
+        },
+    );
+}
+
+/// Check real report figures under every translated caption and clip edge.
+#[test]
+fn tablefix_whole_footer() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::tablefix_whole_footer"),
+        |t| {
+            let panel = t.step(|b, w, cx| {
+                cx.new(|cx| super::ReportPanel::new(b.clone(), "UNIT_01".into(), w, cx))
+            });
+            t.publish(
+                "Report",
+                serde_json::json!({"settings":{"kind":"report","table":{"cores":"all"}}}),
+            );
+            panel.update(&mut t.app, |p, cx| {
+                publish_row(p, cx);
+                if let super::LoadState::Ready(snapshot) = &mut p.data {
+                    let data = std::sync::Arc::get_mut(snapshot).expect("sole owner");
+                    data.rows.clear();
+                    data.row_keys.clear();
+                    data.core_uids.clear();
+                    data.totals = moon_core::db::QuoteBreakdown::from_groups(Vec::new());
+                }
+                p.selection.clear();
+                p.query_inflight = true;
+            });
+            t.check_figures(panel, Some("report-total-count"), 2);
+        },
+    );
+}
+
+/// A dormant monitor pick must never become an AUTO copy's permanent scope.
+#[test]
+fn table_copy_auto_first_edit_ignores_monitor() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_auto_first_edit_ignores_monitor"
+        ),
+        |t| {
+            t.rail(1);
+            t.backend
+                .update(&mut t.app, |b, cx| b.set_core_filter([2].into(), cx));
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Report~ab12"), cx);
+                p.set_kind(ReportKind::Emu, cx);
+            });
+            t.rail(999);
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.query_core_uids(p.backend.read(cx)), [1, 2, 3])
+            });
+        },
+    );
+}
+
+/// Recomputing a Classic pick from live cores silently discards archived Report sources.
+#[test]
+fn table_copy_classic_first_edit_keeps_database_pick() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_classic_first_edit_keeps_database_pick"
+        ),
+        |t| {
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Report~ab12"), cx);
+                p.set_stored_cores(vec![(77, "CORE_ARCHIVE".into())]);
+            });
+            t.backend
+                .update(&mut t.app, |b, cx| b.set_core_filter([2, 77].into(), cx));
+            panel.update(&mut t.app, |p, cx| {
+                assert_eq!(p.sel_cores, [2, 77].into());
+                p.set_kind(ReportKind::Emu, cx);
+                p.set_block(instance("Report~ab12"), cx);
+                assert_eq!(p.sel_cores, [2, 77].into());
+            });
+        },
+    );
+}
+
+/// A preset subset is never a full Summary, even before a local Overview narrowing.
+#[test]
+fn table_copy_overview_subset_keeps_average() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_copy_overview_subset_keeps_average"),
+        |t| {
+            t.rail(999);
+            t.publish(
+                "Report",
+                serde_json::json!({"settings":{"kind":"report","table":{"cores":{"uids":[1,3]}}}}),
+            );
+            let panel = retained_report(t);
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.query_core_uids(p.backend.read(cx)), [1, 3]);
+                assert!(!p.omits_average_order(p.backend.read(cx)));
+            });
+        },
+    );
+}
+
+/// An ordinary picker change keeps the published snapshot and selection until the next result.
+#[test]
+fn table_copy_ordinary_requery_keeps_selection() {
+    crate::panels::common::tests::with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_ordinary_requery_keeps_selection"
+        ),
+        |t| {
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                publish_row(p, cx);
+                p.toggle_core(Some(2), cx);
+                assert!(p.needs_query);
+                assert_eq!(p.selection.len(), 1);
+                assert_eq!(p.data.data().expect("previous snapshot").core_uids, [1]);
+            });
+        },
+    );
+}
+
+/// A typed lower bound is dormant once a menu period supplies its own dates.
+#[test]
+fn table_copy_period_after_typed_date() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_copy_period_after_typed_date"),
+        |t| {
+            t.rail(1);
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.apply_bound_change(
+                    super::Bound::From,
+                    Some("2025-01-03T08:30:00".parse().expect("date")),
+                    p.from.clone(),
+                    cx,
+                );
+                p.set_period(Period::Yesterday, cx);
+                let range = p.filter(cx);
+                p.restore_persisted_filters(cx);
+                assert!(p.period == Period::Yesterday);
+                assert_eq!(p.filter(cx).date_from, range.date_from);
+                assert_eq!(p.filter(cx).date_to, range.date_to);
+            });
+        },
+    );
+}
+
+/// Unconfigured copies track shared visibility on a preset event without acquiring settings.
+#[test]
+fn table_copy_report_visibility_follows_preset() {
+    use crate::panels::common::tests::{instance, with_panel};
+    with_panel(
+        concat!(
+            module_path!(),
+            "::table_copy_report_visibility_follows_preset"
+        ),
+        |t| {
+            let panel = retained_report(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_block(instance("Report~ab12"), cx);
+                p.visible = ["coin".to_string()].into();
+            });
+            t.publish_visibility();
+            panel.read_with(&t.app, |p, cx| {
+                assert_eq!(p.visible, ["buydate".to_string()].into());
+                assert!(p.block.entry(p.backend.read(cx)).is_none());
+            });
+        },
+    );
+}
+
+/// Changing the first Report through its menu must reach a retained unconfigured copy.
+#[test]
+fn table_regression_report_menu() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::IntoElement as _;
+    with_panel(
+        concat!(module_path!(), "::table_regression_report_menu"),
+        |t| {
+            let first = retained_report(t);
+            let copy = retained_report(t);
+            copy.update(&mut t.app, |p, cx| p.set_block(instance("Report~ab12"), cx));
+            for panel in [&first, &copy] {
+                panel.update(&mut t.app, |p, _| {
+                    p.cols = std::rc::Rc::new(vec!["coin".into(), "buydate".into()]);
+                    p.visible = p.cols.iter().cloned().collect();
+                });
+            }
+            let trigger = first.clone();
+            t.choose(
+                move |app| trigger.update(app, |p, cx| p.columns_menu(cx).into_any_element()),
+                "rep-cols:menu:item:1",
+            );
+            for panel in [first, copy] {
+                panel.read_with(&t.app, |p, _| {
+                    assert_eq!(p.visible, ["buydate".to_string()].into());
+                    assert!(!p.block.owns_display());
+                });
+            }
+        },
+    );
+}
+
+/// Exercise the actual revision observer, both with a typed range and after a menu replaces it.
+#[test]
+fn table_regression_report_rail_period() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_regression_report_rail_period"),
+        |t| {
+            t.rail(1);
+            t.backend.update(&mut t.app, |b, _| {
+                let prefs = b
+                    .layout
+                    .report_filters
+                    .entry(super::filters_ctx_id(false))
+                    .or_default();
+                prefs.period_overview = Some("rp-today".into());
+                prefs.period = Some("rp-yesterday".into());
+            });
+            let panel = retained_report(t);
+            for pick in [true, false] {
+                panel.update(&mut t.app, |p, cx| {
+                    let date = if pick {
+                        "2025-01-03T08:30:00"
+                    } else {
+                        "2025-01-04T08:30:00"
+                    };
+                    p.apply_bound_change(
+                        super::Bound::From,
+                        Some(date.parse().expect("date")),
+                        p.from.clone(),
+                        cx,
+                    );
+                    assert!(p.period == Period::All);
+                    if pick {
+                        p.set_period(Period::Yesterday, cx);
+                    }
+                });
+                for (core, expected) in [(None, Period::Today), (Some(1), Period::Yesterday)] {
+                    t.backend.update(&mut t.app, |b, cx| {
+                        assert!(b.select_auto_workspace_core("UNIT_01", core, cx))
+                    });
+                    panel.read_with(&t.app, |p, _| {
+                        assert!(p.from_query.is_some());
+                        assert!(p.period == expected, "rail {core:?}, menu pick {pick}");
+                    });
+                }
+            }
+        },
     );
 }

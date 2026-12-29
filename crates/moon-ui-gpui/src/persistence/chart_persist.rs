@@ -1,5 +1,5 @@
 //! Chart-tab persistence, based on the idea in `detached.rs` but using a dedicated schema. Each tab
-//! is keyed by group, number, and [`ChartBucket`]. Its `charts.json` specification can store scale
+//! is keyed by group, host, number, and [`ChartBucket`]. Its `charts.json` specification can store scale
 //! and layout settings, display overrides, custom-tab composition and comparison state, plus window
 //! geometry when detached. The file lives at `paths::charts_path()` under the configuration directory.
 //!
@@ -73,6 +73,11 @@ pub enum PriceAxisPos {
 /// AddToChart or custom tabs.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ChartTabSpec {
+    /// The legacy list omits the address. Copies carry it in a separate envelope.
+    #[serde(skip, default = "first_host")]
+    pub host: String,
+    #[serde(skip)]
+    pub tab: String,
     pub group: String,
     pub num: u32,
     /// Legacy key from `charts.json` before named bundles. Some(core) denotes a split core and None
@@ -233,6 +238,7 @@ impl ChartTabSpec {
     pub fn new(group: String, num: u32, bucket: ChartBucket) -> Self {
         Self {
             group,
+            host: first_host(),
             num,
             bucket: Some(bucket),
             ..Self::default()
@@ -248,27 +254,32 @@ impl ChartTabSpec {
         })
     }
 
-    /// Returns whether this specification matches a group, number, and bucket key. This centralizes
+    /// Returns whether this specification matches a group, host, number, and bucket key. This centralizes
     /// the predicate used by `chart_specs.iter().find(...)` calls.
-    pub fn matches(&self, group: &str, num: u32, bucket: &ChartBucket) -> bool {
-        self.group == group && self.num == num && self.bucket() == *bucket
+    pub fn matches(&self, group: &str, host: &str, num: u32, bucket: &ChartBucket) -> bool {
+        self.group == group && self.host == host && self.num == num && self.bucket() == *bucket
     }
 }
 
-/// Finds a group/number/bucket specification and applies `f`, or creates one with
+/// Finds a group/host/number/bucket specification and applies `f`, or creates one with
 /// [`ChartTabSpec::new`] before applying `f`. This is the shared upsert for `ChartTabs` and
 /// `DetachedChartHost` persistence paths. The caller sets Backend's `chart_specs_dirty` flag.
 pub fn upsert(
     specs: &mut Vec<ChartTabSpec>,
     group: &str,
+    host: &str,
     num: u32,
     bucket: &ChartBucket,
     f: impl FnOnce(&mut ChartTabSpec),
 ) {
-    if let Some(s) = specs.iter_mut().find(|s| s.matches(group, num, bucket)) {
+    if let Some(s) = specs
+        .iter_mut()
+        .find(|s| s.matches(group, host, num, bucket))
+    {
         f(s);
     } else {
         let mut s = ChartTabSpec::new(group.to_string(), num, bucket.clone());
+        s.host = host.to_owned();
         f(&mut s);
         specs.push(s);
     }
@@ -355,56 +366,123 @@ where
     Ok(cfg)
 }
 
-/// Load chart tabs, protecting an unread original from subsequent saves of an empty fallback.
-pub fn load_all() -> Vec<ChartTabSpec> {
-    let path = paths::charts_path();
-    match moon_core::config::read_config_text(&path, "charts.json") {
-        Ok(Some(s)) if s.is_empty() => Vec::new(),
-        Ok(Some(s)) => serde_json::from_str(&s).unwrap_or_else(|e| {
-            moon_core::config::preserve_unreadable_config(&path);
-            log::warn!("charts.json битый ({e}) → без сохранённых вкладок");
-            Vec::new()
-        }),
-        Ok(None) | Err(_) => Vec::new(),
+/// The bare panel is the only one older releases understand.
+pub(crate) const FIRST_HOST: &str = moon_core::config::presets::ids::BlockKind::Chart.panel_name();
+
+/// Default address for records without a host.
+fn first_host() -> String {
+    FIRST_HOST.to_owned()
+}
+
+/// Missing and explicitly empty files behave like an empty current snapshot.
+impl Default for HostFile {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            charts: Vec::new(),
+        }
     }
 }
 
-/// Saves specifications to `charts.json`; failures are logged but nonfatal.
-///
-/// Returns whether the file was actually replaced. Almost every caller ignores that — a failed
-/// autosave is a warning, not a stop — but the one-shot graphics migration must NOT commit its
-/// "already migrated" marker unless these specs really reached the disk, or a failure here would
-/// permanently skip the tabs it was about to repair.
-///
-/// Args:
-///     list: The specs to write.
-///
-/// Returns:
-///     True when `charts.json` now holds `list`.
-pub fn save_all(list: &[ChartTabSpec]) -> bool {
-    moon_core::detect_diag::line(&format!(
-        "[save] charts.json: {} спек, detached(окна)={}",
-        list.len(),
-        list.iter().filter(|s| s.detached.is_some()).count()
-    ));
-    match serde_json::to_string_pretty(list) {
-        Ok(s) => {
-            if let Err(e) = moon_core::config::write_file_atomic(
-                &paths::charts_path(),
-                s.as_bytes(),
-                "charts.json",
-            ) {
-                log::warn!("не записал charts.json: {e}");
+/// The copy file owns its version independently of the preset journal.
+#[derive(Deserialize, Serialize)]
+struct HostFile {
+    version: u32,
+    charts: Vec<HostSpec>,
+}
+
+/// Flatten the shared payload so there is only one definition of all display settings.
+#[derive(Deserialize, Serialize)]
+struct HostSpec {
+    host: String,
+    tab: String,
+    #[serde(flatten)]
+    spec: ChartTabSpec,
+}
+
+/// Empty files carry no tabs. Every other read uses the common seal on I/O or parse failure.
+fn read_tabs<T: Default + serde::de::DeserializeOwned>(path: &std::path::Path, label: &str) -> T {
+    if path.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+        return T::default();
+    }
+    moon_core::config::load_json(path, label)
+}
+
+/// Migrations, uid accounting and cleanup see exactly one list.
+pub fn load_all() -> Vec<ChartTabSpec> {
+    use moon_core::config::presets::ids::{BlockKind, is_copy, kind_of};
+    let mut list: Vec<ChartTabSpec> = read_tabs(&paths::charts_path(), "charts.json");
+    let path = paths::chart_hosts_path();
+    let file: HostFile = read_tabs(&path, "chart_hosts.json");
+    if file.version != 1
+        || file
+            .charts
+            .iter()
+            .any(|entry| !is_copy(&entry.host) || kind_of(&entry.host) != Some(BlockKind::Chart))
+    {
+        moon_core::config::preserve_unreadable_config(&path);
+        log::warn!("Unsupported chart host file, preserving the original");
+        return list;
+    }
+    list.extend(file.charts.into_iter().map(|entry| ChartTabSpec {
+        host: entry.host,
+        tab: entry.tab,
+        ..entry.spec
+    }));
+    list
+}
+
+/// Keep the two write outcomes independent so an unreadable copy cannot erase ordinary tabs.
+fn save_tabs(path: &std::path::Path, label: &str, tabs: &impl Serialize) -> bool {
+    if moon_core::config::is_sealed(path) {
+        return false;
+    }
+    match serde_json::to_string_pretty(tabs) {
+        Ok(s) => match moon_core::config::write_file_atomic(path, s.as_bytes(), label) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("{label} write failed: {error}");
                 false
-            } else {
-                true
             }
-        }
-        Err(e) => {
-            log::warn!("не сериализовал charts.json: {e}");
+        },
+        Err(error) => {
+            log::warn!("{label} serialization failed: {error}");
             false
         }
     }
+}
+
+/// Preserve legacy bytes and avoid creating an empty companion on a single-host profile.
+/// A migration may set its completion flag only after both writes have succeeded.
+pub fn save_all(list: &[ChartTabSpec]) -> bool {
+    save_writable(list)
+        && !moon_core::config::is_sealed(&paths::charts_path())
+        && !moon_core::config::is_sealed(&paths::chart_hosts_path())
+}
+
+/// Autosave retries only failed writes to writable files. Migration requires both files.
+pub(super) fn save_writable(list: &[ChartTabSpec]) -> bool {
+    let (first, copies): (Vec<_>, Vec<_>) = list.iter().partition(|s| s.host == FIRST_HOST);
+    let primary = moon_core::config::is_sealed(&paths::charts_path())
+        || save_tabs(&paths::charts_path(), "charts.json", &first);
+    let path = paths::chart_hosts_path();
+    if moon_core::config::is_sealed(&path)
+        || (copies.is_empty() && matches!(path.try_exists(), Ok(false)))
+    {
+        return primary;
+    }
+    let file = HostFile {
+        version: 1,
+        charts: copies
+            .into_iter()
+            .map(|s| HostSpec {
+                host: s.host.clone(),
+                tab: s.tab.clone(),
+                spec: s.clone(),
+            })
+            .collect(),
+    };
+    save_tabs(&path, "chart_hosts.json", &file) && primary
 }
 
 #[cfg(test)]

@@ -621,6 +621,11 @@ pub fn charts_path() -> PathBuf {
     cfg_dir().join("charts.json")
 }
 
+/// Per-tab state of additional chart blocks, independent of the legacy chart file.
+pub fn chart_hosts_path() -> PathBuf {
+    cfg_dir().join("chart_hosts.json")
+}
+
 /// User-defined chart figures (drawing layer; key = core+coin) as JSON.
 pub fn figures_path() -> PathBuf {
     cfg_dir().join("figures.json")

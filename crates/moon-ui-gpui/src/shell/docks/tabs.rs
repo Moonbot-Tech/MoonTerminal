@@ -15,6 +15,7 @@ use moon_ui::{
 use super::{CHART_SIBLING, home_ordered_names, insert_at_home, on_demand_panel, park_panel};
 use crate::Backend;
 use crate::panels::tab_menu;
+use crate::persistence::panel_meta::base;
 use crate::shell::Shell;
 
 /// Ordinary panels that are neither docked nor in their own window, in registry order.
@@ -42,10 +43,10 @@ pub(super) fn offers_add(
 ) -> bool {
     strip
         .iter()
-        .any(|name| home_ordered_names().contains(&name.as_ref()))
+        .any(|name| home_ordered_names().contains(&base(name)))
         && !strip
             .iter()
-            .any(|name| name == CHART_SIBLING || on_demand_panel(name).is_some())
+            .any(|name| base(name) == CHART_SIBLING || on_demand_panel(name).is_some())
         && !missing().is_empty()
 }
 
@@ -67,7 +68,7 @@ pub(super) fn strip_of<'a>(dock: &'a DockTopologyByName, name: &str) -> Option<&
 /// Whether the tab menu may remove `name`: an ordinary MANUAL panel that leaves a tab behind.
 pub(super) fn removable(mode: WorkspaceMode, name: &str, dock: &DockTopologyByName) -> bool {
     mode == WorkspaceMode::Classic
-        && home_ordered_names().contains(&name)
+        && home_ordered_names().contains(&base(name))
         && strip_of(dock, name).is_some_and(|strip| strip.len() > 1)
 }
 

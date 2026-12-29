@@ -38,13 +38,16 @@ impl OrdersPanel {
     /// Returns:
     ///     Interactive Classic selector or non-interactive pinned scope chip.
     pub(super) fn source_combo(&self, cores: &OrderedCores, cx: &Context<Self>) -> AnyElement {
-        let scope = self.effective_scope(self.backend.read(cx));
+        let b = self.backend.read(cx);
+        let scope = self.block.header_scope(b, self.effective_scope(b));
         let workspace_owned = scope.is_workspace_owned();
         let effective_selection: HashSet<CoreId> = scope.ids().iter().copied().collect();
         let pinned_label = match scope.label() {
-            crate::workspace::EffectiveScopeLabel::Overview => {
-                Some(t!("workspace.overview").to_string())
-            }
+            crate::workspace::EffectiveScopeLabel::Overview => Some(self.block.overview_label(
+                b,
+                scope.ids(),
+                |n| t!("orders.cores_n", n = n).to_string(),
+            )),
             crate::workspace::EffectiveScopeLabel::Core(core) => cores
                 .iter()
                 .find(|(id, _)| *id == core)
@@ -79,6 +82,8 @@ impl OrdersPanel {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 AUTO_CORE_TRIGGER_MAX_W,
             ));
+            #[cfg(test)]
+            crate::panels::common::tests::record_scope_label(&label);
             crate::panels::pinned_scope_host(
                 "orders-source-tip",
                 "orders-source",

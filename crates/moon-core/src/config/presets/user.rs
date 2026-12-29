@@ -27,18 +27,25 @@ fn valid_name(name: &str) -> Result<&str, PresetError> {
 
 /// Read at most one byte past the wire limit, even if a selected file grows during the read.
 pub fn read(path: &Path) -> Result<Preset, PresetError> {
+    let (mut preset, _) = read_local(path)?;
+    super::format::sanitize_blocks(&mut preset);
+    Ok(preset)
+}
+
+/// Preserve local references when restoring or comparing the profile's own files.
+fn read_local(path: &Path) -> Result<(Preset, u32), PresetError> {
     let mut text = String::new();
     fs::File::open(path)
         .map_err(invalid)?
         .take(MAX_PRESET_BYTES as u64 + 1)
         .read_to_string(&mut text)
         .map_err(invalid)?;
-    let preset = parse_preset(&text)?;
+    let (preset, version) = super::format::parse_user_file(&text)?;
     let PresetName::Text(name) = &preset.name else {
         return Err(invalid("expected a plain name"));
     };
     valid_name(name)?;
-    Ok(preset)
+    Ok((preset, version))
 }
 
 /// Local files are addressed only by canonical, application-generated IDs.
@@ -101,6 +108,7 @@ impl PresetState {
                 return false;
             }
         };
+        self.user_formats.clear();
         self.users = entries
             .into_iter()
             .flatten()
@@ -109,8 +117,14 @@ impl PresetState {
                 if !e.file_type().ok()?.is_file() || e.path().extension()? != "json" {
                     return None;
                 }
-                let preset = read(&e.path()).ok()?;
-                (file(root, &preset.id).ok()? == e.path()).then_some(preset)
+                let (preset, number) = read_local(&e.path()).ok()?;
+                if file(root, &preset.id).ok()? != e.path() {
+                    return None;
+                }
+                if number > super::format_of(&preset.sections) {
+                    self.user_formats.insert(preset.id.0.clone(), number);
+                }
+                Some(preset)
             })
             .collect();
         self.users.sort_by(|a, b| a.id.0.cmp(&b.id.0));
@@ -141,6 +155,12 @@ impl PresetState {
         reserved: &[String],
         imported: bool,
     ) -> Result<PresetId, PresetError> {
+        if imported {
+            super::format::sanitize_blocks(&mut preset);
+        }
+        if let std::borrow::Cow::Owned(compact) = super::format::without_implicit(&preset) {
+            preset = compact;
+        }
         self.resolve_name(&mut preset, reserved)?;
         let path = match file(root, &preset.id) {
             Ok(path) if !self.users.iter().any(|p| p.id == preset.id) && !path.exists() => path,
@@ -204,7 +224,7 @@ impl PresetState {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(invalid(e)),
             Ok(meta) => {
-                if !meta.is_file() || read(&path)? != self.users[index] {
+                if !meta.is_file() || read_local(&path)?.0 != self.users[index] {
                     return Err(invalid("definition changed on disk"));
                 }
                 if let Err(e) = fs::remove_file(path) {
@@ -215,6 +235,7 @@ impl PresetState {
             }
         }
         let preset = self.users.remove(index);
+        self.user_formats.remove(&id.0);
         self.invalidate_rows();
         let mut local = Vec::new();
         let mut other_windows = Vec::new();

@@ -23,6 +23,7 @@ use super::{eligibility_fingerprint, header, menu::Menu, observe_eligibility, ve
 use crate::design;
 use crate::test_support::fixtures::PanelFixture;
 
+mod copies;
 pub(super) mod keys;
 #[cfg(windows)]
 mod snapshot;
@@ -315,6 +316,7 @@ fn model(case: Case) -> BooksViewModel {
     let mut columns = select_columns(&specs, &facts, &HashMap::new(), &venues);
     let roster = venues::roster(Some(&chart), &facts, &specs, &at_charts, &venues, |_| false);
     let instrument = Instrument {
+        host: None,
         chart,
         market: PAIR.into(),
     };

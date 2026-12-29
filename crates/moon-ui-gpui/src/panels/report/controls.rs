@@ -619,7 +619,10 @@ impl ReportPanel {
     ///     compaction saving and the row's composition digest are resolved from them rather than
     ///     from a constant, which a pinned name outgrows by up to three times.
     pub(super) fn core_combo(&self, compact: bool, cx: &Context<Self>) -> (AnyElement, CoreFit) {
-        let workspace_scope = self.workspace_scope(self.backend.read(cx));
+        let b = self.backend.read(cx);
+        let workspace_scope = self
+            .workspace_scope(b)
+            .map(|scope| self.block.header_scope(b, scope));
         let workspace_owned = workspace_scope
             .as_ref()
             .is_some_and(EffectiveCoreScope::is_workspace_owned);
@@ -682,11 +685,14 @@ impl ReportPanel {
                         (*core, name)
                     })
                     .collect();
+                let summary = self.block.overview_label(backend, universe, |n| {
+                    t!("report.cores_n", n = n).to_string()
+                });
                 let label = super::overview_narrow::trigger_label(
                     universe,
                     &self.overview_cores,
                     &backend.config.core_groups,
-                    t!("workspace.overview").as_ref(),
+                    &summary,
                     &|n| t!("report.cores_n", n = n).to_string(),
                 );
                 (CoreOrder::new(&backend.config).from_db(named), Some(label))
@@ -779,7 +785,11 @@ impl ReportPanel {
             // The whole Overview reads as the Overview word, a narrowing as its group or count;
             // the menu's All row keeps "All cores", the gesture that restores the Overview.
             let combo = match overview_label.clone() {
-                Some(label) => combo.label(label).trigger_width(full_w),
+                Some(label) => {
+                    #[cfg(test)]
+                    crate::panels::common::tests::record_scope_label(&label);
+                    combo.label(label).trigger_width(full_w)
+                }
                 None => combo,
             };
             let combo = if compact {

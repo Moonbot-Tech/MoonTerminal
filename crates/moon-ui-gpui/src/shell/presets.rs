@@ -1,9 +1,10 @@
 //! Workspace preset transitions and the boundary between restore and user gestures.
 
+pub(super) mod bridge;
 mod fit;
 mod migration;
 pub(crate) mod sections;
-mod slots;
+pub(super) mod slots;
 pub(super) mod topology;
 
 #[cfg(test)]
@@ -25,6 +26,13 @@ pub(crate) use topology::{auto_fingerprint, fingerprint};
 
 use super::Shell;
 use crate::presets::GLUES;
+
+/// Each Auto host copies its own released bases without sharing pixel sizes.
+pub(super) struct AutoDockCopied {
+    pub(super) source: PresetId,
+    pub(super) copy: PresetId,
+}
+impl gpui::EventEmitter<AutoDockCopied> for crate::Backend {}
 
 /// Guards expire with their owners, including on cancellation and window teardown.
 #[derive(Default)]
@@ -68,6 +76,8 @@ pub(super) enum DockReset {
 
 /// A synchronous lease of the initiating Shell and its window.
 pub(crate) struct PresetCx<'a, 'app> {
+    /// The outgoing mode can differ from the backend's newly selected mode.
+    mode: PresetMode,
     shell: &'a mut Shell,
     group: String,
     window: &'a mut Window,
@@ -118,7 +128,7 @@ pub(super) fn reset_dock(
     let id = state.active(group, mode);
     let value = state.section_default(group, &id, key, |id| factory(mode, id))?;
     let tree = serde_json::from_value::<PresetTopology>(value.clone()).ok()?;
-    if tree.panel_names().is_empty() {
+    if tree.engine.is_none() && tree.panel_names().is_empty() {
         return None;
     }
     state.forget_section(group, &id, key);
@@ -128,12 +138,12 @@ pub(super) fn reset_dock(
 /// A mode flip already exchanges the two retained dock layouts.
 fn included(key: &str, mode: PresetMode, with_dock: bool) -> bool {
     codec(key).is_some_and(|c| c.modes().contains(&mode))
-        && (with_dock || !matches!(key, "mode" | "manual_dock" | "auto_dock"))
+        && (with_dock || !matches!(key, "mode" | "manual_dock" | "auto_dock" | "auto_blocks"))
 }
 
 impl PresetCx<'_, '_> {
     /// Before first layout the viewport is the only measured extent.
-    fn extent(&self) -> topology::Extent {
+    pub(super) fn extent(&self) -> topology::Extent {
         let mut size = self.shell.dock_extent.get();
         if size.width <= gpui::px(0.) || size.height <= gpui::px(0.) {
             size = self.window.viewport_size();
@@ -149,6 +159,10 @@ impl PresetCx<'_, '_> {
     /// Both workspace modes save the live dock with its active tabs and preset-only options.
     fn capture_live_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
         let backend = self.shell.backend.read(self.app);
+        if let Some((mut tree, _)) = self.shell.editor_snapshot(mode, self.extent(), self.app) {
+            tree.rail_width = None;
+            return serde_json::to_value(tree).ok();
+        }
         let fit = match mode {
             PresetMode::Manual => backend.manual_fits.get(&self.group),
             PresetMode::Auto => Some(&self.shell.auto_fit),
@@ -175,6 +189,7 @@ impl PresetCx<'_, '_> {
         mode: PresetMode,
         detached: &[String],
     ) -> Option<serde_json::Value> {
+        let fit = fit.filter(|_| !bridge::marked(state, group, mode));
         if let Some(fit) = fit {
             fit.restore(&mut dump);
         }
@@ -185,11 +200,16 @@ impl PresetCx<'_, '_> {
         {
             tree = slots::keep(tree, reference, detached, extent);
         }
+        tree.engine = match mode {
+            PresetMode::Manual => state.groups.get(group).and_then(|g| g.live_manual.engine),
+            PresetMode::Auto => state.live_auto.engine,
+        };
         serde_json::to_value(tree).ok()
     }
 
     /// Capture the departing mode before any layout changes.
     fn capture(&mut self, mode: PresetMode, with_dock: bool) -> Sections {
+        self.mode = mode;
         GLUES
             .iter()
             .filter(|g| included(g.key(), mode, with_dock))
@@ -199,6 +219,7 @@ impl PresetCx<'_, '_> {
 
     /// Apply known sections in registry order and aggregate unavailable names.
     fn apply(&mut self, mode: PresetMode, id: &PresetId, sections: &Sections, with_dock: bool) {
+        self.mode = mode;
         self.inherit_lite =
             sections::lite::inherits(&self.shell.backend.read(self.app).presets, &self.group, id);
         let users = &self.shell.backend.read(self.app).presets.users;
@@ -212,6 +233,12 @@ impl PresetCx<'_, '_> {
                 let report = glue.apply(value, self);
                 self.skipped.extend(report.skipped);
             }
+        }
+        // Blocks follow the dock in the adapter order. The new group choices
+        // are available only after both sections have been installed.
+        if self.manual_applied && mode == PresetMode::Manual {
+            self.shell
+                .manual_editor_applied(id, sections, self.extent(), self.window, self.app);
         }
     }
 
@@ -249,9 +276,15 @@ impl PresetCx<'_, '_> {
         for other in others {
             self.group.clone_from(&other);
             let destination = state.resolved(&other, id, |id| factory(mode, id));
-            state.group_mut(&other).pending_auto_add =
-                sections::chart_tabs::strip(&self.shell.backend, &other, self.app).is_none()
-                    && sections::chart_tabs::requests_add(&destination);
+            state.group_mut(&other).pending_auto_add = self
+                .shell
+                .backend
+                .read(self.app)
+                .preset_charts
+                .get(&other)
+                .and_then(|hosts| hosts.named(crate::persistence::chart_persist::FIRST_HOST))
+                .is_none()
+                && sections::chart_tabs::requests_add(&destination);
             self.apply(mode, id, &destination, false);
         }
         self.group = group;
@@ -327,6 +360,14 @@ impl PresetCx<'_, '_> {
                 undo_open,
             );
             b.layout_dirty |= reset_filter;
+            // The plan predates the adapters' writes to the live journal records.
+            state.live_auto = std::mem::take(&mut b.presets.live_auto);
+            for (name, group) in &mut state.groups {
+                if let Some(live) = b.presets.groups.get_mut(name) {
+                    group.live_manual = std::mem::take(&mut live.live_manual);
+                    group.live_auto = std::mem::take(&mut live.live_auto);
+                }
+            }
             b.presets = state;
             if switched || reset_filter {
                 b.report_revision.update(app, |_, cx| cx.notify());
@@ -460,7 +501,7 @@ impl Shell {
     }
 
     /// Open the adapters over this window once its personal layout has the dock's coordinates.
-    fn lease<'a, 'app>(
+    pub(super) fn lease<'a, 'app>(
         &'a mut self,
         mode: PresetMode,
         window: &'a mut Window,
@@ -478,6 +519,7 @@ impl Shell {
             });
         }
         PresetCx {
+            mode,
             group: self.group.clone(),
             shell: self,
             window,
@@ -563,6 +605,17 @@ impl Shell {
         state.switch_plan(&group, mode, id, ctx.capture(mode, true), |_| {
             Sections::new()
         });
+        if bridge::marked(&state, &group, mode) {
+            ctx.shell.copy_editor_projection(mode, &leaving, id);
+            if mode == PresetMode::Auto {
+                ctx.shell.backend.update(ctx.app, |_, app| {
+                    app.emit(AutoDockCopied {
+                        source: leaving,
+                        copy: id.clone(),
+                    });
+                });
+            }
+        }
         ctx.publish(state);
         Ok(())
     }
@@ -704,6 +757,7 @@ impl Shell {
         let group = self.group.clone();
         let mut state = backend.presets.clone();
         let mut ctx = PresetCx {
+            mode: previous,
             group: group.clone(),
             shell: self,
             window,

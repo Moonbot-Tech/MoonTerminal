@@ -619,6 +619,7 @@ chart.strip.lock_anchor_tip: "Ведущий график сравнения. Н
 chart.strip.broom_tip: "Оставить у остальных графиков только стаканы"
 chart.strip.broom_on_tip: "Вернуть остальным графикам котировки"
 chart.tab.custom: "Набор %{n}"
+chart.tab.missing_set: "Набор %{n} не найден"
 chart.tab.rename: "Имя"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---

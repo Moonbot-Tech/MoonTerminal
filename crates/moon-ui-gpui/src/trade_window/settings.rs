@@ -171,9 +171,14 @@ pub(super) fn main_chart_marker_scale(
         .iter()
         .find(|server| server.id == core)
         .and_then(|server| {
-            specs
-                .iter()
-                .find(|spec| spec.matches(&server.group, 0, &ChartBucket::Shared))
+            specs.iter().find(|spec| {
+                spec.matches(
+                    &server.group,
+                    crate::persistence::chart_persist::FIRST_HOST,
+                    0,
+                    &ChartBucket::Shared,
+                )
+            })
         });
     main_tab
         .and_then(|spec| spec.chart_graphics)

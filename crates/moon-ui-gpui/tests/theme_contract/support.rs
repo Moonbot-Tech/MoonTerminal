@@ -64,6 +64,16 @@ pub fn read_module_tree(rel: &str) -> String {
 /// Source files split by a pure move, root first, then the files now holding their text.
 const SPLIT_SOURCES: &[(&str, &[&str])] = &[
     (
+        "chart_tabs/mod.rs",
+        &[
+            "chart_tabs/mod.rs",
+            "chart_tabs/hosts.rs",
+            "chart_tabs/active.rs",
+            "chart_tabs/blocks.rs",
+            "chart_tabs/displaced.rs",
+        ],
+    ),
+    (
         "strategies/tree/moon.rs",
         &[
             "strategies/tree/moon.rs",
@@ -204,6 +214,8 @@ pub fn read_backend() -> String {
         "backend/warn_slices.rs",
         "backend/chart_consumers.rs",
         "backend/main_targets.rs",
+        "backend/chart_books.rs",
+        "backend/blocks.rs",
         "backend/workspace_scope.rs",
         "backend/request_routing.rs",
         "backend/workspace_entities.rs",
@@ -227,6 +239,7 @@ pub fn read_shell_workspace() -> String {
         "shell/workspace/topology.rs",
         "shell/workspace/rail_model.rs",
         "shell/workspace/window_sync.rs",
+        "shell/workspace/editor.rs",
         "shell/workspace/rail_item.rs",
         "shell/workspace/status.rs",
     ]

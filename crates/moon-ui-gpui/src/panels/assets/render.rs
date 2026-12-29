@@ -53,7 +53,7 @@ impl Panel for AssetsView {
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
         let mut buttons = vec![crate::persistence::table_persist::reset_button(
-            "assets-reset-widths",
+            self.block.element_id("assets-reset-widths"),
             &self.table_state,
         )];
         let auto = match &self.scope {
@@ -66,7 +66,7 @@ impl Panel for AssetsView {
         if !auto {
             let backend = self.backend.clone();
             buttons.push(
-                MoonButton::new("assets-open-global")
+                MoonButton::new(self.block.element_id("assets-open-global"))
                     .ghost()
                     .label("⧉")
                     .tooltip(t!("assets.open_global_hint").to_string())
@@ -165,7 +165,7 @@ impl Render for AssetsView {
         let chrome_width = crate::window::windowing::responsive_width(window);
 
         let mut root = v_flex()
-            .id("assets-panel")
+            .id(self.block.element_id("assets-panel"))
             .size_full()
             .relative()
             .min_h(px(0.0))
@@ -177,7 +177,9 @@ impl Render for AssetsView {
             // the window backdrop in the standalone window.
             .when(!design::is_facet(cx), |this| this.bg(rgb(p.table_body)))
             .when(windowed, |this| this.child(assets_header(p, cx)))
-            .child(core_bar)
+            .when(self.block.filters_visible(self.backend.read(cx)), |row| {
+                row.child(core_bar)
+            })
             .child(self.dust_core_headers(cx))
             .child(design::panel_rule(
                 cx,

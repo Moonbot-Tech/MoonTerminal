@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "groups": {
+    "UNIT_01": {
+      "active_manual": "user.00000000-0000-4000-8000-000000000011",
+      "manual_basis": "Host",
+      "memory": {
+        "user.00000000-0000-4000-8000-000000000011": {
+          "manual_dock": {
+            "center": {
+              "kind": "split",
+              "axis": "vertical",
+              "children": [
+                [
+                  {
+                    "kind": "panel",
+                    "name": "ChartTabs"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "tabs",
+                    "panels": [
+                      "Orders",
+                      "Log",
+                      "Report"
+                    ],
+                    "active": "Log"
+                  },
+                  0.25
+                ]
+              ]
+            },
+            "right": [
+              {
+                "kind": "panel",
+                "name": "Detects"
+              },
+              0.18
+            ],
+            "right_closed": true
+          }
+        }
+      }
+    }
+  },
+  "active_auto": "builtin.full_auto"
+}

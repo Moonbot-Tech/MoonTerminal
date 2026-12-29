@@ -20,7 +20,7 @@ use rust_i18n::t;
 
 use crate::Backend;
 use crate::panels::registry;
-use crate::persistence::panel_meta::panel_title;
+use crate::persistence::panel_meta::{base, panel_title};
 use moon_core::config::TabBadgeSettings;
 
 /// Removes the right-clicked tab. The window's Shell owns the dock and decides when to offer it.
@@ -115,7 +115,7 @@ pub(crate) mod tests;
 
 /// The switches `panel` offers, or nothing when its tab carries no counters.
 fn items(panel: &str, backend: &Entity<Backend>, cx: &App) -> Vec<MoonMenuItem> {
-    let Some(kind) = registry::find(panel).filter(|kind| kind.tab_counters) else {
+    let Some(kind) = registry::find(base(panel)).filter(|kind| kind.tab_counters) else {
         return Vec::new();
     };
     let mut items = vec![switch_item(
@@ -157,7 +157,7 @@ fn switch_item(
     get: fn(&TabBadgeSettings, &str) -> bool,
     set: fn(&mut TabBadgeSettings, &str, bool) -> bool,
 ) -> MoonMenuItem {
-    let checked = get(&backend.read(cx).tab_badges, panel);
+    let checked = get(&backend.read(cx).tab_badges, base(panel));
     let backend = backend.clone();
     let panel = panel.to_string();
     MoonMenuItem::with_key(format!("tab-menu-{key}-{panel}"), label)
@@ -166,8 +166,8 @@ fn switch_item(
             // Dismissed here: the overlay would otherwise stay open showing the old checkmark.
             window.close_context_menu(app);
             backend.update(app, |b, bcx| {
-                let next = !get(&b.tab_badges, &panel);
-                if set(&mut b.tab_badges, &panel, next) {
+                let next = !get(&b.tab_badges, base(&panel));
+                if set(&mut b.tab_badges, base(&panel), next) {
                     b.tab_badges_dirty = true;
                     bcx.notify();
                 }

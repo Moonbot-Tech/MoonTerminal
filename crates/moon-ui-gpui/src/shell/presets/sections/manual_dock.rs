@@ -8,8 +8,9 @@ use moon_ui::{DockArea, DockItem, PanelState, PanelView};
 
 use super::*;
 use crate::persistence::dock_persist;
-use crate::shell::presets::{DockFit, topology};
+use crate::shell::presets::{DockFit, bridge, topology};
 use crate::window::detached;
+use moon_core::config::presets::ids::{is_copy, kind_of};
 
 /// Manual workspaces own their dock and selection per group.
 pub(crate) struct ManualDock;
@@ -19,18 +20,22 @@ pub(crate) struct ManualDock;
 pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bool) -> ApplyReport {
     let mut report = ApplyReport::default();
     for name in tree.panel_names() {
-        let known = if auto {
+        let known = if tree.engine.is_some() {
+            kind_of(&name).is_some()
+        } else if auto {
             crate::shell::workspace::topology::AUTO_PANEL_ORDER.contains(&name.as_str())
         } else {
             matches!(name.as_str(), "Detects" | "DetectsStrip" | "ChartTabs")
-                || detached::supports_panel(&name)
+                || (!is_copy(&name) && detached::supports_panel(&name))
         };
         if !known {
             report.skipped.push(name);
         }
     }
     tree.retain_panels(|name| !detached.iter().chain(&report.skipped).any(|s| s == name));
-    topology::settle_strips(tree, false);
+    if tree.engine.is_none() {
+        topology::settle_strips(tree, false);
+    }
     report
 }
 
@@ -71,7 +76,7 @@ pub(in crate::shell) fn install(
     let mut requested = tree.panel_names();
     let mut seen = std::collections::HashSet::new();
     requested.retain(|name| seen.insert(name.clone()));
-    if requested.is_empty() {
+    if requested.is_empty() && tree.engine.is_none() {
         return None;
     }
     let live = dock.topology_by_name(cx).panel_names();
@@ -97,10 +102,15 @@ pub(in crate::shell) fn install(
             extra.push(panel);
         }
     }
-    let mut layout = topology::pixels(tree.clone(), extent);
     let mut fit = DockFit::default();
-    fit.fit(&mut layout, extent);
-    fit.remember_preset(tree);
+    let layout = if tree.engine.is_some() {
+        bridge::project(tree, extent)
+    } else {
+        let mut layout = topology::pixels(tree.clone(), extent);
+        fit.fit(&mut layout, extent);
+        fit.remember_preset(tree);
+        layout
+    };
     dock.apply_topology_by_name(&layout, extra, window, cx);
     activate_layout(tree, dock, window, cx);
     Some(fit)
@@ -130,7 +140,9 @@ pub(in crate::shell) fn redock(
     available(&mut tree, &others, false);
     crate::shell::docks::park_panel(hidden, panel, cx);
     let mut fit = install(dock, cx, window, &tree, extent, hidden, restore)?;
-    fit.panel_returned(before, &name);
+    if tree.engine.is_none() {
+        fit.panel_returned(before, &name);
+    }
     Some(fit)
 }
 
@@ -201,6 +213,9 @@ impl SectionGlue for ManualDock {
             return ApplyReport::default();
         };
         let report = available(&mut tree, &cx.detached(), false);
+        if tree.engine.is_some() {
+            bridge::register(&cx.shell.backend, &tree, cx.app);
+        }
         let extent = cx.extent();
         let saved = cx
             .shell
@@ -227,14 +242,20 @@ impl SectionGlue for ManualDock {
                 },
             )
         });
-        cx.shell
-            .finish_auto_topology_application(generation, cx.app);
         cx.manual_applied = fit.is_some();
         if let Some(fit) = fit {
+            super::blocks::set_engine(cx, PresetMode::Manual, tree.engine);
             cx.shell.backend.update(cx.app, |b, _| {
-                b.manual_fits.insert(cx.group.clone(), fit);
+                if tree.engine.is_some() {
+                    b.manual_fits.remove(&cx.group);
+                } else {
+                    b.manual_fits.insert(cx.group.clone(), fit);
+                }
             });
         }
+        // Handover distinguishes a legacy hidden strip from an intentionally empty editor dock.
+        cx.shell
+            .finish_auto_topology_application(generation, cx.app);
         if cx.manual_applied
             && let Some(style) = cx
                 .shell

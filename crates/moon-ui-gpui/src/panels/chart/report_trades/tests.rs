@@ -4,6 +4,13 @@ use std::time::Duration;
 
 use super::TradeExits;
 
+impl super::ChartPanel {
+    /// Let navigation tests verify the history actually installed on the resulting panel.
+    pub(crate) fn installed_history(&self) -> &super::ChartHistoryScope {
+        &self.report_trades.scope
+    }
+}
+
 /// A different close needs a new range, while corrected prices reuse the same candle.
 #[test]
 fn minute_fade_cached_once() {
