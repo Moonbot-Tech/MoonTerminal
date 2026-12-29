@@ -136,7 +136,7 @@ pub(super) fn render(
 ) -> String {
     let mut lines = vec!["ОТКРЫТО ИЗ".into()];
     let mut detached =
-        |window: &Window| ["отдельное окно «", &system::window(window, cleaner), "»"].concat();
+        |window: &Window| format!("отдельное окно «{}»", system::window(window, cleaner));
     match &input.origin {
         Origin::Ticker => lines.push("  окно графика, без сделки".into()),
         Origin::StatusBar => match status_window {

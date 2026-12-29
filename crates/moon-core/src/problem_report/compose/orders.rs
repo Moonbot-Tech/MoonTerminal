@@ -166,9 +166,8 @@ fn describe(lines: &mut Vec<String>, t: &TableFacts) {
     let label = t
         .copy
         .map_or_else(|| "Ордера".into(), |n| caption(PanelCopy::Orders(n)));
-    let table = ["  Таблица «", &label, "»"].concat();
     lines.push(format!(
-        "{table} {place}, с учётом фильтров, а не то, что влезло на экран"
+        "  Таблица «{label}» {place}, с учётом фильтров, а не то, что влезло на экран"
     ));
     lines.push(format!(
         "  Фильтры: ядра {}, группа {}, вид {}, монета {}, стратегия {},",
@@ -215,8 +214,10 @@ pub(super) fn display(facts: &DisplayFacts, primary: Option<&TableFacts>) -> Opt
     }
     let explain = |lines: &mut Vec<String>, counts: &[(u64, Filter, usize)]| {
         for &(uid, filter, count) in counts {
-            let description = ["«", &hidden_by(filter), "»"].concat();
-            lines.push(format!("  Ядро {uid}, фильтр {description} скрыл {count}"));
+            lines.push(format!(
+                "  Ядро {uid}, фильтр «{}» скрыл {count}",
+                hidden_by(filter)
+            ));
         }
     };
     if let Some((table, n)) = primary
