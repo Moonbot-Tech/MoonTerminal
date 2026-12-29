@@ -46,6 +46,7 @@ mod metrics;
 pub(crate) mod presets;
 mod quiet;
 pub(crate) mod quiet_popup;
+mod regions;
 mod render;
 pub(crate) use render::workspace_stack;
 mod status_bar;

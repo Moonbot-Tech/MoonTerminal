@@ -307,6 +307,8 @@ impl Render for Shell {
 
         // Read the persisted header-ticker selection or its cached default without mutating Backend.
         let ticker_sel = self.backend.read(cx).header_ticker();
+        let steady = super::regions::steady_controls(&lite, window, cx);
+        let header_key = steady.zip(self.header_inputs(ticker_sel.as_ref(), cx));
         // The header, toolbar and dock have their own timers.
         crate::diag::record_us(&crate::diag::SHELL_PRELUDE_US, prelude_us);
         let (header, fit) = if chrome_stubbed() {
@@ -343,6 +345,17 @@ impl Render for Shell {
             self.header_needs = Some(needs);
             (header, fit)
         };
+        let header = super::regions::region(
+            "terminal-header",
+            header_key,
+            StyleRefinement::default()
+                .w_full()
+                .h(design::header_height_px(cx) * if fit.stacked { 2. } else { 1. })
+                .flex_none(),
+            move |_| header,
+            window,
+            cx,
+        );
         // Pins are settled before measurement. If the badge step still had to go, dismiss
         // its popovers now, before focus can be stranded on a removed trigger.
         if self.quiet_settings_open && !fit.quiet {
@@ -461,26 +474,61 @@ impl Render for Shell {
                         .into_any_element()
                 } else {
                     let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
-                    controls::toolbar(
-                        &self.backend,
-                        &self.group,
-                        self.size_edit.map(|(_, ix)| ix),
-                        &self.size_input,
-                        self.sell_edit.as_ref().map(|(_, ix, _)| *ix),
-                        &self.sell_input,
-                        &cx.entity(),
-                        metric_popup,
-                        toolbar_max_order,
-                        &toolbar_quote,
-                        chrome_width,
-                        &lite,
+                    let inputs =
+                        controls::toolbar::ToolbarInputs::read(&self.backend, &self.group, cx);
+                    let size_edit = self.size_edit.map(|(_, ix)| ix);
+                    let sell_edit = self.sell_edit.as_ref().map(|(_, ix, _)| *ix);
+                    let key = steady
+                        .filter(|_| {
+                            metric_popup.is_none() && size_edit.is_none() && sell_edit.is_none()
+                        })
+                        .map(|shown| {
+                            (
+                                shown,
+                                inputs.clone(),
+                                toolbar_max_order,
+                                toolbar_quote.clone(),
+                            )
+                        });
+                    let backend = self.backend.clone();
+                    let group = self.group.clone();
+                    let size_input = self.size_input.clone();
+                    let sell_input = self.sell_input.clone();
+                    let shell = cx.entity();
+                    super::regions::region(
+                        "trade-toolbar",
+                        key,
+                        StyleRefinement::default()
+                            .w_full()
+                            .h(px(design::toolbar_height(cx)))
+                            .flex_none(),
+                        move |cx| {
+                            let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
+                            controls::toolbar(
+                                inputs,
+                                &backend,
+                                &group,
+                                size_edit,
+                                &size_input,
+                                sell_edit,
+                                &sell_input,
+                                &shell,
+                                metric_popup,
+                                toolbar_max_order,
+                                &toolbar_quote,
+                                chrome_width,
+                                &lite,
+                                cx,
+                            )
+                            .into_any_element()
+                        },
+                        window,
                         cx,
                     )
-                    .into_any_element()
                 };
                 let dock = {
                     let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
-                    self.workspace_body(chrome_width, p, cx)
+                    self.workspace_body(chrome_width, p, window, cx)
                 };
                 let status = {
                     let _t = crate::diag::scope(&crate::diag::SHELL_STATUS_US);

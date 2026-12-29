@@ -8,6 +8,38 @@ mod tests;
 #[cfg(test)]
 pub(crate) use tests::size_rejection;
 
+/// All live trading facts used by the row, including the two independently
+/// addressed configuration rejection tooltips and the scope of Live.
+#[derive(Clone, PartialEq)]
+pub struct ToolbarInputs {
+    scope: (bool, Option<CoreId>),
+    state: RowState,
+    sell_rejection: Option<SharedString>,
+}
+
+impl ToolbarInputs {
+    /// Resolve once before deciding whether the toolbar needs another layout.
+    pub(crate) fn read(backend: &Entity<Backend>, group: &str, cx: &App) -> Self {
+        let manual_core = effective_manual_strategy_core(backend, group, cx);
+        // The core whose manual config governs the toolbar's sizes and exits, independent of
+        // manual-strategy applicability above: a chart can be addressed for one without being
+        // addressed for the other, and neither gate may be built from the other's result — see
+        // `chart_display_core`'s doc.
+        let display_core = effective_chart_display_core(backend, group, cx);
+        let b = backend.read(cx);
+        let state = RowState::read(b, group, display_core, manual_core);
+        let sell_rejection = display_core
+            .and_then(|id| b.session.store().core(id))
+            .and_then(|data| data.core_config_edit.as_ref())
+            .and_then(|edit| core_config_rejection_caption(edit.mismatches.as_ref()));
+        Self {
+            scope: (b.is_auto_overview_scope(group), b.scoped_trade_core(group)),
+            state,
+            sell_rejection,
+        }
+    }
+}
+
 impl MaxCeiling {
     /// Only a binding account cap is private. The exchange's own maximum is public.
     pub(crate) fn toolbar_readout(self, text: String, color: u32, cx: &App) -> AnyElement {
@@ -34,6 +66,7 @@ impl MaxCeiling {
 /// that border becomes a rule that fades toward the window edges.
 ///
 /// Args:
+///     inputs: Current trading facts shared with the shell's redraw decision.
 ///     backend: Shared terminal state and singleton-window registry.
 ///     group: Main-window group whose trading controls are rendered.
 ///     size_edit: Active manual-size editor text and cell index, when any.
@@ -56,6 +89,7 @@ impl MaxCeiling {
 // call in `shell::render` is exactly that. Without it Rust 2024 captures every argument lifetime.
 #[allow(clippy::too_many_arguments)]
 pub fn toolbar(
+    inputs: ToolbarInputs,
     backend: &Entity<Backend>,
     group: &str,
     size_edit: Option<usize>,
@@ -81,13 +115,7 @@ pub fn toolbar(
         Some((TradeMetric::Tp, content)) => (None, None, Some(content)),
         None => (None, None, None),
     };
-    let manual_core = effective_manual_strategy_core(backend, group, cx);
-    // The core whose manual config governs the toolbar's sizes and exits, independent of
-    // manual-strategy applicability above: a chart can be addressed for one without being
-    // addressed for the other, and neither gate may be built from the other's result — see
-    // `chart_display_core`'s doc.
-    let display_core = effective_chart_display_core(backend, group, cx);
-    let (overview, focus_core, state) = {
+    let (overview, focus_core) = {
         let b = backend.read(cx);
         // Whether the header scope names one account at all. Read ONCE here so the leverage
         // button, the max-order readout and this row's own core cannot reach three different
@@ -103,14 +131,16 @@ pub fn toolbar(
         } else {
             b.active_trade_core(group)
         };
-        (
-            overview,
-            focus_core,
-            RowState::read(b, group, display_core, manual_core),
-        )
+        (overview, focus_core)
     };
+    let ToolbarInputs {
+        state,
+        sell_rejection,
+        ..
+    } = inputs;
     let RowState {
         follow,
+        per_chart,
         size_matches_display,
         size_core,
         write_matches_display,
@@ -181,10 +211,15 @@ pub fn toolbar(
     // next — the numbers on the row are local config with nothing to be stale about, but the gear
     // popup's write to this core can still have been refused, and this tooltip is where that fact
     // surfaces.
-    let manual_block_tip = |matches: bool, edit: Option<&moon_core_settings::CoreConfigEditRow>| {
+    let size_rejection = core_config_rejection_caption(
+        core_config_edit
+            .as_ref()
+            .and_then(|row| row.mismatches.as_ref()),
+    );
+    let manual_block_tip = |matches: bool, rejection: Option<SharedString>| {
         (!matches)
             .then(|| SharedString::from(t!("toolbar.core_manual_mismatch").to_string()))
-            .or_else(|| core_config_rejection_caption(edit.and_then(|row| row.mismatches.as_ref())))
+            .or(rejection)
     };
     // The exchange ceiling on an order, kept permanently on the row rather than only inside the
     // leverage popover: it bounds every order the row above it composes, and a cap you have to open
@@ -313,7 +348,7 @@ pub fn toolbar(
                         }),
                         shell.clone(),
                     ),
-                    manual_block_tip(size_matches_display, core_config_edit.as_ref()),
+                    manual_block_tip(size_matches_display, size_rejection),
                     inner_gap,
                     cx,
                 ),
@@ -450,12 +485,7 @@ pub fn toolbar(
                         fit.sell_caption.clone(),
                         p,
                         strip,
-                        manual_block_tip(
-                            write_matches_display,
-                            display_core
-                                .and_then(|id| backend.read(cx).session.store().core(id))
-                                .and_then(|data| data.core_config_edit.as_ref()),
-                        ),
+                        manual_block_tip(write_matches_display, sell_rejection),
                         inner_gap,
                         cx,
                     ),
@@ -494,7 +524,7 @@ pub fn toolbar(
     row = row.when(resolved.draws_live(), |row| {
         row.child(design::chrome_divider(cx, p)).child(lite.mark(
             LiteControl::Live,
-            section().child(live_button(backend, follow, p, cx)),
+            section().child(live_button(backend, follow, per_chart, p, cx)),
             cx,
         ))
     });
@@ -645,26 +675,20 @@ pub(crate) fn pin_overflow_section(section: Div, facet: bool, p: MoonPalette, cx
 /// Args:
 ///     backend: Shared terminal state; the click toggles Follow on it.
 ///     follow: Whether the charts follow the market now.
+///     per_chart: Whether Live is controlled independently for each chart.
 ///     p: Active palette.
 ///     cx: Application context for the scope read and scaled width.
 pub(super) fn live_button(
     backend: &Entity<Backend>,
     follow: bool,
+    per_chart: bool,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let live_tip = {
-        let b = backend.read(cx);
-        if b.preview
-            .as_ref()
-            .unwrap_or(&b.config)
-            .live_scope
-            .per_chart()
-        {
-            t!("toolbar.live_tip_each").to_string()
-        } else {
-            t!("toolbar.live_tip").to_string()
-        }
+    let live_tip = if per_chart {
+        t!("toolbar.live_tip_each").to_string()
+    } else {
+        t!("toolbar.live_tip").to_string()
     };
     let backend_live = backend.clone();
     live_button_face(follow, p)
@@ -773,9 +797,12 @@ pub(super) fn launch_target(
 /// Shared by the row and by the Lite popup's previews (`toolbar::lite_preview`), so a preview of
 /// the TP button prints the very value the button does — including the manual strategy's overlay
 /// and the locked stop — rather than a second, simpler reading of the same config.
+/// The displayed values and write targets must change together.
+#[derive(Clone, PartialEq)]
 pub(super) struct RowState {
     /// Whether the charts follow the market (Live) rather than being paused.
     pub follow: bool,
+    pub per_chart: bool,
     /// Whether a strip write right now lands on the source this row displays (goal A2 FIX-3).
     pub write_matches_display: bool,
     /// The marked chart can own sizes while exits still follow the trading core.
@@ -908,6 +935,12 @@ impl RowState {
             .map(|key| t!(key).to_string());
         Self {
             follow: b.follow,
+            per_chart: b
+                .preview
+                .as_ref()
+                .unwrap_or(&b.config)
+                .live_scope
+                .per_chart(),
             size_core,
             size_matches_display,
             write_matches_display,

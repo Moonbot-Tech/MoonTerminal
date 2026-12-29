@@ -1,5 +1,7 @@
 //! Regression tests for Auto-workspace Shell presentation policy.
 
+mod scroll;
+
 use super::super::status_bar::{StatusInputs, StatusMemo, StatusModel};
 use super::{RailInputs, RailMemo, RailModel};
 use crate::test_support::{

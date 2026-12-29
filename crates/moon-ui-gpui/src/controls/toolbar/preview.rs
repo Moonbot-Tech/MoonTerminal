@@ -100,7 +100,7 @@ pub(crate) fn lite_preview(
                 .into_any_element(),
             )
         }
-        LiteControl::Live => Some(live_button(backend, state.follow, p, cx)),
+        LiteControl::Live => Some(live_button(backend, state.follow, state.per_chart, p, cx)),
         LiteControl::ProfitMonitor => Some(launcher_preview(Launcher::ProfitMonitor, ctx, cx)),
         LiteControl::Screener => Some(launcher_preview(Launcher::Screener, ctx, cx)),
         LiteControl::Strategies => Some(launcher_preview(Launcher::Strategies, ctx, cx)),

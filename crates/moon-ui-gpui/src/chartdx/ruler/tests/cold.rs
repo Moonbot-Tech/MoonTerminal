@@ -103,6 +103,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::exchange_books::tests::keys::report_chord_interrupts_only_the_pending_tap",
     "panels::exchange_books::tests::keys::the_bound_key_works_in_the_panels_own_window",
     "shell::ticker::tests::the_header_list_closes_from_another_panel",
+    "shell::workspace::tests::scroll::wheel_reuses_only_unchanged_shell_regions",
     "controls::coin_search::tests::chain::a_fast_series_on_a_coin_never_trades_on_the_chart_below",
     "shell::ticker::tests::a_click_on_the_ticker_closes_its_open_list",
     "shell::ticker::tests::the_list_stands_inside_its_frame_at_every_scale",

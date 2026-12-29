@@ -581,6 +581,7 @@ impl Shell {
         &mut self,
         chrome_width: f32,
         p: MoonPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let extent = self.dock_extent.clone();
@@ -651,7 +652,7 @@ impl Shell {
                             ..design::ui_px(cx, max_rail_width),
                     )
                     .flex_none()
-                    .child(self.workspace_rail(density, p, cx)),
+                    .child(self.workspace_rail(density, p, window, cx)),
             )
             .child(moon_resizable_panel().child(measured_host))
             .into_any_element()
@@ -675,6 +676,7 @@ impl Shell {
         &self,
         density: WorkspaceRailDensity,
         p: MoonPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let backend = self.backend.read(cx);
@@ -816,6 +818,18 @@ impl Shell {
                     summary: roster.summary,
                 }
             });
+        // Run controls follow their own revisions, independent of the roster.
+        // A pending command also has a wall-clock expiry between notifications.
+        let key = (!self.rail_settings_open && backend.run_pending.is_empty()).then(|| {
+            let cores = backend.config.servers.iter().map(|server| server.id);
+            let revision = crate::controls::core_run::run_scope_rev(&self.backend, cores, cx);
+            (
+                super::regions::Snapshot(roster.clone()),
+                revision,
+                density,
+                prefs,
+            )
+        });
         let items = roster.items.clone();
         let run = RailRun {
             slots: prefs.slots(density),
@@ -979,7 +993,7 @@ impl Shell {
         // dock slabs beside it, and its two solid lines — the edge against the dock and the rule
         // under the summary — become rules that fade toward their ends.
         let facet = design::is_facet(cx);
-        v_flex()
+        let body = v_flex()
             .size_full()
             .h_full()
             .w_full()
@@ -1037,7 +1051,15 @@ impl Shell {
                     .children(gear),
             )
             .child(div().flex_1().min_h_0().child(rail))
-            .into_any_element()
+            .into_any_element();
+        super::regions::region(
+            "auto-core-rail",
+            key,
+            StyleRefinement::default().size_full(),
+            move |_| body,
+            window,
+            cx,
+        )
     }
 }
 
