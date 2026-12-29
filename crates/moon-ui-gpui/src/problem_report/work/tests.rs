@@ -197,7 +197,6 @@ fn public_fault_keys_and_ticker_have_their_own_russian_text() {
         i.origin = Origin::CoreFault {
             uid: 7,
             reason: Some(key.into()),
-            last_line_ms: None,
         };
         let report = compose::compose(&i, &mut cleaner, &[]);
         assert_eq!(report.text.matches(label).count(), 2);
@@ -431,11 +430,7 @@ fn drive(
         let uid = snap.input.cores[1].uid;
         let (_, visible) = ui::inventory(&backend, None, cx);
         let selected = Press {
-            origin: Origin::CoreFault {
-                uid,
-                reason: None,
-                last_line_ms: None,
-            },
+            origin: Origin::CoreFault { uid, reason: None },
             ..press
         };
         let attached = facts::snapshot(selected, backend.read(cx), visible, cx);

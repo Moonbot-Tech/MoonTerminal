@@ -11,7 +11,7 @@ pub(super) fn eligibility(b: &Backend, handle: AnyWindowHandle) -> Option<Result
     match covers::kind_of(b, handle) {
         ReportWindow::Never => None,
         _ if cfg!(not(any(windows, target_os = "macos"))) => Some(Err(NoPicture::Unsupported)),
-        ReportWindow::NotYet(_) => Some(Err(NoPicture::Unproven(None))),
+        ReportWindow::NotYet => Some(Err(NoPicture::Unproven)),
         ReportWindow::Group | ReportWindow::Panel | ReportWindow::Chart | ReportWindow::Trade => {
             Some(Ok(()))
         }
@@ -37,8 +37,7 @@ mod supported {
         match r {
             Refusal::UnreadableStamp => NoPicture::SmallScale,
             Refusal::UnwrappedLayer => NoPicture::OpenLayer,
-            Refusal::UnverifiedSurface(name) => NoPicture::Unproven(Some(name)),
-            Refusal::WrongWindow => NoPicture::Unproven(None),
+            Refusal::UnverifiedSurface(_) | Refusal::WrongWindow => NoPicture::Unproven,
             _ => NoPicture::NotReadable,
         }
     }

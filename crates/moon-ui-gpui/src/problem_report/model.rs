@@ -1,8 +1,8 @@
 //! The boundary between the report window and the work behind it.
 //!
 //! The window sends commands and draws updates. It never reads the terminal's state, a log or a
-//! file by itself. Every command carries the draft's revision and every update returns it, so
-//! that the window can drop an answer to an earlier draft before it touches the clipboard.
+//! file by itself. Each draft owns a channel. Revisions identify stale edits, pictures,
+//! previews and save results within that channel.
 
 use std::{
     collections::VecDeque,
@@ -33,7 +33,7 @@ pub struct Press {
     /// The core and coin of the object. None in an overview: never the picked core instead.
     pub core: Option<u64>,
     pub coin: Option<String>,
-    /// The window that was in front before the press.
+    /// The entry's host, or the preceding active window for a status bar press if known.
     pub from: Option<AnyWindowHandle>,
 }
 
@@ -50,7 +50,8 @@ pub enum Command {
     Words(Revision, String),
     /// Included windows in the order of their files.
     Include(Revision, Vec<Shot>),
-    /// Photograph one window again, or the window of the press when None. The facts and logs of the press stay.
+    /// Refresh the requested shot and discover new windows without changing the original facts or logs.
+    /// Without a target, prefer the source window if readable, then the first readable one.
     Retake(Revision, Option<Shot>),
     /// Refresh private vocabulary for a resumed or swapped draft without changing its words.
     Recheck,
@@ -77,8 +78,8 @@ pub enum NoPicture {
     NotReadable,
     /// An open menu, list, dialog or notification could not be covered.
     OpenLayer,
-    /// This surface has no proven cover, by its public panel name if known.
-    Unproven(Option<&'static str>),
+    /// This surface has no proven cover.
+    Unproven,
 }
 
 /// An offered window. The title is for the trader's own screen and never enters the file.
@@ -125,10 +126,9 @@ pub struct CoreName {
 pub enum Update {
     /// Core numbers, once per press.
     Cores(Vec<CoreName>),
-    /// All known windows and the included ones, once per press and once per retake. The worker owns the
-    /// included list after a retake: the window adopts it and never edits it by itself.
+    /// Inventory and authoritative selection at opening, on retake and after losing an attachment.
     Offers(Revision, Vec<Offer>, Vec<Shot>),
-    /// Repainted pictures after an edit of the words.
+    /// All included pictures accompany every published preview of this revision.
     Pictures(Revision, Vec<(Shot, Picture)>),
     Preview(Revision, Preview),
     /// Paths in the order the clipboard receives them: the pictures, then the text.

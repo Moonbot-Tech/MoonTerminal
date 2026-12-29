@@ -116,7 +116,7 @@ fn panel_key(
     bindings: &moon_core::config::HotkeysConfig,
     typing: bool,
 ) -> bool {
-    if !matches!(kind, ReportWindow::Panel | ReportWindow::NotYet(_)) {
+    if !matches!(kind, ReportWindow::Panel | ReportWindow::NotYet) {
         return false;
     }
     // The interceptor precedes the input's action bindings, including alternate paste and word moves.
@@ -176,7 +176,6 @@ pub(crate) fn report_fault(
             origin: Origin::CoreFault {
                 uid,
                 reason: Some(key.into()),
-                last_line_ms: None,
             },
             core: Some(uid),
             coin: None,

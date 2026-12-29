@@ -174,7 +174,7 @@ impl Drop for MemoryDc {
     }
 }
 
-/// Deletes a bitmap created by `CreateCompatibleBitmap`.
+/// Owns and releases a bitmap from `CreateCompatibleBitmap` or `CreateDIBSection`.
 pub(super) struct Bitmap(pub(super) HBITMAP);
 
 impl Drop for Bitmap {
@@ -266,11 +266,8 @@ pub(crate) fn capture_client_rect(hwnd: HWND, rect: ShotRect) -> anyhow::Result<
 
 /// Copy a GDI bitmap's pixels out as a `CF_DIB`-shaped array.
 ///
-/// The ONE place `GetDIBits` is asked for this shape, and deliberately so: the shot has two
-/// producers of a bitmap - the desktop capture above and the strip composition in
-/// `super::paint_win` - and their outputs both end up on the clipboard, where a `CF_DIB` body must
-/// agree exactly with the header `dib_header_bytes` derives. Two copies of these fields could
-/// drift; one cannot.
+/// Chart and report captures use one padded BGR layout. Chart publication uses those bytes
+/// directly for `CF_DIB`, while reports convert them to RGB after all windows are read.
 ///
 /// The bitmap must NOT be selected into any DC when this is called - `GetDIBits` documents that,
 /// and a still-selected bitmap returns zero rows rather than an error.

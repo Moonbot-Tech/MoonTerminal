@@ -12,7 +12,7 @@ use super::{
     model::*,
 };
 use draft::Draft;
-use gpui::{App, Window};
+use gpui::App;
 use moon_core::problem_report::{
     clean::{Cleaner, KnownValues},
     logs::{self, CoverageState, LogBlock, Reason, Source},
@@ -56,7 +56,7 @@ fn collect_press(
 }
 
 /// Defer to the end of the event so the initiating panel and its root are readable.
-pub fn begin(press: Press, _window: &mut Window, cx: &mut App) -> Work {
+pub fn begin(press: Press, cx: &mut App) -> Work {
     log::info!(target:"moonterminal::problem_report","opened from {}",entry(&press.origin));
     let (commands, recv) = mpsc::channel();
     let (send, updates) = updates();

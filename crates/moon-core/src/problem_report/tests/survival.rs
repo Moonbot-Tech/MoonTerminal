@@ -268,19 +268,20 @@ fn origins(text: &str) -> Vec<Origin> {
                 reason: Some(text.into()),
                 candles: Some(text.into()),
                 ticks: Some(text.into()),
-                exchange_ticks: Some(text.into()),
             },
         },
         Origin::OrderRow {
             order: order(),
             price: Some(77717.0),
-            state: Some(OrderState::Unfilled),
+            state: Some(OrderState::Entry {
+                phase: "BuySet",
+                percent: 0.,
+            }),
         },
         Origin::TradeRow(trade()),
         Origin::CoreFault {
             uid: 1,
             reason: Some(text.into()),
-            last_line_ms: None,
         },
         Origin::Crash { at: CLICK - 1000 },
         Origin::Frozen {

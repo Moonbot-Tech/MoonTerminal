@@ -103,7 +103,6 @@ pub(super) fn duration(ms: i64) -> String {
 /// The observer can explicitly confirm that no updates arrived.
 pub(super) fn age(value: &Age) -> String {
     match value {
-        Age::Never => "не было".into(),
         Age::Unknown => UNKNOWN.into(),
         Age::Millis(ms) => duration(*ms),
     }

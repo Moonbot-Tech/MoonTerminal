@@ -14,11 +14,9 @@ pub enum ReportWindow {
     Panel,
     Chart,
     Trade,
-    NotYet(&'static str),
+    NotYet,
     Never,
 }
-
-const NO_FIXTURE: ReportWindow = ReportWindow::NotYet("no fixture");
 
 /// Require an explicit privacy decision for each new tool.
 fn tool(kind: ToolWindow) -> ReportWindow {
@@ -26,7 +24,7 @@ fn tool(kind: ToolWindow) -> ReportWindow {
         ToolWindow::Analytics
         | ToolWindow::Strategies
         | ToolWindow::ProfitMonitor
-        | ToolWindow::Screener => NO_FIXTURE,
+        | ToolWindow::Screener => ReportWindow::NotYet,
         ToolWindow::Assets | ToolWindow::Report => ReportWindow::Panel,
         ToolWindow::Settings
         | ToolWindow::CoreExpert

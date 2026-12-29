@@ -1,9 +1,9 @@
-//! Ring pressure must preserve the worst interval and the full count.
+//! The ring and time horizon independently bound retained detail.
 use super::*;
 
-/// A burst of shorter freezes must not hide an earlier long one.
+/// A burst retains the newest 256 intervals in order.
 #[test]
-fn extremes_outlive_detail() {
+fn newest_details_survive_ring_pressure() {
     let mut history = History::default();
     for index in 0..300 {
         let end = 10_000 + index * 1000;
@@ -14,10 +14,10 @@ fn extremes_outlive_detail() {
         });
     }
     assert_eq!(history.recent.len(), 256);
-    assert_eq!(history.minutes.front().unwrap().worst.since, 0);
-    assert_eq!(history.minutes.iter().map(|m| m.count).sum::<usize>(), 300);
+    assert_eq!(history.recent.front().unwrap().end, 54_000);
+    assert_eq!(history.recent.back().unwrap().end, 309_000);
     history.expire(2_200_000);
-    assert!(history.minutes.is_empty() && history.recent.is_empty());
+    assert!(history.recent.is_empty());
 }
 
 /// A partial minute survives while its last end is inside the rolling window.
@@ -32,10 +32,11 @@ fn keep_the_partial_first_minute() {
         });
     }
     let earlier = history.through(5_000);
-    assert!(earlier.recent.is_empty() && earlier.minutes.is_empty());
+    assert!(earlier.recent.is_empty());
     assert_eq!(history.through(40_000).recent.len(), 1);
     history.expire(1_850_000);
-    assert_eq!(history.minutes.front().unwrap().count, 2);
+    assert_eq!(history.recent.len(), 1);
+    assert_eq!(history.recent[0].end, 59_000);
     history.expire(1_859_000);
-    assert!(history.minutes.is_empty());
+    assert!(history.recent.is_empty());
 }

@@ -113,12 +113,14 @@ impl RunOwner {
             .map(|(_, pair, _)| (pair.id.clone(), pair.run.is_none()))
             .collect();
         let origin = match result.verdict {
-            Verdict::Crash { at } => match selected.clone().into_crash_facts() {
-                Some(facts) => Origin::AttachedCrash {
-                    at,
-                    facts: Box::new(facts),
-                },
-                None => Origin::Crash { at },
+            Verdict::Crash { at } => Origin::AttachedCrash {
+                at,
+                facts: Box::new(
+                    selected
+                        .clone()
+                        .into_crash_facts()
+                        .ok_or(io::ErrorKind::InvalidData)?,
+                ),
             },
             Verdict::Frozen { since, .. } => Origin::Frozen {
                 since,

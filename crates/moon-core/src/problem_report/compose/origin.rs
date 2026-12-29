@@ -151,19 +151,9 @@ pub(super) fn render(
                 None => UNKNOWN.into(),
             }
         )),
-        Origin::CoreFault {
-            uid,
-            reason,
-            last_line_ms,
-        } => {
+        Origin::CoreFault { uid, reason } => {
             lines.push(format!("  карточка сбоя, Ядро {uid}"));
             lines.push(key("причина", fault_reason(reason.as_deref())));
-            if let Some(at) = last_line_ms {
-                lines.push(key(
-                    "последнее",
-                    format!("{}, строка лога ядра", moment(*at, input.pressed_at)),
-                ));
-            }
         }
         Origin::OrderRow {
             order,
@@ -183,10 +173,6 @@ pub(super) fn render(
                 Some(OrderState::Entry { phase, percent }) => {
                     lines.push(key("фаза", *phase));
                     lines.push(format!("  {}", entry_fill(phase, *percent)));
-                }
-                Some(OrderState::Unfilled) => lines.push(key("состояние", "открыт, не исполнен")),
-                Some(OrderState::PartlyFilled) => {
-                    lines.push(key("состояние", "исполнен частично, остаток ещё стоит"))
                 }
                 Some(OrderState::PositionOpen) => lines.push(key("состояние", "позиция открыта")),
                 None => lines.push(key("состояние", UNKNOWN)),
@@ -229,7 +215,6 @@ pub(super) fn render(
                     ("причина", &d.reason),
                     ("свечи", &d.candles),
                     ("тики", &d.ticks),
-                    ("", &d.exchange_ticks),
                 ] {
                     if v.is_some() {
                         lines.push(key(k, quote(cleaner, v.as_deref())));

@@ -18,18 +18,18 @@ fn core(uid: u64) -> CoreFacts {
         compact: Some(false),
         build: Some("7.73 N8".into()),
         feed_on: Some(true),
-        order_age: Age::Millis(400),
         open: Some(1),
         emulator: Some(0),
         ..Default::default()
     };
+    c.history.last_order_set_ms = Some(CLICK - 400);
     if uid == 3 {
         c.exchange = Some("Bybit F".into());
         c.since_ms = Some(CLICK - 120_000);
         c.ping_ms = Some(61);
         c.market_age = Age::Millis(400);
         c.compact = Some(true);
-        c.order_age = Age::Millis(600);
+        c.history.last_order_set_ms = Some(CLICK - 600);
         c.open = Some(7);
         c.emulator = Some(2);
     } else if uid == 4 {
@@ -40,7 +40,7 @@ fn core(uid: u64) -> CoreFacts {
         c.market_age = Age::Millis(360_000);
         c.compact = None;
         c.build = Some("7.72".into());
-        c.order_age = Age::Millis(360_000);
+        c.history.last_order_set_ms = Some(CLICK - 360_000);
         c.open = None;
         c.emulator = None;
     }
@@ -87,7 +87,6 @@ fn deal(bad_time: bool) -> Origin {
             ticks: Some(
                 "загрузка включена; из архива ядра: пусто, спрошено до свечей и после".into(),
             ),
-            exchange_ticks: Some("у биржи не запрашивались, до них не дошло".into()),
             reason: None,
         }
     };
@@ -231,7 +230,10 @@ pub(super) fn case(name: &str) -> ReportInput {
                     strategy: Some(2),
                 },
                 price: Some(3.812),
-                state: Some(OrderState::Unfilled),
+                state: Some(OrderState::Entry {
+                    phase: "BuySet",
+                    percent: 0.,
+                }),
             };
             c.loss_percent = Some(7);
             i.table = Some(TableFacts {
@@ -265,7 +267,6 @@ pub(super) fn case(name: &str) -> ReportInput {
             i.origin = Origin::CoreFault {
                 uid: 4,
                 reason: Some("core_status.fault.short.no_response".into()),
-                last_line_ms: Some(at(11, 16, 2)),
             };
         }
         "windows" | "linux" | "panic" => {
@@ -382,7 +383,6 @@ pub(super) fn case(name: &str) -> ReportInput {
                     shown: Some(3),
                     hidden: Some(2),
                     hidden_by: Some(Filter::Kind(OrderKind::Real)),
-                    changed_ms: None,
                     ..Default::default()
                 }],
                 all_cores: Some(true),

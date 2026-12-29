@@ -9,12 +9,7 @@ fn detached_panel_only_handles_the_report() {
     let mut keys = moon_core::config::HotkeysConfig::default();
     let stroke = Keystroke::parse("ctrl-shift-f9").unwrap();
     assert!(panel_key(ReportWindow::Panel, &stroke, &keys, false));
-    assert!(panel_key(
-        ReportWindow::NotYet("fixture"),
-        &stroke,
-        &keys,
-        false
-    ));
+    assert!(panel_key(ReportWindow::NotYet, &stroke, &keys, false));
     assert!(!panel_key(ReportWindow::Never, &stroke, &keys, false));
     keys.cancel_buy = "shift-ctrl-f9".into();
     assert!(!panel_key(ReportWindow::Panel, &stroke, &keys, false));

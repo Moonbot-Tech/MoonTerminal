@@ -169,8 +169,10 @@ fn object(d: &Draft) -> Option<(String, String)> {
             if let Some(state) = state {
                 details.push(
                     match state {
-                        OrderState::Unfilled => t!("problem_report.unfilled"),
-                        OrderState::PartlyFilled => t!("problem_report.partly"),
+                        OrderState::Entry {
+                            phase: "BuySet",
+                            percent: 0.,
+                        } => t!("problem_report.unfilled"),
                         OrderState::PositionOpen => t!("problem_report.position"),
                         OrderState::Entry { percent, .. } => t!(
                             "problem_report.entry_fill",

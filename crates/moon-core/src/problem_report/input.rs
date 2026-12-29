@@ -55,7 +55,6 @@ pub enum Origin {
     CoreFault {
         uid: u64,
         reason: Option<String>,
-        last_line_ms: Option<i64>,
     },
     /// The latest crash opened the report, or only the verdict survived.
     Crash {
@@ -118,8 +117,6 @@ pub enum Side {
 /// still live. A short's fill_pct does not measure execution of its entry leg.
 #[derive(Clone, Copy)]
 pub enum OrderState {
-    Unfilled,
-    PartlyFilled,
     PositionOpen,
     /// The entry fraction is independent of the worker's current phase.
     Entry {
@@ -225,15 +222,13 @@ pub struct DealDisplay {
     pub reason: Option<String>,
     pub candles: Option<String>,
     pub ticks: Option<String>,
-    pub exchange_ticks: Option<String>,
 }
 
-/// A missing timestamp may mean the observer has positively seen no data.
+/// An age is unknown until the feed supplies a timestamp.
 #[derive(Default)]
 pub enum Age {
     #[default]
     Unknown,
-    Never,
     Millis(i64),
 }
 
@@ -265,7 +260,6 @@ pub struct CoreFacts {
     pub compact: Option<bool>,
     pub build: Option<String>,
     pub feed_on: Option<bool>,
-    pub order_age: Age,
     pub open: Option<usize>,
     pub emulator: Option<usize>,
     pub waiting: Option<Vec<WaitingOrder>>,
@@ -300,7 +294,6 @@ pub struct TableRow {
     pub shown: Option<usize>,
     pub hidden: Option<usize>,
     pub hidden_by: Option<Filter>,
-    pub changed_ms: Option<i64>,
 }
 
 /// Only charts included in the exported picture.

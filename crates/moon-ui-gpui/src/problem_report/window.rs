@@ -177,7 +177,7 @@ fn open_local(
             at,
             local_fault,
             automatic,
-            super::work::begin(press.clone(), window, cx),
+            super::work::begin(press.clone(), cx),
         );
         draft.source = Some(press);
         draft.frozen = frozen;
@@ -431,7 +431,7 @@ impl Report {
             .filter(|h| cx.windows().contains(h))
             .or_else(|| front::fallback(cx));
         let fresh = restart(&self.session.borrow().draft, retry, from, |press| {
-            super::work::begin(press, window, cx)
+            super::work::begin(press, cx)
         });
         if let Some((_, number)) = receipt {
             fresh.pin(Some(number));

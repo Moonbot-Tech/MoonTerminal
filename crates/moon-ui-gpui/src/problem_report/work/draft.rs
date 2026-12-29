@@ -121,7 +121,7 @@ impl Draft<'_> {
         self.offers()
     }
 
-    /// This update is the caller's permission to open its own window.
+    /// Publish the choices and selection. The first update can end the editor's opening wait early.
     fn offers(&self) -> Option<()> {
         self.send
             .send(Update::Offers(

@@ -431,12 +431,15 @@ fn partly_filled_order() {
     let Origin::OrderRow { state, .. } = &mut i.origin else {
         unreachable!()
     };
-    *state = Some(OrderState::PartlyFilled);
+    *state = Some(OrderState::Entry {
+        phase: "BuySet",
+        percent: 30.,
+    });
     assert_eq!(
         file("order", &i).text,
         include_str!("order.txt").trim_end().replace(
-            "открыт, не исполнен",
-            "исполнен частично, остаток ещё стоит"
+            "вход исполнен 0 %, остаток 100 %",
+            "вход исполнен 30 %, остаток 70 %"
         )
     );
 }

@@ -162,12 +162,14 @@ fn press(name: &str) -> Press {
         "core" => Origin::CoreFault {
             uid: 2,
             reason: Some("core_status.fault.short.no_response".into()),
-            last_line_ms: None,
         },
         "order" => Origin::OrderRow {
             order,
             price: Some(12.34),
-            state: Some(OrderState::Unfilled),
+            state: Some(OrderState::Entry {
+                phase: "BuySet",
+                percent: 0.,
+            }),
         },
         "deal" | "badtime" | "second" | "trade" => {
             let trade = Trade {
@@ -242,7 +244,7 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
         "wins" => offers.extend((1..10).map(offer)),
         "two" | "dropped" => offers.push(offer(1)),
         "macold" => {
-            offers[0].picture = Err(NoPicture::Unproven(None));
+            offers[0].picture = Err(NoPicture::Unproven);
             for (i, error) in [(1, NoPicture::NotReadable), (2, NoPicture::OldSystem)] {
                 offers.push(Offer {
                     picture: Err(error),

@@ -1,4 +1,4 @@
-//! The worst interface freezes of the last half hour.
+//! Recent interface freezes of the last half hour.
 
 use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex};
@@ -15,20 +15,10 @@ pub struct Freeze {
     pub operation: Option<String>,
 }
 
-/// Counts and extremes survive eviction of individual intervals.
-#[derive(Clone, Debug)]
-pub struct Minute {
-    pub minute: i64,
-    pub count: usize,
-    pub last_end: i64,
-    pub worst: Freeze,
-}
-
-/// Recent detail and a separate half-hour summary.
+/// Completed intervals within the last half hour, limited to the newest 256.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     pub recent: VecDeque<Freeze>,
-    pub minutes: VecDeque<Minute>,
 }
 
 impl History {
@@ -36,7 +26,6 @@ impl History {
     fn through(&self, now: i64) -> Self {
         let mut snapshot = self.clone();
         snapshot.recent.retain(|f| f.end <= now);
-        snapshot.minutes.retain(|m| m.last_end <= now);
         snapshot
     }
 
@@ -44,31 +33,11 @@ impl History {
     fn expire(&mut self, now: i64) {
         self.recent
             .retain(|f| f.end > now.saturating_sub(1_800_000));
-        self.minutes
-            .retain(|m| m.last_end > now.saturating_sub(1_800_000));
     }
 
-    /// Bucket by completion so the final duration is known.
+    /// Retain only the newest completed intervals.
     fn push(&mut self, freeze: Freeze) {
         self.expire(freeze.end);
-        let minute = freeze.end / 60_000;
-        if let Some(bucket) = self.minutes.back_mut().filter(|m| m.minute == minute) {
-            bucket.count += 1;
-            bucket.last_end = bucket.last_end.max(freeze.end);
-            if freeze.end - freeze.since > bucket.worst.end - bucket.worst.since {
-                bucket.worst = freeze.clone();
-            }
-        } else {
-            self.minutes.push_back(Minute {
-                minute,
-                last_end: freeze.end,
-                count: 1,
-                worst: freeze.clone(),
-            });
-            if self.minutes.len() > 31 {
-                self.minutes.pop_front();
-            }
-        }
         if self.recent.len() == 256 {
             self.recent.pop_front();
         }

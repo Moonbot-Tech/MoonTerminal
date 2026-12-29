@@ -89,10 +89,10 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
         if c.emulator != Some(0) && (c.open.is_some() || c.emulator.is_some()) {
             open.push_str(&format!(", из них эмулятор {}", number(c.emulator, "")));
         }
-        let updated = match (&c.order_age, c.history.last_order_set_ms) {
-            (Age::Unknown, Some(at)) => duration(input.pressed_at.saturating_sub(at)),
-            (value, _) => age(value),
-        };
+        let updated = c.history.last_order_set_ms.map_or_else(
+            || UNKNOWN.to_owned(),
+            |at| duration(input.pressed_at.saturating_sub(at)),
+        );
         rows.push([
             c.uid.to_string(),
             flag(c.feed_on, "вкл", "выкл"),
@@ -207,8 +207,6 @@ pub(super) fn display(facts: &DisplayFacts, primary: Option<&TableFacts>) -> Opt
                 format!("{phase}, {}", entry_fill(phase, *percent))
             }
             CurrentOrder::Present(OrderState::PositionOpen) => "позиция открыта".into(),
-            CurrentOrder::Present(OrderState::Unfilled) => "не исполнен".into(),
-            CurrentOrder::Present(OrderState::PartlyFilled) => "исполнен частично".into(),
         };
         lines.push(format!("  Сейчас по номеру задачи: {state}"));
     }
