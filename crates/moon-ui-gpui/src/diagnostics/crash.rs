@@ -76,7 +76,7 @@ fn source_location(location: &str) -> String {
     format!("{name}/src/{source}")
 }
 
-/// A stripped build still has module offsets. Ignore source lines and bare addresses.
+/// Keep the first qualified module and full symbol, falling back to offsets in stripped builds.
 fn frames(backtrace: &str, stack: &str) -> Vec<String> {
     let mut offsets = stack.lines().filter_map(|line| {
         let (_, frame) = line.trim().split_once(": ")?;
@@ -95,7 +95,10 @@ fn frames(backtrace: &str, stack: &str) -> Vec<String> {
         }
         let fallback = offsets.next();
         let symbol = symbol.split_once(" - ").map_or(symbol, |(_, name)| name);
-        if let Some((module, _)) = symbol.split_once("::")
+        // Without line tables a trait method can appear as `<usize as crate::Trait>::method`.
+        // Only the name immediately before the first `::` belongs in the module field.
+        if let Some((prefix, _)) = symbol.split_once("::")
+            && let Some(module) = prefix.rsplit(['<', ' ', '&']).next()
             && !module.is_empty()
             && !symbol.contains(['/', '\\'])
         {

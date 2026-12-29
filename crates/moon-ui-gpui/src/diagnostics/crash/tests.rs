@@ -36,6 +36,17 @@ fn keep_only_crate_source_and_coordinates() {
     );
 }
 
+/// A public trait symbol without line info must not duplicate the type before its module name.
+#[test]
+fn trait_frames_keep_the_first_qualified_module() {
+    let symbol = "<usize as serde_json::value::index::Index>::index_or_insert";
+    let local = "<view::Cell as core::fmt::Debug>::fmt";
+    assert_eq!(
+        super::frames(&format!("2: {symbol}\n3: {local}"), ""),
+        [format!("serde_json {symbol}"), format!("view {local}")]
+    );
+}
+
 /// Missing symbols must not turn a release stack into an empty or machine-specific report.
 #[test]
 fn stripped_frames_keep_module_offsets() {
