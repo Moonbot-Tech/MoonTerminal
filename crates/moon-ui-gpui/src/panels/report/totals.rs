@@ -85,7 +85,7 @@ pub(super) struct FooterFacts {
 ///
 /// Returns:
 ///     A fact ready for the essential or clipping group.
-fn fact(text: String, tone: FactTone, bold: bool) -> FooterFact {
+pub(super) fn fact(text: String, tone: FactTone, bold: bool) -> FooterFact {
     FooterFact {
         text,
         spelled: None,

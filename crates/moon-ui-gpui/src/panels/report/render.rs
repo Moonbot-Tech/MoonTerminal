@@ -656,14 +656,7 @@ impl Render for ReportPanel {
             && (scope.ids().is_empty() || self.data.data().is_none())
             && let Some(message) = self.block.missing(b, &scope)
         {
-            facts.essential = vec![totals::FooterFact {
-                text: message,
-                spelled: None,
-                tone: totals::FactTone::Soft,
-                bold: false,
-                tip: None,
-                section_start: false,
-            }];
+            facts.essential = vec![totals::fact(message, totals::FactTone::Soft, false)];
             facts.tail.clear();
             facts.trailing.clear();
         }
