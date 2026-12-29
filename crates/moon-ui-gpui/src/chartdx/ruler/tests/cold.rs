@@ -109,6 +109,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "chart_tabs::tests::coin_list::the_tab_strip_list_closes_from_another_panel",
     "chart_tabs::tests::coin_list::the_detached_window_list_closes_from_another_panel",
     "panels::report::render::tests::the_report_list_closes_from_another_panel",
+    "panels::report::columns::tests::dates_follow_drawn_width_and_stop_redrawing",
     "panels::auto_figure_edit::tests::a_row_is_titled_by_its_own_name_first",
     "shell::presets::tests::detached::a_layout_edited_meanwhile_still_takes_the_panel_back",
     "shell::presets::tests::detached::an_upgrade_keeps_the_place_of_a_detached_panel",

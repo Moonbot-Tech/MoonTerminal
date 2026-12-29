@@ -24,11 +24,8 @@ struct RowCellCtx<'a> {
     axis: &'a ReportAxis,
     core_uid: u64,
     display_zone: &'a TimeZone,
-    /// Second-resolution date columns that paint their minute form in this frame, because their
-    /// stored width (a drag, the first drag's snapshot, or an older build's saved width) is
-    /// narrower than their seconds need. Resolved once per render by
-    /// `widths.rs::NaturalWidthsCache::dates_without_room_for_seconds`.
-    minute_dates: &'a [&'static str],
+    /// Only these dates can be too narrow before the table distributes spare space.
+    dates_to_fit: &'a [&'static str],
 }
 
 /// Report date columns whose complete text carries seconds (#1391).
@@ -292,8 +289,7 @@ pub(super) fn report_columns(
 ///     axis: Time axis for REPLICATED timestamp columns, whose stored seconds are the core's own
 ///         wall clock rather than UTC.
 ///     display_zone: User-selected zone for columns this terminal wrote itself.
-///     minute_dates: Second-resolution date columns too narrow for their seconds in this frame;
-///         their cells paint the minute form and keep the seconds in the hover.
+///     dates_to_fit: Date columns whose drawn width decides whether seconds fit.
 ///
 /// Returns:
 ///     A MoonDataTable row whose highlight mirrors the controlled selection.
@@ -309,7 +305,7 @@ pub(super) fn report_data_row(
     p: MoonPalette,
     axis: &ReportAxis,
     display_zone: &TimeZone,
-    minute_dates: &[&'static str],
+    dates_to_fit: &[&'static str],
 ) -> MoonDataRow {
     let mut cells = Vec::with_capacity(vis.len());
     if let Some(r) = data.rows.get(ri) {
@@ -324,7 +320,7 @@ pub(super) fn report_data_row(
             axis,
             core_uid,
             display_zone,
-            minute_dates,
+            dates_to_fit,
         };
         for &i in vis {
             let cname = cols[i].as_str();
@@ -720,9 +716,7 @@ fn side_cell(ri: usize, val: &Value, p: MoonPalette) -> MoonDataCell {
 /// column. The tooltip repeats the CELL text, so a market delta hovers in its two-place form too
 /// (#1338); its stored value is in the export and the clipboard copy.
 ///
-/// Two cells' text and hover may differ. A second-resolution date in a column whose stored width
-/// is too narrow (`ctx.minute_dates`, #1391) paints `YYYY-MM-DD HH:MM` whole rather than an
-/// ellipsis through the seconds, and the hover keeps the complete `…:SS` stamp. A shortened
+/// A date that cannot fit seconds in its drawn cell keeps them in the hover. A shortened
 /// turnover (`hvol`/`hvolf`/`dvol`, #1390) paints `188.8 m` and hovers with the stored figure.
 ///
 /// Args:
@@ -738,12 +732,7 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
     // MoonDataTable also protects cell boundaries at the container level. Every other column's
     // font styling comes from the cell style through MoonUI cascading.
     let right = is_numeric_report_column(col);
-    // The full text is built ONCE and shared between the child and the tooltip via a cheap clone
-    // (a refcount bump) rather than `text.clone()`'s heap allocation. A date column takes the same
-    // path: `cell()` resolves its instant and returns the full form, which is also what
-    // `widths.rs::natural_width` measures. The one exception is a date in `ctx.minute_dates`,
-    // which formats a second, shorter text for the cell: two formats per visible row of a column
-    // the user froze too narrow, paid only by the rows the virtual list actually draws.
+    // The full label doubles as the hover, even when the date paints only whole minutes.
     let (text, color) = ctx.profit.display(col, ctx.p).unwrap_or_else(|| {
         cell(
             col,
@@ -763,18 +752,6 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
         "hvol" | "hvolf" | "dvol" => SharedString::from(cell_display_text(val)),
         _ => full.clone(),
     });
-    let display = if ctx.minute_dates.contains(&col) {
-        SharedString::from(date_text(
-            col,
-            val,
-            ctx.axis,
-            ctx.core_uid,
-            ctx.display_zone,
-            DateForm::Minute,
-        ))
-    } else {
-        full
-    };
     let inner = div()
         .id(SharedString::from(format!("report-cell-{row}-{col}")))
         .flex()
@@ -785,7 +762,24 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
         .when(right, |d| d.justify_end())
         .text_color(rgb(color))
         .font_weight(cell_weight(col))
-        .child(match col {
+        .when_some(tooltip, |cell, tip| {
+            cell.tooltip(crate::panels::common::text_tooltip(tip))
+        });
+    if let Some(&key) = ctx.dates_to_fit.iter().find(|&&key| key == col) {
+        let minute = date_text(
+            key,
+            val,
+            ctx.axis,
+            ctx.core_uid,
+            ctx.display_zone,
+            DateForm::Minute,
+        );
+        MoonDataCell::element(inner.h_full().child(fitted_date(key, full, minute.into())))
+    } else {
+        let display = full;
+        #[cfg(test)]
+        let display = tests::track_stamp(col, display);
+        MoonDataCell::element(inner.child(match col {
             "quantity"
             | "boughtq"
             | "spentbtc"
@@ -814,11 +808,34 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
             delta if is_delta_report_column(delta) => display.into_any_element(),
             // Legacy replicas can append arbitrary columns, including new money fields.
             _ => covered_whole(display),
-        })
-        .when_some(tooltip, |cell, tip| {
-            cell.tooltip(crate::panels::common::text_tooltip(tip))
-        });
-    MoonDataCell::element(inner)
+        }))
+    }
+}
+
+/// Choose and place the stamp in one pass. The canvas spans the padded content box even
+/// when the viewport clips it. Neither the chosen text nor scrolling can change that box.
+fn fitted_date(_key: &'static str, full: SharedString, minute: SharedString) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let label = |text: SharedString| {
+                #[cfg(test)]
+                let text = tests::track_stamp(_key, text);
+                text.into_any_element()
+            };
+            let mut stamp = label(full);
+            let unconstrained = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+            let mut extent = stamp.layout_as_root(unconstrained, window, cx);
+            if extent.width > bounds.size.width {
+                stamp = label(minute);
+                extent = stamp.layout_as_root(bounds.size.into(), window, cx);
+            }
+            let top = bounds.top() + window.pixel_snap((bounds.size.height - extent.height) / 2.);
+            stamp.prepaint_at(point(bounds.left(), top), window, cx);
+            stamp
+        },
+        |_, mut stamp, window, cx| stamp.paint(window, cx),
+    )
+    .size_full()
 }
 
 /// Resolve the UTC instant and zone one Report date column paints from its stored value.
@@ -1066,7 +1083,7 @@ pub(crate) fn cell(
         // `date_cell_instant`'s docstring for why the two must never share a zone step.
         // Always the FULL form, seconds included where the column carries them: this is the text
         // `widths.rs::natural_width` measures, so the column is sized for its seconds. Only the
-        // render path may fall back to minutes, for a column whose stored width is narrower.
+        // render path may fall back to minutes, when the drawn cell cannot hold the full stamp.
         "buydate" | "closedate" | "sellsetdate" | "last_update_at" => (
             date_text(col, v, axis, core_uid, display_zone, DateForm::Full),
             None,

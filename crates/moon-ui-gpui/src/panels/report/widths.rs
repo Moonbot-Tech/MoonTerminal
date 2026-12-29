@@ -71,7 +71,7 @@ const NATURAL_PAD: f32 = 28.0;
 /// The part of [`NATURAL_PAD`] that is breathing room rather than cell padding.
 ///
 /// A column narrower than its natural width by no more than this still holds its widest text, so
-/// this is also the tolerance [`NaturalWidthsCache::dates_without_room_for_seconds`] allows a
+/// this is also the tolerance [`NaturalWidthsCache::dates_to_fit`] allows a
 /// stored width: the first drag snapshots every column at its RENDERED width, which a fractional
 /// display scale may round a pixel under the natural one.
 const NATURAL_SLACK: f32 = 8.0;
@@ -195,35 +195,13 @@ impl NaturalWidthsCache {
         self.measured.clear();
     }
 
-    /// Second-resolution date columns too narrow, at their stored width, to print their seconds.
+    /// Return the second-resolution columns that may need the minute form.
     ///
-    /// Only a column with a STORED width can be. The Report table runs
-    /// `MoonDataTableWidthPolicy::Preserve`, which never renders a column without one below its
-    /// natural width, and that width measured the full `…:SS` text under the live font with no
-    /// ceiling (`width_bounds`). A stored width is what the table renders the column at exactly
-    /// (MoonUI `column_layout::ordered_columns` marks every entry `user_sized`), so comparing that
-    /// authoritative number with the natural one answers "do the seconds fit" at every font size,
-    /// UI zoom and display scale — both sides are logical pixels of the same frame, and the text
-    /// side was measured, not assumed.
-    ///
-    /// A stored width is not only a column the user dragged: the table's first drag snapshots
-    /// EVERY column at its rendered width, `complete_widths` fills a column the saved map lacked
-    /// with `columns::width_for`, and an older build saved these two under the minute form's
-    /// 150 px ceiling. All of those are frozen until the divider is double-clicked, and #1391
-    /// settles that case: the frozen column paints whole minutes and the hover keeps the seconds,
-    /// rather than an ellipsis through them.
-    ///
-    /// The natural width also covers the header and the readable floor, so a column whose
-    /// translated header is wider than its stamps falls back a little earlier than its text alone
-    /// would need. That errs toward whole minutes and never toward an ellipsis through the seconds.
-    ///
-    /// Args:
-    ///     user_widths: `MoonDataTableState::column_widths`, empty until the first resize.
-    ///
-    /// Returns:
-    ///     The columns whose cells paint the minute form in this frame; the hover keeps the
-    ///     seconds. Empty while the table has no stored widths at all.
-    pub(super) fn dates_without_room_for_seconds(
+    /// Preserve treats each stored width as a lower bound. If even that fits the full stamp,
+    /// skip preparing a second label. Otherwise the cell checks its actual content box after
+    /// MoonUI distributes spare space. The natural width includes the translated header, so
+    /// a long header alone can trigger a check but can never suppress seconds.
+    pub(super) fn dates_to_fit(
         &self,
         user_widths: &std::collections::HashMap<String, f32>,
     ) -> Vec<&'static str> {

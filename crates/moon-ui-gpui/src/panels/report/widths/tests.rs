@@ -393,24 +393,24 @@ fn a_date_column_is_always_as_wide_as_its_own_stamp(cx: &mut gpui::TestAppContex
                     "{column} at font delta {font_delta}: natural width {natural} cannot hold a \
                      {stamp} px stamp inside the table's 20 px cell padding"
                 );
-                // A column the first drag froze at its natural width keeps its seconds; the 150
-                // every date column was capped at before does not.
+                // A column the first drag froze at its natural width needs no fit check. The 150
+                // pixel cap of older profiles requires one.
                 let frozen = std::collections::HashMap::from([(column.to_string(), natural)]);
-                assert!(cache.dates_without_room_for_seconds(&frozen).is_empty());
+                assert!(cache.dates_to_fit(&frozen).is_empty());
                 let old_cap = std::collections::HashMap::from([(column.to_string(), 150.0)]);
-                assert_eq!(cache.dates_without_room_for_seconds(&old_cap), [column]);
+                assert_eq!(cache.dates_to_fit(&old_cap), [column]);
             }
         });
     }
 }
 
-/// Mutations in `NaturalWidthsCache::dates_without_room_for_seconds`: comparing against the
-/// natural width with no slack flips a column to minutes when a fractional display scale rounds
-/// its frozen width one pixel under; treating an undragged column as narrow drops the seconds from
+/// Mutations in `NaturalWidthsCache::dates_to_fit`: comparing against the
+/// natural width with no slack rechecks the stamp when a fractional display scale rounds
+/// its frozen width one pixel under; treating an undragged column as narrow adds a wasted check to
 /// a table nobody resized; and testing a column other than the two that carry seconds would let a
-/// narrow `coin` change the dates.
+/// narrow `coin` trigger a date check.
 #[test]
-fn only_a_dragged_date_column_narrower_than_its_seconds_falls_back_to_minutes() {
+fn only_narrow_saved_dates_need_a_fit_check() {
     let mut cache = super::NaturalWidthsCache::default();
     cache.widths.insert("buydate".into(), 188.0);
     cache.widths.insert("closedate".into(), 188.0);
@@ -423,30 +423,28 @@ fn only_a_dragged_date_column_narrower_than_its_seconds_falls_back_to_minutes() 
     };
 
     assert!(
-        cache
-            .dates_without_room_for_seconds(&dragged(&[]))
-            .is_empty(),
+        cache.dates_to_fit(&dragged(&[])).is_empty(),
         "an untouched table is rendered at its natural widths or wider"
     );
     assert!(
         cache
-            .dates_without_room_for_seconds(&dragged(&[("buydate", 187.0), ("closedate", 400.0)]))
+            .dates_to_fit(&dragged(&[("buydate", 187.0), ("closedate", 400.0)]))
             .is_empty(),
         "a pixel of rounding under the natural width still holds the text"
     );
     assert_eq!(
-        cache.dates_without_room_for_seconds(&dragged(&[("buydate", 160.0), ("coin", 40.0)])),
+        cache.dates_to_fit(&dragged(&[("buydate", 160.0), ("coin", 40.0)])),
         ["buydate"],
-        "the dragged date falls back; the untouched one and the narrow coin do not"
+        "only the dragged date needs checking"
     );
     assert_eq!(
-        cache.dates_without_room_for_seconds(&dragged(&[("buydate", 120.0), ("closedate", 120.0)])),
+        cache.dates_to_fit(&dragged(&[("buydate", 120.0), ("closedate", 120.0)])),
         ["buydate", "closedate"]
     );
     cache.clear();
     assert!(
         cache
-            .dates_without_room_for_seconds(&dragged(&[("buydate", 120.0)]))
+            .dates_to_fit(&dragged(&[("buydate", 120.0)]))
             .is_empty(),
         "a hidden, unmeasured column has no cell to decide for"
     );
