@@ -245,10 +245,22 @@ const REQUIRED: &[(&str, &str, usize)] = &[
     ("panels/assets/balances.rs", "covered_sum(text)", 1),
     ("panels/assets/table.rs", "pinned_core(", 1),
     ("panels/report/controls.rs", "pinned_core(", 1),
-    ("panels/report/controls.rs", "covered_name(Alias::Group,trigger)", 1),
+    (
+        "panels/report/controls.rs",
+        "covered_name(Alias::Group,trigger)",
+        1,
+    ),
     ("panels/core_status/core_bar.rs", "pinned_core(", 1),
-    ("panels/alerts/controls.rs", "pinned_core(scope.label(),chip)", 1),
-    ("panels/orders/controls.rs", "pinned_core(scope.label(),chip)", 1),
+    (
+        "panels/alerts/controls.rs",
+        "pinned_core(scope.label(),chip)",
+        1,
+    ),
+    (
+        "panels/orders/controls.rs",
+        "pinned_core(scope.label(),chip)",
+        1,
+    ),
     (
         "trade_window/render.rs",
         "covered_whole(strategy::render_block(",

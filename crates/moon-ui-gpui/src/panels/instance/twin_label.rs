@@ -69,9 +69,7 @@ pub(crate) fn copy_number(group: &str, name: &str, app: &App) -> Option<usize> {
     let (_, strips) = app.try_global::<Strips>()?.0.get(group)?;
     let kind = kind_of(name)?;
     let mut peers = strips.iter().flatten().filter(|n| kind_of(n) == Some(kind));
-    if peers.clone().nth(1).is_none() {
-        return None;
-    }
+    peers.clone().nth(1)?;
     peers.position(|n| n == name).map(|i| i + 1)
 }
 

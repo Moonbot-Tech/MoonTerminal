@@ -94,6 +94,38 @@ fn pair(app: &mut gpui::TestAppContext, backend: Entity<Backend>) -> Stand {
     stand
 }
 
+/// A report opened on a line must outrank a previous rest on another chart.
+#[test]
+fn report_chart_follows_the_press() {
+    with_cores(
+        concat!(module_path!(), "::report_chart_follows_the_press"),
+        |app, backend| {
+            let mut stand = pair(app, backend.clone());
+            stand.point_at(FIRST);
+            stand.rest();
+            stand.visual.update(|window, cx| {
+                let b = backend.read(cx);
+                let hosts = &b.preset_charts[GROUP];
+                let id = window.window_handle().window_id();
+                let pane = hosts
+                    .visible_panes()
+                    .find(|p| p.market == key(SECOND))
+                    .unwrap();
+                let pressed = hosts.report_copy(pane.pane.entity_id());
+                assert_eq!(
+                    hosts.report_target(b, id, pressed, cx),
+                    Some((key(SECOND), Some(2)))
+                );
+                assert_eq!(
+                    hosts.report_target(b, id, None, cx),
+                    Some((key(FIRST), Some(1)))
+                );
+            });
+            stand.close();
+        },
+    );
+}
+
 /// A pointer crossing or the last publishing host must not select an unpointed trading target.
 #[test]
 fn two_hosts_send_only_to_the_chart_under_the_pointer() {

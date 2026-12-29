@@ -48,6 +48,74 @@ fn tiny_partial_entries_remain_partial() {
     );
 }
 
+/// The object, warnings and per-table counts must not silently revert to registration order.
+#[test]
+fn panel_ordinals_survive_composition() {
+    let mut i = case("hidden");
+    i.table.as_mut().unwrap().copy = Some(2);
+    i.origin = Origin::OrderRow {
+        order: Order {
+            uid: 3,
+            copy: Some(PanelCopy::Orders(2)),
+            ..Default::default()
+        },
+        price: None,
+        state: None,
+    };
+    i.charts.push(Chart {
+        copy: Some(3),
+        core: 3,
+        coin: Some("XALPHA".into()),
+        retaken_ms: None,
+        updated_ms: None,
+        absent: vec![82],
+    });
+    let display = DisplayFacts {
+        other_panels: vec![PanelFacts {
+            table: TableFacts {
+                copy: Some(1),
+                kind: Some(OrderKind::Emulated),
+                rows: vec![TableRow {
+                    uid: 3,
+                    shown: Some(2),
+                    hidden: Some(3),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            filters: vec![],
+        }],
+        ..Default::default()
+    };
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let words = clean_words(&i, &mut cleaner);
+    let text = with_display(&i, &mut cleaner, &[], &words, &display).text;
+    let object = text
+        .split_once("ОТКРЫТО ИЗ")
+        .unwrap()
+        .1
+        .split_once("ЯДРА")
+        .unwrap()
+        .0;
+    assert!(object.contains("Ордера, 2-я копия"));
+    assert!(text.contains("Ордера, 1-я копия: скрыто 3"));
+    assert!(text.contains("Ордера, 2-я копия: 2 ордера скрыты"));
+    assert!(text.contains("Таблица при нажатии: Ордера, 2-я копия"));
+    let extra = text.split_once("Таблица «Ордера, 1-я копия»").unwrap().1;
+    assert!(extra.contains("вид эмуляторные") && extra.contains("в таблице 2, скрыто 3"));
+    assert!(text.contains("График, 3-я копия, Ядро 3, при нажатии: линия (82)"));
+    let mut trade = case("trade");
+    let Origin::TradeRow(row) = &mut trade.origin else {
+        unreachable!()
+    };
+    row.order.copy = Some(PanelCopy::Report(2));
+    assert!(
+        compose(&trade, &mut cleaner, &[])
+            .text
+            .contains("Отчёт, 2-я копия")
+    );
+}
+
 /// Independent windows and a later capture must not rewrite the incident or imply a remote count.
 #[test]
 fn pictured_markets_and_published_tables_stay_separate() {

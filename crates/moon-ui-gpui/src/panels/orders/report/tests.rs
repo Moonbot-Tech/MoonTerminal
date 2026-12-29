@@ -30,6 +30,70 @@ impl Filters<'_> {
     }
 }
 
+/// Registration order must not override a pressed row or the last active split.
+#[test]
+fn row_and_bar_choose_independent_table_counts() {
+    use super::{BlockCx, OrdersPanel};
+    use crate::{panels::instance::twin_label, test_support::fixtures};
+    use gpui::{AppContext, px, size};
+    use moon_ui::{DockTopologyByName, PanelInfo};
+    const GROUP: &str = "UNIT_01";
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::row_and_bar_choose_independent_table_counts"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                backend.update(&mut app, |b, _| {
+                    *b.session.store_mut() = fixtures::core_store(1, 0, 3, 0, 0);
+                    b.opening_group_windows.insert(GROUP.into());
+                });
+                let _window = app.open_window(size(px(1000.), px(480.)), |window, cx| {
+                    let dock = DockTopologyByName::tab_preset(["Orders", "Orders~copy"]);
+                    twin_label::sync(GROUP, &dock, &backend, cx);
+                    let [a, b] = [("Orders", 1), ("Orders~copy", 2)].map(|(name, kind)| {
+                        let block = BlockCx {
+                            group: GROUP.into(),
+                            name: name.into(),
+                        };
+                        let info = PanelInfo::panel(serde_json::json!({"kind":kind}));
+                        cx.new(|cx| {
+                            OrdersPanel::for_block(backend.clone(), block, &info, window, cx)
+                        })
+                    });
+                    let id = window.window_handle().window_id();
+                    b.update(cx, |_, cx| super::select(window, cx));
+                    let pressed = a.read(cx).report_copy(cx).unwrap();
+                    for (source, expected) in [
+                        (None, [(2, 2, 1), (1, 1, 2)]),
+                        (Some((id, pressed)), [(1, 1, 2), (2, 2, 1)]),
+                    ] {
+                        let panels =
+                            OrdersPanel::report(backend.read(cx), &[id], source, cx).unwrap();
+                        let observed: Vec<_> = panels
+                            .iter()
+                            .map(|p| {
+                                let row = &p.table.rows[0];
+                                (
+                                    p.table.copy.unwrap(),
+                                    row.shown.unwrap(),
+                                    row.hidden.unwrap(),
+                                )
+                            })
+                            .collect();
+                        assert_eq!(observed, expected);
+                    }
+                    gpui::EmptyView
+                });
+            });
+        },
+    );
+}
+
 /// A delayed publication can swap task numbers without changing the displayed total.
 #[test]
 fn two_panels_keep_their_own_published_ids() {
