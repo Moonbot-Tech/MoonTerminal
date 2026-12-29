@@ -335,7 +335,7 @@ fn new_name(name: Option<&String>) -> Result<String> {
     ensure!(!name.is_empty(), "supply a name");
     ensure!(
         !store::heads()?.iter().any(|head| head.name == name),
-        "a set is called \"{name}\" already"
+        "a set of that name is there already; see backtest_sets"
     );
     Ok(name.to_owned())
 }

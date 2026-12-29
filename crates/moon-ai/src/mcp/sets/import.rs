@@ -80,7 +80,10 @@ pub(super) fn import(
     let into = match (asked.set, &asked.name) {
         (None, None) => None,
         (Some(set), None) => Some(Ok(collection(set)?)),
-        (None, name @ Some(_)) => Some(Err(new_name(name.as_ref())?)),
+        (None, asked @ Some(_)) => {
+            let fresh = new_name(asked.as_ref())?;
+            Some(Err(fresh))
+        }
         _ => bail!("supply either set or name"),
     };
     let stores = Stores {
