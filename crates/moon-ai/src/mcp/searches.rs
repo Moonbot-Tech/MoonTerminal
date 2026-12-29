@@ -58,8 +58,10 @@ impl Search {
                 } else {
                     "searching"
                 };
+                let stage = handle.stage();
                 json!({
                     "state":state,
+                    "stage":stage.map(|(_, done, total)| json!({"done":done,"total":total})),
                     "restarts_done":handle.completed(),
                     "points_scored":handle.scored(),
                     "poll_after_ms":POLL_AFTER_MS,
@@ -211,13 +213,13 @@ pub(super) fn schemas() -> [(&'static str, &'static str, Value, &'static [&'stat
     [
         (
             READ,
-            "Read a search begun by filter_candidates or backtest_search: how far it is, or its answer. Call it again after poll_after_ms while state is searching or stopping. The last few searches are kept until the host restarts.",
+            "Read a search begun by filter_candidates or backtest_search, or an estimate, an import or a cut of the Backtest page's sets: how far it is, or its answer. Call it again after poll_after_ms while state is searching or stopping. The last few searches are kept until the host restarts.",
             json!({"search":search}),
             &["search"],
         ),
         (
             STOP,
-            "Stop a search under way. It finishes the best answer it has reached; read that with search_read. Do not repeat the call to hurry a backtest_search: a second one gives up what is not finished.",
+            "Stop a search under way. It finishes the best answer it has reached; read that with search_read. An estimate or a cut has none by then, and an import keeps what is stored. Do not repeat the call to hurry a backtest_search: a second one gives up what is not finished.",
             json!({"search":search}),
             &["search"],
         ),

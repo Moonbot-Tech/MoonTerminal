@@ -19,7 +19,6 @@ use moon_core::db::backtest_sets::{
 };
 use moon_core::db::tuner::ticks::Deal;
 use moon_core::db::tuner::ticks::tapes::{Place, Tape, TapeList, mark_tapes, read_tapes};
-use moon_core::symbol::coin_match_key;
 
 use super::super::axis::TicksAxis;
 use super::load::interrupted;
@@ -199,19 +198,11 @@ fn places_of(
     if rule.whole && fives.is_empty() && !listed.list.tapes.is_empty() {
         return None;
     }
-    let name = coin_match_key(&rule.coin);
+    let lists = rule.lists();
     let passes = |at: usize, tape: &Tape| {
-        let there =
-            rule.exchanges.is_empty() || rule.exchanges.iter().any(|of| **of == *tape.exchange_key);
-        let fired = || {
-            listed.badges[at]
-                .iter()
-                .any(|badge| rule.kinds.contains(&badge.kind))
-        };
+        let fired = |kind| listed.badges[at].iter().any(|badge| badge.kind == kind);
         let whole = |held: &LookBack| held.is_whole();
-        there
-            && (rule.kinds.is_empty() || fired())
-            && coin_match_key(&tape.coin).contains(&name)
+        lists(&tape.exchange_key, &tape.coin, &fired)
             && (!rule.whole || fives.get(&start_of(&key_of(tape))).is_some_and(whole))
     };
     let tapes = listed.list.tapes.iter().enumerate();
@@ -836,6 +827,10 @@ impl AnalyticsView {
 
     /// Bring back the set deleted last.
     pub(super) fn restore_set(&mut self, cx: &mut Context<Self>) {
+        // Its tapes are going: whether it can be brought back is known when that is over.
+        if self.is_cleaning() {
+            return;
+        }
         let sets = &mut self.ticks[TicksAxis::Backtest].tapes.sets;
         let Some((head, chosen)) = sets.deleted.clone() else {
             return;

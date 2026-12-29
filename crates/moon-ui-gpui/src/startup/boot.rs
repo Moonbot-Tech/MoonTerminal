@@ -961,6 +961,9 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     let drain = b.session.drain();
                     b.drain_telegram_work(cx);
                     b.drain_ai_calls();
+                    if let Some(change) = b.take_sets_change() {
+                        crate::backend::tape_download::follow_ai(b, change, cx);
+                    }
                     if !drain.any {
                         return;
                     }

@@ -23,6 +23,7 @@ mod screener;
 mod source;
 pub mod tape_download;
 pub mod tape_recorder;
+pub mod tape_sift;
 pub mod tape_weights;
 pub mod trade_replay;
 /// Which stretches of the prints are worth keeping: the conditions and the cutter.

@@ -28,13 +28,6 @@ pub use run_sample::{RunDeal, RunSample};
 /// The filter search: started and read apart, for it can take minutes ([`FilterSearch`]).
 pub const FILTER_SEARCH: &str = "filter_candidates";
 
-/// The tools that can search in a finished backtest instead of the report.
-pub const SEARCHES_IN_A_RUN: [&str; 3] = [
-    "blacklist_candidates",
-    "working_time_candidates",
-    FILTER_SEARCH,
-];
-
 /// Largest page an answer builds before it stops with `has_more`: a page of 65 thousand
 /// characters already overran Claude Code's tool-result limit.
 const ANSWER_BUDGET: usize = 60_000;
@@ -109,10 +102,6 @@ pub fn run(tool: &str, scope: &Scope, args: Value) -> Result<Value> {
 /// Args:
 ///     sample: The backtest; the other tools take none.
 pub fn run_on(tool: &str, scope: &Scope, sample: Option<&RunSample>, args: Value) -> Result<Value> {
-    ensure!(
-        sample.is_none() || SEARCHES_IN_A_RUN.contains(&tool),
-        "{tool} reads the report alone"
-    );
     ensure!(
         !scope.cores.is_empty() && scope.cores.len() <= 64,
         "reports require 1..64 explicitly authorized cores"

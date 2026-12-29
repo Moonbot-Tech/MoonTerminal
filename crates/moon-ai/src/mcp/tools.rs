@@ -126,7 +126,9 @@ impl ServerHandler for Server {
             None => can_act(&self.read_granted(&context)?),
         };
         Ok(ListToolsResult::with_all_items(
-            visible_tools(can_act).cloned().collect(),
+            visible_tools(self.0.host.sets.is_some(), can_act)
+                .cloned()
+                .collect(),
         ))
     }
 
@@ -1002,6 +1004,11 @@ const SERDE_READERS: &[&str] = &[
     super::backtest::RUN,
     super::backtest::READ,
     super::backtest::SEARCH,
+    super::sets::LIST,
+    super::sets::EDIT,
+    super::sets::CUT,
+    super::sets::IMPORT,
+    super::sets::DOWNLOAD,
 ];
 
 /// Hand a serde reader every member its tool's schema types `integer` (nested objects and array
@@ -1218,11 +1225,14 @@ pub(super) fn tool_available(name: &str, can_act: bool) -> bool {
 }
 
 /// Catalogue visibility says a caller can use the tool somewhere; each call validates its scope.
-pub(super) fn visible_tools(can_act: bool) -> impl Iterator<Item = &'static Tool> {
-    catalog()
-        .iter()
-        .map(|(tool, _)| tool)
+/// What a host has nothing for is left out, and a call of it all the same says why.
+///
+/// Args:
+///     has_sets: Whether the host keeps the Backtest page's sets.
+pub(super) fn visible_tools(has_sets: bool, can_act: bool) -> impl Iterator<Item = &'static Tool> {
+    (catalog().iter().map(|(tool, _)| tool))
         .filter(move |tool| tool_available(&tool.name, can_act))
+        .filter(move |tool| has_sets || !super::sets::answers(&tool.name))
 }
 
 /// Keep native error codes and distinguish typed, safe-to-repeat read failures.
@@ -1584,6 +1594,18 @@ fn build_catalog() -> Vec<Tool> {
     tools.extend(
         super::searches::schemas().map(|(name, description, properties, required)| {
             tool(name, description, properties, required, true)
+        }),
+    );
+    let sets = super::sets::schemas(&core, &offset);
+    tools.extend(
+        sets.map(|(name, description, properties, required, read_only)| {
+            let tool = tool(name, description, properties, required, read_only);
+            // The archives and the public API of an exchange.
+            if name == super::sets::DOWNLOAD {
+                open_world(tool)
+            } else {
+                tool
+            }
         }),
     );
     tools.extend(backtest.map(|(name, description, properties, required)| {

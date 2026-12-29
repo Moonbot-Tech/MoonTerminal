@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 
 use super::MarketDataSource;
 use super::trade_replay::trade_cache;
+use crate::config::ServerConfig;
 use crate::db::backtest_downloads::{self, Job, Order, Progress, State};
 use crate::session::CoreId;
 
@@ -242,6 +243,23 @@ pub struct Speaker {
 /// Who speaks for the exchanges, by their keys: the owner keeps it, a job reads it when it needs it.
 pub type Speakers = Arc<RwLock<HashMap<String, Speaker>>>;
 
+/// The connected cores as speakers: the first of each exchange.
+fn speakers_among(source: &MarketDataSource, servers: &[ServerConfig]) -> HashMap<String, Speaker> {
+    let mut speakers = HashMap::new();
+    for server in servers {
+        let Ok(address) = source.replay_address(server.id) else {
+            continue;
+        };
+        speakers
+            .entry(address.exchange_key)
+            .or_insert_with(|| Speaker {
+                core: server.id,
+                btc: source.resolve_market(server.id, &server.market, "BTC"),
+            });
+    }
+    speakers
+}
+
 /// Which five-minute candles runs over tapes would go without: `moon_backtest`'s `lacking_candles`,
 /// which is above this crate.
 pub type Lacking = fn(&KlineCache, &str, &str, &[(i64, i64)], bool) -> Vec<Option<Vec<(i64, i64)>>>;
@@ -255,18 +273,38 @@ pub struct Host {
 }
 
 impl Host {
+    /// Take the cores as they are now.
+    pub fn follow(&self, servers: &[ServerConfig]) {
+        let now = speakers_among(&self.source, servers);
+        *self
+            .speakers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = now;
+    }
+
+    /// The exchanges somebody speaks for, by their keys.
+    pub fn exchanges(&self) -> Vec<String> {
+        let speakers = self.speakers.read().unwrap_or_else(PoisonError::into_inner);
+        speakers.keys().cloned().collect()
+    }
+
     fn speaker(&self, exchange: &str) -> Option<Speaker> {
         let speakers = self.speakers.read().unwrap_or_else(PoisonError::into_inner);
         speakers.get(exchange).cloned()
     }
 
-    /// What the venue's quantities of a market count. Blocks.
-    fn worth(&self, exchange: &str, market: &str) -> Result<TickValue, Halt> {
+    /// What the venue's quantities of a market count; `None` where the tapes had to be asked and did
+    /// not answer. Blocks.
+    pub fn worth_of(&self, exchange: &str, market: &str) -> Option<TickValue> {
         let told = self.speaker(exchange).map_or(TickValue::Unknown, |of| {
             self.source.replay_tick_value(of.core, market)
         });
-        crate::db::tuner::ticks::tapes::worth_of(exchange, market, told)
-            .map_err(|_| Halt::Job(Why::Store("no answer".into())))
+        crate::db::tuner::ticks::tapes::worth_of(exchange, market, told).ok()
+    }
+
+    /// The same for a job, which stands without an answer.
+    fn worth(&self, exchange: &str, market: &str) -> Result<TickValue, Halt> {
+        (self.worth_of(exchange, market)).ok_or_else(|| Halt::Job(Why::Store("no answer".into())))
     }
 }
 

@@ -671,7 +671,7 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
 - Tapes leave the disk at a press and after a question that tells how much and for whom the rest stays.
   A cleaning takes the way back from the set deleted last with it, so "Restore" is gone from the press
   on, and nothing can be deleted while one goes.
-- "Pick out…" (`tapes::manage::cut`, `sift`) holds a collection's prints against conditions on price and
+- "Pick out…" (`tapes::manage::cut`, `moon_core::market::tape_sift`) holds a collection's prints against conditions on price and
   volume (`market::cut`), past the store's own thread and up to twelve coins at a time, with the same
   answer on any number of threads. A run of the cutter is a
   whole stored tape, its beginning before the collection's stretch included, with the candles before it;
@@ -682,7 +682,7 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
   is one press, and is offered with its figure once the new collection is weighed beside the others.
 - The fields of the conditions are a view of their own (`tapes::conditions::ConditionsForm`), which knows
   nothing of the sets: whoever asks for conditions puts it on screen and reads it. A set that was cut
-  already is told of when conditions ask for more than it kept (`conditions::is_within`).
+  already is told of when conditions ask for more than it kept (`Conditions::is_within`).
 - A list the filters emptied offers a reset only where one brings rows back
   (`TapesState::reset_filter`); a strategy whose exchange has no tape in the period is told so.
 - Tapes leave and come in as files (`tapes::files` over `moon_core::market::share`): highlighted rows,
@@ -2298,6 +2298,21 @@ answer reached, a second one gives up finishing it.
 - `backtest_search` is the Backtest page's Pick (`mcp/backtest/search.rs`) over `search_over`,
   `known_fields::range_spans` and `Trust`, which the page uses too. It holds the backtests'
   calculator. On a station the core makes the runs (`moon_backtest::pool::Runner`), one at a time.
+
+**The Backtest page's sets for AI clients** (`mcp/sets.rs`): `backtest_sets` lists the saved sets and
+downloads, `backtest_set_edit` changes them, `backtest_set_cut` picks parts of a collection out by
+conditions, `backtest_set_import` puts files in, `backtest_download` estimates, starts and stops a
+download. `backtest_run` and `backtest_search` take a set by its id (`mcp/backtest/set.rs`).
+- The sets are the terminal's (`Host::sets`). A station has none: it does not list the tools, and a
+  call says where they are. Read access is enough; nothing of it reaches a core.
+- The work is the page's own: `tape_sift`, `share`, `tape_download`, `SetRule::lists`. An estimate, an
+  import and a cut answer a handle as searches do, one of them at a time.
+- `Shelf` is what the terminal lends and is told by. A change sets a flag and wakes the feed loop; the
+  UI thread takes it (`tape_download::follow_ai`), looks at the jobs again, tells the page
+  (`SetsChange`) and, after a cut told to drop the rest, runs the page's own cleaning, which keeps what
+  a trade or another collection needs.
+- Files are read from this computer's own disks alone: opening a network share would sign the user in
+  there.
 
 Saved chart requests still use one correlated core request for the selected wire section.
 `report_chart` applies inclusive UTC bounds to samples after decoding and pages in saved order.

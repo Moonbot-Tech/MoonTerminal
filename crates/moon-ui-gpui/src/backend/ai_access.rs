@@ -15,13 +15,16 @@ use std::sync::{Arc, RwLock};
 use anyhow::{Context as _, Result, bail, ensure};
 use moon_ai::mcp::local::{ClientSeen, LocalServer, Peer, Program};
 use moon_ai::mcp::{
-    ActionAccess, ActionIdentity, Calculated, Denied, Host, LocalAccess, LocalTools, Owner, Words,
+    ActionAccess, ActionIdentity, Calculated, Denied, Host, LocalAccess, LocalTools, Owner, Shelf,
+    Words,
 };
 use moon_backtest::library::Installer;
 use moon_core::ai_clients::{self, ServerCommand};
 use moon_core::config::{AiAccessConfig, AppConfig, paths};
 use moon_core::diagnostics::AI_ACCESS_TARGET;
 use moon_core::feed::FeedWakeTx;
+use moon_core::market::tape_download::{self, TapeDownload};
+use moon_core::market::tape_weights::Cleaned;
 use moon_core::session::SessionManager;
 use moon_core::station_api::mcp::{AuditEntry, CoreAccess, Scope};
 
@@ -34,8 +37,8 @@ const WORDS: Words = Words {
     about: "This server is MoonTerminal, the user's own trading terminal on the user's computer. Wherever a tool's name, description or answer says Station, MoonStation or station, it means \
 this running MoonTerminal and the data it keeps: there is no separate station behind it, so never \
 tell the user to open, configure or restart one. It answers only while MoonTerminal is open with AI \
-access switched on. Here it only reads: the user changes strategies, settings and orders in \
-MoonTerminal. For the bots themselves, start with station_overview. Core IDs are this \
+access switched on. Nothing here reaches the bots: the user changes strategies, settings and \
+orders in MoonTerminal. What can be changed is the Backtest page's own sets of tapes and downloads. For the bots themselves, start with station_overview. Core IDs are this \
 MoonTerminal's own; do not guess them, and never carry one over from a separate MoonStation server, \
 which numbers the same cores differently.",
     refused: "no core of this MoonTerminal is open to AI clients. The user chooses the cores in \
@@ -195,6 +198,7 @@ impl Service {
             backtest: Calculated::Here(Box::new(|| {
                 Installer::new(paths::backtest_library_dir()).open()
             })),
+            sets: Some(ai.sets.clone()),
             words: WORDS,
         })?;
         let grant = Grant::new(&peer, config);
@@ -219,6 +223,8 @@ pub(crate) struct AiAccess {
     service: Option<Service>,
     /// Access is switched on and could not be started.
     failed: bool,
+    /// The Backtest page's sets as AI clients change them.
+    sets: Arc<Shelf>,
     /// Going over from the station or back to it.
     pub(super) switch: AiSwitch,
 }
@@ -242,6 +248,7 @@ impl AiAccess {
             asked: Arc::default(),
             service: None,
             failed: false,
+            sets: Arc::default(),
             switch: AiSwitch::default(),
         }
     }
@@ -286,6 +293,21 @@ impl Backend {
         if self.ai.asked.swap(false, Ordering::AcqRel) {
             self.tick_ai_access();
         }
+    }
+
+    /// Let AI clients work with the tape downloads, which have just been started.
+    pub(crate) fn lend_downloads(&self, work: &TapeDownload, host: &tape_download::Host) {
+        self.ai.sets.lend(work, host);
+    }
+
+    /// Take what AI clients did to the Backtest page's sets since this was asked last.
+    pub(crate) fn take_sets_change(&self) -> Option<moon_ai::mcp::SetsChange> {
+        self.ai.sets.take_change()
+    }
+
+    /// The cleaning an AI client asked for is over.
+    pub(crate) fn tell_cleaned(&self, cleaned: Result<Cleaned>) {
+        self.ai.sets.cleaned(cleaned);
     }
 
     /// One pass of the service: follow the configured cores, keep its timed observations, answer

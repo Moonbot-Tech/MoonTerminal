@@ -2,16 +2,13 @@
 
 use gpui::SharedString;
 use moon_core::market::cut::{
-    Bounds, Conditions, Range, RangeWindow, Shot, Turnover, TurnoverWindow,
+    AROUND_MAX_MIN, Bounds, Conditions, Range, RangeWindow, Shot, Turnover, TurnoverWindow,
+    WITHIN_MAX_S,
 };
 use moon_core::util::fmt::{DecimalPolicy, parse_decimal};
 use rust_i18n::t;
 
 use super::words::number;
-
-/// The longest a shot may take, seconds, and the most that is kept around a moment, minutes: a week.
-const WITHIN_MAX_S: u32 = 3_600;
-const AROUND_MAX_MIN: u32 = 7 * 24 * 60;
 
 /// One condition: a row of the block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

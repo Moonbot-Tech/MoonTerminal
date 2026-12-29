@@ -101,7 +101,7 @@ fn runs_over_recorded_tapes() {
     let scope = Traded::unconnected(core, text("exchange"), asked["btc"].as_str());
     let file = moon_core::config::paths::trades_db_path_no_create();
     let ask: Ask = serde_json::from_value(asked["ask"].clone()).unwrap();
-    let plan = plan::make(&file, &scope, &ask, None).unwrap();
+    let plan = plan::make(&file, &scope, &ask, None, None).unwrap();
     let library = Installer::new(text("library")).open().unwrap();
     let who = ActionIdentity::Unix(1);
     let run = Run::new(who, vec![core], plan, scope, Engine::Here(library)).unwrap();

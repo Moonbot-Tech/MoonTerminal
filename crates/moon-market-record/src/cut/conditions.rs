@@ -2,6 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The longest a shot may take, seconds, and the most that is kept around a moment, minutes: a week.
+/// Whoever asks for conditions holds them to it.
+pub const WITHIN_MAX_S: u32 = 3_600;
+pub const AROUND_MAX_MIN: u32 = 7 * 24 * 60;
+
 /// From and to, both included; an empty one is no bound.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

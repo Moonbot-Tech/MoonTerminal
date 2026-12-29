@@ -78,6 +78,7 @@ pub(super) fn started(run: &Run) -> Value {
         "variants":plan.names,
         "tapes":plan.pieces.len(),
         "traded_minutes":traded / 60_000,
+        "set_note":plan.set_note,
         "poll_after_ms":POLL_AFTER_MS,
         "next_poll":{"tool":super::READ,"arguments":{"run":run.id}},
     })

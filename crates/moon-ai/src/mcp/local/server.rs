@@ -214,7 +214,7 @@ async fn exchange(
     };
     let delivery = Delivery::of(&request);
     let reply = match request {
-        Request::Discover => Reply::Ok(discovery(&access)),
+        Request::Discover => Reply::Ok(discovery(&access, host.client.0.host.sets.is_some())),
         Request::Describe { name } => match lookup(&name, tools::can_act(&access)) {
             Ok(tool) => Reply::Ok(
                 json!({"name":tool.name,"description":tool.description,"arguments":tool.input_schema}),
@@ -233,7 +233,7 @@ async fn exchange(
 }
 
 /// The caller's cores and scopes. The single-core fields are kept for existing clients.
-fn discovery(access: &[CoreAccess]) -> Value {
+fn discovery(access: &[CoreAccess], has_sets: bool) -> Value {
     let cores: Vec<_> = access
         .iter()
         .map(|entry| json!({"core":entry.core.to_string(),"scopes":entry.scopes}))
@@ -242,7 +242,7 @@ fn discovery(access: &[CoreAccess]) -> Value {
         "access":cores,
         "request_bytes":REQUEST_ENVELOPE_BYTES, "arguments_bytes":TOOL_ARGUMENT_BYTES,
         "reply_bytes":REPLY_BYTES,
-        "operations":tools::visible_tools(tools::can_act(access))
+        "operations":tools::visible_tools(has_sets, tools::can_act(access))
             .map(|tool| tool.name.as_ref()).collect::<Vec<_>>(),
     });
     if let [entry] = cores.as_slice() {
@@ -260,7 +260,8 @@ fn lookup(name: &str, can_act: bool) -> std::result::Result<&'static Tool, Reply
             "action requires a scope absent from this authorization",
         ));
     }
-    tools::visible_tools(can_act)
+    // A tool this host has nothing for says so itself when it is called.
+    tools::visible_tools(true, can_act)
         .find(|tool| tool.name == name)
         .ok_or_else(|| error("unknown_operation", "use discover for available operations"))
 }

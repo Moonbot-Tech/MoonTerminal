@@ -96,6 +96,19 @@ fn long_fives(
     Some(out)
 }
 
+/// A market's five-minute candles before a moment, as a run over a tape from there is given them; none
+/// where there is no store or it does not answer. Blocks on the cache's worker.
+pub fn candles_before(
+    cache: Option<&KlineCache>,
+    exchange_key: &str,
+    market: &str,
+    from_ms: i64,
+) -> Vec<ChartCandle> {
+    let read = |cache| History::read(cache, exchange_key, market, None, (from_ms, from_ms));
+    let read = cache.and_then(|cache| read(cache).ok());
+    read.map(|history| history.coin).unwrap_or_default()
+}
+
 /// The candles a run over each of a market's tapes would go without: none where there are as many
 /// closed ones before the tape as fill the longest window a strategy reads, by the very rows
 /// [`History::read`] gives a run. Look-backs that overlap are read once. Blocks on the cache's

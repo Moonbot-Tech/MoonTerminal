@@ -1,7 +1,7 @@
 _version: 1
 ai_access.title: "Truy cập AI"
 ai_access.keywords: "ai mcp claude chatgpt gemini cursor quyền ứng dụng kết nối"
-ai_access.read_only: "Chỉ đọc: AI không thể giao dịch hay đổi cài đặt."
+ai_access.read_only: "AI không thể giao dịch hay đổi cài đặt. AI có thể thay đổi các bộ backtest."
 ai_access.enabled: "AI được đọc các core của tôi khi MoonTerminal đang mở"
 ai_access.look_again: "Tìm lại"
 ai_access.looking: "Đang tìm ứng dụng…"

@@ -41,7 +41,9 @@ mod conditions;
 mod cutter;
 mod fives;
 mod windows;
+mod within;
 
+pub use conditions::{AROUND_MAX_MIN, WITHIN_MAX_S};
 pub use conditions::{Bounds, Conditions, Range, RangeWindow, Shot, Turnover, TurnoverWindow};
 pub use cutter::{Cutter, Piece, Refused, Summary, WentBack};
 pub use fives::FiveFold;
