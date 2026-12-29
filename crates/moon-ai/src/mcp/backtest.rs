@@ -200,8 +200,9 @@ pub(super) fn request(
 fn no_library(cause: &InstallError) -> anyhow::Error {
     match cause {
         InstallError::NotInstalled => anyhow::anyhow!(
-            "the backtest library is not installed. The user installs it once in MoonTerminal: \
-             Analytics, the strategy tuner, page Backtest, button Install"
+            "the backtest library is not installed. MoonTerminal downloads it when the user opens \
+             Analytics, the strategy tuner, page Backtest; if that download fails, the page has a \
+             button to try again"
         ),
         cause => anyhow::anyhow!("the backtest library did not load: {cause}"),
     }

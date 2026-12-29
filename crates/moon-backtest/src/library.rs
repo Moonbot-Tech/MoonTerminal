@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! 20261223014642/current.txt        the signed description, as it was served
-//! 20261223014642/MoonBacktest.dll   the file it describes
+//! 20261223014642/MoonBacktest.dll   the file it describes, under this platform's name
 //! working                           the build that loaded last
 //! ```
 
@@ -28,8 +28,14 @@ mod manifest;
 
 use manifest::Manifest;
 
-/// Where Moonbot publishes the library.
-const CHANNEL: &str = "https://api.moon-bot.com/files/backtest/v1/";
+/// Where Moonbot publishes the library for this platform.
+///
+/// Apple silicon has a channel of its own, with its own build numbers; Windows and Linux share one.
+const CHANNEL: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    "https://api.moon-bot.com/files/backtest/v1/macos-arm64/"
+} else {
+    "https://api.moon-bot.com/files/backtest/v1/"
+};
 
 /// The published description, on the server and beside each installed build.
 const MANIFEST_FILE: &str = "current.txt";
@@ -37,7 +43,7 @@ const MANIFEST_FILE: &str = "current.txt";
 /// The file naming the build that loaded last.
 const WORKING_FILE: &str = "working";
 
-/// Ceiling of a description; the published one is 342 bytes.
+/// Ceiling of a description; the longest published one is 342 bytes.
 const MANIFEST_LIMIT: u64 = 4096;
 
 /// The key Moonbot signs descriptions with.
@@ -57,6 +63,8 @@ const LIBRARY_FILE: Option<&str> = if cfg!(all(windows, target_arch = "x86_64"))
     target_arch = "x86_64"
 )) {
     Some("libMoonBacktest.so")
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some("libMoonBacktest.dylib")
 } else {
     None
 };

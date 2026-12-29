@@ -12,6 +12,11 @@ MoonBacktest.dll 6440006 766444688fa0899b04b3b5ae875ceba532d5db7dc9e636d372a9e39
 libMoonBacktest.so 10394128 b972dbe2cc137c2ccf6d168a9e3396e195e1025e74b753488da68a34350f50d4\n\
 9bc05078d5911504becb8f8475d38bf3b74788155628213d5caf3dfcb1037c581455e829196f0f0ee571946be1628367aafdeb8c3107c5875df234ab9f74e00e\n";
 
+/// What Moonbot published for Apple silicon on 2026-12-29, byte for byte: one file, not two.
+const PUBLISHED_MAC: &[u8] = b"MoonBacktest 1 20261229200218\n\
+libMoonBacktest.dylib 6211960 ffb77bbe685303a844f91e3447a5122f81c4f7085c585eb7b8743615af5f661f\n\
+93e384f0e496ae296e9708b20acc08708ca684b52c2f426a9e83bd9ad8c4bf6333cfdab40bae26e337acb7bf634c1cc91e42289d8157dec2c2eebbf1860c6a00\n";
+
 /// The signer of the builds these tests publish.
 fn signer() -> SigningKey {
     SigningKey::from_bytes(&[7; 32])
@@ -22,18 +27,35 @@ fn digits(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Sign three lines the way Moonbot does.
+/// Sign the lines the way Moonbot does.
 fn signed(body: &str) -> Vec<u8> {
     let signature = signer().sign(body.as_bytes());
     format!("{body}{}\n", digits(&signature.to_bytes())).into_bytes()
 }
 
-/// A description of one build whose two files hold the same bytes.
-fn description(build: &str, file: &[u8]) -> Vec<u8> {
+/// The two files of the channel Windows and Linux share.
+const PAIR: &[&str] = &["MoonBacktest.dll", "libMoonBacktest.so"];
+
+/// The one file of the channel Apple silicon has to itself.
+const MAC: &[&str] = &["libMoonBacktest.dylib"];
+
+/// The files this platform's own channel lists.
+fn listed() -> &'static [&'static str] {
+    if LIBRARY_FILE == Some(MAC[0]) {
+        MAC
+    } else {
+        PAIR
+    }
+}
+
+/// A description of one build whose files, all of the same bytes, go by these names.
+fn description(build: &str, names: &[&str], file: &[u8]) -> Vec<u8> {
     let (size, sha) = (file.len(), digits(&Sha256::digest(file)));
-    signed(&format!(
-        "MoonBacktest 1 {build}\nMoonBacktest.dll {size} {sha}\nlibMoonBacktest.so {size} {sha}\n"
-    ))
+    let mut body = format!("MoonBacktest 1 {build}\n");
+    for name in names {
+        body += &format!("{name} {size} {sha}\n");
+    }
+    signed(&body)
 }
 
 /// A server whose answers a test changes, counting the library files it gave out.
@@ -47,7 +69,7 @@ struct Server {
 impl Server {
     /// Offer a build; `file` is what is served for it.
     fn offer(&self, build: &str, described: &[u8], file: &[u8]) {
-        *self.manifest.lock().unwrap() = description(build, described);
+        *self.manifest.lock().unwrap() = description(build, listed(), described);
         *self.file.lock().unwrap() = file.to_vec();
     }
 
@@ -91,28 +113,64 @@ fn moonbots_own_description_verifies_with_the_built_in_key() {
     assert_eq!(manifest.build.to_string(), "20261223014642");
     assert_eq!(manifest.file("MoonBacktest.dll").unwrap().size, 6_440_006);
     assert!(manifest.file("libMoonBacktest.dylib").is_none());
+
+    let manifest = Manifest::verified(PUBLISHED_MAC, &PUBLISHER_KEY).expect("signed by Moonbot");
+    assert_eq!(manifest.build.to_string(), "20261229200218");
+    assert_eq!(
+        manifest.file("libMoonBacktest.dylib").unwrap().size,
+        6_211_960
+    );
+
+    // Blank lines after the signature are not signed and change nothing.
+    let blank = [PUBLISHED_MAC, b"\n"].concat();
+    assert_eq!(
+        Manifest::verified(&blank, &PUBLISHER_KEY).unwrap(),
+        manifest
+    );
+}
+
+/// No CI job runs these tests on a Mac, so the one-file shape goes through an install here.
+#[test]
+fn a_channel_with_one_file_installs_like_the_one_with_two() {
+    let Some(name) = LIBRARY_FILE else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let server = Arc::new(Server::default());
+    let installer = server.installer(dir.path());
+    server.offer(NEW, b"library", b"library");
+    *server.manifest.lock().unwrap() = description(NEW, &[name], b"library");
+    let build = Build::parse(NEW).unwrap();
+    assert!(matches!(installer.update(&|_| {}), Ok(Update::Installed(b)) if b == build));
+    assert_eq!(installer.newest(), Some(build));
+    assert!(matches!(installer.update(&|_| {}), Ok(Update::Current(b)) if b == build));
+    assert_eq!(server.downloads.load(Ordering::Relaxed), 1);
 }
 
 #[test]
 fn a_description_changed_anywhere_is_refused() {
-    // One digit of the hash; the line endings; another key.
-    let changed = String::from_utf8(PUBLISHED.to_vec())
-        .unwrap()
-        .replace("7664446", "7664447");
-    let crlf = String::from_utf8(PUBLISHED.to_vec())
-        .unwrap()
-        .replace('\n', "\r\n");
-    for raw in [changed.as_bytes(), crlf.as_bytes()] {
+    let other = signer().verifying_key().to_bytes();
+    for (published, sha, forged) in [
+        (PUBLISHED, "7664446", "7664447"),
+        (PUBLISHED_MAC, "ffb77bb", "ffb77bc"),
+    ] {
+        let text = String::from_utf8(published.to_vec()).unwrap();
+        // One digit of the hash; the line endings; a file line added; another key.
+        let changed = text.replace(sha, forged);
+        let crlf = text.replace('\n', "\r\n");
+        let signature = text.trim_end().rfind('\n').unwrap() + 1;
+        let mut longer = text.clone();
+        longer.insert_str(signature, &format!("extra 1 {}\n", "0".repeat(64)));
+        for raw in [&changed, &crlf, &longer] {
+            assert_ne!(*raw, text);
+            assert!(matches!(
+                Manifest::verified(raw.as_bytes(), &PUBLISHER_KEY),
+                Err(InstallError::Signature)
+            ));
+        }
         assert!(matches!(
-            Manifest::verified(raw, &PUBLISHER_KEY),
+            Manifest::verified(published, &other),
             Err(InstallError::Signature)
         ));
     }
-    let other = signer().verifying_key().to_bytes();
-    assert!(matches!(
-        Manifest::verified(PUBLISHED, &other),
-        Err(InstallError::Signature)
-    ));
 }
 
 #[test]
@@ -173,7 +231,10 @@ fn a_build_is_downloaded_once_and_repaired_when_damaged() {
     assert!(matches!(update, Ok(Update::Installed(b)) if b == build));
     let last = *seen.lock().unwrap().last().unwrap();
     assert_eq!((last.received, last.total), (200_000, 200_000));
-    assert_eq!(files(&dir.path().join(NEW)), [name, MANIFEST_FILE]);
+    // The library's name stands on either side of the description's, by platform.
+    let mut both = [name, MANIFEST_FILE];
+    both.sort_unstable();
+    assert_eq!(files(&dir.path().join(NEW)), both);
 
     assert!(matches!(
         installer.update(&|_| {}),

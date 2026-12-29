@@ -198,7 +198,7 @@ impl TicksAxis {
     }
 
     /// Where what the axis computes with stands. The model is part of the terminal and always
-    /// there; the backtest's library is installed by the user.
+    /// there; the backtest's library is installed by its page.
     pub(in crate::analytics::tuner) fn engine(self) -> EngineState {
         match self {
             Self::Model => EngineState::Ready,

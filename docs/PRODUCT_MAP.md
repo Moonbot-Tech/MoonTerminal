@@ -255,8 +255,8 @@ on held-out data, writing thresholds back into the core's strategy (optionally r
 request, for the selected strategies alone), and a Backtest axis: Moonbot's own backtest runs the
 whole strategy over the recorded tapes of a period, whoever traded on them, as it stands and as
 V1, coin by coin and tape by tape on a chart and in total, over saved sets of tapes (conditions and
-hand-picked collections), and searches any field of it (the library is installed
-from the page by a button); a set can be downloaded from the exchanges that give past trades,
+hand-picked collections), and searches any field of it (the library downloads
+itself when the page is first opened); a set can be downloaded from the exchanges that give past trades,
 keeping everything or only the pieces that meet conditions on price and volume, in the background
 and with its progress in the status bar; the sets unfold into a table with what each collection
 weighs and what deleting it frees, where pieces are picked out by the same conditions and tapes

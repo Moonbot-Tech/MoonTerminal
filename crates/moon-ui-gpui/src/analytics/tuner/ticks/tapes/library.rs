@@ -1,4 +1,4 @@
-//! Moonbot's library in this process: looked for once, downloaded only when the user asks, one
+//! Moonbot's library in this process: looked for once, downloaded when its page first needs it, one
 //! copy loaded, and the installed one kept current quietly.
 //!
 //! The library is the process's, not a window's: a download runs on while the page is closed, and
@@ -237,8 +237,8 @@ pub(crate) fn look() {
     }
 }
 
-/// Download the published library and load it: the user's own press, and the only way it gets on
-/// this computer.
+/// Download the published library and load it, the only way it gets on this computer: asked for by
+/// the page that lacks it ([`AnalyticsView::watch_engine`]) and by its button.
 fn download() {
     let from = |stand: &Stand| match stand {
         Stand::NotInstalled => true,
@@ -267,7 +267,7 @@ fn download() {
 }
 
 /// Keep an installed library current for as long as the terminal runs: at the start and every six
-/// hours after. Until the user has installed it nothing is asked of the network.
+/// hours after. Until the "Backtest" page has installed it nothing is asked of the network.
 pub(crate) fn keep_current() {
     let spawned = std::thread::Builder::new()
         .name("backtest-update".into())
@@ -305,9 +305,17 @@ impl AnalyticsView {
         cx.notify();
     }
 
-    /// Follow a library that is on its way, repainting as it moves. Called from every paint of the page: one watch per window, none once the
-    /// library stands still.
+    /// Install a library this computer lacks and follow one that is on its way, repainting as it
+    /// moves. Called from every paint of the page: one watch per window, none once the library
+    /// stands still.
+    ///
+    /// The page installs by itself once a process: a try that fails stands as [`Stand::Failed`],
+    /// and the button is what tries again. The chart bench stays off the network and keeps the
+    /// button for the first install too.
     pub(in crate::analytics::tuner::ticks) fn watch_engine(&mut self, cx: &mut Context<Self>) {
+        if matches!(stand(), Stand::NotInstalled) && moon_core::fixture::active().is_none() {
+            download();
+        }
         let moving = |state: &EngineState| {
             matches!(state, EngineState::Opening | EngineState::Downloading(_))
         };

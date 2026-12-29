@@ -623,7 +623,10 @@ of a market's stored prints; the report's trades on it are its badges and decide
 parameters, V1, the ranges, the search and the write are the ones of Entry/Exit, over a second state
 (`PerAxis<TicksState>`, `analytics_backtest`); the list, the figures and the reads are its own.
 
-- Nothing is downloaded until the user presses Install on the page. An installed library is
+- The library is downloaded when the page is first opened without one; a download that failed is
+  tried again by the page's button or by the next start. The chart bench (`--fixture`) stays off the
+  network and downloads on the button alone. Apple silicon has a channel of its own (`CHANNEL`), whose
+  signed description names one file where that of Windows and Linux names two. An installed library is
   checked for a newer build at the start and every six hours; one that is found is loaded by the
   next start, a loaded library is never replaced. The page lists the tape that is on disk;
   besides what the terminal records itself, more comes by an order in its download window
