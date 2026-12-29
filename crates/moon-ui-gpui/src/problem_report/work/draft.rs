@@ -127,7 +127,7 @@ impl Draft<'_> {
         self.send
             .send(Update::Offers(
                 self.edits.rev,
-                self.shots.iter().map(|s| s.offer.clone()).collect(),
+                shots::offers(&self.shots),
                 self.edits.include.clone(),
             ))
             .ok()

@@ -120,11 +120,82 @@ pub(super) fn host(cx: &App) -> Option<(Entity<Backend>, Option<u32>)> {
 /// Before a retake even the set of windows must be read afresh.
 pub(super) struct Candidate {
     pub handle: AnyWindowHandle,
+    #[cfg(any(windows, target_os = "macos"))]
+    pub identity: Identity,
     pub shot: Shot,
     pub title: String,
+    /// Only the editor uses this name, never the strip or the report facts.
+    pub group: Option<String>,
     pub strip: super::super::picture::Strip,
     pub chart: Option<ChartAtPress>,
     pub refusal: Option<NoPicture>,
+}
+
+type ChartTarget = ((u64, String), Option<usize>);
+
+/// Keep the canonical market and venue discriminator even when their display names coincide.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Identity {
+    chart: Option<ChartTarget>,
+    trade: Option<(u64, i64)>,
+    venue: Option<moon_core::feed::ExchangeId>,
+}
+
+impl Identity {
+    /// A menu may select one pane at the press. Verification always reads the live target.
+    pub fn read(b: &Backend, id: gpui::WindowId, pressed: Option<ChartTarget>, cx: &App) -> Self {
+        let trade = b
+            .trade_windows
+            .iter()
+            .find(|(_, w)| w.window_id() == id)
+            .map(|(key, _)| *key);
+        let chart =
+            if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
+                b.preset_charts
+                    .get(group)
+                    .filter(|_| !b.is_auto_overview_scope(group))
+                    .and_then(|hosts| hosts.report_target(b, id, pressed, cx))
+            } else if let Some((group, w)) = b
+                .detached_chart_windows
+                .iter()
+                .find(|(_, w)| w.window_id() == id)
+                && !b.is_auto_overview_scope(group)
+            {
+                pressed
+                    .map(|(market, _)| market)
+                    .or_else(|| {
+                        let root = w.read(cx).ok()?;
+                        let view = root
+                            .view()
+                            .clone()
+                            .downcast::<crate::chart_tabs::DetachedChartHost>()
+                            .ok()?;
+                        view.read(cx).report_market(cx)
+                    })
+                    .map(|market| (market, None))
+            } else {
+                None
+            };
+        let core = trade
+            .map(|(uid, _)| uid)
+            .or_else(|| chart.as_ref().map(|((uid, _), _)| *uid));
+        let venue = core.and_then(|uid| b.session.core_venues().get(&uid).map(|v| v.id));
+        Self {
+            chart,
+            trade,
+            venue,
+        }
+    }
+
+    /// A stamped frame is insufficient proof when its subject changed after inventory.
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub fn verify(&self, live: &Self) -> Result<(), NoPicture> {
+        if self == live {
+            Ok(())
+        } else {
+            Err(NoPicture::Stale)
+        }
+    }
 }
 
 /// Retakes use the selection visible now, independent of the original menu.
@@ -169,7 +240,6 @@ pub(super) fn inventory_at(
                 Some((
                     window.display(cx).map(|d| d.id()),
                     native_scale(window.scale_factor(), window.content_zoom()),
-                    !moon_ui::MoonPalette::active(cx).is_light(),
                 )),
             )
         }) else {
@@ -178,26 +248,44 @@ pub(super) fn inventory_at(
         // Use the owning registry for translated labels, including minimized windows.
         let b = backend.read(cx);
         let id = handle.window_id();
-        let title = if b.group_windows.values().any(|w| w.window_id() == id) {
-            rust_i18n::t!("problem_report.main_window").to_string()
-        } else if let Some(((_, name), _)) = b
-            .detached_panel_windows
-            .iter()
-            .find(|(_, w)| w.window_id() == id)
-        {
-            crate::persistence::panel_meta::panel_title(name).to_string()
-        } else {
-            title
-        };
-        let Some((display, scale, dark)) = geometry else {
+        let (title, group) =
+            if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
+                (
+                    rust_i18n::t!("problem_report.main_window").to_string(),
+                    Some(group.clone()),
+                )
+            } else if let Some(((group, name), _)) = b
+                .detached_panel_windows
+                .iter()
+                .find(|(_, w)| w.window_id() == id)
+            {
+                (
+                    crate::persistence::panel_meta::panel_title(name).to_string(),
+                    Some(group.clone()),
+                )
+            } else {
+                let group = b
+                    .detached_chart_windows
+                    .iter()
+                    .find(|(_, w)| w.window_id() == id)
+                    .map(|(group, _)| group.clone());
+                (title, group)
+            };
+        let theme = b.preview.as_ref().unwrap_or(&b.config).ui_theme_mode;
+        let labels = super::super::picture::Labels::new(&rust_i18n::locale());
+        let Some((display, scale)) = geometry else {
             candidates.push(Candidate {
                 handle,
+                #[cfg(any(windows, target_os = "macos"))]
+                identity: Identity::default(),
                 shot: Shot(handle.window_id().as_u64()),
                 title,
+                group,
                 strip: super::super::picture::Strip {
                     core: None,
                     exchange: None,
-                    dark: false,
+                    theme,
+                    labels,
                     taken_ms: 0,
                 },
                 chart: None,
@@ -209,12 +297,6 @@ pub(super) fn inventory_at(
         if let (Some(id), Some(scale)) = (display, scale) {
             scales.insert(id, scale);
         }
-        let own = b
-            .trade_windows
-            .iter()
-            .find(|(_, w)| w.window_id() == id)
-            .map(|((uid, _), _)| *uid);
-        let mut chart = None;
         let pressed = match origin {
             Some(input::Origin::OrderRow { order, .. }) if Some(handle) == front => {
                 order.chart_market.as_ref().map(|market| {
@@ -227,45 +309,28 @@ pub(super) fn inventory_at(
             }
             _ => None,
         };
+        let identity = Identity::read(b, id, pressed, cx);
+        let own = identity.trade.map(|(uid, _)| uid);
+        let chart = identity
+            .chart
+            .clone()
+            .and_then(|(market, copy)| facts::chart(b, market, copy));
         let public =
             if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
                 if main.is_none() {
                     main = display;
                 }
-                if !b.is_auto_overview_scope(group) {
-                    chart = b
-                        .preset_charts
-                        .get(group)
-                        .and_then(|hosts| hosts.report_target(b, id, pressed, cx))
-                        .and_then(|(market, copy)| facts::chart(b, market, copy));
-                }
                 if Some(handle) == front {
                     picked = b.scoped_trade_core(group);
                 }
                 facts::window_source(b, id)
-            } else if let Some((group, w)) = b
+            } else if let Some((group, _)) = b
                 .detached_chart_windows
                 .iter()
                 .find(|(_, w)| w.window_id() == id)
             {
-                if !b.is_auto_overview_scope(group) {
-                    chart = pressed
-                        .map(|(market, _)| market)
-                        .or_else(|| {
-                            w.read(cx)
-                                .ok()
-                                .and_then(|root| {
-                                    root.view()
-                                        .clone()
-                                        .downcast::<crate::chart_tabs::DetachedChartHost>()
-                                        .ok()
-                                })
-                                .and_then(|view| view.read(cx).report_market(cx))
-                        })
-                        .and_then(|market| facts::chart(b, market, None));
-                    if Some(handle) == front {
-                        picked = b.scoped_trade_core(group);
-                    }
+                if !b.is_auto_overview_scope(group) && Some(handle) == front {
+                    picked = b.scoped_trade_core(group);
                 }
                 input::Window::Other
             } else if let Some((_, w)) = b.trade_windows.iter().find(|(_, w)| w.window_id() == id) {
@@ -293,11 +358,15 @@ pub(super) fn inventory_at(
         let refusal = eligible.err();
         candidates.push(Candidate {
             handle,
+            #[cfg(any(windows, target_os = "macos"))]
+            identity,
             title,
+            group,
             strip: super::super::picture::Strip {
                 core: shown,
                 exchange: shown.and_then(|id| facts::exchange(b, id)),
-                dark,
+                theme,
+                labels,
                 taken_ms: 0,
             },
             shot: Shot(id.as_u64()),
@@ -347,3 +416,6 @@ pub(super) fn native_scale(combined: f32, zoom: f32) -> Option<f32> {
     let scale = combined / zoom;
     (scale.is_finite() && scale > 0.).then_some(scale)
 }
+
+#[cfg(test)]
+mod tests;

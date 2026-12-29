@@ -107,7 +107,6 @@ fn caption_follows_the_pictured_window_on_retake() {
         copy: None,
         core: 5,
         coin: "XALPHA".into(),
-        updated: None,
         absent: vec![],
         retaken_ms: None,
     };
@@ -537,8 +536,9 @@ fn drive(
 
 /// Inject an already verified surface without opening a native window.
 #[cfg(any(windows, target_os = "macos"))]
-fn synthetic_shots(at: i64) -> Vec<shots::ShotBody> {
+pub(super) fn synthetic_shots(at: i64) -> Vec<shots::ShotBody> {
     use crate::problem_report::{covers::CoverMap, picture::Body};
+    crate::test_locale::warm();
     let image = image::RgbImage::from_pixel(600, 60, image::Rgb([58, 64, 76]));
     let map = CoverMap {
         width: 600,
@@ -554,11 +554,13 @@ fn synthetic_shots(at: i64) -> Vec<shots::ShotBody> {
             core: Some(1),
             exchange: None,
             taken_ms: at,
-            dark: false,
+            theme: moon_core::config::UiThemeMode::Light,
+            labels: crate::problem_report::picture::Labels::new("ru"),
         },
     )
     .expect("fixture geometry");
     vec![shots::ShotBody {
+        group: None,
         offer: Offer {
             shot: Shot(4),
             title: "Test".into(),
@@ -734,6 +736,7 @@ fn retake_preserves_closed_and_included_windows() {
                     1 => synthetic_shots(300),
                     2 => vec![],
                     _ => vec![shots::ShotBody {
+                        group: None,
                         offer: Offer {
                             shot: Shot(4),
                             title: "Test".into(),

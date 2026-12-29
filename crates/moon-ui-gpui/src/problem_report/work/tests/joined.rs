@@ -200,7 +200,8 @@ fn broken_caption_still_saves_text() {
                                         core: None,
                                         exchange: None,
                                         taken_ms: at,
-                                        dark: false,
+                                        theme: moon_core::config::UiThemeMode::Light,
+                                        labels: crate::problem_report::picture::Labels::new("ru"),
                                     },
                                 )
                                 .unwrap(),

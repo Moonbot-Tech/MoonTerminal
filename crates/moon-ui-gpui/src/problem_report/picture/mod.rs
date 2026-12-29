@@ -4,14 +4,54 @@ use super::{
     model::Picture,
 };
 use image::{ImageEncoder, Rgb, RgbImage, codecs::png::PngEncoder};
+use moon_core::config::UiThemeMode;
 use moon_core::problem_report::compose::CleanWords;
+use rust_i18n::t;
+
+/// Resolve translations on the UI thread, before the worker can see another language.
+pub(super) struct Labels {
+    core: String,
+    strategy: String,
+    group: String,
+    preset: String,
+    unknown: String,
+    more: String,
+}
+
+impl Labels {
+    /// Only numeric public identifiers are substituted after capture.
+    pub(super) fn new(locale: &str) -> Self {
+        Self {
+            core: t!("problem_report.core", locale = locale, uid = "")
+                .trim_end()
+                .to_owned(),
+            strategy: t!("problem_report.picture.strategy", locale = locale).into_owned(),
+            group: t!("problem_report.picture.group", locale = locale).into_owned(),
+            preset: t!("problem_report.picture.preset", locale = locale).into_owned(),
+            unknown: t!("problem_report.picture.unknown", locale = locale).into_owned(),
+            more: format!("… ({})", t!("problem_report.picture.more", locale = locale)),
+        }
+    }
+
+    /// No trader-supplied text can become a replacement label.
+    fn alias(&self, kind: Kind) -> Option<String> {
+        Some(match kind {
+            Kind::Name(Alias::Core(id)) => format!("{} {id}", self.core),
+            Kind::Name(Alias::Strategy(id)) => format!("{} {id}", self.strategy),
+            Kind::Name(Alias::Group) => self.group.clone(),
+            Kind::Name(Alias::Preset) => self.preset.clone(),
+            Kind::Whole | Kind::Sum => return None,
+        })
+    }
+}
 
 /// Public facts of the pictured window, frozen independently of the report's opening window.
 pub struct Strip {
     pub core: Option<u64>,
     pub exchange: Option<String>,
     pub taken_ms: i64,
-    pub dark: bool,
+    pub theme: UiThemeMode,
+    pub(super) labels: Labels,
 }
 
 /// Opaque screenshot colours. An alias can carry ink, a sum or free text never does.
@@ -28,24 +68,39 @@ struct Colors {
 impl Strip {
     /// Use the captured theme even if the user switches it while editing the description.
     fn colors(&self) -> Colors {
-        if self.dark {
-            Colors {
+        match self.theme {
+            UiThemeMode::Graphite => Colors {
+                name: [75, 80, 87],
+                muted: [107, 114, 123],
+                paper: [70, 75, 82],
+                line: [86, 91, 98],
+                ink: [241, 238, 232],
+                quiet: [194, 190, 182],
+            },
+            UiThemeMode::Obsidian => Colors {
+                name: [23, 26, 31],
+                muted: [58, 63, 71],
+                paper: [23, 26, 31],
+                line: [37, 41, 47],
+                ink: [236, 232, 224],
+                quiet: [168, 161, 150],
+            },
+            UiThemeMode::Dark | UiThemeMode::DarkExperimental => Colors {
                 name: [38, 41, 47],
                 muted: [74, 80, 90],
                 paper: [34, 37, 43],
                 line: [47, 51, 56],
                 ink: [232, 228, 220],
                 quiet: [168, 161, 150],
-            }
-        } else {
-            Colors {
+            },
+            UiThemeMode::Light | UiThemeMode::LightExperimental => Colors {
                 name: [238, 242, 246],
                 muted: [195, 204, 213],
                 paper: [255, 255, 255],
                 line: [213, 219, 225],
                 ink: [23, 32, 42],
                 quiet: [95, 107, 120],
-            }
+            },
         }
     }
 
@@ -58,27 +113,13 @@ impl Strip {
         let clock = time.get(..8)?;
         let mut prefix = String::new();
         if let Some(core) = self.core {
-            prefix = format!("Ядро {core} · ");
-            if let Some(exchange) = self.exchange.as_deref().filter(|s| !s.is_empty()) {
-                prefix.push_str(exchange);
-                prefix.push_str(" · ");
-            }
+            let exchange = self.exchange.as_deref().unwrap_or(&self.labels.unknown);
+            prefix = format!("{} {core} · {exchange} · ", self.labels.core);
         }
         Some(format!(
             "{prefix}{day}.{month}.{year} {clock} UTC · {version}"
         ))
     }
-}
-
-/// No free text can become a replacement label.
-fn alias(kind: Kind) -> Option<String> {
-    Some(match kind {
-        Kind::Name(Alias::Core(id)) => format!("Ядро {id}"),
-        Kind::Name(Alias::Strategy(id)) => format!("Стратегия {id}"),
-        Kind::Name(Alias::Group) => "Группа".into(),
-        Kind::Name(Alias::Preset) => "Свой пресет".into(),
-        Kind::Whole | Kind::Sum => return None,
-    })
 }
 
 /// Native clipping is unnecessary because the tile is copied only within the given space.
@@ -130,7 +171,7 @@ impl Body {
                     image.put_pixel(x, y, Rgb(fill));
                 }
             }
-            if let Some(label) = alias(p.kind) {
+            if let Some(label) = strip.labels.alias(p.kind) {
                 let px = ((12. * map.scale).round() as u32).min(h * 3 / 4).max(1);
                 if let Some(tile) = text(&label, px, fill, colors.ink, false)
                     && tile.width() <= w
@@ -173,9 +214,12 @@ impl Body {
         let mut word_px = size(22.);
         let lines = loop {
             let paint = |line: &str| text(line, word_px, colors.paper, colors.ink, true);
-            if let Some(lines) = wrap(words.map_or("", CleanWords::text), available, |s| {
-                Some(paint(s)?.width())
-            }) {
+            if let Some(lines) = wrap(
+                words.map_or("", CleanWords::text),
+                available,
+                &self.strip.labels.more,
+                |s| Some(paint(s)?.width()),
+            ) {
                 break lines
                     .iter()
                     .map(|line| paint(line))
@@ -241,8 +285,12 @@ impl Body {
 }
 
 /// Reserve space for the full-report cue before fitting a truncated second line.
-fn wrap(words: &str, width: u32, measure: impl Fn(&str) -> Option<u32>) -> Option<Vec<String>> {
-    const MORE: &str = "… (полностью в отчёте)";
+fn wrap(
+    words: &str,
+    width: u32,
+    more: &str,
+    measure: impl Fn(&str) -> Option<u32>,
+) -> Option<Vec<String>> {
     let flat = words.split_whitespace().collect::<Vec<_>>().join(" ");
     let shortened = flat.chars().count() > 210;
     let mut rest: &str = if shortened {
@@ -256,7 +304,7 @@ fn wrap(words: &str, width: u32, measure: impl Fn(&str) -> Option<u32>) -> Optio
             break;
         }
         let full = if shortened {
-            format!("{rest}{MORE}")
+            format!("{rest}{more}")
         } else {
             rest.to_owned()
         };
@@ -264,7 +312,7 @@ fn wrap(words: &str, width: u32, measure: impl Fn(&str) -> Option<u32>) -> Optio
             lines.push(full);
             break;
         }
-        let suffix = if line == 1 { MORE } else { "" };
+        let suffix = if line == 1 { more } else { "" };
         let ends: Vec<_> = rest
             .char_indices()
             .map(|(i, ch)| i + ch.len_utf8())
@@ -278,8 +326,8 @@ fn wrap(words: &str, width: u32, measure: impl Fn(&str) -> Option<u32>) -> Optio
                 hi = mid;
             }
         }
-        if line == 1 && lo == 0 && measure(MORE)? <= width {
-            lines.push(MORE.into());
+        if line == 1 && lo == 0 && measure(more)? <= width {
+            lines.push(more.into());
             break;
         }
         let mut n = *ends.get(lo.checked_sub(1)?)?;

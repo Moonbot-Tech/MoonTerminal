@@ -93,6 +93,66 @@ fn session_names_survive_rechecks_and_replacement() {
     );
 }
 
+/// Group names belong only on the editor's duplicate chips. Changing a group must not
+/// change the exported PNG, the composed text or the worker's entry diagnostic.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn group_suffixes_are_local_to_duplicate_offers() {
+    use super::super::tests::synthetic_shots;
+    crate::test_support::fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::group_suffixes_are_local_to_duplicate_offers"
+        ),
+        0,
+        |backend, cx| {
+            let make = |id, group: &str| {
+                let mut shot = synthetic_shots(1).pop().unwrap();
+                shot.offer.shot = Shot(id);
+                shot.group = Some(group.to_owned());
+                shot
+            };
+            let mut list = vec![make(4, "UNIT_01")];
+            assert_eq!(shots::offers(&list)[0].title, "Test");
+            list.push(make(5, "UNIT_02"));
+            let original = list[0].body.as_ref().unwrap().caption(None).unwrap();
+            let (_commands, recv) = std::sync::mpsc::channel();
+            let (send, updates) = updates();
+            let mut worker = Draft::new(recv, send, list);
+            worker.initial_offers().unwrap();
+            let Update::Offers(_, offers, _) = updates.try_recv().unwrap() else {
+                panic!("no offers")
+            };
+            assert_eq!(offers[0].title, "Test · UNIT_01");
+            assert_eq!(offers[1].title, "Test · UNIT_02");
+            assert_eq!(
+                offers[0].picture.as_ref().unwrap().as_ref().unwrap().png,
+                original.png
+            );
+            let press = Press {
+                at: 1,
+                pressed: Instant::now(),
+                core: None,
+                coin: None,
+                from: None,
+                origin: moon_core::problem_report::input::Origin::StatusBar,
+            };
+            let (_, snapshot) = collect_press(press, &backend, None, cx);
+            assert_eq!(entry(&snapshot.input.origin), "status bar");
+            worker.snapshot = Some(snapshot);
+            let mut cleaner = Cleaner::new(Default::default()).unwrap();
+            worker.compose(&mut cleaner, &[]).unwrap();
+            assert!(!worker.preview.as_ref().unwrap().text.contains("UNIT_"));
+            worker.shots.push(make(6, "UNIT_02"));
+            worker.shots.push(make(7, ""));
+            let offers = shots::offers(&worker.shots);
+            assert_eq!(offers[1].title, "Test · #2");
+            assert_eq!(offers[2].title, "Test · #3");
+            assert_eq!(offers[3].title, "Test · #4");
+        },
+    );
+}
+
 /// The first cleaned section must be readable before the next core finishes.
 pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     let (_commands, recv) = std::sync::mpsc::channel();

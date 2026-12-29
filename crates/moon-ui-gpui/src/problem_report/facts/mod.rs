@@ -36,7 +36,6 @@ pub(super) struct ChartAtPress {
     pub copy: Option<usize>,
     pub retaken_ms: Option<i64>,
     pub coin: String,
-    pub updated: Option<i64>,
     pub core: u64,
     pub absent: Vec<u64>,
 }
@@ -51,7 +50,8 @@ impl ChartAtPress {
             retaken_ms: self.retaken_ms,
             absent: self.absent.clone(),
             coin: Some(self.coin.clone()),
-            updated_ms: self.updated,
+            // The store timestamps the entire core. A different market can move that clock.
+            updated_ms: None,
         }
     }
 }
@@ -115,11 +115,23 @@ fn core(b: &Backend, s: &ServerConfig) -> (CoreFacts, CoreSource) {
     (facts, source)
 }
 
-/// The strip and file use the same public exchange caption.
+/// A wire name is never public, even when it resembles a known brand or DEX.
+pub(super) fn public_venue(id: moon_core::feed::ExchangeId) -> Option<String> {
+    use moon_core::venue::{Brand, MarketKind, caption::venue_id_label, venue};
+    let known = venue(id.code)?;
+    let mut name = venue_id_label(id, &|key| rust_i18n::t!(key, locale = "ru"));
+    if id.dex != 0 {
+        if known.brand != Brand::Hyperliquid || known.kind != MarketKind::Futures {
+            return None;
+        }
+        name.push_str(" · DEX");
+    }
+    Some(name)
+}
+
+/// Missing directory entries stay unknown in the file and out of the ordinary word list.
 pub(super) fn exchange(b: &Backend, id: u64) -> Option<String> {
-    b.session.core_venues().get(&id).map(|v| {
-        moon_core::venue::caption::venue_label(v, &|key| rust_i18n::t!(key, locale = "ru"))
-    })
+    public_venue(b.session.core_venues().get(&id)?.id)
 }
 
 /// Do not infer the order phase from an unfilled quantity or from the picker.
@@ -202,7 +214,6 @@ pub(super) fn chart(
         retaken_ms: None,
         coin,
         core,
-        updated: (data.order_lines_rev_ms > 0).then_some(data.order_lines_rev_ms),
         absent,
     })
 }

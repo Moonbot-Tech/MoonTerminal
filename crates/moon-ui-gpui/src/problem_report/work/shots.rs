@@ -16,8 +16,39 @@ use std::time::Instant;
 /// The only retained pixels already have all their private regions replaced.
 pub(super) struct ShotBody {
     pub offer: Offer,
+    pub group: Option<String>,
     pub body: Option<Body>,
     pub chart: Option<super::super::facts::ChartAtPress>,
+}
+
+/// Disambiguate the complete offer list, including closed windows retained on a retake.
+/// Only these editor copies receive a suffix. The image and chart never see it.
+pub(super) fn offers(shots: &[ShotBody]) -> Vec<Offer> {
+    let mut offers: Vec<_> = shots.iter().map(|s| s.offer.clone()).collect();
+    for (i, offer) in offers.iter_mut().enumerate() {
+        let same = |other: &&ShotBody| other.offer.title == shots[i].offer.title;
+        if shots.iter().filter(same).nth(1).is_none() {
+            continue;
+        }
+        let group = shots[i].group.as_deref().unwrap_or_default().trim();
+        let unique = !group.is_empty()
+            && group != "default"
+            && shots
+                .iter()
+                .filter(same)
+                .filter(|s| s.group.as_deref().map(str::trim) == Some(group))
+                .nth(1)
+                .is_none();
+        let suffix = if unique {
+            group.to_owned()
+        } else {
+            let ordinal = shots[..i].iter().filter(same).count() + 1;
+            format!("#{ordinal}")
+        };
+        offer.title.push_str(" · ");
+        offer.title.push_str(&suffix);
+    }
+    offers
 }
 
 /// Re-enumerate without disturbing a previously captured window that is no longer open.
@@ -102,6 +133,7 @@ pub(super) fn capture_all(
                 Err(reason) => (None, Err(reason)),
             };
             ShotBody {
+                group: w.group,
                 offer: Offer {
                     shot: w.shot,
                     title: w.title,
@@ -188,19 +220,25 @@ fn read(
         } else {
             arm(ui, handle, pressed)
         };
-        (handle, armed)
+        (handle, w.identity.clone(), armed)
     });
     let _ = capture::pictures(
         pressed,
         requests,
-        |job, (_, armed)| {
+        |job, (_, _, armed)| {
             let (native, scale, numbers) = armed.as_ref().map_err(Clone::clone)?;
             super::attempt(|| adapter::picture(job, native, *scale, numbers))
                 .unwrap_or(Err(NoPicture::NotReadable))
         },
-        |(handle, armed), image| {
+        |(handle, identity, armed), image| {
             let union = ui.read(move |local, cx| {
                 let guard = local.armed.take().ok_or(NoPicture::NotReadable)?;
+                identity.verify(&super::ui::Identity::read(
+                    local.backend.read(cx),
+                    handle.window_id(),
+                    None,
+                    cx,
+                ))?;
                 handle
                     .update(cx, |_, window, cx| adapter::finish(guard, window, cx))
                     .map_err(|_| NoPicture::NotReadable)?
