@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use moonproto::state::StratsState;
-use moonproto::{MoonTime, StrategySchema, StrategySnapshot};
+use moonproto::{MoonTime, StrategyEditStatus, StrategySchema, StrategySnapshot};
 
 /// Plain strategy state for callers implementing the wire over their own storage.
 #[derive(Clone, Default)]
@@ -24,6 +24,8 @@ pub struct StrategyState {
 /// An unresolved edit indexed by strategy ID, including edits that have timed out.
 #[derive(Clone)]
 pub struct OpenEdit {
+    /// The runtime's confirmation phase, independent of the local clock.
+    pub status: StrategyEditStatus,
     pub submitted_at: MoonTime,
     pub desired: StrategySnapshot,
 }
@@ -89,7 +91,15 @@ impl<'a> StrategyView<'a> {
             .chain(owned.into_iter().flat_map(|state| state.confirmed.iter()))
     }
 
-    /// Read unresolved desired rows together with their submission times.
+    /// Look up the runtime phase of one unresolved edit without scanning the full set.
+    pub fn edit_status(self, id: u64) -> Option<StrategyEditStatus> {
+        match self.source {
+            Source::Live(strats) => strats.strategy_edit(id).map(|edit| edit.status()),
+            Source::Owned(state) => state.open_edits.get(&id).map(|edit| edit.status),
+        }
+    }
+
+    /// Read desired rows and submission times for both pending and timed-out edits.
     pub fn open_edits(self) -> impl Iterator<Item = (u64, MoonTime, &'a StrategySnapshot)> {
         let (live, owned) = match self.source {
             Source::Live(strats) => (Some(strats), None),

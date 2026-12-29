@@ -1,6 +1,8 @@
 //! Recorded strategy payloads with deterministic time and neutral fixture data.
 
-use moonproto::{FieldValue, MoonTime, StrategyKind, StrategySchema, StrategySnapshot};
+use moonproto::{
+    FieldValue, MoonTime, StrategyEditStatus, StrategyKind, StrategySchema, StrategySnapshot,
+};
 
 use crate::{
     placement::PlacementGuard,
@@ -169,6 +171,7 @@ fn edit_while_order_is_queued() {
             (
                 20,
                 OpenEdit {
+                    status: StrategyEditStatus::Pending,
                     submitted_at: MoonTime::from_unix_millis(60),
                     desired: row(20, "gamma", ""),
                 },
@@ -176,6 +179,7 @@ fn edit_while_order_is_queued() {
             (
                 30,
                 OpenEdit {
+                    status: StrategyEditStatus::Pending,
                     submitted_at: MoonTime::from_unix_millis(70),
                     desired: row(30, "delta", ""),
                 },

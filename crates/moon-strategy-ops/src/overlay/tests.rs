@@ -1,6 +1,6 @@
 use super::overlay_pending_edits;
 use crate::view::{OpenEdit, StrategyState, StrategyView};
-use moonproto::{FieldValue, MoonTime, StrategyKind, StrategySnapshot};
+use moonproto::{FieldValue, MoonTime, StrategyEditStatus, StrategyKind, StrategySnapshot};
 
 /// Make a row with one recognizable desired field and a fixed wire revision.
 fn row(id: u64, amount: i32) -> StrategySnapshot {
@@ -27,6 +27,7 @@ fn overlays_desired_fields_and_keeps_still_open_creates() {
             (
                 10,
                 OpenEdit {
+                    status: StrategyEditStatus::TimedOut,
                     submitted_at: MoonTime::from_unix_millis(5),
                     desired: row(10, 2),
                 },
@@ -34,6 +35,7 @@ fn overlays_desired_fields_and_keeps_still_open_creates() {
             (
                 20,
                 OpenEdit {
+                    status: StrategyEditStatus::Pending,
                     submitted_at: MoonTime::from_unix_millis(6),
                     desired: row(20, 3),
                 },

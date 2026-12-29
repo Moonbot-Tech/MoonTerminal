@@ -212,6 +212,7 @@ moon-station/src/tg.rs | "save {}",path.display() | Bot state file under the reg
 moon-station/src/tg.rs | "telegram: report zone now {name}" | IANA time zone.
 moon-station/src/tg.rs | "telegram: zone {name:?} in {PAIRING_FILE} is not an IANA time zone" | IANA time zone.
 moon-station/src/tg.rs | "zone {name:?} is not an IANA time zone" | IANA time zone.
+moon-strategy-ops/src/ops/delete.rs | DeleteRefused{name,stop_first:false,error:"a strategy edit is awaiting core confirmation".into(),} | Display logs only the fixed reason. The strategy name is carried separately for the toast.
 moon-strategy-ops/src/ops/delete.rs | DeleteRefused{name,stop_first:false,error:"the strategy changed before deletion".into(),} | Typed refusal; its Display omits the name.
 moon-strategy-ops/src/ops/delete.rs | DeleteRefused{name,stop_first:true,error:error.to_string(),} | DeleteRefused keeps the name for the toast. Display emits only the error.
 moon-strategy-ops/src/ops/delete.rs | DeleteRefused{name:self.name.clone(),stop_first:false,error:"a newer strategy edit is queued".into(),} | Typed refusal; its Display omits the name.
