@@ -9,11 +9,11 @@ use gpui::*;
 /// it, so even a cache hit cannot leave an element in a long-lived entity.
 type Content = Cell<Option<Builder>>;
 
-/// Deferred toolbar fitting only runs when GPUI needs the scene.
-type Builder = Box<dyn FnOnce(&App) -> AnyElement>;
+/// Build the region, including any deferred fitting, only when GPUI needs it.
+type Builder = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 /// Window-local presentation inputs that can change without altering a row's data.
-/// The theme's ambient identity, bounds and inherited text style are checked by GPUI.
+/// GPUI also checks bounds and inherited text style before replay.
 #[derive(PartialEq)]
 struct Presentation {
     scale: f32,
@@ -25,7 +25,7 @@ struct Presentation {
     fullscreen: bool,
     focus: Option<WeakFocusHandle>,
     locale: String,
-    palette: moon_ui::MoonPalette,
+    theme: moon_ui::MoonThemeTokens,
 }
 
 /// One stable GPUI identity per region and window, including on an input change.
@@ -37,13 +37,13 @@ struct Region<K> {
 
 impl<K: 'static> Render for Region<K> {
     /// GPUI calls this on a miss, including a refresh or a dirty descendant.
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let build = self
             .content
             .upgrade()
             .and_then(|frame| frame.take())
             .expect("mounted shell region");
-        build(cx)
+        build(window, cx)
     }
 }
 
@@ -116,18 +116,44 @@ impl Element for Frame {
     }
 }
 
-/// Use the ordinary layout on the frame an input changes. Not requesting
-/// the cached scene discards its recording without scheduling another frame.
+/// The shell sometimes needs a region's fit before deciding where to place
+/// popovers. A stable key lets it use the previous fit until GPUI requests a draw.
+pub(super) struct Slot {
+    view: AnyView,
+    content: Rc<Content>,
+    pub(super) stable: bool,
+}
+
+impl Slot {
+    /// Preserve the live identity on a miss. Skipping the cache for one frame
+    /// discards its recording without scheduling an extra draw.
+    pub(super) fn show(
+        self,
+        style: StyleRefinement,
+        build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> AnyElement {
+        self.content.set(Some(Box::new(build)));
+        Frame {
+            view: if self.stable {
+                self.view.cached(style)
+            } else {
+                self.view
+            }
+            .into_any_element(),
+            _content: self.content,
+        }
+        .into_any_element()
+    }
+}
+
 /// None keeps transient controls (editors, menus and highlights) live.
 pub(super) fn region<K: PartialEq + 'static>(
     id: &'static str,
     inputs: Option<K>,
-    style: StyleRefinement,
-    build: impl FnOnce(&App) -> AnyElement + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
-    let content: Rc<Content> = Rc::new(Cell::new(Some(Box::new(build))));
+) -> Slot {
+    let content = Rc::new(Cell::new(None));
     let inputs = inputs.filter(|_| !cx.has_active_drag()).map(|key| {
         (
             key,
@@ -141,7 +167,7 @@ pub(super) fn region<K: PartialEq + 'static>(
                 fullscreen: window.is_fullscreen(),
                 focus: window.focused(cx).map(|handle| handle.downgrade()),
                 locale: rust_i18n::locale().to_string(),
-                palette: moon_ui::MoonPalette::active(cx),
+                theme: moon_ui::MoonTheme::active_tokens(cx),
             },
         )
     });
@@ -155,12 +181,12 @@ pub(super) fn region<K: PartialEq + 'static>(
         region.content = Rc::downgrade(&content);
         stable
     });
-    let view = AnyView::from(view);
-    Frame {
-        view: if stable { view.cached(style) } else { view }.into_any_element(),
-        _content: content,
+
+    Slot {
+        view: AnyView::from(view),
+        content,
+        stable,
     }
-    .into_any_element()
 }
 
 /// A new roster has its own identity, even after the former allocation is freed.
@@ -209,6 +235,7 @@ pub(super) struct Header {
     mode: moon_core::config::WorkspaceMode,
     preset: (String, bool),
     quiet: bool,
+    expert: bool,
     update: crate::update::UpdateState,
     account: Option<Account>,
     no_cores: bool,
@@ -223,7 +250,6 @@ struct Account {
     ready: bool,
     balance: Option<(moon_core::session::BalanceState, f64, f64)>,
     emulator: Option<bool>,
-    expert: bool,
     market: Option<moon_core::venue::market::CoreMarket>,
     base: Option<String>,
     picker: bool,
@@ -276,7 +302,6 @@ impl super::Shell {
                 emulator: data
                     .and_then(|d| d.client_settings.as_ref())
                     .map(|s| s.emu_mode),
-                expert: b.core_settings_expert(),
                 market: b.session.core_market(core).cloned(),
                 base: b.session.core_base(core).map(str::to_owned),
                 picker: crate::chrome::market_badge::picker_available(
@@ -309,6 +334,7 @@ impl super::Shell {
                 b.presets.highlight_picker,
             ),
             quiet: b.quiet_sleeping(),
+            expert: b.core_settings_expert(),
             update: self.updater.read(cx).state(),
             account,
             no_cores: mode == moon_core::config::WorkspaceMode::Classic && cores().next().is_none(),

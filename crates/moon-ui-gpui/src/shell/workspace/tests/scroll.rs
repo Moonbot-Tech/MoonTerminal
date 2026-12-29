@@ -66,7 +66,13 @@ fn check_regions() {
     let group = "UNIT_01";
     backend.update(&mut app, |b, _| {
         b.opening_group_windows.insert(group.into());
-        *b.session.store_mut() = fixtures::core_store(2, 0, 120, 0, 0);
+        *b.session.store_mut() = fixtures::core_store(2, 0, 240, 0, 0);
+        let core = b.session.store_mut().core_mut(1).expect("first core");
+        let mut assets = core.assets.clone();
+        assets.global.usd_rate_known = true;
+        assets.global.free_usdt = 10.;
+        assets.global.total_usdt = 50.;
+        core.apply(FeedMsg::Assets(assets));
         b.layout
             .workspace_mode_by_group
             .insert(group.into(), WorkspaceMode::AutoTrading);
@@ -112,6 +118,12 @@ fn check_regions() {
     }
     assert_eq!(wheel(&mut v, at, 0), [false; 3]);
     // No backend notify. The wheel is the only reason for this frame.
+    // A rename changes the roster without bumping the run controls' revision.
+    backend.update(&mut app, |b, _| {
+        b.config.servers[1].name = "CORE_RENAMED".into()
+    });
+    assert_eq!(wheel(&mut v, at, 0), [false, false, true]);
+    wheel(&mut v, at, 0);
     backend.update(&mut app, |b, _| {
         b.session
             .store_mut()
@@ -127,6 +139,9 @@ fn check_regions() {
     });
     assert_eq!(wheel(&mut v, at, 0), [false, false, true]);
     wheel(&mut v, at, 0);
+    moon_core::util::fmt::set_notation(moon_core::util::fmt::Notation::Compact);
+    assert_eq!(wheel(&mut v, at, 0), [false, true, false]);
+    wheel(&mut v, at, 0);
     backend.update(&mut app, |b, _| b.follow = !b.follow);
     assert_eq!(wheel(&mut v, at, 0), [false, true, false]);
     wheel(&mut v, at, 0);
@@ -134,6 +149,23 @@ fn check_regions() {
     wheel(&mut v, at, 1);
     assert_eq!(wheel(&mut v, at, 1), [false; 3]);
     backend.update(&mut app, |b, _| b.set_header_ticker(1, "XBRAVOUSDT".into()));
+    assert_eq!(wheel(&mut v, at, 1), [true, false, false]);
+    backend.update(&mut app, |b, _| {
+        b.layout
+            .auto_workspace_core_by_group
+            .insert(group.into(), 1);
+        assert_eq!(b.scoped_trade_core(group), Some(1));
+    });
+    for _ in 0..3 {
+        wheel(&mut v, at, 1);
+    }
+    assert_eq!(wheel(&mut v, at, 1), [false; 3]);
+    backend.update(&mut app, |b, _| {
+        let core = b.session.store_mut().core_mut(1).expect("first core");
+        let mut assets = core.assets.clone();
+        assets.global.free_usdt += 5.;
+        core.apply(FeedMsg::Assets(assets));
+    });
     assert_eq!(wheel(&mut v, at, 1), [true, false, false]);
     v.update(|w, _| w.remove_window());
 }

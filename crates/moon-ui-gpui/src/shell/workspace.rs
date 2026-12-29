@@ -830,6 +830,26 @@ impl Shell {
                 prefs,
             )
         });
+        let owner = cx.entity();
+        super::regions::region("auto-core-rail", key, window, cx).show(
+            StyleRefinement::default().size_full(),
+            move |_, cx| {
+                owner.update(cx, |shell, cx| {
+                    shell.rail_body(roster, density, prefs, p, cx)
+                })
+            },
+        )
+    }
+
+    /// Build the list and its controls only when GPUI needs a fresh scene.
+    fn rail_body(
+        &self,
+        roster: Rc<RailModel>,
+        density: WorkspaceRailDensity,
+        prefs: rail_settings::RailPrefs,
+        p: MoonPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let items = roster.items.clone();
         let run = RailRun {
             slots: prefs.slots(density),
@@ -993,7 +1013,7 @@ impl Shell {
         // dock slabs beside it, and its two solid lines — the edge against the dock and the rule
         // under the summary — become rules that fade toward their ends.
         let facet = design::is_facet(cx);
-        let body = v_flex()
+        v_flex()
             .size_full()
             .h_full()
             .w_full()
@@ -1051,15 +1071,7 @@ impl Shell {
                     .children(gear),
             )
             .child(div().flex_1().min_h_0().child(rail))
-            .into_any_element();
-        super::regions::region(
-            "auto-core-rail",
-            key,
-            StyleRefinement::default().size_full(),
-            move |_| body,
-            window,
-            cx,
-        )
+            .into_any_element()
     }
 }
 

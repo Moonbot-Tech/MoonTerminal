@@ -320,42 +320,53 @@ impl Render for Shell {
                 terminal_chrome::HeaderFit::default(),
             )
         } else {
-            let _t = crate::diag::scope(&crate::diag::SHELL_HEADER_US);
-            let (header, needs, fit) = terminal_chrome::header(
-                &self.group,
-                self.backend.clone(),
-                self.updater.clone(),
-                cx.entity(),
-                ticker_sel,
-                self.header_workspace_mode_open,
-                self.header_core_selector_open,
-                self.header_market_open,
-                core_settings_content,
-                quiet_settings_content,
-                lite_settings_content,
-                &lite,
-                self.strat_slot_menu,
-                self.strat_slots_open,
-                self.header_strat_room(),
-                chrome_width,
-                p,
-                window,
-                cx,
-            );
-            self.header_needs = Some(needs);
-            (header, fit)
+            let slot = super::regions::region("terminal-header", header_key, window, cx);
+            let owner = cx.entity();
+            let header_lite = lite.clone();
+            let build = move |shell: &Shell, window: &mut Window, cx: &mut App| {
+                let _t = crate::diag::scope(&crate::diag::SHELL_HEADER_US);
+                terminal_chrome::header(
+                    &shell.group,
+                    shell.backend.clone(),
+                    shell.updater.clone(),
+                    owner,
+                    ticker_sel,
+                    shell.header_workspace_mode_open,
+                    shell.header_core_selector_open,
+                    shell.header_market_open,
+                    core_settings_content,
+                    quiet_settings_content,
+                    lite_settings_content,
+                    &header_lite,
+                    shell.strat_slot_menu,
+                    shell.strat_slots_open,
+                    shell.header_strat_room(),
+                    chrome_width,
+                    p,
+                    window,
+                    cx,
+                )
+            };
+            // Open overlays need this frame's geometry before we can reconcile
+            // focus. Only a closed, unchanged header may defer measurement.
+            if let Some(needs) = self.header_needs.filter(|_| slot.stable) {
+                let fit = needs.fit(chrome_width, &lite, cx);
+                let height = design::header_height_px(cx) * if fit.stacked { 2. } else { 1. };
+                let shell = cx.entity();
+                let header = slot.show(
+                    StyleRefinement::default().w_full().h(height).flex_none(),
+                    move |window, cx| shell.update(cx, |shell, cx| build(shell, window, cx).0),
+                );
+                (header, fit)
+            } else {
+                let (header, needs, fit) = build(self, window, cx);
+                self.header_needs = Some(needs);
+                (
+                    slot.show(StyleRefinement::default(), move |_, _| header),
+                    fit,
+                )
+            }
         };
-        let header = super::regions::region(
-            "terminal-header",
-            header_key,
-            StyleRefinement::default()
-                .w_full()
-                .h(design::header_height_px(cx) * if fit.stacked { 2. } else { 1. })
-                .flex_none(),
-            move |_| header,
-            window,
-            cx,
-        );
         // Pins are settled before measurement. If the badge step still had to go, dismiss
         // its popovers now, before focus can be stranded on a removed trigger.
         if self.quiet_settings_open && !fit.quiet {
@@ -488,6 +499,7 @@ impl Render for Shell {
                                 inputs.clone(),
                                 toolbar_max_order,
                                 toolbar_quote.clone(),
+                                moon_core::util::fmt::notation(),
                             )
                         });
                     let backend = self.backend.clone();
@@ -495,14 +507,12 @@ impl Render for Shell {
                     let size_input = self.size_input.clone();
                     let sell_input = self.sell_input.clone();
                     let shell = cx.entity();
-                    super::regions::region(
-                        "trade-toolbar",
-                        key,
+                    super::regions::region("trade-toolbar", key, window, cx).show(
                         StyleRefinement::default()
                             .w_full()
                             .h(px(design::toolbar_height(cx)))
                             .flex_none(),
-                        move |cx| {
+                        move |_, cx| {
                             let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
                             controls::toolbar(
                                 inputs,
@@ -522,8 +532,6 @@ impl Render for Shell {
                             )
                             .into_any_element()
                         },
-                        window,
-                        cx,
                     )
                 };
                 let dock = {
