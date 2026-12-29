@@ -57,6 +57,7 @@ pub(super) const ORDINARY_UNITS: &[&str] = &[
     "ms", "s", "m", "h", "d", "not", "one", "in", "id", "me", "on", "for", "any", "all", "open",
     "and", "the", "out", "now", "new", "off", "low", "high", "next", "over", "per", "day", "min",
     "sec", "time", "from", "with", "left", "sent", "last", "first", "more", "near", "back", "up",
+    "link", "gas",
 ];
 
 /// Report aliases and sink markers that angle brackets cannot turn into strategies.

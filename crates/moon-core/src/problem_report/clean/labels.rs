@@ -53,11 +53,7 @@ impl Cleaner {
                     }
                     "preset" => "свой пресет".into(),
                     s if s.starts_with("strat ") => format!("стратегия {}", &s["strat ".len()..]),
-                    s => Self::core_number(
-                        &self.known,
-                        &mut self.gone,
-                        s.strip_prefix("core ").unwrap_or(s),
-                    ),
+                    s => self.core_number(s.strip_prefix("core ").unwrap_or(s)),
                 };
                 out.label(m.start()..end, &alias);
             }

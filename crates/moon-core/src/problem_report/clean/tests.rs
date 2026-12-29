@@ -33,6 +33,34 @@ fn words(cleaner: &mut Cleaner, examples: &[(&str, &str)]) {
     }
 }
 
+/// A separate caption cleaner and a refreshed draft must never reuse another core's number.
+#[test]
+fn shared_removed_cores_survive_refresh_and_poison() {
+    let removed = RemovedCores::default();
+    let mut caption = Cleaner::with_removed(values(), removed.clone()).unwrap();
+    let mut draft = Cleaner::with_removed(values(), removed.clone()).unwrap();
+    assert_eq!(caption.words("core 19 «CORE_A»"), "Ядро ?1");
+    assert_eq!(draft.quote("core=20"), "core=Ядро ?2");
+    draft.refresh(values()).unwrap();
+    assert_eq!(
+        draft.log("core 19 «CORE_B»\n", Source::Own).text,
+        "Ядро ?1\n"
+    );
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _guard = removed.0.lock().unwrap();
+            panic!("interrupted numbering");
+        })
+        .is_err()
+    );
+    assert_eq!(draft.words("core=21"), "core=Ядро ?3");
+    assert_eq!(caption.words("core=20"), "core=Ядро ?2");
+    assert_eq!(
+        Cleaner::new(values()).unwrap().words("core=21"),
+        "core=Ядро ?1"
+    );
+}
+
 /// Match whole names, retain shipped presets and number removed cores consistently.
 #[test]
 fn golden_names() {

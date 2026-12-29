@@ -389,9 +389,14 @@ impl Known {
                     .then(|| header_kind(m.as_str(), &key, tail))
                     .flatten();
                 // A free heading must not become a Russian field on the next export.
-                if header && class.is_none() && matches!(alias, "группа" | "свой пресет")
-                {
-                    out.hide(m.range(), &format!("<{alias}>"));
+                let heading =
+                    (header && class.is_none() && matches!(alias, "группа" | "свой пресет"))
+                        .then(|| format!("<{alias}>"));
+                let alias = heading.as_deref().unwrap_or(alias);
+                // BTC can also be a private strategy name before any markets have arrived.
+                // Keep the normal market-price rule for public catalogue tickers.
+                if key == "btc" || super::shapes::currency(&key) {
+                    out.unit(m.range(), alias);
                 } else {
                     out.hide(m.range(), alias);
                 }

@@ -2,7 +2,7 @@
 //! Build and run it off the UI thread. Only cut or truncate its output.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
 
@@ -37,11 +37,15 @@ pub struct Cleaned {
     pub dropped: usize,
 }
 
+/// One numbering for all picture captions, logs and text revisions of a report.
+#[derive(Clone, Debug, Default)]
+pub struct RemovedCores(Arc<Mutex<HashMap<u64, usize>>>);
+
 /// Holds sensitive literal patterns and stable numbers for cores missing from the snapshot.
 pub struct Cleaner {
     known: Known,
     secrets: secrets::Patterns,
-    gone: HashMap<u64, usize>,
+    gone: RemovedCores,
 }
 
 /// Compile only fixed, source-controlled expressions here.
@@ -61,20 +65,26 @@ fn word(c: char) -> bool {
 
 impl Cleaner {
     /// Build the literal searches once. Refuse an oversized dictionary without echoing its contents.
-    pub fn new(mut values: KnownValues) -> Result<Self, &'static str> {
+    pub fn new(values: KnownValues) -> Result<Self, &'static str> {
+        Self::with_removed(values, RemovedCores::default())
+    }
+
+    /// Share only historical core numbers across independently compiled dictionaries.
+    pub fn with_removed(
+        mut values: KnownValues,
+        removed: RemovedCores,
+    ) -> Result<Self, &'static str> {
         let secrets = secrets::compile(std::mem::take(&mut values.secrets))?;
         Ok(Self {
             known: Known::new(values)?,
             secrets,
-            gone: HashMap::new(),
+            gone: removed,
         })
     }
 
     /// Renew private spellings without renumbering historical log aliases.
     pub fn refresh(&mut self, values: KnownValues) -> Result<(), &'static str> {
-        let mut next = Self::new(values)?;
-        next.gone = std::mem::take(&mut self.gone);
-        *self = next;
+        *self = Self::with_removed(values, self.gone.clone())?;
         Ok(())
     }
 
@@ -84,7 +94,7 @@ impl Cleaner {
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
-    /// Quoted diagnostics use the same case-sensitive units as logs.
+    /// Quoted diagnostics use the same currency and ticker rules as logs.
     pub fn quote(&mut self, text: &str) -> String {
         self.clean(text, None, false, false)
             .unwrap_or_else(|| "<скрыто>".into())
@@ -152,14 +162,18 @@ impl Cleaner {
     }
 
     /// Removed cores receive a stable local ordinal, never an invented configured uid.
-    fn core_number(known: &Known, gone: &mut HashMap<u64, usize>, digits: &str) -> String {
+    fn core_number(&self, digits: &str) -> String {
         let Ok(uid) = digits.parse::<u64>() else {
             return "Ядро ?".into();
         };
-        if known.cores.contains(&uid) {
+        if self.known.cores.contains(&uid) {
             return format!("Ядро {uid}");
         }
-        let next = gone.len() + 1;
-        format!("Ядро ?{}", gone.entry(uid).or_insert(next))
+        let number = {
+            let mut gone = self.gone.0.lock().unwrap_or_else(|e| e.into_inner());
+            let next = gone.len() + 1;
+            *gone.entry(uid).or_insert(next)
+        };
+        format!("Ядро ?{number}")
     }
 }

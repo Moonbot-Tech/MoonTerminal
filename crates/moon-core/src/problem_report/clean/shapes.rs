@@ -201,7 +201,7 @@ fn public_market(local: &str, domain: &str, known: &Known) -> bool {
 fn people(record: &mut Record, known: &Known) {
     static USER: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r"(?i)[\w.+$%\\\x00-]+@(?:[\w.-]+|<addr>|<адрес>|\x00)(?::[0-9]+)?|@\w{4,}|(?:chat|user|чат)(?:[ _-]?id)?[ \t]+-?[0-9]{5,}",
+            r"(?i)[\w.+$%\\\x00\x02-]+@(?:[\w.-]+|<addr>|<адрес>|[\x00\x02])(?::[0-9]+)?|@\w{4,}|(?:chat|user|чат)(?:[ _-]?id)?[ \t]+-?[0-9]{5,}",
         )
     });
     record.edit(|text, out| {
@@ -308,7 +308,7 @@ fn keys(record: &mut Record) {
 /// Share the grouping and decimal grammar between labelled and free amounts.
 const NUMBER: &str = r"[+−-]?[0-9]+(?:(?:[.,]|[ \x{a0}]+)[0-9]+)*(?:[eE][+-]?[0-9]+)?";
 
-/// Logs admit mixed case only as listed. Fold trader prose without hiding ordinary words.
+/// Apply spelling restrictions only to catalogue tickers. Currencies always match.
 fn unit_case(unit: &str, coins: &HashSet<String>, prose: bool) -> bool {
     if !unit.contains(char::is_lowercase) {
         return true;
@@ -326,7 +326,7 @@ fn unit_case(unit: &str, coins: &HashSet<String>, prose: bool) -> bool {
 
 /// Include optional scale and currency. A labelled sum can have a delisted ticker.
 fn unit_end(after: &str, coins: &HashSet<String>, labelled: bool, prose: bool) -> Option<usize> {
-    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥]|[\p{L}0-9]+)"));
+    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥\x02]|[\p{L}0-9]+)"));
     let suffix = after.trim_start_matches([' ', '\u{a0}', '\t']);
     let scaled = suffix
         .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
@@ -339,9 +339,8 @@ fn unit_end(after: &str, coins: &HashSet<String>, labelled: bool, prose: bool) -
         let unit = unit.as_str();
         if !tail.starts_with(word)
             && (!labelled || !tail.starts_with('='))
-            && unit_case(unit, coins, prose)
             && (currency(unit)
-                || coins.contains(&unit.to_uppercase())
+                || unit_case(unit, coins, prose) && coins.contains(&unit.to_uppercase())
                 || labelled && unit.chars().all(char::is_uppercase))
         {
             return Some(after.len() - tail.len());
@@ -488,14 +487,13 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
             let after = &text[end..];
             let left = before.trim_end_matches([' ', '\u{a0}', '\t']);
             let start = left
-                .trim_end_matches(|c: char| c.is_alphabetic() || "$€₽£¥".contains(c))
+                .trim_end_matches(|c: char| c.is_alphabetic() || "$€₽£¥\x02".contains(c))
                 .len();
             let prefix = &left[start..];
             let scaled_end = after
                 .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
                 .unwrap_or(after);
-            if unit_case(prefix, coins, prose)
-                && currency(prefix)
+            if currency(prefix)
                 && !(after.starts_with('m') && minute_interval(scaled_end))
                 && !left[..start]
                     .chars()
@@ -551,11 +549,13 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
     });
 }
 
-/// Only fiat and stable currencies can precede an amount without looking like a market price.
+/// Fiat, stable currencies and private unit slots may appear on either side of an amount.
 pub(super) fn currency(unit: &str) -> bool {
     matches!(
         unit.to_uppercase().as_str(),
-        "$" | "€"
+        "\x02"
+            | "$"
+            | "€"
             | "₽"
             | "£"
             | "¥"

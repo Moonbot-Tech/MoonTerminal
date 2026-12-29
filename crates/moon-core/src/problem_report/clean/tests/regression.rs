@@ -40,6 +40,13 @@ fn private_suffixes() {
             "Authorization: <ключ> code=401",
         ),
         ("password=stem!part=tail next=1", "password=<ключ> next=1"),
+        ("api_key: Zm9v YmFyYmE=", "api_key: <ключ>"),
+        ("api_key: Zm9v Yg==", "api_key: <ключ>"),
+        ("api_key: Zm9v YmE= Yg== Yw==", "api_key: <ключ>"),
+        ("api_key: Zm9v YmE= a=1 b=2", "api_key: <ключ> a=1 b=2"),
+        ("api_key: Zm9v YmE=\r\nok", "api_key: <ключ>\r\nok"),
+        ("api_key: \"Zm9v YmE=\"", "api_key: <ключ>"),
+        ("api_key: \"Zm9v\" YmE=", "api_key: <ключ>"),
         ("password=stem,other=tail next=1", "password=<ключ> next=1"),
         ("password=stem!extra=tail next=1", "password=<ключ> next=1"),
         ("password=(stem)tail", "password=<ключ>"),
@@ -587,21 +594,51 @@ fn paths_addresses_and_sums() {
     }
 }
 
-/// A lowercase ticker in prose does not give a log permission to rewrite a diagnostic.
+/// A private name must still identify an amount without a market inventory.
 #[test]
-fn lowercase_units_are_prose_only() {
+fn private_currency_names_keep_their_unit_role() {
+    let mut cleaner = Cleaner::new(KnownValues {
+        panel_labels: vec!["USDT".into()],
+        groups: vec!["usdc".into()],
+        strategies: vec![(1, 7, "BTC".into())],
+        ..Default::default()
+    })
+    .unwrap();
+    for (input, expected) in [
+        ("paid 250 USDT", "paid <сумма>"),
+        ("USDT 12 480.5", "<сумма>"),
+        ("2k usdc", "<сумма>"),
+        ("BTC 250k", "<сумма>"),
+        ("strategy=BTC", "strategy=Стратегия 7"),
+        ("USDT failed", "<имя> failed"),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
+    }
+    for unit in ["USDT", "usdc", "BTC"] {
+        for value in ["250", "12 480.5", "250k"] {
+            for input in [format!("{unit} {value}"), format!("{value} {unit}")] {
+                check(&mut cleaner, &input, "<сумма>", &[unit, value]);
+            }
+        }
+    }
+}
+
+/// Only catalogue tickers depend on the distinction between prose and diagnostics.
+#[test]
+fn lowercase_currencies_and_tickers() {
     let mut known = values();
     known
         .coins
-        .extend(["BTC", "1INCH", "ALL", "ANY", "FOR", "OPEN"].map(String::from));
+        .extend(["BTC", "1INCH", "ALL", "ANY", "FOR", "OPEN", "LINK", "GAS"].map(String::from));
     let mut cleaner = Cleaner::new(known).unwrap();
     for (input, prose, quote) in [
         ("Оплатил:1.75 sol", "Оплатил:<сумма>", "Оплатил:1.75 sol"),
         ("2 1inch", "<сумма>", "2 1inch"),
         ("500 btc", "<сумма>", "500 btc"),
-        ("500 usdt", "<сумма>", "500 usdt"),
-        ("500 руб", "<сумма>", "500 руб"),
-        ("usdc 54", "<сумма>", "usdc 54"),
+        ("500 usdt", "<сумма>", "<сумма>"),
+        ("paid 250 usdt", "paid <сумма>", "paid <сумма>"),
+        ("500 руб", "<сумма>", "<сумма>"),
+        ("usdc 54", "<сумма>", "<сумма>"),
         ("2 SOL -> 4 sol", "<сумма>", "<сумма> sol"),
     ] {
         assert_eq!(cleaner.words(input), prose);
@@ -626,6 +663,9 @@ fn lowercase_units_are_prose_only() {
         "322m",
         "1d",
         "3 one",
+        "5 one",
+        "3 link lost",
+        "2 gas",
         "9 open",
         "5 for all",
     ] {
@@ -639,7 +679,10 @@ fn mixed_case_units() {
     let mut known = values();
     known.coins.extend(["kPEPE", "1kBONK"].map(String::from));
     let mut cleaner = Cleaner::new(known).unwrap();
-    for input in ["250 Usdt", "2 Sol", "500 Руб", "Usdt 250", "2 kPepe"] {
+    for input in ["250 Usdt", "500 Руб", "Usdt 250"] {
+        check(&mut cleaner, input, "<сумма>", &[input]);
+    }
+    for input in ["2 Sol", "2 kPepe"] {
         assert_eq!(cleaner.words(input), "<сумма>", "{input}");
         assert_eq!(cleaner.quote(input), input);
     }

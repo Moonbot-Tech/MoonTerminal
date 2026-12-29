@@ -8,6 +8,8 @@ use regex::Regex;
 /// Single-character slots have no printable index for a later rule to mistake for data.
 pub(super) const MASK: char = '\0';
 pub(super) const LABEL: char = '\x01';
+pub(super) const UNIT: char = '\x02';
+const SLOTS: [char; 3] = [MASK, LABEL, UNIT];
 
 /// The slots in the working text and the aliases in reading order always correspond.
 #[derive(Default)]
@@ -31,7 +33,7 @@ impl Record {
                 r"(?:\x1b\[|\u009b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]",
             )
         });
-        let mut text = input.replace([MASK, LABEL], "�");
+        let mut text = input.replace(SLOTS, "�");
         text.retain(|c| !crate::venue::is_invisible_format(c));
         if text.contains(['\x1b', '\u{9b}']) {
             text = ANSI.replace_all(&text, "").into_owned();
@@ -63,7 +65,7 @@ impl Record {
             return self.text;
         }
         let mut result = String::with_capacity(self.text.len());
-        let mut parts = self.text.split([MASK, LABEL]);
+        let mut parts = self.text.split(SLOTS);
         result.push_str(parts.next().unwrap_or_default());
         for (alias, part) in self.saved.into_iter().zip(parts) {
             result.push_str(&alias);
@@ -94,7 +96,7 @@ impl Edits<'_> {
         self.next.saved.extend(
             self.saved
                 .by_ref()
-                .take(gap.matches([MASK, LABEL]).count())
+                .take(gap.matches(SLOTS).count())
                 .cloned(),
         );
         self.at = end;
@@ -103,6 +105,11 @@ impl Edits<'_> {
     /// Replace a private span, consuming any enclosed aliases as part of the same value.
     pub fn hide(&mut self, span: Range<usize>, alias: &str) {
         self.put(span, alias, MASK);
+    }
+
+    /// Keep a private currency recognizable until the amount pass consumes both parts.
+    pub fn unit(&mut self, span: Range<usize>, alias: &str) {
+        self.put(span, alias, UNIT);
     }
 
     /// Keep a structured label distinct from a name matched in free text.
@@ -116,7 +123,7 @@ impl Edits<'_> {
             return;
         }
         self.copy_to(span.start);
-        for _ in self.text[span.clone()].matches([MASK, LABEL]) {
+        for _ in self.text[span.clone()].matches(SLOTS) {
             self.saved.next();
         }
         self.next.text.push(slot);

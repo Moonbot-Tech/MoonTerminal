@@ -25,7 +25,7 @@ const NAMES: &[&str] = &[
     "8263",
 ];
 
-/// Zero is the only mode in which a lower-case currency is evidence of money.
+/// Mode zero allows unambiguous lowercase catalogue tickers in trader prose.
 fn export(cleaner: &mut Cleaner, text: &str, mode: usize) -> String {
     match mode {
         0 => cleaner.words(text),
@@ -174,7 +174,7 @@ fn conversions() {
     let mut cleaner = Cleaner::new(known).unwrap();
     for mode in 0..4 {
         for unit in ["SOL", "kPEPE", "1kBONK", "Usdt", "Sol"] {
-            let public = mode != 0 && matches!(unit, "Usdt" | "Sol");
+            let public = mode != 0 && unit == "Sol";
             let left = format!("826 {unit}");
             for suffix in ["", "=753 USDT"] {
                 let input = format!("{left}{suffix}");
@@ -191,6 +191,28 @@ fn conversions() {
                 let result = export(&mut cleaner, &input, mode);
                 assert_eq!(result, format!("{first}{last}"), "{input}");
                 assert_eq!(export(&mut cleaner, &result, mode), result);
+            }
+        }
+    }
+}
+
+/// A wrapped key owns every block on its line, even after a padded or quoted block.
+#[test]
+fn private_key_blocks_never_escape() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for heading in ["api_key: ", "password=", "token: "] {
+        for first in ["Zm9v", "\"Zm9v\"", "Zm8=", "Wg=="] {
+            for gap in [" ", "\t", "  "] {
+                for tail in ["YmFyYmE=", "Yg==", "YmE= Qw==", "YmE= XALPHA YDELTA"] {
+                    let input = format!("{heading}{first}{gap}{tail}\nok");
+                    for mode in 0..4 {
+                        assert_eq!(
+                            export(&mut cleaner, &input, mode),
+                            format!("{heading}<ключ>\nok"),
+                            "{input:?}"
+                        );
+                    }
+                }
             }
         }
     }
