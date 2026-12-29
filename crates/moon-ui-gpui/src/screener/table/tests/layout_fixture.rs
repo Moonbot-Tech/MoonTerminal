@@ -181,6 +181,29 @@ pub(in crate::screener::table) fn bounds(
         .unwrap_or_else(|| panic!("missing bounds for {selector}"))
 }
 
+/// Bring the column's always-mounted header divider into view before asking for
+/// a virtualized body element. Undo the applied scroll so different columns
+/// can be compared in the same table coordinates, even at the end of the range.
+pub(in crate::screener::table) fn column_bounds(
+    visual: &mut VisualTestContext,
+    key: &str,
+    selector: String,
+) -> Bounds<Pixels> {
+    let table = state(visual);
+    let scroll = visual.read(|cx| table.read(cx).horizontal_scroll_handle());
+    let viewport = scroll.bounds();
+    let divider = bounds(visual, format!("screener-layout:resize:{key}"));
+    if divider.left() < viewport.left() || divider.right() > viewport.right() {
+        let mut offset = scroll.offset();
+        offset.x += viewport.center().x - divider.center().x;
+        scroll.set_offset(offset);
+        draw(visual);
+    }
+    let mut cell = bounds(visual, selector);
+    cell.origin.x -= scroll.offset().x;
+    cell
+}
+
 /// Allow half a pixel of layout rounding on each edge.
 pub(in crate::screener::table) fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
     let slop = px(0.5);

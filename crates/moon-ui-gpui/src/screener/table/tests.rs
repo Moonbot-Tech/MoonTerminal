@@ -131,8 +131,9 @@ fn default_view_cells_stay_inside_columns_at_min_width_ru_en(cx: &mut gpui::Test
                 .position(|col| col.0 == key)
                 .expect("optional column");
             let selector = format!("moon-table-cell-0-{col}");
-            let cell = bounds(&mut visual, selector.clone());
-            let content = bounds(&mut visual, format!("{selector}-content"));
+            let cell = layout_fixture::column_bounds(&mut visual, key, selector.clone());
+            let content =
+                layout_fixture::column_bounds(&mut visual, key, format!("{selector}-content"));
             assert!(
                 inside(content, cell),
                 "{locale} {key}: {content:?} outside {cell:?}"
