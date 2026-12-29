@@ -10,7 +10,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
 
 1. `locales/<lang>/*.yml` — all UI labels (`grep -rni "слово" locales/`). The same key is written in `ru`, `en`, `es`, `uk`, `tr`, `pt`, `vi`, and `zh`, so an English reader can grep any folder.
    Found a string — the key is next to it, and the code is grepped by that key. Files by area:
-   shell, interface, settings, hotkeys, orders, report, analytics,
+   shell, interface, settings, hotkeys, orders, report, problem_report (the Report a problem window), analytics,
    strategies, screener, news, connections, core_status, core_run,
    core_expert (the Core settings window; its shared `core_settings.*` keys sit in shell),
    core_move (a core moved onto a Linux server: steps and outcomes),
@@ -33,7 +33,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
 2. The dictionary below — users' words that are not in the labels.
 3. `docs/ARCHITECTURE.md` — chapters on the mechanics (Rendering, Data Path, manual
    trading, Core order, Classic/Auto, venue directory, editing strategies,
-   Report replication, USDT valuation, backups, Telegram, windows, self-update).
+   Report replication, [problem reports](ARCHITECTURE.md#problem-reports), USDT valuation,
+   backups, Telegram, windows, self-update).
 4. Found nowhere — the feature most likely does not exist; but that is settled by the code,
    not by a miss in grep.
 
