@@ -218,6 +218,8 @@ fn show(
     + 'static,
 ) {
     let slot = cx.global_mut::<Slot>();
+    // Cancel callbacks from a displaced automatic offer before either window reuse path.
+    Guard::unmount(&mut slot.guard);
     if automatic {
         slot.guard = Some(Guard::new(send));
     }
@@ -279,7 +281,13 @@ fn show(
                 super::view::Platform::current(),
                 cx,
             );
-            let bounds = place(area, caller, automatic, zoom, desired);
+            let bounds = place(
+                area,
+                caller,
+                session.borrow().draft.automatic,
+                zoom,
+                desired,
+            );
             let opened = create(session, bounds, owner, display, cx);
             let slot = cx.global_mut::<Slot>();
             slot.opening = false;
@@ -450,6 +458,7 @@ impl Report {
             s.replace(fresh);
             s.draft.request();
         } else {
+            Guard::unmount(&mut cx.global_mut::<Slot>().guard);
             *self.session.borrow_mut() = State::new(fresh);
             self.clear_words(window, cx);
         }

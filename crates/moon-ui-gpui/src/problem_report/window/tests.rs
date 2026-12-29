@@ -57,6 +57,48 @@ fn automatic_window(
     )
 }
 
+/// A manual replacement before opening or before presentation must not mark a crash seen.
+#[gpui::test]
+fn replacement_releases_an_unseen_automatic_offer(cx: &mut TestAppContext) {
+    for opening in [true, false] {
+        let host = cx.add_window(|_, _| gpui::Empty);
+        let editor = cx.add_window(|_, _| gpui::Empty);
+        let (send, messages) = mpsc::channel();
+        let mut caller = gpui::VisualTestContext::from_window(host.into(), cx);
+        caller.update(|window, app| {
+            app.set_global(Slot {
+                opening,
+                handle: (!opening).then_some(editor.into()),
+                ..Default::default()
+            });
+            super::show(
+                true,
+                None,
+                window,
+                app,
+                move |a| send.send(a).unwrap(),
+                |_, _, _, _, _| unreachable!(),
+            );
+            super::show(
+                false,
+                None,
+                window,
+                app,
+                |_| unreachable!(),
+                |_, _, _, _, _| unreachable!(),
+            );
+            assert!(app.global::<Slot>().guard.is_none());
+        });
+        let mut view = gpui::VisualTestContext::from_window(editor.into(), cx);
+        view.simulate_frame();
+        view.simulate_frame();
+        assert_eq!(
+            messages.try_iter().collect::<Vec<_>>(),
+            [ReportAction::Release]
+        );
+    }
+}
+
 /// A failed native open must retire its offer even though no view exists to close.
 #[gpui::test]
 fn failed_open_releases_without_paint(cx: &mut TestAppContext) {
