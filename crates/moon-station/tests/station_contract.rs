@@ -314,9 +314,11 @@ fn the_station_calls_only_its_share_of_the_session() {
         }
         if path == mcp_backtest {
             // The core's exchange, whose recorded tapes are played, and the calculator inside a
-            // core: it sends no order and changes nothing.
+            // core: it sends no order and changes nothing. A search reads the core's strategy
+            // schema off the store, to know which fields it may vary.
             allowed.extend(
                 [
+                    "store",
                     "automation_backtest_scope",
                     "automation_backtest_peers",
                     "automation_calculator",
