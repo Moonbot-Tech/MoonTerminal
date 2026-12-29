@@ -197,9 +197,10 @@ fn cancel_all_buys_respects_the_window_scope() {
             assert!(cancel_buys(&mut s, CancelAllBuysAllCores, false, &cores).is_empty());
             let (mut detached, _) = Stand::detached(app, backend, &[MAIN]);
             assert!(cancel_buys(&mut detached, CancelAllBuys, false, &[MAIN.0]).is_empty());
-            detached.close();
             rail(&mut s, SECOND.0);
             assert!(cancel_buys(&mut s, CancelAllBuys, false, &[SECOND.0]).is_empty());
+            // Closing a chart can enqueue a relay reset on the next window update.
+            detached.close();
             finish(s);
 
             let empty = app.update(|cx| fixtures::backend(Vec::new(), cx));
