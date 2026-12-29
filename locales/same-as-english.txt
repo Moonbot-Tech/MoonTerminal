@@ -725,4 +725,3 @@ local_core.name_demo: es tr pt vi
 backtest_conditions.minutes: es pt
 backtest_conditions.shortest_unit: es pt
 # Byte abbreviation in the report file index.
-problem_report.bytes: es tr pt vi zh

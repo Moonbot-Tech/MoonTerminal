@@ -631,7 +631,8 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         "{context}"
                     );
                     cx.write_to_clipboard(ClipboardItem::new_string("UNIT_01".into()));
-                    visual.simulate_click(location.center(), Modifiers::none());
+                    // Platform input uses client pixels before GPUI divides by the content zoom.
+                    visual.simulate_click(location.center().map(|x| x * zoom), Modifiers::none());
                     assert_eq!(
                         cx.read_from_clipboard()
                             .and_then(|item| item.text())
@@ -640,7 +641,8 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                             "~/reports/7/report.txt"
                         } else {
                             "UNIT_01"
-                        })
+                        }),
+                        "{context}: {location:?}"
                     );
                 }
                 if case == "team" {
@@ -896,7 +898,10 @@ fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
             for time in ["10:41:09", "11:06:27", "11:06:27.123"] {
                 let title = format!("MoonTerminal - SOL - 2026-12-27 {time}");
                 let label = attachments::chip_label(&title, &offers, app);
-                assert!(label.contains("SOL") && label.contains(&time[..8]));
+                assert!(
+                    label.contains("SOL") && label.contains(&time[..8]),
+                    "{label} for {time}"
+                );
             }
             let coin = "XALPHA".repeat(12);
             offers[0].title = format!("MoonTerminal - {coin} - 2026-12-27 11:06:27.123");

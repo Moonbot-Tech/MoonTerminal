@@ -56,22 +56,29 @@ pub(super) fn chip_label(name: &str, offers: &[super::super::model::Offer], cx: 
         }
         let (date, time) = stamp.rsplit_once(' ').unwrap_or_default();
         let seconds = time.split('.').next().unwrap_or(time);
+        // Reserve extra digits only for a collision in the offered list. A refreshed
+        // title can already have milliseconds while the list still has whole seconds.
+        let mut same_second = offers.iter().filter_map(|o| {
+            let (other, stamp) = trade_title(&o.title)?;
+            let (day, clock) = stamp.rsplit_once(' ')?;
+            (other == coin && clock.split('.').next() == Some(seconds)).then_some((day, clock))
+        });
         let mut precision = seconds;
-        for other in offers.iter().filter_map(|o| trade_title(&o.title)) {
-            if other.0 != coin || other.1 == stamp {
-                continue;
-            }
-            if let Some((other_date, other_time)) = other.1.rsplit_once(' ')
-                && other_time.split('.').next() == Some(seconds)
-            {
-                if date != other_date {
+        if let Some(first) = same_second.next() {
+            for other in same_second {
+                if first.0 != other.0 {
                     precision = date;
                     break;
                 }
-                precision = time;
+                if first.1 != other.1 {
+                    precision = time;
+                }
             }
         }
-        let suffix = format!(" · {precision}");
+        let mut suffix = format!(" · {precision}");
+        if measure(coin) + measure(&suffix) > 116. {
+            suffix = format!(" {precision}");
+        }
         if measure(&suffix) >= 116. {
             return precision.to_owned();
         }

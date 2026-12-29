@@ -85,7 +85,14 @@ fn compact_bar_keeps_the_report_icon() {
                         caption
                     );
                     for (n, key) in ["enter", "space"].into_iter().enumerate() {
-                        entry.simulate_keystrokes(key);
+                        // GPUI activates focused click targets on key release.
+                        let keystroke = gpui::Keystroke::parse(key).expect("activation key");
+                        entry.simulate_event(gpui::KeyDownEvent {
+                            keystroke: keystroke.clone(),
+                            is_held: false,
+                            prefer_character_input: false,
+                        });
+                        entry.simulate_event(gpui::KeyUpEvent { keystroke });
                         assert_eq!(calls.get(), n + 1, "{key} at {width}");
                     }
                     entry.update(|w, _| w.remove_window());
