@@ -7,6 +7,7 @@ use regex::Regex;
 use super::{
     Cleaner, fixed,
     record::{MASK, Record},
+    vocabulary::{GROUP_ALIAS, PRESET_ALIAS, STRATEGY_LABEL},
     word,
 };
 
@@ -47,17 +48,15 @@ impl Cleaner {
                 };
                 let alias = match head {
                     s if s.contains(MASK) => "<скрыто>".into(),
-                    "group" => "группа".into(),
+                    "group" => GROUP_ALIAS.into(),
                     "preset" if self.known.shipped.contains(&name.to_lowercase()) => {
                         format!("пресет «{name}»")
                     }
-                    "preset" => "свой пресет".into(),
-                    s if s.starts_with("strat ") => format!("стратегия {}", &s["strat ".len()..]),
-                    s => Self::core_number(
-                        &self.known,
-                        &mut self.gone,
-                        s.strip_prefix("core ").unwrap_or(s),
-                    ),
+                    "preset" => PRESET_ALIAS.into(),
+                    s if s.starts_with("strat ") => {
+                        format!("{STRATEGY_LABEL} {}", &s["strat ".len()..])
+                    }
+                    s => self.core_number(s.strip_prefix("core ").unwrap_or(s)),
                 };
                 out.label(m.start()..end, &alias);
             }

@@ -24,6 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 
 use super::rect::ShotRect;
 
+pub(crate) mod own;
+
 /// Bytes for one captured rectangle, in the layout a `CF_DIB` body already wants.
 pub(crate) struct DibImage {
     pub(crate) width: u32,
@@ -60,6 +62,16 @@ impl DibImage {
         self.rows.len() == self.stride().saturating_mul(self.height as usize)
     }
 
+    /// Sample a client coordinate without converting the rest of the bottom-up bitmap.
+    pub(crate) fn pixel(&self, x: u32, y: u32) -> Option<[u8; 3]> {
+        if x >= self.width || y >= self.height || !self.is_consistent() {
+            return None;
+        }
+        let offset = (self.height - 1 - y) as usize * self.stride() + x as usize * 3;
+        let bgr = self.rows.get(offset..offset + 3)?;
+        Some([bgr[2], bgr[1], bgr[0]])
+    }
+
     /// Repack to the top-down, unpadded, RGB form every image encoder expects.
     ///
     /// Three separate differences, all of them silent if missed: DIB rows run bottom-up, they are
@@ -71,17 +83,17 @@ impl DibImage {
     ///     Top-down RGB bytes without DIB row padding.
     pub(crate) fn to_rgb_top_down(&self) -> Vec<u8> {
         let row_bytes = self.width as usize * 3;
-        // Filled by `extend` rather than zeroed first: every byte is overwritten anyway, so a
-        // `vec![0; ..]` here would memset the whole picture for nothing.
-        let mut out = Vec::with_capacity(row_bytes * self.height as usize);
-        // `.rev()` IS the bottom-up flip - a DIB stores the picture's LAST row first. The slice to
-        // `row_bytes` drops the row's DWORD padding, and the triple swap is BGR -> RGB.
-        for row in self.rows.chunks_exact(self.stride()).rev() {
-            out.extend(
-                row[..row_bytes]
-                    .chunks_exact(3)
-                    .flat_map(|px| [px[2], px[1], px[0]]),
-            );
+        let mut out = vec![0; row_bytes * self.height as usize];
+        // Keep the inner loop cheap even in unoptimized builds on large displays.
+        for (y, row) in self.rows.chunks_exact(self.stride()).rev().enumerate() {
+            let dst = &mut out[y * row_bytes..][..row_bytes];
+            let mut x = 0;
+            while x < row_bytes {
+                dst[x] = row[x + 2];
+                dst[x + 1] = row[x + 1];
+                dst[x + 2] = row[x];
+                x += 3;
+            }
         }
         out
     }
@@ -162,7 +174,7 @@ impl Drop for MemoryDc {
     }
 }
 
-/// Deletes a bitmap created by `CreateCompatibleBitmap`.
+/// Owns and releases a bitmap from `CreateCompatibleBitmap` or `CreateDIBSection`.
 pub(super) struct Bitmap(pub(super) HBITMAP);
 
 impl Drop for Bitmap {
@@ -254,11 +266,8 @@ pub(crate) fn capture_client_rect(hwnd: HWND, rect: ShotRect) -> anyhow::Result<
 
 /// Copy a GDI bitmap's pixels out as a `CF_DIB`-shaped array.
 ///
-/// The ONE place `GetDIBits` is asked for this shape, and deliberately so: the shot has two
-/// producers of a bitmap - the desktop capture above and the strip composition in
-/// `super::paint_win` - and their outputs both end up on the clipboard, where a `CF_DIB` body must
-/// agree exactly with the header `dib_header_bytes` derives. Two copies of these fields could
-/// drift; one cannot.
+/// Chart and report captures use one padded BGR layout. Chart publication uses those bytes
+/// directly for `CF_DIB`, while reports convert them to RGB after all windows are read.
 ///
 /// The bitmap must NOT be selected into any DC when this is called - `GetDIBits` documents that,
 /// and a still-selected bitmap returns zero rows rather than an error.

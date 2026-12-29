@@ -379,6 +379,12 @@ impl Render for ChartTabs {
         // Timeframes and drawing tools: buttons where the row has room beside its tabs, folded
         // where it has not.
         let strip = self.strip_room.lead(strip);
+        // Named sets, groups, bundles and cores share a string-only tab strip.
+        let strip = if self.add.is_empty() && self.custom.is_empty() {
+            strip.into_any_element()
+        } else {
+            crate::problem_report::covers::covered_whole(strip)
+        };
         let needs = StripNeeds::beside_tabs(&tab_widths, TABS_PAD, TABS_GAP, &lite, cx);
         let fold = self.strip_room.fold(needs);
         strip_fit::note_drawn(&self.group, fold, cx);
@@ -620,13 +626,14 @@ impl Render for ChartTabs {
                         cx.stop_propagation();
                     }),
                 )
-                .child(
+                .child(crate::problem_report::covers::covered_input(
+                    self.coin_field(),
                     MoonInput::new("tabs-coin-search")
                         .state(self.coin_field())
                         .placeholder(rust_i18n::t!("chart.coin.search").to_string())
                         .cleanable(true)
                         .size(design::INPUT_SIZE),
-                )
+                ))
                 .child(coin_spot.probe());
             lite.mark(LiteControl::ChartCoinSearch, field, cx)
         });

@@ -905,7 +905,12 @@ fn historical_trade_windows_leave_no_live_order_or_market_action_route() {
         .contains("new_view("),
         "the trade window opener must build its view through the shared constructor"
     );
-    let opener = code_only(braced_body(&trade_window, "fn new_view("));
+    let start = code_only(braced_body(&trade_window, "fn new_view("));
+    assert!(
+        start.contains("let (mut this, buy_utc_ms) = build_view(owner, seed, host, vcx)"),
+        "both openers must use the historical chart built by build_view"
+    );
+    let opener = code_only(braced_body(&trade_window, "fn build_view("));
     // The pin lives in ONE rule — `settings::pinned_candle_view` — that the opener, the popup,
     // the mode restore and the reset all draw candles through; the constructor must apply it
     // before the view exists, and the rule itself must pin to one minute.
@@ -913,7 +918,7 @@ fn historical_trade_windows_leave_no_live_order_or_market_action_route() {
         .find("pinned_candle_view(")
         .expect("the trade window must pin replay candles through settings::pinned_candle_view");
     let view = opener
-        .find("let mut this = TradeWindowView")
+        .find("let this = TradeWindowView")
         .expect("the trade window must construct its view after configuring the panel");
     assert!(
         opener.contains("new_historical(") && opener.contains("set_candle_view(") && pin < view,

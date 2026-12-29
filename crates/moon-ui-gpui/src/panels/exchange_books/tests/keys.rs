@@ -102,6 +102,8 @@ enum Place {
     Dock,
     /// The real detached window.
     Window,
+    /// Use the native root hierarchy so interception can find this panel.
+    Direct,
 }
 
 /// One open window with the panel, and what its keys did.
@@ -158,7 +160,7 @@ impl Stand {
                     });
                     dock.into()
                 }
-                Place::Window => cx
+                Place::Window | Place::Direct => cx
                     .new(|cx| {
                         crate::window::detached::DetachedWindow::new(
                             backend.clone(),
@@ -173,12 +175,25 @@ impl Stand {
                     .into(),
             };
             let host = cx.new(|_| Host {
-                panel: Some(content),
+                panel: Some(content.clone()),
                 popup: false,
             });
             parts = Some((host.clone(), panel.downgrade()));
-            moon_ui::Root::new(host, window, cx).bordered(false)
+            let view = if matches!(place, Place::Direct) {
+                content
+            } else {
+                host.into()
+            };
+            moon_ui::Root::new(view, window, cx).bordered(false)
         });
+        if matches!(place, Place::Direct) {
+            app.update(|cx| {
+                backend.update(cx, |b, _| {
+                    b.detached_panel_windows
+                        .insert((GROUP.into(), "ExchangeBooks".into()), window);
+                })
+            });
+        }
         let (host, panel) = parts.expect("the window was built");
         let mut stand = Self {
             visual: VisualTestContext::from_window(window.into(), &app),
@@ -901,6 +916,57 @@ fn the_panel_shows_the_coin_of_the_tab_on_screen() {
                     assert!(shows(rested), "{rested:?}");
                     assert!(!shows(MAIN), "{rested:?}");
                 }
+            });
+        },
+    );
+}
+
+/// Stopping the chord before Books sees it must never commit a tap on release.
+#[test]
+fn report_chord_interrupts_only_the_pending_tap() {
+    in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::report_chord_interrupts_only_the_pending_tap"
+        ),
+        || {
+            with_app(|app, backend| {
+                let mut stand = Stand::open_in(
+                    Place::Direct,
+                    app,
+                    backend,
+                    BooksViewModel::routed_fixture(14),
+                );
+                let reports = Rc::new(std::cell::Cell::new(0));
+                let seen = reports.clone();
+                stand.visual.update(|_, cx| {
+                    backend.update(cx, |b, _| {
+                        b.config.hotkeys.new_long = "ctrl".into();
+                        b.config.hotkeys.report_problem = "ctrl-f9".into();
+                    });
+                    crate::problem_report::front::intercept(
+                        backend,
+                        move |_, _, _| {
+                            seen.set(seen.get() + 1);
+                            true
+                        },
+                        cx,
+                    );
+                });
+                stand.point_at_element("books-row-2-629");
+                let none = gpui::Modifiers::none();
+                let ctrl = gpui::Modifiers::control();
+                stand.visual.simulate_modifiers_change(none);
+                stand.visual.simulate_modifiers_change(ctrl);
+                stand.visual.simulate_keystrokes("ctrl-f9");
+                stand.visual.simulate_modifiers_change(none);
+                assert_eq!(reports.get(), 1);
+                assert_eq!(stand.orders.take(), []);
+                stand.visual.simulate_modifiers_change(ctrl);
+                stand.visual.simulate_modifiers_change(none);
+                let orders = stand.orders.take();
+                assert_eq!(orders.len(), 1);
+                assert_eq!((orders[0].price, orders[0].short), (629., false));
             });
         },
     );

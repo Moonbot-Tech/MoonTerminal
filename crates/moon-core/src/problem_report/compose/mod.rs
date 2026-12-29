@@ -19,6 +19,7 @@ use super::{
     runs, stamp, time,
 };
 use format::*;
+pub use header::WORDS;
 use std::ops::Range;
 
 const CUT: &str = "\n  … файл урезан";
@@ -69,11 +70,7 @@ impl Report {
 
 /// Adapt the collector's complete TSV record (without LF) to the cleaner's framed input.
 pub fn clean_record(cleaner: &mut Cleaner, source: logs::Source, line: &str) -> Option<String> {
-    let source = match source {
-        logs::Source::Terminal => clean::Source::Own,
-        logs::Source::Core(_) => clean::Source::Core,
-    };
-    let mut result = cleaner.log(&format!("{line}\n"), source);
+    let mut result = cleaner.log(&format!("{line}\n"), clean::Source::from(source));
     if result.dropped != 0 {
         return None;
     }
@@ -82,9 +79,19 @@ pub fn clean_record(cleaner: &mut Cleaner, source: logs::Source, line: &str) -> 
 }
 
 /// Measure real gaps and the widest collector annotations before admitting any log bytes.
-pub fn budget(input: &ReportInput, cleaner: &mut Cleaner) -> usize {
+#[cfg(test)]
+pub(crate) fn budget(input: &ReportInput, cleaner: &mut Cleaner) -> usize {
+    budget_with_display(input, cleaner, &DisplayFacts::default())
+}
+
+/// Include all panel counts and chart omissions in the reservation before selecting logs.
+pub fn budget_with_display(
+    input: &ReportInput,
+    cleaner: &mut Cleaner,
+    display: &DisplayFacts,
+) -> usize {
     let blocks = coverage::draft(input);
-    let draft = assemble(input, cleaner, &blocks, "");
+    let draft = assemble(input, cleaner, &blocks, "", display);
     LIMIT
         .saturating_sub(draft.text.len())
         .saturating_sub(header::WORD_BYTES)
@@ -148,8 +155,34 @@ fn field(cleaner: &mut Cleaner, field: Field) -> String {
 
 /// Produce the draft with no blocks or the final file with the collector's cleaned blocks.
 pub fn compose(input: &ReportInput, cleaner: &mut Cleaner, blocks: &[LogBlock]) -> Report {
-    let words = header::words(input, cleaner);
-    assemble(input, cleaner, blocks, &words)
+    let words = clean_words(input, cleaner);
+    with_display(input, cleaner, blocks, &words, &DisplayFacts::default())
+}
+
+/// Keep the same cleaned, bounded words for both picture captions and file revisions.
+pub fn clean_words(input: &ReportInput, cleaner: &mut Cleaner) -> CleanWords {
+    CleanWords(header::words(input, cleaner))
+}
+
+/// Only this module can construct trusted caption text.
+pub struct CleanWords(String);
+
+impl CleanWords {
+    /// Text already cleaned for this report, including paragraph indentation.
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Compose from a retained edit and the panels actually observed at the press.
+pub fn with_display(
+    input: &ReportInput,
+    cleaner: &mut Cleaner,
+    blocks: &[LogBlock],
+    words: &CleanWords,
+    display: &DisplayFacts,
+) -> Report {
+    assemble(input, cleaner, blocks, words.text(), display)
 }
 
 /// Budget the draft without the editable text, then reuse the collected records for every edit.
@@ -158,6 +191,7 @@ fn assemble(
     cleaner: &mut Cleaner,
     blocks: &[LogBlock],
     words: &str,
+    display: &DisplayFacts,
 ) -> Report {
     let selected = attached(input);
     let attached = selected.as_ref();
@@ -175,21 +209,41 @@ fn assemble(
     let previous = failed_run(input, attached);
     let mut parts = vec![
         header::render(input, words),
-        notes::render(input, attached, previous, last_at, cleaner),
+        notes::render(
+            input,
+            attached,
+            previous,
+            last_at,
+            cleaner,
+            &display.other_panels,
+        ),
     ];
     let object = !matches!(input.origin, Origin::StatusBar | Origin::Hotkey { .. });
     if object {
-        parts.push(origin::render(input, attached, cleaner));
+        parts.push(origin::render(
+            input,
+            attached,
+            cleaner,
+            display.status_window.as_ref(),
+        ));
     }
     parts.push(cores::render(input, cleaner, previous, blocks));
     if !input.cores.is_empty() {
         parts.push(orders::render(input, cleaner));
+        if let Some(details) = orders::display(display, input.table.as_ref()) {
+            parts.push(details);
+        }
         if failure(input).is_none() {
             parts.extend(history::render(input, cleaner));
         }
     }
     if !object {
-        parts.push(origin::render(input, attached, cleaner));
+        parts.push(origin::render(
+            input,
+            attached,
+            cleaner,
+            display.status_window.as_ref(),
+        ));
     }
     parts.push(system::render(&input.system, last_at, cleaner));
     parts.push(coverage::summary(input, blocks, previous));

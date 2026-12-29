@@ -709,7 +709,7 @@ impl Render for TooltipFace {
         let tooltip = div()
             .debug_selector(|| format!("value-tooltip:{}", self.text))
             .child(tooltip);
-        tooltip
+        crate::problem_report::covers::covered_whole(tooltip)
     }
 }
 

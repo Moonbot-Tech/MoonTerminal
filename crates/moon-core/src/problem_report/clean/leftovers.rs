@@ -10,7 +10,7 @@ use super::{fixed, record::Record, shapes::diagnostic, word};
 pub(super) fn hide(record: &mut Record) -> bool {
     static HINT: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r"(?i)\b{start-half}(?:(?:password|passwd|пароль|secret|секрет|seed|token|токен|key|ключ)\s+)+(?:(?:is|это|[-—])\s+)?[^\s<\x00\x01]+",
+            r"(?i)\b{start-half}(?:(?:password|passwd|пароль|secret|секрет|seed|token|токен|key|ключ)\s+)+(?:(?:is|это|[-—])\s+)?[^\s<\x00-\x02]+",
         )
     });
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| fixed(r"[A-Za-z0-9+/=_-]{16,}"));

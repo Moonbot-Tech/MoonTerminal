@@ -10,11 +10,107 @@ use objc2::{
     rc::{Allocated, Retained},
     runtime::{AnyClass, AnyObject},
 };
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSView, NSWindow};
+use objc2_app_kit::{NSBitmapFormat, NSBitmapImageFileType, NSBitmapImageRep, NSView, NSWindow};
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSPoint, NSRect, NSSize};
 
 use super::{mac_policy, rect::ShotRect};
+use crate::problem_report::capture::{RawClient, StillSender};
+
+/// Resolve the entire GPUI content view on the main thread, excluding native title and shadows.
+/// Only geometry and the process-local window number cross to the capture worker.
+pub fn client_request(window: &gpui::Window) -> Option<impl Fn(StillSender) + Send + 'static> {
+    use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
+    let supported =
+        NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(NSOperatingSystemVersion {
+            majorVersion: 14,
+            minorVersion: 4,
+            patchVersion: 0,
+        });
+    if !supported || !load_framework() {
+        return None;
+    }
+    let view = super::mac::native_view(window)?;
+    let native = view.window()?;
+    if native.isMiniaturized() || !native.isVisible() {
+        return None;
+    }
+    let scale = mac_policy::backing_scale(window.scale_factor(), window.content_zoom())?;
+    let size = view.bounds().size;
+    let rect = ShotRect {
+        x: 0,
+        y: 0,
+        width: (size.width * f64::from(scale)).round() as u32,
+        height: (size.height * f64::from(scale)).round() as u32,
+    };
+    let region = source(&view, &native, rect, scale)?;
+    let id = native.windowNumber() as u32;
+    Some(move |sender| {
+        request_with(id, region, sender, |image, region, expected, sender| {
+            let obtained = std::time::Instant::now();
+            let (send, receive) = std::sync::mpsc::channel();
+            if sender.send(Ok((obtained, receive))).is_ok() {
+                let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
+                let _ = send.send(raw_client(&bitmap, region, expected));
+            }
+        });
+    })
+}
+
+/// Copy only the client crop while AppKit owns the callback storage. Reject unfamiliar layouts.
+fn raw_client(
+    bitmap: &NSBitmapImageRep,
+    region: &Region,
+    expected: [u32; 2],
+) -> anyhow::Result<RawClient> {
+    let format = bitmap.bitmapFormat();
+    if bitmap.isPlanar()
+        || bitmap.bitsPerSample() != 8
+        || bitmap.samplesPerPixel() != 4
+        || bitmap.bitsPerPixel() != 32
+        || !bitmap.hasAlpha()
+        || bitmap.pixelsWide() != expected[0] as isize
+        || bitmap.pixelsHigh() != expected[1] as isize
+        || format.intersects(
+            NSBitmapFormat::SixteenBitLittleEndian
+                | NSBitmapFormat::SixteenBitBigEndian
+                | NSBitmapFormat::FloatingPointSamples,
+        )
+    {
+        bail!("unsupported client bitmap");
+    }
+    let [x, y, width, height] = checked_crop(region, expected)?;
+    let stride = usize::try_from(bitmap.bytesPerRow())?;
+    let plane = usize::try_from(bitmap.bytesPerPlane())?;
+    let data = bitmap.bitmapData();
+    if data.is_null()
+        || stride < expected[0] as usize * 4
+        || stride.checked_mul(expected[1] as usize) != Some(plane)
+    {
+        bail!("invalid client plane");
+    }
+    let offset = usize::from(format.contains(NSBitmapFormat::AlphaFirst));
+    let rgb_indices = [offset, offset + 1, offset + 2].map(|i| {
+        if format.contains(NSBitmapFormat::ThirtyTwoBitLittleEndian) {
+            3 - i
+        } else {
+            i
+        }
+    });
+    let row_len = width as usize * 4;
+    let mut rows = Vec::with_capacity(row_len * height as usize);
+    for row in y..y + height {
+        let start = row as usize * stride + x as usize * 4;
+        // SAFETY: checked_crop bounds every unpadded slice within this retained non-planar bitmap.
+        rows.extend_from_slice(unsafe { std::slice::from_raw_parts(data.add(start), row_len) });
+    }
+    Ok(RawClient {
+        width,
+        height,
+        rows,
+        rgb_indices,
+    })
+}
 
 /// Load only after the 14.4 gate: the application still supports macOS 11, where this framework
 /// does not exist. The generated ScreenCaptureKit crate strongly links it at process launch.
@@ -100,6 +196,24 @@ pub(super) fn source(
 /// Request a fresh composited still, sending only owned PNG bytes across the native callback.
 /// No generic shareable-content listing, whole-display capture, or Screen Recording consent path.
 pub(super) fn request(window_id: u32, region: Region, sender: Sender<anyhow::Result<Vec<u8>>>) {
+    request_with(
+        window_id,
+        region,
+        sender,
+        |image, region, expected, sender| {
+            let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
+            let _ = sender.send(png(&bitmap).and_then(|png| crop(&png, region, expected)));
+        },
+    );
+}
+
+/// Share the process-local window filter while letting the chart keep its existing PNG path.
+fn request_with<T: Send + 'static>(
+    window_id: u32,
+    region: Region,
+    sender: Sender<anyhow::Result<T>>,
+    deliver: fn(&CGImage, &Region, [u32; 2], &Sender<anyhow::Result<T>>),
+) {
     let Some(content_class) = AnyClass::get(c"SCShareableContent") else {
         let _ = sender.send(Err(anyhow::anyhow!(
             "ScreenCaptureKit content class is unavailable"
@@ -157,15 +271,15 @@ pub(super) fn request(window_id: u32, region: Region, sender: Sender<anyhow::Res
         let config: Retained<AnyObject> = unsafe { msg_send![config_class, new] };
         let completion_sender = sender.clone();
         let completion = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
-            let result = if !error.is_null() {
-                Err(anyhow::anyhow!("ScreenCaptureKit still failed"))
+            if !error.is_null() {
+                let _ =
+                    completion_sender.send(Err(anyhow::anyhow!("ScreenCaptureKit still failed")));
             } else if let Some(image) = unsafe { image.as_ref() } {
-                let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
-                png(&bitmap).and_then(|png| crop(&png, &region, [width, height]))
+                deliver(image, &region, [width, height], &completion_sender);
             } else {
-                Err(anyhow::anyhow!("ScreenCaptureKit returned no image"))
-            };
-            let _ = completion_sender.send(result);
+                let _ = completion_sender
+                    .send(Err(anyhow::anyhow!("ScreenCaptureKit returned no image")));
+            }
         });
         unsafe {
             // Apple's sourceRect documentation explicitly excludes single-window captures.
@@ -189,15 +303,21 @@ fn crop(png: &[u8], region: &Region, expected: [u32; 2]) -> anyhow::Result<Vec<u
     if [image.width(), image.height()] != expected {
         bail!("unexpected window image size");
     }
-    let [x, y, width, height] = mac_policy::crop_pixels(region.source, region.scale, expected)
-        .context("chart slot is outside the captured window")?;
-    if width != region.slot.width || height != region.slot.height {
-        bail!("chart slot size changed");
-    }
+    let [x, y, width, height] = checked_crop(region, expected)?;
     let cropped = image.crop_imm(x, y, width, height);
     let mut output = std::io::Cursor::new(Vec::new());
     cropped.write_to(&mut output, image::ImageFormat::Png)?;
     Ok(output.into_inner())
+}
+
+/// Apply identical crop and size checks for the native and PNG paths.
+fn checked_crop(region: &Region, expected: [u32; 2]) -> anyhow::Result<[u32; 4]> {
+    let rect = mac_policy::crop_pixels(region.source, region.scale, expected)
+        .context("chart slot is outside the captured window")?;
+    if rect[2] != region.slot.width || rect[3] != region.slot.height {
+        bail!("chart slot size changed");
+    }
+    Ok(rect)
 }
 
 /// Encode a native bitmap as PNG without storing anything on disk.

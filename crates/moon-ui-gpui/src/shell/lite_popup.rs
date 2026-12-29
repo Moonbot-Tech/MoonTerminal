@@ -91,7 +91,9 @@ fn controls_heading(
             div()
                 .max_w_full()
                 .min_w_0()
-                .child(t!("presets.controls", name = name).to_string()),
+                .child(crate::problem_report::covers::covered_whole(
+                    t!("presets.controls", name = name).to_string(),
+                )),
         )
         .child(
             div()

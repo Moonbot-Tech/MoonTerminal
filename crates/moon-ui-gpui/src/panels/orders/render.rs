@@ -13,6 +13,9 @@ impl Panel for OrdersPanel {
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "orders")
             .with_window(|| _window.window_handle().window_id().as_u64());
+        if active && !self.gate.is_active() {
+            report::select(_window, cx);
+        }
         if self.gate.set_active(active) {
             let backend = self.backend.clone();
             self.rebuild_cache(backend.read(cx));
@@ -219,13 +222,16 @@ impl Render for OrdersPanel {
             // floor that still shows a few letters rather than pushing the menus off the bar.
             .child(
                 div().w(px(90.0)).min_w(px(48.0)).flex_shrink(1.0).child(
-                    MoonInput::new("orders-coin")
-                        .state(&self.coin_input)
-                        // The Report's placeholder, as the Alerts coin filter uses: one control,
-                        // one wording.
-                        .placeholder(t!("report.filter.coin_ph").to_string())
-                        .size(design::INPUT_SIZE)
-                        .cleanable(true),
+                    crate::problem_report::covers::covered_input(
+                        &self.coin_input,
+                        MoonInput::new("orders-coin")
+                            .state(&self.coin_input)
+                            // The Report's placeholder, as the Alerts coin filter uses: one control,
+                            // one wording.
+                            .placeholder(t!("report.filter.coin_ph").to_string())
+                            .size(design::INPUT_SIZE)
+                            .cleanable(true),
+                    ),
                 ),
             )
             // The strategy mask stays with the filters, right of the coin field and left of the
@@ -241,14 +247,15 @@ impl Render for OrdersPanel {
                     .tooltip(crate::panels::common::text_tooltip(
                         crate::panels::common::strategy_query_tip(t!("orders.strategy_mask_tip")),
                     ))
-                    .child(
+                    .child(crate::problem_report::covers::covered_input(
+                        &self.strategy_mask_input,
                         MoonInput::new("orders-strategy-mask")
                             .state(&self.strategy_mask_input)
                             // The Report's placeholder: one control, one wording.
                             .placeholder(t!("report.filter.strategy_mask_ph").to_string())
                             .size(design::INPUT_SIZE)
                             .cleanable(true),
-                    ),
+                    )),
             );
         if view.only_current_market {
             controls = controls.child(
@@ -341,6 +348,9 @@ impl Render for OrdersPanel {
             .min_h(px(0.0))
             .overflow_hidden()
             .track_focus(&self.focus)
+            .capture_any_mouse_down(
+                cx.listener(|_, _: &MouseDownEvent, window, cx| report::select(window, cx)),
+            )
             .font_family(design::mono())
             .text_size(design::t_body(cx))
             // Facet skin: the body stays unfilled so the dock's own surface shows through, and

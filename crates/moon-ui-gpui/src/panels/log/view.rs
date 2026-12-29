@@ -239,7 +239,7 @@ impl Render for LogPanel {
                 .into_any_element()
         };
 
-        v_flex()
+        let panel = v_flex()
             .id(self.block.element_id("log-panel"))
             .size_full()
             // The same body colour Orders and Report paint their roots with. Without it the panel
@@ -277,6 +277,7 @@ impl Render for LogPanel {
                 p,
                 div().w_full().h(px(1.0)).bg(rgb(p.border)),
             ))
-            .child(body)
+            .child(body);
+        crate::problem_report::covers::covered_whole(panel)
     }
 }

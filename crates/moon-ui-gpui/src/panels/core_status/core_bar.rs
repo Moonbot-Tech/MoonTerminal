@@ -53,7 +53,10 @@ impl CoreStatusView {
                 crate::controls::CORE_COMBO_TRIGGER_W,
                 crate::controls::PINNED_SCOPE_TRIGGER_MAX_W,
             ));
-            pinned_scope_flat(label, width, p, cx)
+            crate::problem_report::covers::pinned_core(
+                scope.label,
+                pinned_scope_flat(label, width, p, cx),
+            )
         } else {
             let view = cx.entity();
             let exchange_view = view.clone();
@@ -174,19 +177,22 @@ impl CoreStatusView {
     fn search_field(&self, cx: &Context<Self>) -> impl IntoElement {
         let enabled = matches!(self.mode, CoreStatusMode::Flat | CoreStatusMode::Servers);
         let muted = design::moon(MoonPalette::active(cx).text_muted);
-        MoonInput::new("core-status-search")
-            .state(&self.search_input)
-            .placeholder(t!("core_status.search.placeholder").to_string())
-            .size(design::INPUT_SIZE)
-            .cleanable(true)
-            .disabled(!enabled)
-            .prefix(
-                moon_ui::MoonIcon::empty()
-                    .path("icons/search.svg")
-                    .text_color(muted)
-                    .w(px(14.0))
-                    .h(px(14.0)),
-            )
+        crate::problem_report::covers::covered_input(
+            &self.search_input,
+            MoonInput::new("core-status-search")
+                .state(&self.search_input)
+                .placeholder(t!("core_status.search.placeholder").to_string())
+                .size(design::INPUT_SIZE)
+                .cleanable(true)
+                .disabled(!enabled)
+                .prefix(
+                    moon_ui::MoonIcon::empty()
+                        .path("icons/search.svg")
+                        .text_color(muted)
+                        .w(px(14.0))
+                        .h(px(14.0)),
+                ),
+        )
     }
 
     /// IP mask, column menu, and the warnings gear, packed to the trailing edge.

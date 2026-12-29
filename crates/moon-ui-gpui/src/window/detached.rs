@@ -403,6 +403,31 @@ pub struct DetachedWindow {
     focus: FocusHandle,
 }
 
+/// Interception bypasses normal key capture. Interrupt only this host's pending trading tap.
+pub(crate) fn interrupt_books_chord(window: &Window, cx: &mut App) {
+    let Some(books) = window
+        .root::<Root>()
+        .flatten()
+        .and_then(|root| {
+            root.read(cx)
+                .view()
+                .clone()
+                .downcast::<DetachedWindow>()
+                .ok()
+        })
+        .and_then(|host| {
+            host.read(cx)
+                .content
+                .clone()
+                .downcast::<crate::panels::ExchangeBooksPanel>()
+                .ok()
+        })
+    else {
+        return;
+    };
+    books.update(cx, |panel, _| panel.interrupt_modifier());
+}
+
 impl DetachedWindow {
     /// Construct a detached group-panel host and attach its lifecycle observers.
     ///
@@ -621,7 +646,8 @@ impl Render for DetachedWindow {
             .clone()
             .downcast::<crate::panels::ExchangeBooksPanel>()
             .ok();
-        if books.is_some() {
+        // Report restores its row focus itself. Detached Assets delegates to this host.
+        if self.panel != "Report" {
             crate::hotkeys::restore_root_focus(&self.focus, window, cx);
         }
         let title = if mini.is_some() {
@@ -658,14 +684,15 @@ impl Render for DetachedWindow {
                         )
                     })
                     .when_some(mini, |bar, panel| bar.child(panel.title(window, cx)))
-                    .child(
+                    .child(crate::problem_report::covers::covered_name(
+                        crate::problem_report::covers::Alias::Group,
                         MoonWindowFrame::detached_panel("detached-panel-title-drag", 0.0)
                             .title_cluster(title, cx)
                             .h_full()
                             .flex_1()
                             .min_w_0()
                             .items_center(),
-                    )
+                    ))
                     // Recalculate panel table widths when this button is clicked, matching the
                     // active dock tab action.
                     .when_some(self.widths_reset.clone(), |this, (id, state)| {
@@ -692,10 +719,16 @@ impl Render for DetachedWindow {
             .child(activity_hook)
             .child(crate::panels::chart::watch_presses(&self.backend))
             // Last, so that nothing in the title hides the window from the pointer.
+            .track_focus(&self.focus)
             .when_some(books, |root, panel| {
-                let root = root.track_focus(&self.focus);
                 crate::panels::ExchangeBooksPanel::own_window_keys(&panel, root, cx)
             })
+            .children(crate::problem_report::covers::host_stamp(
+                &self.backend,
+                crate::problem_report::covers::Host::Panel(&self.panel),
+                window,
+                cx,
+            ))
     }
 }
 

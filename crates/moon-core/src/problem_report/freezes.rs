@@ -1,9 +1,12 @@
-//! The worst interface freezes of the last half hour.
+//! Recent interface freezes of the last half hour.
 
 use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex};
 
-use super::runs::{self, Fact};
+use super::{
+    history::WINDOW_MS,
+    runs::{self, Fact},
+};
 
 static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Mutex::default);
 
@@ -15,64 +18,50 @@ pub struct Freeze {
     pub operation: Option<String>,
 }
 
-/// Counts and extremes survive eviction of individual intervals.
-#[derive(Clone, Debug)]
-pub struct Minute {
-    pub minute: i64,
-    pub count: usize,
-    pub last_end: i64,
-    pub worst: Freeze,
-}
-
-/// Recent detail and a separate half-hour summary.
+/// Keep the 256 longest intervals and just the expiry times of discarded detail.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     pub recent: VecDeque<Freeze>,
-    pub minutes: VecDeque<Minute>,
+    evicted: Vec<i64>,
 }
 
 impl History {
+    /// Include evicted intervals in the total without exporting their private operations.
+    pub fn omitted(&self) -> usize {
+        self.evicted.len()
+    }
+
     /// Do not leak later observations into a delayed read or discard them for a later report.
     fn through(&self, now: i64) -> Self {
         let mut snapshot = self.clone();
         snapshot.recent.retain(|f| f.end <= now);
-        snapshot.minutes.retain(|m| m.last_end <= now);
+        snapshot.evicted.retain(|&end| end <= now);
         snapshot
     }
 
     /// Also expire idle periods when the caller reads the history.
     fn expire(&mut self, now: i64) {
-        self.recent
-            .retain(|f| f.end > now.saturating_sub(1_800_000));
-        self.minutes
-            .retain(|m| m.last_end > now.saturating_sub(1_800_000));
+        let cutoff = now.saturating_sub(WINDOW_MS);
+        self.recent.retain(|f| f.end > cutoff);
+        self.evicted.retain(|&end| end > cutoff);
     }
 
-    /// Bucket by completion so the final duration is known.
+    /// Compare the incoming interval too. Discard the oldest among equally short gaps.
     fn push(&mut self, freeze: Freeze) {
         self.expire(freeze.end);
-        let minute = freeze.end / 60_000;
-        if let Some(bucket) = self.minutes.back_mut().filter(|m| m.minute == minute) {
-            bucket.count += 1;
-            bucket.last_end = bucket.last_end.max(freeze.end);
-            if freeze.end - freeze.since > bucket.worst.end - bucket.worst.since {
-                bucket.worst = freeze.clone();
-            }
-        } else {
-            self.minutes.push_back(Minute {
-                minute,
-                last_end: freeze.end,
-                count: 1,
-                worst: freeze.clone(),
-            });
-            if self.minutes.len() > 31 {
-                self.minutes.pop_front();
-            }
-        }
-        if self.recent.len() == 256 {
-            self.recent.pop_front();
-        }
         self.recent.push_back(freeze);
+        if self.recent.len() <= 256 {
+            return;
+        }
+        let shortest = self
+            .recent
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, f)| f.end.saturating_sub(f.since))
+            .map(|(index, _)| index);
+        if let Some(lost) = shortest.and_then(|index| self.recent.remove(index)) {
+            self.evicted.push(lost.end);
+        }
     }
 }
 

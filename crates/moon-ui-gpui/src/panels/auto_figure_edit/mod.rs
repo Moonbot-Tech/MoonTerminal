@@ -80,7 +80,9 @@ pub(crate) fn write_auto_figures(
         cfg.sanitize();
         f(&mut cfg);
         cfg.sanitize();
+        crate::problem_report::work::remember_settings(b, bcx);
         let moved = b.layout.set_auto_figures_of(set, cfg);
+        crate::problem_report::work::remember_settings(b, bcx);
         if moved {
             b.layout_dirty = true;
             bcx.notify();

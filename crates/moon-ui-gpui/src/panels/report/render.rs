@@ -11,7 +11,7 @@ use super::*;
 /// take the pointer only where they are visible — the order the chart strip gets by making the
 /// list a later sibling of the chart body.
 pub(super) fn coin_popup_layer(popup: impl IntoElement) -> Deferred {
-    deferred(popup)
+    deferred(crate::problem_report::covers::guarded_layer(popup))
 }
 
 impl ReportPanel {
@@ -405,11 +405,14 @@ impl Render for ReportPanel {
                     .gap_1()
                     .child(
                         div().w(design::ui_px(cx, 90.0)).child(
-                            MoonInput::new("rep-coin")
-                                .state(&self.coin)
-                                .placeholder(t!("report.filter.coin_ph").to_string())
-                                .size(design::INPUT_SIZE)
-                                .cleanable(true),
+                            crate::problem_report::covers::covered_input(
+                                &self.coin,
+                                MoonInput::new("rep-coin")
+                                    .state(&self.coin)
+                                    .placeholder(t!("report.filter.coin_ph").to_string())
+                                    .size(design::INPUT_SIZE)
+                                    .cleanable(true),
+                            ),
                         ),
                     )
                     .child(coin_spot.probe())
@@ -587,6 +590,12 @@ impl Render for ReportPanel {
                 .into_any_element(),
             Ok(data) => self.table_el(data.clone(), &vis, p, cx),
         };
+        // Both the driver detail and the recovery hint can contain local paths.
+        let table_el = if matches!(self.data, LoadState::Failed(_)) {
+            crate::problem_report::covers::covered_whole(table_el)
+        } else {
+            table_el
+        };
         // These states permit reads, so their notice must accompany ready content as well.
         // A query failure must not hide the separate fact that new trades are not recorded.
         // The way out of an incomplete check rides under its notice, and a failed attempt keeps
@@ -623,7 +632,8 @@ impl Render for ReportPanel {
                     .py(design::ui_px(cx, 6.0))
                     .child(moon_ui::MoonAlert::info("rep-recovered-note", detail).title(title))
                     .children(action)
-            });
+            })
+            .map(crate::problem_report::covers::covered_whole);
 
         // Exact totals over the full filtered period. WHY the row is split into a never-yielding
         // head and one clipping tail is stated once, in `totals.rs`'s module doc; what only this
@@ -646,14 +656,7 @@ impl Render for ReportPanel {
             && (scope.ids().is_empty() || self.data.data().is_none())
             && let Some(message) = self.block.missing(b, &scope)
         {
-            facts.essential = vec![totals::FooterFact {
-                text: message,
-                spelled: None,
-                tone: totals::FactTone::Soft,
-                bold: false,
-                tip: None,
-                section_start: false,
-            }];
+            facts.essential = vec![totals::fact(message, totals::FactTone::Soft, false)];
             facts.tail.clear();
             facts.trailing.clear();
         }
@@ -710,7 +713,11 @@ impl Render for ReportPanel {
                 // through the helper would move `cx` into the closure and strand every later use of
                 // it in `render` (`footer_row(cx)` included). SEMIBOLD applied directly instead.
                 .when(fact.bold, |chip| chip.font_weight(FontWeight::SEMIBOLD))
-                .child(fact.text);
+                .child(if fact.amount {
+                    crate::problem_report::covers::covered_sum(fact.text)
+                } else {
+                    fact.text.into_any_element()
+                });
             match fact.tip {
                 // A fact carrying diagnostics keeps its own tooltip; hovering it wins over the
                 // group's, so the codes stay one hover away without crowding the visible row.
@@ -835,7 +842,11 @@ impl Render for ReportPanel {
                     && self.data.data().is_some()
                     && !vis.is_empty()
                     && self.cols.iter().any(|column| column == "comment"),
-                |this| this.child(self.comment_pane(p, cx)),
+                |this| {
+                    this.child(crate::problem_report::covers::covered_whole(
+                        self.comment_pane(p, cx),
+                    ))
+                },
             )
             .child(design::panel_rule(
                 cx,
@@ -852,6 +863,12 @@ impl Render for ReportPanel {
                     .show_controls(design::show_custom_window_controls())
                     .hit_overlay(),
             )
+            .children(crate::problem_report::covers::host_stamp(
+                &self.backend,
+                crate::problem_report::covers::Host::Panel("Report"),
+                window,
+                cx,
+            ))
         } else {
             root
         }

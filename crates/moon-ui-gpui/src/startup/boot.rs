@@ -528,6 +528,7 @@ pub(crate) fn new_backend(
         profit_monitor_window: None,
         profit_monitor_open_pending: None,
         report_window: None,
+        multi_coin_windows: Vec::new(),
         report_window_view: None,
         firetest: firetest_config.clone().map(firetest::Runtime::new),
         // A diagnostic run never persists: it drives the real app, so everything it does would
@@ -971,6 +972,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     // Slow coordination path: provider roles, metrics, reconnects and persistence. This may
     // wake the GPUI tree through Backend notify, but it never stages high-rate chart pixels.
     let coord_backend = backend.clone();
+    let mut startup_report = crate::problem_report::startup::Offers::new(instance.is_some());
     let coord_instance = instance;
     let coord_report_immediate_dirty = report_immediate_dirty;
     let coord_report_background_dirty = report_background_dirty;
@@ -1025,6 +1027,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                         // Raises the main windows, or opens them again from the tray.
                         crate::window::tray::show(&coord_backend, cx);
                     }
+                startup_report.tick(&coord_backend, cx);
                 let mut edges = TickEdges::default();
                 consume_report_commit(coord_report_immediate_dirty.as_deref(), || {
                     edges.immediate_report = true;

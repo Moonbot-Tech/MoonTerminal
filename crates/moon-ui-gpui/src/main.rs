@@ -43,6 +43,7 @@ mod mini_chart;
 mod panels;
 mod persistence;
 mod presets;
+pub mod problem_report;
 mod pulse;
 mod report_notice;
 mod screener;
@@ -501,6 +502,8 @@ struct Backend {
     profit_monitor_open_pending: Option<analytics::profit_monitor::ProfitMonitorOpenRequest>,
     /// Singleton Report window opened from an Analytics or Strategies strategy row.
     report_window: Option<WindowHandle<Root>>,
+    /// Independent multi-coin Reports share the singleton's shortcut and capture policy.
+    multi_coin_windows: Vec<WindowHandle<Root>>,
     /// Live scoped Report panel retained weakly so repeated open actions can replace its filter.
     report_window_view: Option<WeakEntity<crate::panels::ReportPanel>>,
     /// Built-in debug scenario runner (`--debug-script chart-smoke`). None in normal app runs.

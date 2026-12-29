@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::record::{LABEL, MASK, Record};
-use super::vocabulary::{Kind, SUFFIXES, kind};
+use super::record::{LABEL, MASK, Record, UNIT};
+use super::vocabulary::{GROUP_ALIAS, Kind, PRESET_ALIAS, STRATEGY_LABEL, SUFFIXES, kind};
 use super::{Cleaner, fixed, word};
 
 /// A header of any class, including innocuous fields that terminate preceding values.
@@ -17,6 +17,7 @@ struct Header {
     colon: bool,
     counter: bool,
     spaced_file: bool,
+    assignment: bool,
 }
 
 /// Classify the last dotted component, recognizing credential parts even within compound names.
@@ -59,8 +60,10 @@ fn headers<'a>(
     hidden: &'a HashMap<usize, Kind>,
 ) -> impl Iterator<Item = Header> + 'a {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|\x00)(?:\\*["'])?\]?[ \t]*[=:＝：(>][ \t]*"#)
+        fixed(r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|[\x00\x02])(?:\\*["'])?\]?[ \t]*[=:＝：(>][ \t]*"#)
     });
+    static ALIAS: LazyLock<Regex> =
+        LazyLock::new(|| fixed(&format!("^{}", super::vocabulary::PLACEHOLDER)));
     let xml_key_end = text.rfind("</ключ>");
     HEADER.find_iter(text).filter_map(move |m| {
         let before = &text[..m.start()];
@@ -84,7 +87,7 @@ fn headers<'a>(
         let name =
             head[..head.len() - sep.len_utf8()].trim_end_matches(['\\', '"', '\'', ']', ' ', '\t']);
         let spaced = colon && head.len() < m.len() && !quoted;
-        let kind = if name.starts_with(MASK) {
+        let kind = if name.starts_with([MASK, UNIT]) {
             hidden.get(&m.start()).copied()
         } else if spaced && name.eq_ignore_ascii_case("srv") {
             None
@@ -112,6 +115,12 @@ fn headers<'a>(
             counter: colon
                 && super::vocabulary::COUNTERS.contains(&name.to_ascii_lowercase().as_str()),
             spaced_file: spaced && matches!(name.to_lowercase().as_str(), "file" | "файл"),
+            // Only a value directly touching '=' ends a credential. Punctuation
+            // after a padded block is never evidence of another assignment.
+            assignment: matches!(sep, '=' | '＝')
+                && head.len() == m.len()
+                && (text[m.end()..].starts_with(char::is_alphanumeric)
+                    || kind.is_some() && ALIAS.is_match(&text[m.end()..])),
         })
     })
 }
@@ -213,10 +222,10 @@ fn spans<'a>(
                         && (after.starts_with("vs ")
                             || after.starts_with(',') && text[from..].starts_with("Some("))
                     || after.len() < text.len() - end
-                        && fields
-                            .peek()
-                            .is_some_and(|next| next.start == text.len() - after.len());
-                let closed = separated || text[end..].starts_with([')', ']', '}', '»']);
+                        && fields.peek().is_some_and(|next| {
+                            next.start == text.len() - after.len() && (!keys || next.assignment)
+                        });
+                let closed = separated || !keys && text[end..].starts_with([')', ']', '}', '»']);
                 if closed && !separated && width > 0 && len > width * 2 {
                     from += width;
                     end -= width;
@@ -251,12 +260,15 @@ fn spans<'a>(
                     }
                     end = limit;
                     let Some(next) = fields.peek() else { break };
+                    if keys && !next.assignment {
+                        fields.next();
+                        continue;
+                    }
                     let before = part.trim_end();
                     // Padding and assignments inside a credential are part of the same value.
                     let assignment = if keys {
                         next.start > from
                             && text[..next.start].ends_with([' ', '\t', ',', ';'])
-                            && !text[next.from..].starts_with('=')
                             && !text[from..next.start].trim().eq_ignore_ascii_case("Basic")
                             && !text[from..next.start].trim().eq_ignore_ascii_case("Bearer")
                     } else {
@@ -271,7 +283,19 @@ fn spans<'a>(
                     }
                     fields.next();
                 }
-                end = from + text[from..end].trim_end().len();
+                // A wrapped credential owns its padding. Leave one separating space
+                // before the next diagnostic, and preserve line and TSV boundaries.
+                let value = &text[from..end];
+                if keys
+                    && value.ends_with(' ')
+                    && fields
+                        .peek()
+                        .is_some_and(|next| next.start == end && next.assignment)
+                {
+                    end -= 1;
+                } else {
+                    end = from + value.trim_end().len();
+                }
             }
             if end > from && (!h.spaced_file || looks_like_path(&text[from..end])) {
                 return Some((kind, from..end));
@@ -283,7 +307,7 @@ fn spans<'a>(
 
 /// A spaced file heading can introduce an OS diagnostic instead of a file.
 fn looks_like_path(value: &str) -> bool {
-    value.contains(['/', '\\', MASK])
+    value.contains(['/', '\\', MASK, UNIT])
         || value.starts_with('<')
         || value.split_whitespace().any(|token| {
             token
@@ -297,8 +321,9 @@ fn looks_like_path(value: &str) -> bool {
 fn resolved(value: &str, kind: Kind) -> Option<&str> {
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         fixed(&format!(
-            r"^(?:[\x00\x01]|{}|(?:Ядро|[Сс]тратегия) (?:\?[0-9]*|[0-9]+)|группа|свой пресет|(?i:none|true|false)|\?|[0-9]+)",
-            super::vocabulary::PLACEHOLDER
+            r"^(?:[\x00-\x02]|{}|{}|(?i:none|true|false)|\?|[0-9]+)",
+            super::vocabulary::PLACEHOLDER,
+            super::vocabulary::bare_aliases()
         ))
     });
     let head = PREFIX.find(value)?.as_str();
@@ -364,22 +389,22 @@ impl Cleaner {
                     .trim_matches(['"', '\'', '«', '»', ',', '.', ';', '!'])
                     .trim();
                 if let Some(head) = resolved(raw, kind) {
-                    if kind == Kind::Strategy && head.starts_with(MASK) {
+                    if kind == Kind::Strategy && head.starts_with([MASK, UNIT]) {
                         if let Some(alias) = slots.strategies.get(&span.start) {
                             out.hide(span.start..span.start + 1, alias);
                         }
                     }
                     if head.starts_with(|c: char| c.is_ascii_digit()) {
                         let alias = if kind == Kind::Core {
-                            Self::core_number(&self.known, &mut self.gone, head)
+                            self.core_number(head)
                         } else {
-                            format!("стратегия {head}")
+                            format!("{STRATEGY_LABEL} {head}")
                         };
                         out.hide(span.start..span.start + head.len(), &alias);
                     }
                     continue;
                 }
-                if value.len() == 1 && value.starts_with([MASK, LABEL]) {
+                if value.len() == 1 && value.starts_with([MASK, LABEL, UNIT]) {
                     let offset = span.start + raw.find(value).unwrap_or_default();
                     if kind == Kind::Strategy {
                         if let Some(alias) = slots.strategies.get(&offset) {
@@ -394,11 +419,11 @@ impl Cleaner {
                 let alias = match kind {
                     Kind::Core => self.known.core(value),
                     Kind::Strategy => self.known.strategy(value),
-                    Kind::Group => "группа".into(),
+                    Kind::Group => GROUP_ALIAS.into(),
                     Kind::Preset if self.known.shipped.contains(&value.to_lowercase()) => {
                         value.into()
                     }
-                    Kind::Preset => "свой пресет".into(),
+                    Kind::Preset => PRESET_ALIAS.into(),
                     Kind::Name => "<имя>".into(),
                     Kind::Address => "<адрес>".into(),
                     Kind::Path => "<путь>".into(),

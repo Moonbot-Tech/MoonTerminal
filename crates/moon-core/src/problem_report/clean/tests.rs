@@ -25,12 +25,134 @@ fn values() -> KnownValues {
     }
 }
 
+/// A cached label belongs to the event even when a new name has the same spelling.
+#[test]
+fn cached_aliases_survive_a_rename_but_raw_names_do_not() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let first = cleaner.log("core 2 «CORE_B» lost connection SilverFinch\n", Source::Own);
+    assert_eq!(first.text, "Ядро 2 lost connection SilverFinch\n");
+    let aliases = [
+        "Ядро 2",
+        "Ядро ?",
+        "Ядро ?1",
+        "Стратегия 55",
+        "стратегия 55",
+        "стратегия ?",
+        "группа",
+        "свой пресет",
+        "<адрес>",
+        "<сумма>",
+        "<Стратегия 55>",
+    ];
+    let mut changed = values();
+    changed.cores[0].1 = "Ядро 2".into();
+    changed.panel_labels = aliases[1..].iter().map(|s| s.to_string()).collect();
+    changed.strategies.push((1, 7, "SilverFinch".into()));
+    cleaner.refresh(changed).unwrap();
+    assert_eq!(cleaner.log("Ядро 2\n", Source::Own).text, "Ядро 1\n");
+    assert_eq!(
+        cleaner
+            .recheck_record(first.text.trim_end(), Source::Own)
+            .as_deref(),
+        Some("Ядро 2 lost connection Стратегия 7")
+    );
+    for source in [Source::Own, Source::Core] {
+        for alias in aliases {
+            let row = format!("{alias} | SilverFinch");
+            let expected = format!("{alias} | Стратегия 7");
+            let checked = cleaner.recheck_record(&row, source).unwrap();
+            assert_eq!(checked, expected);
+            assert_eq!(cleaner.recheck_record(&checked, source).unwrap(), expected);
+        }
+    }
+}
+
 /// A second pass must never reinterpret the aliases or consume extra diagnostics.
 fn words(cleaner: &mut Cleaner, examples: &[(&str, &str)]) {
     for &(input, expected) in examples {
         assert_eq!(cleaner.words(input), expected, "{input}");
         assert_eq!(cleaner.quote(expected), expected, "{expected}");
     }
+}
+
+/// A separate caption cleaner and a refreshed draft must never reuse another core's number.
+#[test]
+fn shared_removed_cores_survive_refresh_and_poison() {
+    let removed = MaskHistory::default();
+    let mut caption = Cleaner::with_history(values(), removed.clone()).unwrap();
+    let mut draft = Cleaner::with_history(values(), removed.clone()).unwrap();
+    assert_eq!(caption.words("core 19 «CORE_A»"), "Ядро ?1");
+    assert_eq!(draft.quote("core=20"), "core=Ядро ?2");
+    draft.refresh(values()).unwrap();
+    assert_eq!(
+        draft.log("core 19 «CORE_B»\n", Source::Own).text,
+        "Ядро ?1\n"
+    );
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _guard = removed.removed.lock().unwrap();
+            panic!("interrupted numbering");
+        })
+        .is_err()
+    );
+    assert_eq!(draft.words("core=21"), "core=Ядро ?3");
+    assert_eq!(caption.words("core=20"), "core=Ядро ?2");
+    assert_eq!(
+        Cleaner::new(values()).unwrap().words("core=21"),
+        "core=Ядро ?1"
+    );
+}
+
+/// History masks removed spellings and keeps their aliases distinct from configured ids.
+#[test]
+fn historical_spellings_cannot_restore_a_uid_or_weaken_a_mask() {
+    let history = MaskHistory::default();
+    let mut first = Cleaner::with_history(
+        KnownValues {
+            groups: vec!["XALPHA".into(), "YDELTA".into()],
+            cores: vec![(19, "CORE_A".into())],
+            ..Default::default()
+        },
+        history.clone(),
+    )
+    .unwrap();
+    assert_eq!(first.words("XALPHA YDELTA CORE_A"), "группа группа Ядро 19");
+    let later = KnownValues {
+        historical_cores: vec![(19, "CORE_A".into())],
+        cores: vec![(20, "CORE_B".into())],
+        groups: vec!["XALPHA".into(), "YDELTA".into()],
+        coins: vec!["XALPHA".into()],
+        strategy_kinds: vec!["YDELTA".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        Cleaner::new(later.clone()).unwrap().words("XALPHA YDELTA"),
+        "XALPHA YDELTA"
+    );
+    let mut next = Cleaner::with_history(later, history).unwrap();
+    assert_eq!(
+        next.words("XALPHA YDELTA CORE_A CORE_B"),
+        "группа группа Ядро ?1 Ядро 20"
+    );
+    assert_eq!(
+        next.quote("core 19 «CORE_A» core=19"),
+        "Ядро ?1 core=Ядро ?1"
+    );
+}
+
+/// A renamed core must not inherit another's history in either prose or a labelled field.
+#[test]
+fn swapped_core_names_have_no_public_number() {
+    let mut known = values();
+    known.cores.extend([
+        (2, "CORE_A".into()),
+        (1, "CORE_B".into()),
+        (3, "CORE_C".into()),
+    ]);
+    let mut cleaner = Cleaner::new(known).unwrap();
+    assert_eq!(cleaner.words("CORE_A and CORE_B"), "Ядро ? and Ядро ?");
+    assert_eq!(cleaner.known.core("CORE_A"), "Ядро ?");
+    assert_eq!(cleaner.known.core("CORE_C"), "Ядро 3");
 }
 
 /// Match whole names, retain shipped presets and number removed cores consistently.

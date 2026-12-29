@@ -17,7 +17,7 @@ Current factories:
 
 - `trading_window_options` - the main group/terminal window.
 - `tool_window_options` - owned tool/secondary windows such as Settings,
-  Strategies and Assets.
+  Strategies, Assets and Report a problem.
 - `detached_panel_window_options` - detached non-chart panels: every entry of
   `panels/registry.rs` (`Orders`, `Assets`, `Report`, `Alerts`, `News`, `CoreStatus`, `Log`,
   `BtcMini`, `Coins`, `ExchangeBooks`).
@@ -264,7 +264,7 @@ MoonTerminal uses three visual window classes:
 
 - Main window: the one primary terminal window. Only it has the full `MoonTerminal`
   wordmark in the header. In the API this is `MoonWindowFrameKind::Main`.
-- Tool/secondary windows: Settings, Strategies, debug, detached chart and other
+- Tool/secondary windows: Settings, Strategies, Report a problem, debug, detached chart and other
   auxiliary windows. They have a small mark without the Moonbot caption. In the API this is
   `Tool`, `DetachedPanel`, `DetachedChart`, `Debug`.
 - Popup/overlay windows: compact windows with no branding. In the API this is `Popup`.
@@ -411,7 +411,7 @@ Final taskbar policy:
 - `profit_monitor_window_options` - the same combination: always independent, but hidden from the taskbar;
 - `login_window_options` - always independent, and shown on the taskbar.
 
-The current `Settings`, `Strategies`, `Assets`, `Report`, `Analytics`, Screener, expert core
+The current `Settings`, `Strategies`, `Assets`, `Report`, `Report a problem`, `Analytics`, Screener, expert core
 settings, core commands, connect wizard and tape download windows count as
 `Tool/secondary`, so they open through `tool_window_options(...)`. If
 a screen visually uses `MoonWindowFrame::tool(...)` but opens through

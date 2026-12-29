@@ -49,6 +49,7 @@ key space — splitting into files is purely organisational, by UI area:
 | `telegram_menu.<lang>.yml`   | the bot's configurable menu items, its inline section screens, and their Settings editor |
 | `telegram_layout.<lang>.yml` | the bot message builder: trade card and report layout editor  |
 | `report.<lang>.yml`          | the Report panel (columns, filters, totals)                   |
+| `problem_report.<lang>.yml`  | the Report a problem window, pictures and file preview       |
 | `trade_window.<lang>.yml`    | the trade window opened from a closed Report row              |
 | `assets.<lang>.yml`          | the Assets window/panel (columns, wallets)                    |
 | `analytics.<lang>.yml`       | the Analytics window and the desktop Profit Monitor           |

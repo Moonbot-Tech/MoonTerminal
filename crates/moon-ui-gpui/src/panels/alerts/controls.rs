@@ -37,16 +37,19 @@ impl AlertsPanel {
             .child(self.scope_combo(cx))
             // No caption beside the field; the placeholder carries the word. See the Report's row.
             .child(
-                div().w(px(90.0)).child(
-                    MoonInput::new("alerts-coin")
-                        .state(&self.coin_input)
-                        // The Report's own placeholder, not a second wording for the same field:
-                        // the two coin filters sit one panel apart and are read as one control.
-                        .placeholder(t!("report.filter.coin_ph").to_string())
-                        .size(design::INPUT_SIZE)
-                        // A filter with no ✕ can only be undone by holding backspace.
-                        .cleanable(true),
-                ),
+                div()
+                    .w(px(90.0))
+                    .child(crate::problem_report::covers::covered_input(
+                        &self.coin_input,
+                        MoonInput::new("alerts-coin")
+                            .state(&self.coin_input)
+                            // The Report's own placeholder, not a second wording for the same field:
+                            // the two coin filters sit one panel apart and are read as one control.
+                            .placeholder(t!("report.filter.coin_ph").to_string())
+                            .size(design::INPUT_SIZE)
+                            // A filter with no ✕ can only be undone by holding backspace.
+                            .cleanable(true),
+                    )),
             )
             .child(div().flex_1())
             .child(self.columns_menu(cx))
@@ -110,14 +113,15 @@ impl AlertsPanel {
             ));
             #[cfg(test)]
             crate::panels::common::tests::record_scope_label(&label);
-            crate::panels::pinned_scope_host(
+            let chip = crate::panels::pinned_scope_host(
                 "alerts-cores-tip",
                 "alerts-cores",
                 label,
                 width,
                 p,
                 cx,
-            )
+            );
+            crate::problem_report::covers::pinned_core(scope.label(), chip)
         } else {
             let view = cx.entity();
             let exchange_view = view.clone();
@@ -400,7 +404,7 @@ impl AlertsPanel {
             ))
             .child(field(
                 t!("alerts.sound").to_string(),
-                self.sound_dropdown(cx).into_any_element(),
+                crate::problem_report::covers::covered_whole(self.sound_dropdown(cx)),
             ))
             .child(
                 div()

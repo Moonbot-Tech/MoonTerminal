@@ -18,18 +18,18 @@ fn core(uid: u64) -> CoreFacts {
         compact: Some(false),
         build: Some("7.73 N8".into()),
         feed_on: Some(true),
-        order_age: Age::Millis(400),
         open: Some(1),
         emulator: Some(0),
         ..Default::default()
     };
+    c.history.last_order_set_ms = Some(CLICK - 400);
     if uid == 3 {
         c.exchange = Some("Bybit F".into());
         c.since_ms = Some(CLICK - 120_000);
         c.ping_ms = Some(61);
         c.market_age = Age::Millis(400);
         c.compact = Some(true);
-        c.order_age = Age::Millis(600);
+        c.history.last_order_set_ms = Some(CLICK - 600);
         c.open = Some(7);
         c.emulator = Some(2);
     } else if uid == 4 {
@@ -40,7 +40,7 @@ fn core(uid: u64) -> CoreFacts {
         c.market_age = Age::Millis(360_000);
         c.compact = None;
         c.build = Some("7.72".into());
-        c.order_age = Age::Millis(360_000);
+        c.history.last_order_set_ms = Some(CLICK - 360_000);
         c.open = None;
         c.emulator = None;
     }
@@ -50,7 +50,11 @@ fn core(uid: u64) -> CoreFacts {
 /// Distinguish an invalid time window from a recoverable exchange refusal.
 fn deal(bad_time: bool) -> Origin {
     let trade = Trade {
+        newrecid: Some(67291),
+        report_uid: (!bad_time).then_some(72345189067234),
         order: Order {
+            chart_market: None,
+            copy: None,
             uid: 3,
             coin: Some("SOL".into()),
             task: Some(48190),
@@ -74,6 +78,7 @@ fn deal(bad_time: bool) -> Origin {
         }
     } else {
         DealDisplay {
+            local_screen: None,
             failure: Some("биржа не отдала свечи, HTTP 503".into()),
             screen: Some("«Не удалось получить данные с биржи. Можно повторить.»".into()),
             candles: Some(
@@ -82,7 +87,6 @@ fn deal(bad_time: bool) -> Origin {
             ticks: Some(
                 "загрузка включена; из архива ядра: пусто, спрошено до свечей и после".into(),
             ),
-            exchange_ticks: Some("у биржи не запрашивались, до них не дошло".into()),
             reason: None,
         }
     };
@@ -163,14 +167,12 @@ pub(super) fn case(name: &str) -> ReportInput {
         ram_mb: Some(32768),
         screens: vec![
             Screen {
-                width: 2560,
-                height: 1440,
+                pixels: Some((2560, 1440)),
                 scale: Some(1.25),
                 main: Some(true),
             },
             Screen {
-                width: 1920,
-                height: 1080,
+                pixels: Some((1920, 1080)),
                 scale: Some(1.0),
                 main: Some(false),
             },
@@ -188,7 +190,8 @@ pub(super) fn case(name: &str) -> ReportInput {
         language: Some(Language::Ru),
         font_percent: Some(100),
         diagnostics: Some(false),
-        crashes_in_day: Some(0),
+        crashes_in_day: CrashCount::Exact(0),
+        omitted_freezes: 0,
     };
     let mut c = core(match name {
         "silent" | "fault" => 4,
@@ -219,6 +222,8 @@ pub(super) fn case(name: &str) -> ReportInput {
         "order" => {
             i.origin = Origin::OrderRow {
                 order: Order {
+                    chart_market: None,
+                    copy: None,
                     uid: 3,
                     coin: Some("SUI".into()),
                     task: Some(48201),
@@ -226,10 +231,15 @@ pub(super) fn case(name: &str) -> ReportInput {
                     strategy: Some(2),
                 },
                 price: Some(3.812),
-                state: Some(OrderState::Unfilled),
+                state: Some(OrderState::Entry {
+                    phase: "BuySet",
+                    percent: 0.,
+                }),
             };
             c.loss_percent = Some(7);
             i.table = Some(TableFacts {
+                in_press_window: None,
+                copy: None,
                 detached: Some(false),
                 rows: vec![TableRow {
                     uid: 3,
@@ -257,13 +267,12 @@ pub(super) fn case(name: &str) -> ReportInput {
         "fault" => {
             i.origin = Origin::CoreFault {
                 uid: 4,
-                reason: Some("NoResponse: за 30.0 с ни пакета, переподключается".into()),
-                last_line_ms: Some(at(11, 16, 2)),
+                reason: Some("core_status.fault.short.no_response".into()),
             };
         }
         "windows" | "linux" | "panic" => {
             let at = at(11, 19, 40);
-            i.system.crashes_in_day = Some(1);
+            i.system.crashes_in_day = CrashCount::Exact(1);
             i.system.uptime_ms = Some(120_000);
             i.words = "открывал отчёт за год".into();
             i.origin = Origin::Crash { at };
@@ -367,13 +376,15 @@ pub(super) fn case(name: &str) -> ReportInput {
         "hidden" | "second" => {
             let detached = name == "second";
             i.table = Some(TableFacts {
+                in_press_window: None,
+                copy: None,
                 detached: Some(detached),
                 rows: vec![TableRow {
                     uid: 3,
                     shown: Some(3),
                     hidden: Some(2),
                     hidden_by: Some(Filter::Kind(OrderKind::Real)),
-                    changed_ms: None,
+                    ..Default::default()
                 }],
                 all_cores: Some(true),
                 own_group: Some(true),
@@ -390,6 +401,11 @@ pub(super) fn case(name: &str) -> ReportInput {
                 i.system.windows.push(Window::Orders { grouped: true });
             } else {
                 i.charts.push(Chart {
+                    in_press_window: None,
+                    copy: None,
+                    core: 3,
+                    retaken_ms: None,
+                    absent: vec![],
                     coin: Some("SOL".into()),
                     updated_ms: Some(at(11, 20, 2)),
                 });

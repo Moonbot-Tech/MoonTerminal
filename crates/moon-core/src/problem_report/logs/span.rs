@@ -61,8 +61,10 @@ pub(super) struct Evidence<'a> {
     pub window: Span,
     pub live: Option<Span>,
     next_launch: Option<i64>,
+    later_live: Option<&'a str>,
     unreadable: Vec<i64>,
     pub ended: bool,
+    incident: Option<&'a RunRecord>,
     history: Vec<(&'a RunRecord, i64)>,
     runs: Vec<(Span, &'a RunRecord)>,
 }
@@ -73,8 +75,10 @@ impl<'a> Evidence<'a> {
         let mut live = None;
         let mut spans = Vec::new();
         let mut next_launch = None;
+        let mut later_live = None;
         let mut unreadable = Vec::new();
         let mut ended = false;
+        let mut incident = None;
         let mut history = Vec::new();
         for pair in runs {
             let start = pair
@@ -84,6 +88,9 @@ impl<'a> Evidence<'a> {
                 .or_else(|| pair.id.split_once('-')?.0.parse().ok());
             if let Some(at) = start.filter(|at| *at > window.to) {
                 next_launch = Some(next_launch.map_or(at, |old: i64| old.min(at)));
+                if current == Some(pair.id.as_str()) {
+                    later_live = Some(pair.id.as_str());
+                }
             }
             let Some(run) = &pair.run else {
                 let at = start.unwrap_or(i64::MAX);
@@ -95,8 +102,12 @@ impl<'a> Evidence<'a> {
                 window.to
             } else {
                 match runs::verdict(Some(run), pair.crash.as_ref()).verdict {
-                    Verdict::Crash { at } => at,
-                    Verdict::Frozen { last_alive, .. } => last_alive,
+                    Verdict::Crash { at } | Verdict::Frozen { last_alive: at, .. } => {
+                        if at == window.to {
+                            incident = Some(run);
+                        }
+                        at
+                    }
                     Verdict::None => run.last_alive,
                 }
             };
@@ -117,8 +128,10 @@ impl<'a> Evidence<'a> {
             window,
             live,
             next_launch,
+            later_live,
             unreadable,
             ended: ended && live.is_none(),
+            incident,
             history,
             runs: spans,
         }
@@ -271,11 +284,14 @@ impl<'a> Evidence<'a> {
             .find_map(|(span, run)| (run.labels == 1 && span.contains(end)).then_some(run.start))
     }
 
-    /// A later launch can refresh the very file whose newest stamp would anchor the old run.
+    /// A later writer with no byte evidence can refresh the very file used as a clock anchor.
     pub fn later_launch(&self, start: i64, source: Source, name: &str) -> bool {
         let name = key(name);
         self.unreadable.iter().any(|&at| at > start)
             || self.history.iter().any(|(run, _)| {
+                if self.ended && run.start > self.window.to && has_label(run, &name) {
+                    return false;
+                }
                 (run.start > start && !complete(run))
                     || run.facts.entries.iter().any(|f| {
                         matches!(f,
@@ -284,6 +300,52 @@ impl<'a> Evidence<'a> {
                     || (source == Source::Core(*uid) && *from > self.window.to))
                     })
             })
+    }
+
+    /// A relative clock cannot exclude earlier launches. Require the incident's first
+    /// byte as well as respecting the next writer's first byte on either clock.
+    pub fn bounds(
+        &self,
+        name: &str,
+        label: &str,
+        relative_start: Option<i64>,
+    ) -> Result<(u64, Option<u64>), Reason> {
+        let name = runs::prefix_key(name);
+        let label = key(label);
+        let from = match (self.incident, relative_start) {
+            (Some(run), Some(start)) => *run
+                .facts
+                .prefixes
+                .get(&name)
+                .filter(|_| run.start == start)
+                .ok_or(Reason::UnknownWriter)?,
+            _ => 0,
+        };
+        let live_end = self.later_live.and_then(|id| runs::live_prefix(id, &name));
+        let mut end = live_end;
+        for (run, _) in self
+            .history
+            .iter()
+            .filter(|(r, _)| r.start > self.window.to)
+        {
+            if let Some(&bytes) = run.facts.prefixes.get(&name) {
+                end = Some(end.map_or(bytes, |old| old.min(bytes)));
+            } else if self.later_live.is_some()
+                && !(self.later_live == Some(run.id.as_str()) && live_end.is_some())
+                && !has_label(run, &label)
+                && (!complete(run)
+                    || run
+                        .facts
+                        .entries
+                        .iter()
+                        .any(|f| matches!(f, Fact::LogFile { file, .. } if key(file) == label)))
+            {
+                // A missing boundary on an intervening writer cannot be repaired by
+                // the later live writer's length, which already includes those rows.
+                return Err(Reason::UnknownWriter);
+            }
+        }
+        Ok((from, end))
     }
 
     /// An ended launch may own a fast stamp only before the next possible owner.
@@ -475,12 +537,17 @@ impl<'a> Evidence<'a> {
     }
 }
 
+/// A feed records the dates it can append to. A different date of that exact
+/// label lies outside its calendar, even when both launches are less than a day apart.
+fn has_label(run: &RunRecord, label: &str) -> bool {
+    run.facts.prefixes.keys().any(|name| {
+        name.split_once('_')
+            .and_then(|(_, file)| file.strip_suffix(".log"))
+            == Some(label)
+    })
+}
+
 /// Apply the same filename transformation as the writer before filesystem case folding.
 pub(super) fn key(label: &str) -> String {
-    let label = sanitize_label(label);
-    if cfg!(any(windows, target_os = "macos")) {
-        label.to_lowercase()
-    } else {
-        label
-    }
+    runs::prefix_key(&sanitize_label(label))
 }

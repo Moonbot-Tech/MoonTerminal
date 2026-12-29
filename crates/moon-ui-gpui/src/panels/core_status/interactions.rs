@@ -446,7 +446,8 @@ impl CoreStatusView {
         if let ServerKey::Address(address) = key {
             let ip = address.to_string();
             let text = text.trim().to_string();
-            self.backend.update(cx, |b, _| {
+            self.backend.update(cx, |b, bcx| {
+                crate::problem_report::work::remember_settings(b, bcx);
                 let changed = if text.is_empty() {
                     b.layout.core_server_names.remove(&ip).is_some()
                 } else if b.layout.core_server_names.get(&ip) != Some(&text) {
@@ -455,6 +456,7 @@ impl CoreStatusView {
                 } else {
                     false
                 };
+                crate::problem_report::work::remember_settings(b, bcx);
                 if changed {
                     b.layout_dirty = true;
                 }

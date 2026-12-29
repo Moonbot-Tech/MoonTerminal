@@ -303,13 +303,13 @@ pub(super) fn card_row(
                 .child(caption_text),
         )
         .when_some(sub, |col, sub| {
-            col.child(
+            col.child(crate::problem_report::covers::covered_whole(
                 div()
                     .truncate()
                     .text_size(design::t_caption(cx))
                     .text_color(rgb(p.text_muted))
                     .child(sub),
-            )
+            ))
         });
     let button = linux.offered().map(|action| {
         let press_view = weak_view.clone();

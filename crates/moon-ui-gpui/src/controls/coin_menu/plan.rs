@@ -12,6 +12,8 @@ pub enum CoinMenuOrigin {
 /// Order actions available at the clicked point.
 #[derive(Clone, Copy)]
 pub(super) enum Order {
+    /// A painted order without a live action target.
+    Diagnostic,
     Sell(u64),
     Buy(u64),
     Table(u64),
@@ -82,6 +84,8 @@ pub(super) enum Slot<Row, Log> {
     /// Load the chart's deeper history from Moonbot's ChartServer through the core — on the chart
     /// only, where that history is drawn, and only while the core's auto-load switch is off.
     ServerHistory,
+    /// Own last group, detached from commands that change a market or an order.
+    ReportProblem,
     Sep,
 }
 
@@ -137,7 +141,7 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
             // Directly under the ordinary Cancel: the two are read as one choice.
             own.extend(force_cancel_slot(facts.force_cancel, uid));
         }
-        None => {}
+        Some(Order::Diagnostic) | None => {}
     }
     // Last in the order's own block, so the rows above keep their place. It stands even where the
     // order itself has no mark to change: its coin-wide rows serve the rest of the grid.
@@ -191,7 +195,20 @@ pub(super) fn plan<Row: Copy, Log: Copy>(facts: &MenuFacts<Row, Log>) -> Vec<Slo
             Vec::new()
         };
     let mut slots = Vec::new();
-    for group in [own, screener, coin, strategy, core_writes, chart] {
+    let diagnostic = if facts.order.is_some() || facts.report.is_some() {
+        vec![ReportProblem]
+    } else {
+        Vec::new()
+    };
+    for group in [
+        own,
+        screener,
+        coin,
+        strategy,
+        core_writes,
+        chart,
+        diagnostic,
+    ] {
         if !group.is_empty() {
             if !slots.is_empty() {
                 slots.push(Sep);

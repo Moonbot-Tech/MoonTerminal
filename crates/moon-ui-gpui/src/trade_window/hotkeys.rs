@@ -14,12 +14,7 @@
 //! says so), and because a text field added to the ⚙ popup later must be honoured without anyone
 //! remembering to come back.
 //!
-//! Skipping `crate::hotkeys::pre_dispatch` also skips its auto-repeat suppression, and that costs
-//! nothing ONLY because none of the four routed actions appears in
-//! `HotkeyAction::suppress_on_repeat` (`crate::hotkeys`, the `suppress_on_repeat` match) — a held
-//! Scale + steps repeatedly in every window, which is the intended behaviour. If one of the four
-//! is later added to `suppress_on_repeat`, repeats would be suppressed in the other two windows
-//! and silently NOT suppressed here.
+//! Zoom may repeat while held. The report opens on the initial press only.
 //!
 //! A press while the ⚙ settings popup is open is DELIBERATELY not guarded: the popup is mouse-only,
 //! holds no keyboard focus, and a window-level zoom has nothing to fight it over, so the chart
@@ -30,21 +25,24 @@ use gpui::{Context, KeyDownEvent, ModifiersChangedEvent, Window};
 
 use super::TradeWindowView;
 
-/// What a resolved binding means in THIS window: the only two things a frozen chart can do.
+/// What a resolved binding means in THIS window: only local view changes and the read-only report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TradeHotkey {
     /// Step the price scale one preset; `up` is Moonbot's "+" — a WIDER band, zooming OUT.
     ScaleStep { up: bool },
     /// Step the time axis with the 0.6-second super-zoom floor.
     SuperZoom { zoom_in: bool },
+    /// A report can describe a failed replay even when no chart exists.
+    ReportProblem,
 }
 
 /// Pure routing table, exhaustive over [`crate::hotkeys::HotkeyAction`] (no wildcard arm), so a
 /// new variant forces a decision here. Every non-handled arm returns `None`.
-/// Report shortcuts are panel-local and never enter this global action router.
+/// The Report panel’s row shortcuts remain local to that panel.
 pub(super) fn route(action: crate::hotkeys::HotkeyAction) -> Option<TradeHotkey> {
     use crate::hotkeys::HotkeyAction as A;
     match action {
+        A::ReportProblem => Some(TradeHotkey::ReportProblem),
         A::ScalePlus => Some(TradeHotkey::ScaleStep { up: true }),
         A::ScaleMinus => Some(TradeHotkey::ScaleStep { up: false }),
         A::SuperZoomIn => Some(TradeHotkey::SuperZoom { zoom_in: true }),
@@ -102,7 +100,9 @@ impl TradeWindowView {
         let Some(key) = action.and_then(route) else {
             return;
         };
-        if self.dispatch_hotkey(key, cx) {
+        if !(ev.is_held && key == TradeHotkey::ReportProblem)
+            && self.dispatch_hotkey(key, window, cx)
+        {
             cx.stop_propagation();
         }
     }
@@ -128,7 +128,7 @@ impl TradeWindowView {
         let Some(key) = action.and_then(route) else {
             return;
         };
-        if self.dispatch_hotkey(key, cx) {
+        if self.dispatch_hotkey(key, window, cx) {
             cx.stop_propagation();
         }
     }
@@ -141,8 +141,14 @@ impl TradeWindowView {
     ///
     /// Returns:
     ///     Whether the action was handled here, which is what decides propagation.
-    fn dispatch_hotkey(&mut self, key: TradeHotkey, cx: &mut Context<Self>) -> bool {
+    fn dispatch_hotkey(
+        &mut self,
+        key: TradeHotkey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match key {
+            TradeHotkey::ReportProblem => crate::problem_report::hotkey(&self.backend, window, cx),
             TradeHotkey::ScaleStep { up } => {
                 let next = crate::controls::step_scale(self.scale(cx), up);
                 self.pick_scale(next, cx);

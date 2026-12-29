@@ -412,6 +412,9 @@ fn strategy_name_mask_enabled(scope: Option<&crate::workspace::EffectiveCoreScop
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod leak_fixture;
+
 /// Report order-type filter: all, real, or emulator orders.
 ///
 /// Real orders are selected by default.

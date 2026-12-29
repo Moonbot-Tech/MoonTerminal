@@ -264,7 +264,8 @@ fn segment(share: &VersionShare, p: MoonPalette) -> MoonBarSegment {
     }
 }
 
-fn legend(shares: &[VersionShare], p: MoonPalette, cx: &App) -> impl IntoElement {
+/// A named build carries a free-form suffix even in the aggregate legend.
+pub(super) fn legend(shares: &[VersionShare], p: MoonPalette, cx: &App) -> impl IntoElement {
     h_flex()
         .flex_wrap()
         .gap_x(design::ui_px(cx, 14.0))
@@ -298,7 +299,10 @@ fn legend(shares: &[VersionShare], p: MoonPalette, cx: &App) -> impl IntoElement
                         .font_family(design::ui_font())
                         .text_size(design::t_caption(cx))
                         .text_color(rgb(p.text_soft))
-                        .child(text.to_string()),
+                        .child(crate::problem_report::covers::covered_if(
+                            share.parts.tag.is_some(),
+                            text.to_string(),
+                        )),
                 )
         }))
 }

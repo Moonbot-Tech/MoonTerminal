@@ -161,9 +161,16 @@ impl Backend {
         }
     }
 
+    /// Reloading the host file may retire a session login along with its old host.
+    pub(crate) fn refresh_command_hosts(&mut self, cx: &gpui::App) {
+        crate::problem_report::work::remember_settings(self, cx);
+        self.core_cmds.refresh_hosts();
+        crate::problem_report::work::remember_settings(self, cx);
+    }
+
     /// Start the persistent 250 ms drain for all per-core command workers.
     pub(crate) fn core_cmds_track(&mut self, cx: &mut Context<Self>) {
-        self.core_cmds.refresh_hosts();
+        self.refresh_command_hosts(cx);
         let (events, answers) = mpsc::channel::<(u64, u64, worker::Event)>();
         cx.spawn(async move |this, cx| {
             loop {
@@ -195,7 +202,7 @@ impl Backend {
             cx.notify();
         }
         if !self.core_cmds.pending.is_empty() {
-            self.core_cmds.refresh_hosts();
+            self.refresh_command_hosts(cx);
         }
         let mut changed = false;
         for (uid, request) in std::mem::take(&mut self.core_cmds.pending) {

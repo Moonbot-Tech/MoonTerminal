@@ -77,7 +77,7 @@ pub(super) fn begin(
 }
 
 /// Borrow the live GPUI NSView only on the main thread, never across a native callback.
-fn native_view(window: &gpui::Window) -> Option<Retained<NSView>> {
+pub(super) fn native_view(window: &gpui::Window) -> Option<Retained<NSView>> {
     let mtm = MainThreadMarker::new()?;
     let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {

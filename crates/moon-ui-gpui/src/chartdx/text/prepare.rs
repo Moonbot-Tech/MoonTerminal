@@ -12,6 +12,87 @@ use super::*;
 const PRICE_AXIS_PAD_X: f32 = 4.0;
 
 impl RenderState {
+    /// Measure the private part separately only when a picture needs to preserve the public tag.
+    pub(super) fn draw_order_label(
+        &mut self,
+        ctx: &mut GpuCanvasTextContext<'_>,
+        pane: usize,
+        source: usize,
+        x: f32,
+        y: f32,
+        fg: Hsla,
+    ) -> anyhow::Result<PlacedLabel> {
+        let label = &self.panes[pane].order_labels[source];
+        let m = draw_label_text_run(
+            &mut self.text_runs,
+            &mut self.text_run_cursor,
+            ctx,
+            self.label_font_delta,
+            &label.text,
+            x,
+            y,
+            1.,
+            0.,
+            fg,
+        )?;
+        let placement = PlacedLabel {
+            x,
+            y,
+            ax: 1.,
+            ay: 0.,
+            w: m.width.as_f32(),
+            h: m.line_height.as_f32(),
+            solid: false,
+        };
+        if !self.report_text.recording() {
+            return Ok(placement);
+        }
+        let cover = report::order(label.priority, label.age.is_some());
+        // The entry formatter emits a bare tag, an amount with a tag, or just an amount.
+        // A position age has its own field and is public, including its tag.
+        if label.priority == PRIO_BUY
+            && cover.is_some()
+            && let Some(tag) = label.text.find('[')
+        {
+            let amount = label.text[..tag].trim_end();
+            let left = placement.x - placement.w;
+            if !amount.is_empty() {
+                let width = measure_label_text_run(
+                    &mut self.text_runs,
+                    self.text_run_cursor,
+                    ctx,
+                    self.label_font_delta,
+                    amount,
+                )
+                .width
+                .as_f32();
+                self.text_run_cursor += 1;
+                self.report_text
+                    .record(ctx, amount, [left, y, width, placement.h], cover);
+            }
+            // The test oracle checks tag edges independently of the private amount.
+            #[cfg(test)]
+            {
+                let tag = &label.text[tag..];
+                let width = measure_label_text_run(
+                    &mut self.text_runs,
+                    self.text_run_cursor,
+                    ctx,
+                    self.label_font_delta,
+                    tag,
+                )
+                .width
+                .as_f32();
+                self.text_run_cursor += 1;
+                self.report_text
+                    .record(ctx, tag, [x - width, y, width, placement.h], None);
+            }
+        } else {
+            self.report_text.label(ctx, &label.text, &placement, cover);
+        }
+        Ok(placement)
+    }
+
     /// Prepares axis, order, cursor, and corner-caption text runs for the current frame.
     ///
     /// This is also the sole owner of the caption's backing-plate geometry: publishing the finished
@@ -482,7 +563,7 @@ impl RenderState {
                             0.0,
                             fg,
                         )?;
-                        placed.push(PlacedLabel {
+                        let placement = PlacedLabel {
                             x,
                             y: dy,
                             ax: 0.0,
@@ -490,7 +571,8 @@ impl RenderState {
                             w: m.width.as_f32(),
                             h: m.line_height.as_f32(),
                             solid: false,
-                        });
+                        };
+                        placed.push(placement);
                         continue;
                     }
                     let label = &self.panes[idx].order_labels[caption.source];
@@ -499,27 +581,9 @@ impl RenderState {
                     } else {
                         color(label.color)
                     };
-                    let m = draw_label_text_run(
-                        &mut self.text_runs,
-                        &mut self.text_run_cursor,
-                        ctx,
-                        self.label_font_delta,
-                        &label.text,
-                        label_x,
-                        dy,
-                        1.0,
-                        0.0,
-                        fg,
-                    )?;
-                    placed.push(PlacedLabel {
-                        x: label_x,
-                        y: dy,
-                        ax: 1.0,
-                        ay: 0.0,
-                        w: m.width.as_f32(),
-                        h: m.line_height.as_f32(),
-                        solid: false,
-                    });
+                    let placement =
+                        self.draw_order_label(ctx, idx, caption.source, label_x, dy, fg)?;
+                    placed.push(placement);
                     // On screen now, so its next second is worth a present.
                     let drawn = &mut self.panes[idx].order_labels[caption.source];
                     if drawn.age.is_some() {
@@ -1078,6 +1142,7 @@ impl RenderState {
                 run.clear();
             }
         }
+        self.report_text.finish(ctx);
         Ok((price_axis_width > 0.0).then_some(price_axis_width))
     }
 

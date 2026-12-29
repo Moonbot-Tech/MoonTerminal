@@ -560,7 +560,7 @@ impl Backend {
     /// Apply one event of the install.
     fn core_new_event(&mut self, event: Event, cx: &mut Context<Self>) {
         if matches!(&event, Event::Installed { .. } | Event::Failed(..)) {
-            self.core_cmds.refresh_hosts();
+            self.refresh_command_hosts(cx);
         }
         let Some(job) = self.core_new.as_mut() else {
             return;

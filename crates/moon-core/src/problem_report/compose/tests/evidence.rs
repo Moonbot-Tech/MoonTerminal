@@ -36,6 +36,22 @@ fn panic_exit_and_ui_are_independent() {
     assert!(!orphan.contains("no clean exit"));
 }
 
+/// Neither pruning nor a burst of short stalls may be presented as complete history.
+#[test]
+fn partial_history_includes_the_bound_and_evicted_stalls() {
+    let mut i = case("windows");
+    i.system.crashes_in_day = CrashCount::AtLeast(1);
+    i.freezes.resize(5, i.freezes[0].clone());
+    i.system.omitted_freezes = 7;
+    let report = text(&i, &[]);
+    assert!(report.contains("за сутки не меньше 1, последнее:"));
+    assert!(
+        report
+            .lines()
+            .any(|line| line.contains("Интерфейс") && line.ends_with("ещё 9"))
+    );
+}
+
 /// A seen crash can be newer than the one the report was opened for.
 #[test]
 fn attached_and_latest_have_separate_evidence() {
@@ -54,7 +70,7 @@ fn attached_and_latest_have_separate_evidence() {
     r.build = "abcdef123".into();
     r.seen = true;
     i.last_crash = Some(latest);
-    i.system.crashes_in_day = Some(2);
+    i.system.crashes_in_day = CrashCount::Exact(2);
     let report = text(&i, &[]);
     assert!(report.contains("Сбой    27.12.2026 11:19:40 UTC"));
     assert!(report.contains("сборка       та же, v0.74.1 (1a41606af)"));
@@ -146,6 +162,8 @@ fn core_block(uid: u64) -> LogBlock {
             at_ms: at(11, 18, 0),
             text: "ok".into(),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         }],
         notes: logs::Notes {
             offset_secs: Some(0),
@@ -330,6 +348,8 @@ fn long_status_never_evicts_the_newest_record() {
             at_ms: CLICK - 1000,
             text: "\t".repeat(size - 1),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         });
         left -= size;
     }
@@ -337,6 +357,8 @@ fn long_status_never_evicts_the_newest_record() {
         at_ms: CLICK,
         text: tail.into(),
         dropped_bytes: 0,
+        memory: false,
+        receipt: false,
     });
     let report = compose(&i, &mut cleaner, std::slice::from_ref(&block));
     preview(&report);

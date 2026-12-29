@@ -25,6 +25,8 @@ mod interactions;
 mod ip_cell;
 #[cfg(test)]
 mod layout_fixture;
+#[cfg(test)]
+mod leak_fixture;
 mod linux;
 mod mode;
 mod model;
@@ -79,6 +81,11 @@ use moon_core::session::CoreId;
 use rust_i18n::t;
 
 use mode::{ChartWindow, CoreStatusMode, mode_ctx_id, ordered_log_state};
+
+/// Weak registrations let a report inspect active status panels only at the press.
+#[derive(Default)]
+struct StatusHosts(Vec<(WindowId, WeakEntity<CoreStatusView>)>);
+impl Global for StatusHosts {}
 
 /// Group-scoped Core Status panel for a dock tab or detached window.
 pub struct CoreStatusView {
@@ -284,6 +291,10 @@ impl CoreStatusView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let weak = cx.weak_entity();
+        let hosts = cx.default_global::<StatusHosts>();
+        hosts.0.retain(|(_, panel)| panel.upgrade().is_some());
+        hosts.0.push((window.window_handle().window_id(), weak));
         let core_status_revision = backend.read(cx).core_status_revision.clone();
         cx.observe(&core_status_revision, |this, _, cx| {
             let _stall =
@@ -651,6 +662,31 @@ impl CoreStatusView {
     /// Return the table state used by the detached window's auto-width reset button.
     pub fn table_state(&self) -> Entity<MoonDataTableState> {
         self.table_state.clone()
+    }
+
+    /// Use the same scoped, expanded rows as the visible presentation.
+    pub(crate) fn report_cores(b: &Backend, windows: &[WindowId], cx: &App) -> Vec<CoreId> {
+        let mut ids = Vec::new();
+        if let Some(hosts) = cx.try_global::<StatusHosts>() {
+            for (host, panel) in &hosts.0 {
+                if windows.contains(host)
+                    && let Some(view) = panel.upgrade()
+                {
+                    let panel = view.read(cx);
+                    if panel.sample_gate.is_active() && std::ptr::eq(panel.backend.read(cx), b) {
+                        match panel.mode {
+                            CoreStatusMode::Problems => {
+                                ids.extend(panel.frame_problems(b).rows.iter().map(|row| row.core))
+                            }
+                            CoreStatusMode::Warnings => ids
+                                .extend(panel.alarms.episodes.iter().filter_map(|row| row.core_id)),
+                            _ => ids.extend(panel.visible_cores(cx)),
+                        }
+                    }
+                }
+            }
+        }
+        ids
     }
 
     /// Let FireTest observe completed row snapshots without forcing a rebuild or repaint.

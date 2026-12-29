@@ -27,7 +27,7 @@ thread_local! {
     static LAST: RefCell<Option<(u64, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
-/// Only an error returned across this boundary proves that its guarded panic was survived.
+/// Record the return independently of the watchdog, falling back to its next recovery check.
 pub fn catch_unwind<T>(
     work: impl FnOnce() -> T + std::panic::UnwindSafe,
 ) -> std::thread::Result<T> {
@@ -39,7 +39,9 @@ pub fn catch_unwind<T>(
     if let (Ok(Some(pending)), Err(_)) = (pending, &result) {
         // The private writer lock is never held across the guarded work or unwinding.
         let mut writer = pending.writer.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = writer.returned(pending.sequence);
+        if writer.returned(pending.sequence).is_err() {
+            writer.unmarked = writer.unmarked.max(pending.sequence);
+        }
     }
     result
 }
@@ -53,11 +55,15 @@ pub fn catching() -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Incident {
     pub at: i64,
+    /// Acknowledgement in the independent crash file when both run slots were lost.
+    pub seen: bool,
     pub caught: bool,
     pub returned: bool,
     pub aborted: bool,
     pub sequence: u64,
     pub thread: Option<String>,
+    /// Independent of thread names, absent on old or incomplete records.
+    pub main_thread: Option<bool>,
     pub code: Option<String>,
     pub address: Option<String>,
     pub location: Option<String>,
@@ -87,6 +93,7 @@ pub struct CrashLog {
 struct PanicWriter {
     file: File,
     count: u64,
+    unmarked: u64,
     slots: [(u64, usize); SLOTS],
     aborted: bool,
 }
@@ -110,6 +117,7 @@ impl CrashLog {
             panics: Arc::new(Mutex::new(PanicWriter {
                 file,
                 count: 0,
+                unmarked: 0,
                 slots: [(0, 0); SLOTS],
                 aborted: false,
             })),
@@ -121,13 +129,26 @@ impl CrashLog {
         (&self.id, &self.native)
     }
 
+    /// Hand a failed return receipt to the watchdog without waiting for another hook.
+    pub fn take_unmarked_return(&self) -> Option<u64> {
+        let mut writer = self.panics.try_lock().ok()?;
+        let sequence = std::mem::take(&mut writer.unmarked);
+        (sequence != 0).then_some(sequence)
+    }
+
     /// Flush after recovery only. No panic lock is needed to flush an inode.
     pub(super) fn sync(&self) -> io::Result<()> {
         self.native.sync_data()
     }
 
     /// Record the fault before asking any system library for details.
-    pub fn native(&self, at: i64, thread: u32, fault: Option<(u32, usize)>) -> bool {
+    pub fn native(
+        &self,
+        at: i64,
+        thread: u32,
+        main_thread: Option<bool>,
+        fault: Option<(u32, usize)>,
+    ) -> bool {
         let mut bytes = [0u8; 256];
         let mut line = &mut bytes[..];
         if write!(
@@ -136,6 +157,10 @@ impl CrashLog {
             self.id
         )
         .is_err()
+        {
+            return false;
+        }
+        if main_thread.is_some_and(|main| writeln!(line, "main_thread={}", u8::from(main)).is_err())
         {
             return false;
         }
@@ -156,7 +181,14 @@ impl CrashLog {
     }
 
     /// Reserve space for details. An abort notice returns zero so its frames cannot replace the cause.
-    pub fn panic(&self, at: i64, thread: &str, location: &str, text: &str) -> io::Result<u64> {
+    pub fn panic(
+        &self,
+        at: i64,
+        thread: &str,
+        main_thread: Option<bool>,
+        location: &str,
+        text: &str,
+    ) -> io::Result<u64> {
         let mut writer = self.panics.lock().unwrap_or_else(|e| e.into_inner());
         if writer.aborted {
             return Ok(0);
@@ -213,6 +245,13 @@ impl CrashLog {
         );
         if aborted {
             line.push_str("aborted=1\n");
+        }
+        if let Some(main) = main_thread {
+            line.push_str(if main {
+                "main_thread=1\n"
+            } else {
+                "main_thread=0\n"
+            });
         }
         line.push_str(&field("thread", thread, 256));
         line.push_str(&field("location", location, 1024));
@@ -307,12 +346,17 @@ impl PanicWriter {
     }
 }
 
+/// Append a complete, run-bound receipt without inventing heartbeat or logging facts.
+pub(super) fn mark_seen(mut file: File, id: &str) -> io::Result<()> {
+    writeln!(file, "\nseen={id}")?;
+    file.sync_data()
+}
+
 /// Read complete lines only. A torn last field cannot consume the earlier evidence.
-pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
+pub(super) fn read(file: File, id: &str) -> io::Result<CrashRecord> {
     let mut bytes = Vec::new();
     file.take((SLOTS * PANIC_BYTES + 128 * 1024) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
+        .read_to_end(&mut bytes)?;
     let mut record = CrashRecord {
         id: id.to_owned(),
         ..Default::default()
@@ -375,6 +419,13 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
                 "returned" => event.returned = event.caught && value.parse() == Ok(event.sequence),
                 "code" => event.code = Some(value.into()),
                 "address" => event.address = Some(value.into()),
+                "main_thread" => {
+                    event.main_thread = match value {
+                        "0" => Some(false),
+                        "1" => Some(true),
+                        _ => None,
+                    }
+                }
                 "thread" => event.thread = Some(value.into()),
                 "location" => event.location = Some(value.into()),
                 "text" => event.text = Some(value.into()),
@@ -385,6 +436,21 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
             }
         }
     }
+    if bytes.ends_with(format!("\nseen={id}\n").as_bytes()) {
+        for event in record.native.iter_mut().chain(&mut record.panics) {
+            event.seen = true;
+        }
+    }
     record.panics.sort_by_key(|event| event.sequence);
-    (record.native.is_some() || !record.panics.is_empty()).then_some(record)
+    // A fresh file is preallocated with zeroes. A torn header is not a clean launch.
+    if record.native.is_none()
+        && record.panics.is_empty()
+        && (bytes.len() != SLOTS * PANIC_BYTES || bytes.iter().any(|&b| b != 0))
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(record)
 }
+
+#[cfg(test)]
+mod tests;

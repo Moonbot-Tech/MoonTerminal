@@ -645,7 +645,10 @@ where
                                     .tooltip(crate::panels::common::text_tooltip_value(
                                         server.clone(),
                                     ))
-                                    .child(format!("@{server}")),
+                                    .child(crate::problem_report::covers::covered_name(
+                                        crate::problem_report::covers::Alias::Core(core),
+                                        format!("@{server}"),
+                                    )),
                             )
                         })
                         .children(note.map(|note| {

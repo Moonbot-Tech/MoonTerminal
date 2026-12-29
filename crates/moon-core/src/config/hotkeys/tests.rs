@@ -1,5 +1,18 @@
 use super::*;
 
+/// Legacy collision passes must not evict an older assignment when the fallback appears.
+#[test]
+fn report_default_never_displaces_a_stored_action() {
+    let mut keys: HotkeysConfig =
+        toml::from_str("schema = 1\nchart_shot = 'ctrl-shift-f9'").unwrap();
+    keys.fill_unbound_slots();
+    assert_eq!(keys.chart_shot, "ctrl-shift-f9");
+    keys.set_key(KeySlot::ReportProblem, String::new());
+    let saved = toml::to_string(&keys).unwrap();
+    let loaded: HotkeysConfig = toml::from_str(&saved).unwrap();
+    assert!(loaded.key(KeySlot::ReportProblem).is_empty());
+}
+
 /// Pins the one-time backfill of slots that shipped unbound.
 ///
 /// Plausible breakage: running the fill on every load hands back a hotkey the user deliberately
@@ -1522,4 +1535,24 @@ fn click_immunity_keys_load_unbound_and_persist() {
     let restored: HotkeysConfig = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
     assert_eq!(restored.key(KeySlot::ImmuneAll), "ctrl-shift-i");
     assert!(restored.key(KeySlot::ImmuneClear).is_empty());
+}
+
+/// All report hosts accept normal chords, but not every host sees a modifier-only release.
+#[test]
+fn report_problem_requires_a_normal_keystroke() {
+    let mut keys = HotkeysConfig::default();
+    assert!(keys.set_key(KeySlot::ReportProblem, "alt-f7".into()));
+    for key in [
+        "control",
+        "alt",
+        "shift",
+        "platform",
+        "function",
+        "capslock",
+        "ctrl-capslock",
+    ] {
+        assert!(!keys.set_key(KeySlot::ReportProblem, key.into()));
+        assert_eq!(keys.key(KeySlot::ReportProblem), "alt-f7");
+    }
+    assert!(keys.set_key(KeySlot::ReportProblem, String::new()));
 }

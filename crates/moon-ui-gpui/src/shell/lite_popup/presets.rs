@@ -452,7 +452,9 @@ impl Shell {
                         })
                 } else {
                     self.backend.update(cx, |b, app| {
+                        crate::problem_report::work::remember_settings(b, app);
                         let removed = b.presets.remove_user(&paths::user_presets_dir(), &id)?;
+                        crate::problem_report::work::remember_settings(b, app);
                         b.presets_dirty = true;
                         app.notify();
                         Ok::<_, PresetError>(removed)
@@ -531,10 +533,12 @@ impl Shell {
             {
                 reserved.push(t!("presets.name.mine").to_string());
             }
+            crate::problem_report::work::remember_settings(b, app);
             let id = b
                 .presets
                 .add_user(&paths::user_presets_dir(), preset, &reserved, imported)
                 .ok()?;
+            crate::problem_report::work::remember_settings(b, app);
             b.presets_dirty = true;
             app.notify();
             Some(id)
@@ -696,10 +700,12 @@ impl Shell {
                     if !b.presets_writable || !b.persist_allowed {
                         return None;
                     }
+                    crate::problem_report::work::remember_settings(b, app);
                     let name = b
                         .presets
                         .restore_user(&paths::user_presets_dir(), removed)
                         .ok()?;
+                    crate::problem_report::work::remember_settings(b, app);
                     b.presets_dirty = true;
                     app.notify();
                     Some(name)
@@ -787,7 +793,12 @@ pub(super) fn notices(
             .py(design::ui_px(cx, 6.))
             .gap(design::ui_px(cx, 10.))
             .tooltip(crate::panels::common::text_tooltip(text.clone()))
-            .child(div().min_w_0().truncate().child(text))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(crate::problem_report::covers::covered_whole(text)),
+            )
     };
     v_flex()
         .absolute()

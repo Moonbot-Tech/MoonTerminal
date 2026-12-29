@@ -180,12 +180,17 @@ pub fn header(
         ))
         .child(lite.mark_target(
             crate::tour::TourTarget::Presets,
-            crate::chrome::lite::header_preset_picker(
-                shell.clone(),
-                preset.clone(),
-                backend.read(cx).presets.highlight_picker,
-                lite_settings_content,
-                chrome_width,
+            crate::problem_report::covers::preset(
+                &backend,
+                group,
+                crate::chrome::lite::header_preset_picker(
+                    shell.clone(),
+                    preset.clone(),
+                    backend.read(cx).presets.highlight_picker,
+                    lite_settings_content,
+                    chrome_width,
+                    cx,
+                ),
                 cx,
             ),
             cx,
@@ -1206,7 +1211,13 @@ fn core_selector(
     // shape legible against the `shell_high` header unlike the old borderless Panel variant.
     //
     let face = || header_core_pill(&raw_active_name, dot_color, auto, chrome_width, p, cx);
-    let pill = face();
+    let pill = match active {
+        Some(id) => crate::problem_report::covers::covered_name(
+            crate::problem_report::covers::Alias::Core(id),
+            face(),
+        ),
+        None => face().into_any_element(),
+    };
     let sample = face().into_any_element();
     if auto {
         return (pill.into_any_element(), sample);
@@ -1226,14 +1237,14 @@ fn core_selector(
             // exact geometry MoonPopover measures and keeps BottomStart anchored to its left edge.
             pill,
         )
-        .content(
+        .content(crate::problem_report::covers::guarded_layer(
             MoonPopupMenu::new("header-core-menu")
                 .fit_width(180.0, 560.0)
                 .size(MoonSize::Xs)
                 .max_height_ui(520.0)
                 .items(items)
                 .render(),
-        )
+        ))
         .into_any_element();
     (picker, sample)
 }
@@ -1273,7 +1284,9 @@ pub(crate) fn header_gear_popover(
         .open(content.is_some())
         .on_open_change(on_open_change)
         .trigger(trigger)
-        .content(content.unwrap_or_else(|| div().into_any_element()))
+        .content(crate::problem_report::covers::guarded_layer(
+            content.unwrap_or_else(|| div().into_any_element()),
+        ))
 }
 
 /// Header balance.
@@ -1370,10 +1383,14 @@ pub(super) fn balance_label(
         div()
             .text_color(rgb(if live { p.text } else { p.text_muted }))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(free_text),
+            .child(crate::problem_report::covers::covered_sum(free_text)),
     )
     .when(show_total, |el| {
-        el.child(div().text_color(rgb(p.text_muted)).child(total_text))
+        el.child(
+            div()
+                .text_color(rgb(p.text_muted))
+                .child(crate::problem_report::covers::covered_sum(total_text)),
+        )
     })
     .when(!live, |el| {
         el.child(

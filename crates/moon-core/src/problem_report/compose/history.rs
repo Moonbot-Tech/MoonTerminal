@@ -89,13 +89,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
     let mut sections = Vec::new();
     for c in &input.cores {
         let h = &c.history;
-        let row = orders::row(input, c.uid);
-        let change = row.and_then(|r| r.changed_ms.zip(r.shown));
-        if h.events.is_empty()
-            && change.is_none()
-            && h.unwatched.is_empty()
-            && h.grace_intervals.is_empty()
-        {
+        if h.events.is_empty() && h.unwatched.is_empty() && h.grace_intervals.is_empty() {
             continue;
         }
         let mut span = coverage(
@@ -160,12 +154,6 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
             };
             lines.push(format!("  {at}  {detail}"));
             rest = &rest[size..];
-        }
-        if let Some((at, n)) = change {
-            lines.push(format!(
-                "  {}  в таблице     {n}   больше не менялось",
-                moment(at, input.pressed_at)
-            ));
         }
         sections.push(lines.join("\n"));
     }

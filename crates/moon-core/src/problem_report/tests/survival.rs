@@ -179,6 +179,11 @@ fn populated(text: &str) -> ReportInput {
     i.system.moon_ui = Some("Hidden Desk".into());
     i.system.build = Some(text.into());
     i.charts.push(Chart {
+        in_press_window: None,
+        copy: None,
+        core: 1,
+        retaken_ms: None,
+        absent: vec![],
         coin: Some(text.into()),
         updated_ms: Some(CLICK),
     });
@@ -227,6 +232,8 @@ fn populated(text: &str) -> ReportInput {
 /// Every route has distinct fields and therefore a distinct opportunity to leak.
 fn origins(text: &str) -> Vec<Origin> {
     let order = || Order {
+        chart_market: None,
+        copy: None,
         uid: 1,
         coin: Some(text.into()),
         side: Some(Side::Long),
@@ -234,6 +241,8 @@ fn origins(text: &str) -> Vec<Origin> {
         strategy: Some(73),
     };
     let trade = || Trade {
+        newrecid: None,
+        report_uid: None,
         order: order(),
         opened: None,
         closed: None,
@@ -253,24 +262,26 @@ fn origins(text: &str) -> Vec<Origin> {
         Origin::Deal {
             trade: trade(),
             display: DealDisplay {
+                local_screen: Some("PRIVATE_EDITOR_ONLY".into()),
                 screen: Some(text.into()),
                 failure: Some(text.into()),
                 reason: Some(text.into()),
                 candles: Some(text.into()),
                 ticks: Some(text.into()),
-                exchange_ticks: Some(text.into()),
             },
         },
         Origin::OrderRow {
             order: order(),
             price: Some(77717.0),
-            state: Some(OrderState::Unfilled),
+            state: Some(OrderState::Entry {
+                phase: "BuySet",
+                percent: 0.,
+            }),
         },
         Origin::TradeRow(trade()),
         Origin::CoreFault {
             uid: 1,
             reason: Some(text.into()),
-            last_line_ms: None,
         },
         Origin::Crash { at: CLICK - 1000 },
         Origin::Frozen {

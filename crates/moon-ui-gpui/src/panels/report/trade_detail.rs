@@ -77,9 +77,15 @@ impl ReportPanel {
         // nowhere.
         let market = columns::resolve_market(self.backend.read(cx), core, &coin)?;
         Some(RecordTarget {
+            report_source: (!self.standalone && !self.detached).then(|| {
+                crate::panels::instance::BlockCx {
+                    group: self.group.clone(),
+                    name: self.block.name.clone(),
+                }
+            }),
             core,
             coin,
-            record: RecordKey::RecordId(record_id),
+            record: RecordKey::Published(record_id, self.report_details(row, cx)),
             market,
             filter: (*data.filter).clone(),
         })

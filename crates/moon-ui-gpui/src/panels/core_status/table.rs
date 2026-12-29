@@ -26,6 +26,7 @@ use super::*;
 use crate::conn_diag::{fault_facts, fault_short, fault_tooltip};
 use crate::controls::core_update::{self, OfferCounts};
 use crate::controls::row_selection::RowSelection;
+use crate::problem_report::covers::{Alias, covered_name, covered_whole};
 use gpui::prelude::FluentBuilder;
 use moon_core::feed::{Diagnosis, FailureClass, diagnose};
 use moon_core::session::core_update::{CoreUpdateOutcome, CoreUpdatePhase};
@@ -983,7 +984,8 @@ fn section_row(
                             h_flex()
                                 .min_w_0()
                                 .items_center()
-                                .child(
+                                .child(crate::problem_report::covers::covered_if(
+                                    section.private_venue,
                                     div()
                                         .min_w_0()
                                         .truncate()
@@ -991,7 +993,7 @@ fn section_row(
                                         .text_color(rgb(p.text))
                                         .debug_selector(|| format!("cs-section-{key}-label"))
                                         .child(section.label.clone()),
-                                )
+                                ))
                                 .child(
                                     section_aggregate_line(
                                         &summary,
@@ -1130,7 +1132,7 @@ fn server_cell(
                     .font_family(design::mono())
                     .text_size(design::t_caption(app))
                     .text_color(rgb(p.text_muted))
-                    .child(text),
+                    .child(covered_whole(text)),
             ),
     )
 }
@@ -1321,7 +1323,7 @@ fn name_cell(
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
                 })
-                .child(name),
+                .child(covered_name(Alias::Core(r.id), name)),
         )
         .children(r.sys.is_compact().then(|| {
             div()
@@ -1348,20 +1350,251 @@ fn name_cell(
             }),
         );
     if let Some((text, level)) = reason {
-        // Keep the full fault on hover when it cannot fit beside the identifying suffix.
+        let uid = r.id;
+        let name = r.name.clone();
+        let verdict = diag.filter(|_| !r.restarting);
+        let key = fault_key(r, verdict);
+        let facts = verdict.map_or_else(
+            || {
+                vec![crate::conn_diag::FaultFact {
+                    label: t!("core_status.fault.f.reason").to_string(),
+                    value: text.clone(),
+                }]
+            },
+            |d| fault_facts(d, r.mode_suggestion),
+        );
+        let reason = div()
+            .id(SharedString::from(format!("cs-core-reason-{uid}")))
+            .debug_selector(|| format!("cs-core-reason-{}", r.id))
+            .cursor_pointer()
+            .tab_stop(true)
+            .hover(|style| style.underline())
+            .focus_visible(|style| style.underline())
+            .min_w_0()
+            .truncate()
+            .font_family(design::ui_font())
+            .text_size(design::t_caption(app))
+            .text_color(rgb(level_color(level, p)))
+            .child(text);
         cell = cell.child(
             div()
-                .debug_selector(|| format!("cs-core-reason-{}", r.id))
                 .min_w_0()
                 .when(protect_tail, |reason| reason.flex_shrink(YIELD_FIRST))
-                .truncate()
-                .font_family(design::ui_font())
-                .text_size(design::t_caption(app))
-                .text_color(rgb(level_color(level, p)))
-                .child(text),
+                .child(fault_card(
+                    uid,
+                    crate::problem_report::front::LocalFault {
+                        name,
+                        retrying: verdict.is_some_and(|d| d.retrying),
+                        elapsed_ms: verdict.and_then(|d| silence_ms(&d.class)),
+                    },
+                    key,
+                    level_color(level, p),
+                    &facts,
+                    reason,
+                    app,
+                )),
         );
     }
     cell.tooltip(crate::panels::common::text_tooltip(tip))
+}
+
+/// Only an unanswered socket can truthfully be described as silent in a report.
+fn silence_ms(class: &FailureClass) -> Option<u64> {
+    match class {
+        FailureClass::NoResponse {
+            elapsed_ms,
+            packets_received: 0,
+            bytes: 0,
+            ..
+        } => Some(*elapsed_ms),
+        _ => None,
+    }
+}
+
+/// Keep the same public cause for the card and the file across locale changes.
+fn fault_key(row: &CoreStatusRow, verdict: Option<&Diagnosis>) -> &'static str {
+    if row.restarting {
+        "core_status.restart.status"
+    } else if let Some(verdict) = verdict {
+        moon_core::feed::fault_keys::failure_short_key(&verdict.class)
+    } else if matches!(
+        row.status,
+        moon_core::feed::ConnStatus::Connecting | moon_core::feed::ConnStatus::Stage(_)
+    ) {
+        "status.connecting"
+    } else {
+        "core_run.status_offline"
+    }
+}
+
+/// The verdict may contain an unrecognized peer stage. Cover every value, including the name.
+pub(super) fn fault_body(
+    uid: CoreId,
+    name: String,
+    short: String,
+    color: u32,
+    facts: &[crate::conn_diag::FaultFact],
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let palette = MoonPalette::active(cx);
+    v_flex()
+        .w_full()
+        .gap_2()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(div().size(px(STATUS_DOT)).rounded_full().bg(rgb(color)))
+                .child(covered_name(
+                    Alias::Core(uid),
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(design::mono())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(color))
+                        .child(format!("· {short}")),
+                ),
+        )
+        .children(facts.iter().map(|fact| {
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(112.))
+                        .text_size(design::t_caption(cx))
+                        .text_color(rgb(palette.text_muted))
+                        .child(fact.label.clone()),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(covered_whole(
+                        div()
+                            .w_full()
+                            .text_size(design::t_body(cx))
+                            .child(fact.value.clone()),
+                    )),
+                )
+        }))
+}
+
+/// The card and its report refer to the same diagnosis even across a reconnect.
+fn fault_card(
+    uid: CoreId,
+    detail: crate::problem_report::front::LocalFault,
+    key: &'static str,
+    color: u32,
+    facts: &[crate::conn_diag::FaultFact],
+    trigger: Stateful<Div>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    FaultCard {
+        uid,
+        trigger,
+        body: fault_body(
+            uid,
+            detail.name.clone(),
+            t!(key).to_string(),
+            color,
+            facts,
+            cx,
+        )
+        .into_any_element(),
+        report: Box::new(move |window, cx| {
+            crate::problem_report::front::report_fault(uid, key, detail.clone(), window, cx);
+        }),
+    }
+}
+
+/// Dispatch is injected independently of the trigger so the popover can be exercised in isolation.
+type ReportAction = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// Keep the controlled trigger and the action attached to the same window and core.
+#[derive(IntoElement)]
+struct FaultCard {
+    uid: CoreId,
+    trigger: Stateful<Div>,
+    body: AnyElement,
+    report: ReportAction,
+}
+
+impl RenderOnce for FaultCard {
+    /// Only the facts scroll. Hold the button through mouse-up and close on successful dispatch.
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use moon_ui::{MoonButton, MoonPopover, MoonPopoverPlacement};
+        let uid = self.uid;
+        let key = SharedString::from(format!("core-status-fault-{uid}"));
+        let state = window.use_keyed_state(("fault-open", uid), cx, |_, _| false);
+        let open = *state.read(cx);
+        let parent = window.current_view();
+        let change = move |value: bool, cx: &mut App| {
+            state.update(cx, |state, _| *state = value);
+            cx.notify(parent);
+        };
+        let keyboard = change.clone();
+        let clicked = change.clone();
+        let trigger = self.trigger.tab_index(0).on_key_down(move |event, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                if !event.is_held {
+                    keyboard(!open, cx);
+                }
+                cx.stop_propagation();
+            }
+        });
+        let send = MoonButton::new("core-status-report")
+            .outline()
+            .mono(false)
+            .size(moon_ui::MoonButtonSize::Custom {
+                height: 28. - (design::fit_h_value(cx, 16., 16., 0.) - 16.).max(0.),
+                radius: 5.,
+                font_size: design::body_font_base(cx, -1.),
+                line_height: 16.,
+                gap: 6.,
+            })
+            .padding_x(10.)
+            .icon(crate::problem_report::REPORT_ICON)
+            .tab_stop(true)
+            .label(t!("problem_report.report").to_string())
+            .on_click(move |_, window, cx| {
+                (self.report)(window, cx);
+                clicked(false, cx);
+            });
+        let viewport = window.viewport_size();
+        let width = (f32::from(viewport.width) - 30.).clamp(1., 416.);
+        MoonPopover::new(key)
+            .placement(MoonPopoverPlacement::RightStart)
+            .content_width(width)
+            .open(open)
+            .on_open_change(move |open, _, cx| change(open, cx))
+            .trigger(trigger)
+            .content(
+                v_flex()
+                    .id("core-status-fault-content")
+                    .gap_2()
+                    .child(
+                        div()
+                            .id(("fault-details", uid))
+                            .w_full()
+                            .max_h(px((f32::from(viewport.height) - 96.).max(26.)))
+                            .overflow_y_scroll()
+                            .child(self.body),
+                    )
+                    .child(
+                        h_flex().flex_none().items_center().child(
+                            div()
+                                .debug_selector(|| "fault-report-action".into())
+                                .child(send),
+                        ),
+                    ),
+            )
+    }
 }
 
 /// Space between the status dot and the core name, in design pixels.

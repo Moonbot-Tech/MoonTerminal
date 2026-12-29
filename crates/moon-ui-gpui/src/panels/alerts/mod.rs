@@ -25,6 +25,9 @@ mod table;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod leak_fixture;
+
 /// Includes translated tool labels in the row identity so a language switch rebuilds them.
 fn locale_data_sig(data: u64, locale: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();

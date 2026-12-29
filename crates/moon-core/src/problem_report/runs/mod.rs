@@ -1,8 +1,10 @@
 //! Marks one run of the terminal leaves for the next one: alive, frozen, crashed, closed.
 
 mod crash;
+mod opening;
 mod record;
 mod verdict;
+pub use opening::PendingReport;
 pub use verdict::{Assessment, Kind, Verdict, newest_unseen, verdict};
 
 use std::collections::BTreeSet;
@@ -59,24 +61,82 @@ pub(super) fn capture_logging(run: &mut RunRecord) {
 }
 
 /// An independent crash header can survive damage to both run slots.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PreviousRun {
     pub id: String,
     pub run: Option<RunRecord>,
     pub crash: Option<CrashRecord>,
 }
 
-/// Scan only regular files in our namespace and pair them by id, never by directory order.
+/// Readers of individual incidents can still use the intact half of an incomplete pair.
 pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
+    Ok(scan_history(dir, now_unix_ms_i64())?.entries)
+}
+
+/// File-level uncertainty is distinct from a correctly read, empty crash record.
+#[derive(Default)]
+pub struct RunHistory {
+    pub entries: Vec<PreviousRun>,
+    pub unreadable: bool,
+}
+
+impl RunHistory {
+    /// An older retention pass may have removed evidence still within the report window.
+    pub fn pruned_in_day(&self, now: i64) -> bool {
+        self.entries.iter().any(|pair| {
+            pair.run
+                .as_ref()
+                .and_then(|r| r.facts.pruned_through)
+                .is_some_and(|at| verdict::recent(at, now, DAY))
+        })
+    }
+}
+
+/// Pair regular files by id and retain scan failures for the daily count.
+pub fn scan_history(dir: &Path, now: i64) -> io::Result<RunHistory> {
+    scan(dir, now, |_| {})
+}
+
+/// A lost header can belong to a long-running process. Its start alone cannot date a crash.
+fn could_affect_day(dir: &Path, pair: &PreviousRun, now: i64) -> bool {
+    let last = pair.run.as_ref().map(|r| r.last_alive).or_else(|| {
+        ["run", "crash"]
+            .into_iter()
+            .filter_map(|ext| {
+                let metadata = dir
+                    .join(&pair.id)
+                    .with_extension(ext)
+                    .symlink_metadata()
+                    .ok()?;
+                if !metadata.is_file() {
+                    return None;
+                }
+                let elapsed = metadata
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?;
+                i64::try_from(elapsed.as_millis()).ok()
+            })
+            .max()
+    });
+    last.is_none_or(|at| verdict::recent(at, now, DAY))
+}
+
+/// Let retention spare unreadable evidence while it could still affect the daily count.
+fn scan(dir: &Path, now: i64, mut incomplete: impl FnMut(&PreviousRun)) -> io::Result<RunHistory> {
+    let mut history = RunHistory::default();
     let mut ids = BTreeSet::new();
-    for entry in fs::read_dir(dir)?.flatten() {
+    for entry in fs::read_dir(dir)? {
+        let Ok(entry) = entry else {
+            history.unreadable = true;
+            continue;
+        };
         let path = entry.path();
-        if !entry.file_type().is_ok_and(|t| t.is_file())
-            || !matches!(
-                path.extension().and_then(|s| s.to_str()),
-                Some("run" | "crash")
-            )
-        {
+        if !matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("run" | "crash")
+        ) {
             continue;
         }
         let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -86,10 +146,16 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
             continue;
         };
         if start.parse::<i64>().is_ok_and(|n| n > 0) && pid.parse::<u32>().is_ok() {
-            ids.insert(id.to_owned());
+            match entry.file_type() {
+                Ok(t) if t.is_file() => {
+                    ids.insert(id.to_owned());
+                }
+                Err(_) => history.unreadable = true,
+                _ => {}
+            }
         }
     }
-    Ok(ids
+    history.entries = ids
         .into_iter()
         .map(|id| {
             let open = |ext| {
@@ -100,20 +166,18 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
                     .then(|| File::open(path).ok())?
             };
             let run = open("run").and_then(|file| record::read(file, &id));
-            let crash = open("crash").and_then(|file| crash::read(file, &id));
-            PreviousRun { id, run, crash }
+            let crash = open("crash").and_then(|file| crash::read(file, &id).ok());
+            let failed = run.is_none() || crash.is_none();
+            let crash = crash.filter(|c| c.native.is_some() || !c.panics.is_empty());
+            let pair = PreviousRun { id, run, crash };
+            if failed && could_affect_day(dir, &pair, now) {
+                history.unreadable = true;
+                incomplete(&pair);
+            }
+            pair
         })
-        .collect())
-}
-
-/// Read under the instance lock. Judge before pruning so a run lost to retention still counts today.
-pub fn review_previous(now: i64) -> io::Result<Vec<PreviousRun>> {
-    let dir = paths::runs_dir();
-    let runs = previous_runs(&dir)?;
-    for id in verdict::expired(&runs, now) {
-        remove_pair(&dir, id);
-    }
-    Ok(runs)
+        .collect();
+    Ok(history)
 }
 
 /// Never strand a survived panic without the run that proves recovery.
@@ -272,15 +336,52 @@ pub struct LogInterval {
     from: i64,
 }
 
-/// Store the sanitized filename label. The daily prefix is chosen by the rotating writer.
+/// The feed has constructed its lazy writer but has not written a single row yet.
+/// A core's calendar can be one date either side of the terminal's UTC date.
+fn log_prefixes(dir: &Path, file: &str, now: i64) -> Vec<(String, u64)> {
+    [-DAY, 0, DAY]
+        .into_iter()
+        .filter_map(|delta| {
+            let date = crate::applog::split_unix_ms(now.saturating_add(delta)).0;
+            let name = crate::applog::file_name(&date, file);
+            let bytes = match dir.join(&name).symlink_metadata() {
+                Ok(meta) if meta.is_file() => meta.len(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+                _ => return None,
+            };
+            Some((prefix_key(&name), bytes))
+        })
+        .collect()
+}
+
+/// Match the case folding used by writer ownership on the host filesystem.
+pub(crate) fn prefix_key(name: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        name.to_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// A writer may have started between reading the run index and opening the log snapshot.
+pub(crate) fn live_prefix(id: &str, name: &str) -> Option<u64> {
+    let current = CURRENT.get().filter(|c| c.crash.native_file().0 == id)?;
+    current.facts.lock().ok()?.prefixes.get(name).copied()
+}
+
+/// Keep the first boundary across reconnects. Never hold the facts lock over disk I/O.
 pub fn note_log_file(uid: u64, label: &str) -> Option<LogInterval> {
     let current = CURRENT.get()?;
     let file = crate::applog::sanitize_label(label);
-    let from = current
-        .facts
-        .lock()
-        .ok()?
-        .open_log(uid, file, now_unix_ms_i64());
+    let now = now_unix_ms_i64();
+    let prefixes = log_prefixes(&paths::logs_dir_no_create(), &file, now);
+    let mut facts = current.facts.lock().ok()?;
+    for (name, bytes) in prefixes {
+        if facts.prefixes.len() < 3 * 1024 {
+            facts.prefixes.entry(name).or_insert(bytes);
+        }
+    }
+    let from = facts.open_log(uid, file, now);
     LOG_REVISION.fetch_add(1, Ordering::Release);
     Some(LogInterval { uid, from })
 }

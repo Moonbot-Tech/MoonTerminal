@@ -19,10 +19,14 @@ fn middle(message: &str) -> Option<std::ops::Range<usize>> {
 }
 
 /// A report row can only come from the cleaner, never the raw retention queue.
+#[derive(Clone)]
 pub struct CleanRecord {
     pub at_ms: i64,
     pub text: String,
     pub dropped_bytes: usize,
+    /// Origin and clock must survive a second cleaning pass after the vocabulary changes.
+    pub memory: bool,
+    pub receipt: bool,
 }
 
 impl CleanRecord {
@@ -32,12 +36,14 @@ impl CleanRecord {
     }
 
     /// Never expose a raw fragment to the cleaner.
-    fn cleaned(at_ms: i64, mut text: String) -> Self {
+    fn cleaned(at_ms: i64, mut text: String, memory: bool, receipt: bool) -> Self {
         text.shrink_to_fit();
         let mut record = Self {
             at_ms,
             text,
             dropped_bytes: 0,
+            memory,
+            receipt,
         };
         record.shorten();
         record
@@ -63,7 +69,7 @@ impl CleanRecord {
 }
 
 /// The removed interval may contain retained task lines.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Omission {
     pub lines: usize,
     pub from_ms: i64,
@@ -101,6 +107,7 @@ pub(super) struct Timing {
 }
 
 /// Metadata stays attached across both passes, including a merge with older ring rows.
+#[derive(Clone)]
 struct Row<T> {
     time: Timing,
     writer_start: i64,
@@ -113,6 +120,7 @@ struct Row<T> {
 }
 
 /// Preserve both edges of ordinary activity independently of the protected rows.
+#[derive(Clone)]
 pub(super) struct Pending<T = CleanRecord> {
     head: Vec<Row<T>>,
     tail: VecDeque<Row<T>>,
@@ -293,7 +301,7 @@ impl Pending<String> {
                 block.notes.cleaner_drops += 1;
                 continue;
             };
-            let record = CleanRecord::cleaned(row.time.display, text);
+            let record = CleanRecord::cleaned(row.time.display, text, row.memory, row.time.receipt);
             result.push(
                 Row {
                     time: row.time,
@@ -313,29 +321,56 @@ impl Pending<String> {
     }
 }
 
-impl Pending {
-    /// Count surviving memory rows separately from actual losses to the budgets.
-    fn finish(self, mut block: LogBlock) -> LogBlock {
-        let rows = self.ordered();
-        block.notes.memory_lines = rows.iter().filter(|r| r.memory).count();
-        block.notes.receipt_rows = rows.iter().filter(|r| r.time.receipt).count();
-        block.notes.memory_is_tail = block.notes.memory_lines > 0
-            && rows[rows.len() - block.notes.memory_lines..]
+impl LogBlock {
+    /// Reject a suspect row without losing unrelated evidence. The source's last observed
+    /// timestamp and omission intervals describe the original read, not the retained subset.
+    pub fn recheck(&mut self, cleaner: &mut super::super::clean::Cleaner) {
+        let before = self.records.len();
+        let mut tail = self.notes.memory_is_tail;
+        let source = self.source.into();
+        self.records.retain_mut(|row| {
+            if let Some(text) = cleaner.recheck_record(&row.text, source) {
+                row.text = text;
+                true
+            } else {
+                tail &= !row.memory;
+                false
+            }
+        });
+        let dropped = before - self.records.len();
+        if dropped != 0 {
+            self.notes.cleaner_drops += dropped;
+            self.recount(tail);
+        }
+    }
+
+    /// Count only surviving records when describing their clocks, origin and shortening.
+    fn recount(&mut self, tail: bool) {
+        let n = &mut self.notes;
+        n.memory_lines = self.records.iter().filter(|r| r.memory).count();
+        n.receipt_rows = self.records.iter().filter(|r| r.receipt).count();
+        n.memory_is_tail = tail
+            && n.memory_lines > 0
+            && self.records[self.records.len() - n.memory_lines..]
                 .iter()
                 .all(|r| r.memory);
-        block.records = rows.into_iter().map(|r| r.payload).collect();
-        block.notes.shortened = block
-            .records
-            .iter()
-            .filter(|r| r.dropped_bytes != 0)
-            .count();
-        if block.state == CoverageState::Whole
-            && (block.notes.shortened != 0
-                || block.notes.middle.is_some()
-                || block.notes.protected.is_some())
+        n.shortened = self.records.iter().filter(|r| r.dropped_bytes != 0).count();
+        if self.state == CoverageState::Whole
+            && (n.cleaner_drops != 0
+                || n.shortened != 0
+                || n.middle.is_some()
+                || n.protected.is_some())
         {
-            block.state = CoverageState::Cut;
+            self.state = CoverageState::Cut;
         }
+    }
+}
+
+impl Pending {
+    /// Finish after the shared byte limits have settled.
+    fn finish(self, mut block: LogBlock) -> LogBlock {
+        block.records = self.ordered().into_iter().map(|r| r.payload).collect();
+        block.recount(true);
         block
     }
 }

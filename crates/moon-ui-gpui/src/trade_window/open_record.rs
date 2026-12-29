@@ -57,6 +57,8 @@ impl RecordOpenGeneration {
 /// would then act on whichever trade now occupies that position.
 #[derive(Clone)]
 pub(crate) struct RecordTarget {
+    /// Private dock identity stays on the UI side of the replica read.
+    pub(crate) report_source: Option<crate::panels::instance::BlockCx>,
     /// Stable uid of the core that produced the row.
     pub(crate) core: u64,
     /// The coin as the replica spells it.
@@ -76,6 +78,8 @@ pub(crate) struct RecordTarget {
 /// the key the order traces and the tape coverage are filed under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RecordKey {
+    /// Published Report rows retain the discriminator and task that the chart projection drops.
+    Published(i64, crate::controls::coin_menu::ReportDetails),
     /// [`ChartTradeRecord::record_id`].
     RecordId(i64),
     /// [`ChartTradeRecord::report_uid`]; a row replicated without one can never match.
@@ -83,9 +87,23 @@ pub(crate) enum RecordKey {
 }
 
 impl RecordKey {
+    /// Only a published row can certify that its local number was a replica key.
+    pub(crate) fn details(self) -> Option<crate::controls::coin_menu::ReportDetails> {
+        match self {
+            Self::Published(_, details) => Some(details),
+            Self::RecordId(_) | Self::ReportUid(_) => None,
+        }
+    }
+
     /// Whether `record` is the row this key names.
     fn matches(self, record: &ChartTradeRecord) -> bool {
         match self {
+            Self::Published(id, details) => {
+                record.record_id == id
+                    && details
+                        .report_uid
+                        .is_none_or(|uid| record.report_uid == Some(uid))
+            }
             Self::RecordId(id) => record.record_id == id,
             Self::ReportUid(uid) => record.report_uid == Some(uid),
         }
@@ -172,6 +190,7 @@ pub(crate) fn resolve_trade_record(
     done: impl FnOnce(Option<super::TradeSeed>, &mut App) + 'static,
 ) {
     let RecordTarget {
+        report_source,
         core,
         coin,
         record,
@@ -185,7 +204,13 @@ pub(crate) fn resolve_trade_record(
         let seed = executor
             .spawn(async move { load_trade(core, coin, record, filter, market, axis, source) })
             .await;
-        cx.update(|cx| done(seed, cx));
+        cx.update(|cx| {
+            let mut seed = seed;
+            if let Some(trade) = &mut seed {
+                trade.report_source = report_source;
+            }
+            done(seed, cx)
+        });
     })
     .detach();
 }
@@ -219,6 +244,7 @@ fn load_trade(
     let conn = db::open_reader_with(db::CHART_TRADE_HISTORY_ATTACH).ok()?;
     let snapshot = db::read_snapshot(&conn).ok()?;
     let history = period_history(&snapshot, core, &coin, &filter).ok()?;
+    let report_details = record.details();
     let record = history.iter().find(|row| record.matches(row))?.clone();
     let meta = db::query_trade_meta(&snapshot, &record)
         .ok()
@@ -230,6 +256,8 @@ fn load_trade(
     let exits = TradeExits::load(&history, &axis, &source, &market, &TradeExits::default());
     let (neighbours, prepared) = prepare_history(&history, &record, axis, exits);
     Some(super::TradeSeed {
+        report_source: None,
+        report_details,
         record,
         meta,
         history,

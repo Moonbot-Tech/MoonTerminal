@@ -1,6 +1,36 @@
 use super::remembered_geometry;
 use moon_core::config::layout::GeomRect;
 
+/// Permanent empty states have a report without a retry. Loading must show neither.
+#[test]
+fn report_action_covers_every_failed_and_empty_replay() {
+    use super::TradeWindowState::{Empty, Failed, Loading};
+    use moon_core::market::trade_replay::{TradeReplayEmpty as E, TradeReplayFailure as F};
+    assert!(!Loading.reportable());
+    for (state, retry) in [
+        (Empty(E::NoDataInWindow), true),
+        (Empty(E::CoreNotConnected), true),
+        (
+            Empty(E::NoEndpoint {
+                brand: moon_core::venue::Brand::Binance,
+            }),
+            false,
+        ),
+        (Empty(E::DegenerateWindow), false),
+        (Failed(F::RateLimited { retry_in_s: 9 }), true),
+        (
+            Failed(F::Transient {
+                diagnostic: "private".into(),
+            }),
+            true,
+        ),
+        (Failed(F::UnknownSymbol), true),
+    ] {
+        assert!(state.reportable());
+        assert_eq!(state.retryable(), retry);
+    }
+}
+
 /// An unbranded core must retain its reported exchange name in the no-route caption.
 #[test]
 fn unlisted_no_route_caption_names_the_exchange() {
@@ -30,6 +60,7 @@ fn progressive_trade_ticks_preserve_view_and_accept_core_completion() {
         ends: false,
         brand: Some(moon_core::venue::Brand::Binance),
     };
+    assert!(!state.reportable());
     let mut series = TradeReplaySeries {
         source: TradeReplaySource::Ticks,
         venue: moon_core::venue::venue(3),

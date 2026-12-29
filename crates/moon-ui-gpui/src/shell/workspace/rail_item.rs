@@ -121,7 +121,7 @@ pub(super) fn render_rail_item(
                 HeadingLevel::Server,
                 controls,
                 None,
-                Some(compact_label),
+                Some(crate::problem_report::covers::covered_whole(compact_label)),
                 label.to_string(),
                 HeadingToggle {
                     fold,
@@ -163,7 +163,14 @@ pub(super) fn render_rail_item(
                 level,
                 controls,
                 logo,
-                compact_label,
+                compact_label.map(|text| {
+                    crate::problem_report::covers::covered_if(
+                        venue
+                            .as_ref()
+                            .is_some_and(crate::problem_report::covers::private_venue),
+                        text,
+                    )
+                }),
                 tooltip,
                 HeadingToggle {
                     fold,
@@ -265,6 +272,10 @@ pub(super) fn render_rail_item(
                 content = content.child(design::status_dot_sized(dot, dot_size, cx));
                 content = content.children(run_cell(&scope, &backend, p, cx));
             }
+            let name = crate::problem_report::covers::covered_name(
+                crate::problem_report::covers::Alias::Core(row.core),
+                name,
+            );
             content = content.child(div().flex_1().min_w_0().truncate().child(name));
             if workspace_status_label_visible(row.status, density) {
                 // The pill stays `Problem`-only, deliberately narrower than the dot above: it is
@@ -397,7 +408,7 @@ fn render_heading(
     level: HeadingLevel,
     controls: Option<AnyElement>,
     logo: Option<Arc<RenderImage>>,
-    label: Option<String>,
+    label: Option<AnyElement>,
     tooltip: String,
     toggle: HeadingToggle,
     density: WorkspaceRailDensity,

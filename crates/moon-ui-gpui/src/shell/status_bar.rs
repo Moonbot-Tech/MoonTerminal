@@ -1,6 +1,6 @@
 //! Group-window status bar with glanceable connection, market/render, resource, and action groups.
 
-use gpui::*;
+use gpui::{prelude::FluentBuilder as _, *};
 use rust_i18n::t;
 
 use moon_ui::{MoonPalette, MoonStatusBar, MoonStatusIndicator, MoonStatusItem};
@@ -18,6 +18,9 @@ use crate::design;
 
 use super::Shell;
 use super::fleet_model::FleetModelKey;
+
+#[cfg(test)]
+mod tests;
 
 /// How long a report catch-up must run before the status bar mentions it, ms.
 const REPORT_SYNC_SHOW_AFTER_MS: i64 = 2_000;
@@ -350,9 +353,7 @@ impl Shell {
             };
         let license_text = t!("status.license", value = license_value.clone()).to_string();
 
-        // At the supported 520px minimum, full localized captions cannot coexist with every live
-        // metric and both right actions. Compact only the captions and spacing; every value remains
-        // visible, while the host tooltip expands the app/system CPU meaning and exact units.
+        // The metrics yield first. The compact tooltip still exposes their full values.
         let compact = chrome_width < design::font_w(cx, 880.0).max(design::ui_value(cx, 880.0));
         let status_gap = if compact { 4.0 } else { 8.0 };
         let inner_gap = if compact { 2.0 } else { 5.0 };
@@ -403,6 +404,7 @@ impl Shell {
                 MoonStatusItem::group_separator().gap_after(8.0),
             ]);
         }
+        let debug_items = std::mem::take(&mut right_items);
         // The running build's own version, immediately left of the moonbot.pro link.
         //
         // It reads the SAME embedded baseline the updater compares against
@@ -439,6 +441,11 @@ impl Shell {
         .to_string();
         // Keep the non-shrinking rule even in compact mode. Two adjacent mono
         // values otherwise read like a single address when space is tight.
+        let version_width = design::mono_body_text_width(cx, &version_label, 400.)
+            + design::mono_body_text_width(cx, "moonbot.pro", 400.)
+            + group_gap * 3.
+            + 12.;
+        right_items.push(MoonStatusItem::group_separator().gap_after(group_gap));
         right_items.push(
             MoonStatusItem::new(version_label)
                 .id("terminal-version")
@@ -554,21 +561,40 @@ impl Shell {
 
         let mut host = div()
             .id("status-bar-host")
+            .flex()
+            .items_center()
+            .bg(design::moon(p.shell_high))
             .w_full()
             // Mirror MoonStatusBar's default 22/13/4.5 fit triple so the aggregate telemetry
             // tooltip owns the same full-height region as the scaled status row.
             .h(design::fit_h_px(cx, design::STATUS_H, 13.0, 4.5))
             .child(
-                MoonStatusBar::new("status-bar")
-                    .indicator(
-                        MoonStatusIndicator::new(badge_col)
-                            .alpha(0.685)
-                            .size(6.0)
-                            .glow(8.0, 0.30),
-                    )
-                    .items(items)
-                    .right_items(right_items)
-                    .render(),
+                div().flex_1().min_w_0().overflow_hidden().child(
+                    MoonStatusBar::new("status-bar")
+                        .indicator(
+                            MoonStatusIndicator::new(badge_col)
+                                .alpha(0.685)
+                                .size(6.0)
+                                .glow(8.0, 0.30),
+                        )
+                        .items(items)
+                        .right_items(debug_items)
+                        .render(),
+                ),
+            )
+            .child(report_entry(
+                chrome_width,
+                p,
+                self.backend.clone(),
+                self.group.clone(),
+                cx,
+            ))
+            .child(
+                div().w(px(version_width)).flex_none().child(
+                    MoonStatusBar::new("status-version")
+                        .right_items(right_items)
+                        .render(),
+                ),
             );
         if let Some(tooltip_text) = tooltip_text {
             host = host.tooltip(crate::panels::common::tooltip_face(
@@ -579,4 +605,96 @@ impl Shell {
         }
         host
     }
+}
+
+/// Keep the report icon outside the clipped metrics region even in compact mode.
+fn report_entry(
+    width: f32,
+    p: MoonPalette,
+    backend: Entity<crate::Backend>,
+    group: String,
+    cx: &App,
+) -> impl IntoElement {
+    let active = crate::problem_report::front::is_open(cx);
+    let mut tip = t!("problem_report.title").to_string();
+    let b = backend.read(cx);
+    let keys = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
+    if let Some(key) = crate::hotkeys::report_shortcut(keys) {
+        tip.push_str(" · ");
+        tip.push_str(&gpui_component::kbd::Kbd::format(&key));
+    }
+    let open = move |window: &mut Window, cx: &mut App| {
+        let b = backend.read(cx);
+        let from = crate::problem_report::front::before_click(window.window_handle(), cx);
+        let target = if from != window.window_handle() || b.is_auto_overview_scope(&group) {
+            None
+        } else {
+            b.main_chart_target(&group)
+        };
+        let (core, coin) = target.unzip();
+        crate::problem_report::open(
+            crate::problem_report::model::Press {
+                at: moon_core::util::time::now_unix_ms_i64(),
+                pressed: std::time::Instant::now(),
+                origin: moon_core::problem_report::input::Origin::StatusBar,
+                core,
+                coin,
+                from: Some(from),
+            },
+            window,
+            cx,
+        );
+    };
+    report_button(width, p, active, tip, open, cx)
+}
+
+/// The same tab stop and activation path serves the compact and labelled entries.
+fn report_button(
+    width: f32,
+    p: MoonPalette,
+    active: bool,
+    tip: String,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let color = if active { p.accent } else { p.text_soft };
+    let image = crate::problem_report::front::icon(color);
+    let entry = div()
+        .id("status-report")
+        .debug_selector(|| "status-report".into())
+        .flex_none()
+        .h(px(20.))
+        .rounded(px(5.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .tab_index(0)
+        .when(active, |s| s.bg(design::moon(p.table_selected)))
+        .hover(move |s| s.bg(design::moon(p.table_hover)))
+        .focus_visible(move |s| s.border_1().border_color(design::moon(p.accent)))
+        .tooltip(crate::panels::common::tooltip_face(tip, false, None))
+        .child(
+            img(image)
+                .size(px(15.))
+                .flex_none()
+                .debug_selector(|| "status-report-icon".into()),
+        );
+    let metrics = moon_ui::MoonTheme::active_tokens(cx).text(10., 13.);
+    let entry = if width < design::ui_value(cx, 880.) {
+        entry
+    } else {
+        entry.child(
+            div()
+                .debug_selector(|| "status-report-caption".into())
+                .whitespace_nowrap()
+                .font_family(design::mono())
+                .text_size(px(metrics.font_size))
+                .line_height(px(metrics.line_height))
+                .text_color(design::moon(color))
+                .child(t!("problem_report.report").to_string()),
+        )
+    };
+    entry.on_click(move |_, w, cx| open(w, cx))
 }

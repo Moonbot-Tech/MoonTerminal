@@ -165,11 +165,18 @@ struct ChartCanvasDriver {
 }
 
 impl GpuCanvasDriver for ChartCanvasDriver {
+    /// Keep the chart's normal frame work, forcing fresh text for an armed window even at rest.
     fn frame(&mut self, info: GpuFrameInfo) -> GpuFrameDecision {
-        if let Some(data) = self.data.upgrade() {
+        let decision = if let Some(data) = self.data.upgrade() {
             data.borrow_mut().frame(info)
         } else {
             self.state.borrow_mut().frame(info)
+        };
+        if crate::problem_report::covers::active() && self.state.borrow_mut().report_text.request()
+        {
+            GpuFrameDecision::RequestPresent
+        } else {
+            decision
         }
     }
 
@@ -202,6 +209,10 @@ impl GpuCanvasDriver for ChartCanvasDriver {
             }));
         match result {
             Ok(result) => {
+                // On an error GPUI can fall back to text retained before the capture.
+                if result.is_err() {
+                    self.state.borrow_mut().report_text.invalidate();
+                }
                 if let Some(width) = result?
                     && let Some(data) = self.data.upgrade()
                 {
@@ -215,6 +226,12 @@ impl GpuCanvasDriver for ChartCanvasDriver {
                     .copied()
                     .or_else(|| e.downcast_ref::<String>().map(|s| s.as_str()))
                     .unwrap_or("<non-string panic>");
+                // GPUI can present the partial pass because this handler returns success.
+                if let Ok(mut state) = self.state.try_borrow_mut() {
+                    state.report_text.invalidate();
+                } else {
+                    crate::problem_report::covers::invalidate_chart();
+                }
                 log::error!("chart gpu_canvas text PANIC (text skipped): {msg}");
                 moon_core::detect_diag::line(&format!("[gpu_canvas] text PANIC: {msg}"));
                 Ok(())

@@ -90,6 +90,18 @@ fn connections(out: &mut Notes, input: &ReportInput) {
     drops(out, input);
 }
 
+/// A warning can be separated from its table by the severity sort.
+fn table_subject(input: &ReportInput, uid: u64) -> String {
+    let place = orders::location(input.table.as_ref().and_then(|t| t.in_press_window));
+    match input.table.as_ref().and_then(|t| t.copy) {
+        Some(n) => format!(
+            "Ядро {uid}, {}{place}: ",
+            orders::caption(PanelCopy::Orders(n))
+        ),
+        None => format!("Ядро {uid}{place}"),
+    }
+}
+
 /// A closed table or an unknown count cannot establish how many rows are missing.
 fn missing_rows(out: &mut Notes, input: &ReportInput) {
     for c in &input.cores {
@@ -99,13 +111,19 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
         let (Some(open), Some(shown), Some(hidden)) = (c.open, row.shown, row.hidden) else {
             continue;
         };
+        if !row.only_store.is_empty() || !row.only_panel.is_empty() {
+            out.push("!!", &table_subject(input, c.uid), || {
+                format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, состав задач различается")
+            });
+            continue;
+        }
         let waiting = c.waiting.as_ref().map_or(0, Vec::len);
         let missing = open
             .saturating_sub(shown)
             .saturating_sub(hidden)
             .saturating_sub(waiting);
         if missing > 0 {
-            out.push("!!", &format!("Ядро {}", c.uid), || {
+            out.push("!!", &table_subject(input, c.uid), || {
                 let rest = if missing == 1 {
                     "про оставшийся ордер".into()
                 } else {
@@ -117,7 +135,7 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
                     format!(", ждут рынок: {waiting}")
                 };
                 format!(
-                    "открыто {open}, в таблице {shown}, скрыто {hidden}{queue}, {rest} неизвестно"
+                    "у терминала {open}, в таблице {shown}, скрыто {hidden}{queue}, {rest} неизвестно"
                 )
             });
         }
@@ -143,14 +161,14 @@ fn network(out: &mut Notes, input: &ReportInput) {
 /// Queue membership and filter decisions are independent observations.
 fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
     for c in &input.cores {
-        let subject = format!("Ядро {}", c.uid);
+        let subject = table_subject(input, c.uid);
         let row = orders::row(input, c.uid);
         if let Some(waiting) = c.waiting.as_ref().filter(|w| !w.is_empty()) {
             out.push("!!", &subject, || {
                 let mut facts = Vec::new();
                 if let Some(n) = c.open {
                     facts.push(format!(
-                        "на ядре открыто {n} {}",
+                        "у терминала {n} {}",
                         plural(n as u64, ["ордер", "ордера", "ордеров"])
                     ));
                 }
@@ -333,6 +351,7 @@ pub(super) fn render(
     previous: Option<&runs::RunRecord>,
     last_at: Option<i64>,
     cleaner: &mut Cleaner,
+    other_panels: &[PanelFacts],
 ) -> String {
     let mut out = Notes::default();
     let heading = if failure(input).is_some() {
@@ -363,7 +382,7 @@ pub(super) fn render(
             })
         }
         Origin::CoreFault { uid, reason, .. } => out.push("!!", &format!("Ядро {uid}"), || {
-            quote(cleaner, reason.as_deref())
+            origin::fault_reason(reason.as_deref()).into()
         }),
         Origin::Crash { at } | Origin::AttachedCrash { at, .. } => {
             out.push("!!", "Падение", || cause(*at, click, attached))
@@ -378,6 +397,26 @@ pub(super) fn render(
     }
     if failure(input).is_none() {
         orders(&mut out, input, cleaner);
+        for (index, panel) in other_panels.iter().enumerate() {
+            for row in &panel.table.rows {
+                if let Some(n) = row.hidden.filter(|n| *n > 0) {
+                    out.push("!!", &format!("Ядро {}", row.uid), || {
+                        let by = row
+                            .hidden_by
+                            .map(orders::hidden_by)
+                            .unwrap_or_else(|| "несколько фильтров".into());
+                        let label = panel.table.copy.map_or_else(
+                            || format!("таблица {}", index + 2),
+                            |n| orders::caption(PanelCopy::Orders(n)),
+                        );
+                        format!(
+                            "{label}{}: скрыто {n} ({by})",
+                            orders::location(panel.table.in_press_window)
+                        )
+                    });
+                }
+            }
+        }
         for c in &input.cores {
             history_notes(&mut out, c, click, cleaner);
         }
@@ -424,9 +463,17 @@ pub(super) fn render(
             )
         });
     }
-    if freezes.len() > 3 {
-        out.push("…", "Интерфейс", || {
-            format!("ещё {}", freezes.len() - 3)
+    let omitted = freezes.len().saturating_sub(3) + input.system.omitted_freezes;
+    if omitted != 0 {
+        out.push("…", "Интерфейс", || format!("ещё {omitted}"));
+    }
+    for event in &input.unknown_panics {
+        out.push("!", "Терминал", || {
+            format!(
+                "паника {}, исход неизвестен, {}",
+                moment(event.at, click),
+                quote(cleaner, event.text.as_deref())
+            )
         });
     }
     for event in &input.survived_panics {

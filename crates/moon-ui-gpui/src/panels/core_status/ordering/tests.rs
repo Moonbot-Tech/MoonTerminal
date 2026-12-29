@@ -233,6 +233,14 @@ fn flat_lines_partitions_each_input_row_once_by_venue_identity() {
     ]);
 
     let lines = flat_lines(&rows, &venues);
+    let private: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            FlatLine::Section(section) => Some(section.private_venue),
+            FlatLine::Core(_) => None,
+        })
+        .collect();
+    assert_eq!(private, [false, false, true, true]);
     let core_indices = lines
         .iter()
         .filter_map(|line| match line {

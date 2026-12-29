@@ -21,7 +21,7 @@ pub(in crate::problem_report) fn collect_in(
     terminal: &[LogLine],
     budget: usize,
     clean: impl FnMut(Source, &str) -> Option<String>,
-    progress: impl FnMut(usize, usize),
+    mut progress: impl FnMut(usize, usize),
 ) -> Vec<LogBlock> {
     source::collect_in(
         dir,
@@ -31,7 +31,7 @@ pub(in crate::problem_report) fn collect_in(
         (terminal, terminal.len() as u64),
         budget,
         clean,
-        progress,
+        |done, total, _| progress(done, total),
     )
 }
 
@@ -88,6 +88,59 @@ fn core(uid: u64, label: &str) -> CoreSource {
             ..Default::default()
         },
     }
+}
+
+/// At the clean boundary the first source is readable and the next source is still pending.
+#[test]
+fn partial_progress_contains_only_finished_clean_records() -> io::Result<()> {
+    let mut last = None;
+    let start = std::time::Instant::now();
+    for (ms, expect) in [
+        (0, true),
+        (1, false),
+        (499, false),
+        (500, true),
+        (680, false),
+        (1_000, true),
+    ] {
+        assert_eq!(
+            source::prefix_due(&mut last, start + std::time::Duration::from_millis(ms)),
+            expect
+        );
+    }
+    let dir = tempfile::tempdir()?;
+    let end = MIDNIGHT + WINDOW_MS;
+    let mut run = launch(MIDNIGHT, end);
+    writer(&mut run, 7, "CORE_A");
+    let mut req = LogRequest::ending_at(end, &Verdict::None);
+    req.cores.push(core(7, "CORE_A"));
+    fs::write(
+        dir.path().join("2024-01-02_app.log"),
+        "00:01:00.000\tINFO\tapp\tPRIVATE\n",
+    )?;
+    let mut seen = false;
+    source::collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        (&[], 0),
+        BUDGET,
+        |_, line| Some(line.replace("PRIVATE", "cleaned")),
+        |done, total, partial| {
+            if done == 3 && total == 4 {
+                let blocks = partial.unwrap();
+                assert_eq!(blocks.len(), 1);
+                assert_eq!(blocks[0].source, Source::Terminal);
+                assert!(blocks[0].records[0].text.contains("cleaned"));
+                seen = true;
+            } else {
+                assert!(partial.is_none());
+            }
+        },
+    );
+    assert!(seen);
+    Ok(())
 }
 
 /// Use the production collection path with a transparent fixture cleaner.
@@ -469,7 +522,7 @@ fn terminal_cursor_proves_eviction() -> io::Result<()> {
             (&memory, pushed),
             BUDGET,
             |_, s| Some(s.into()),
-            |_, _| {},
+            |_, _, _| {},
         );
         assert_eq!(b[0].notes.join_unproven, pushed == 150);
         assert_eq!(

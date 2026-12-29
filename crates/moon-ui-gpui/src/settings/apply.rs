@@ -230,7 +230,7 @@ impl SettingsView {
         // no error anywhere. Whether they actually reached disk is reported after that write.
         let security = self.apply_security(cx);
         use moon_core::config::PartialSave;
-        let (res, partial, before) = self.backend.update(cx, |b, _| {
+        let (res, partial, before) = self.backend.update(cx, |b, bcx| {
             // Commit the candidate only after validation and I/O succeed. Otherwise the config
             // would change without corresponding session and window reconciliation.
             let mut candidate = b.preview.as_ref().unwrap_or(&b.config).clone();
@@ -245,12 +245,15 @@ impl SettingsView {
                 .and_then(|e| e.downcast_ref::<PartialSave>())
                 .copied();
             let before = if res.is_ok() || partial == Some(PartialSave::MarkerPending) {
+                crate::problem_report::work::remember_settings(b, bcx);
                 // Propagate uid normalization from the save back into the draft so the next save
                 // cannot roll back `next_uid` and reuse an id from reports.sqlite history.
                 if let Some(p) = b.preview.as_mut() {
                     *p = candidate.clone();
                 }
-                Some(std::mem::replace(&mut b.config, candidate))
+                let old = std::mem::replace(&mut b.config, candidate);
+                crate::problem_report::work::remember_settings(b, bcx);
+                Some(old)
             } else {
                 None
             };

@@ -1187,7 +1187,9 @@ pub(super) fn layout_popup_host<T: LayoutPopupHost>(
         },
     );
     // The ⧉ row rides ABOVE the popup's own content, inline: see `apply_row`.
-    popover = popover.content(v_flex().gap_2().children(row).child(content));
+    popover = popover.content(crate::problem_report::covers::guarded_layer(
+        v_flex().gap_2().children(row).child(content),
+    ));
     popover
 }
 

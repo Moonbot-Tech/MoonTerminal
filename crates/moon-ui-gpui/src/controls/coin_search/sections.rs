@@ -222,7 +222,14 @@ where
                                                 .text_color(rgb(p.text_muted))
                                                 // `@core` distinguishes the server qualifier from
                                                 // the instrument symbol.
-                                                .child(format!("@{pick_server}")),
+                                                .child(
+                                                    crate::problem_report::covers::covered_name(
+                                                        crate::problem_report::covers::Alias::Core(
+                                                            pick_core_id,
+                                                        ),
+                                                        format!("@{pick_server}"),
+                                                    ),
+                                                ),
                                         )
                                     }),
                             ),
@@ -296,7 +303,10 @@ where
                                             on_pick_child(core, market_pick.clone(), window, app);
                                             app.stop_propagation();
                                         })
-                                        .child(server),
+                                        .child(crate::problem_report::covers::covered_name(
+                                            crate::problem_report::covers::Alias::Core(core),
+                                            server,
+                                        )),
                                 )
                                 .when(in_trade, |row| {
                                     row.child(in_trade_dot(

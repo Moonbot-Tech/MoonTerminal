@@ -6,6 +6,10 @@ analytics/tuner/time/grid.rs | IgnoreFilters
 analytics/tuner/time/grid.rs | IgnoreTime
 analytics/tuner/time/grid.rs | ignore=YES
 chrome/terminal_chrome.rs | Balance:
+# Synthetic capture probe identifying the GPUI pass independently of canvas text.
+problem_report/probe.rs | GPUI
+# File type printed on the report document tile in every language.
+problem_report/view/preview.rs | TXT
 settings/telegram/message_layout/preview.rs | Moon Station
 shell/init.rs | BTC…
 shell/status_bar.rs | debug

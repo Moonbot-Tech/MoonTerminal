@@ -175,6 +175,51 @@ impl Selection<'_> {
         Ok(shift)
     }
 
+    /// Relative time is anchored on the last complete pre-restart row. Its display
+    /// stays on the core's raw clock and the collector still reports an unmeasured offset.
+    fn latest_owned(
+        &self,
+        file: &Path,
+        label: &str,
+        start: i64,
+        notes: &mut Notes,
+    ) -> io::Result<Option<i64>> {
+        // A feed publishes its boundary before appending. Check it after the tail
+        // read so a feed started during that read cannot supply the old clock.
+        let latest = read::latest(file, start, notes)?;
+        if self.evidence.ended {
+            let name = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or(io::ErrorKind::InvalidData)?;
+            let (from, prefix) = match self.evidence.bounds(name, label, Some(start)) {
+                Ok(bounds) => bounds,
+                Err(reason) => {
+                    notes.ownership_unproven = true;
+                    notes.skipped_days.push(reason);
+                    return Ok(None);
+                }
+            };
+            if from != 0 || prefix.is_some() {
+                let end = prefix.unwrap_or(u64::MAX);
+                if from >= end {
+                    return Err(io::ErrorKind::NotFound.into());
+                }
+                let mut snapshot = read::Snapshot::open(file, 0, Some(start), notes)?;
+                let mut last = None;
+                snapshot.visit(&mut Notes::default(), |offset, time, line, _| {
+                    if offset >= from
+                        && line.is_some_and(|s| offset.saturating_add(s.len() as u64) < end)
+                    {
+                        last = Some(time);
+                    }
+                })?;
+                return last.map(Some).ok_or_else(|| io::ErrorKind::NotFound.into());
+            }
+        }
+        Ok(latest)
+    }
+
     /// Prefer a joined receipt across all names and days of the same launch.
     fn unmeasured(
         &mut self,
@@ -238,7 +283,7 @@ impl Selection<'_> {
                 if fallback.is_some() {
                     continue;
                 }
-                match read::latest(&file, start, &mut block.notes) {
+                match self.latest_owned(&file, label, start, &mut block.notes) {
                     Ok(Some(time)) => {
                         let shift = midnight.saturating_add(time).saturating_sub(run.to);
                         fallback = Some((start, Period { utc, shift }));
@@ -320,9 +365,26 @@ impl Selection<'_> {
                             continue;
                         }
                     };
+                let (from, prefix) = if self.source != Source::Terminal && self.evidence.ended {
+                    let Some(basename) = file.file_name().and_then(|n| n.to_str()) else {
+                        block.notes.skipped_days.push(Reason::ReadError);
+                        continue;
+                    };
+                    match self.evidence.bounds(basename, &name, launch) {
+                        Ok(bounds) => bounds,
+                        Err(reason) => {
+                            block.notes.skipped_days.push(reason);
+                            continue;
+                        }
+                    }
+                } else {
+                    (0, None)
+                };
                 if day.repeats() {
                     let result = snapshot.visit(&mut Notes::default(), |offset, time, _, _| {
-                        order.observe(offset, day.midnight.saturating_add(time), &day.periods);
+                        if offset >= from && prefix.is_none_or(|end| offset < end) {
+                            order.observe(offset, day.midnight.saturating_add(time), &day.periods);
+                        }
                     });
                     if let Err(e) = result {
                         read_error(e, block);
@@ -330,6 +392,19 @@ impl Selection<'_> {
                     }
                 }
                 let result = snapshot.visit(&mut block.notes, |offset, time, line, notes| {
+                    if offset < from {
+                        return;
+                    }
+                    if let Some(end) = prefix {
+                        if offset >= end {
+                            return;
+                        }
+                        // A torn final row may have acquired its newline from the next writer.
+                        if line.is_some_and(|s| offset.saturating_add(s.len() as u64) >= end) {
+                            notes.incomplete += 1;
+                            return;
+                        }
+                    }
                     let stamp = day.midnight.saturating_add(time);
                     let fields = line.and_then(|line| line.get(13..));
                     let copy = || {
@@ -361,7 +436,7 @@ impl Selection<'_> {
                     }
                     let tail = at > window.to;
                     if tail
-                        && (next.is_some_and(|start| at >= start)
+                        && ((prefix.is_none() && next.is_some_and(|start| at >= start))
                             || conflicts.iter().any(|c| c.covers(stamp, None)))
                     {
                         notes.unresolved_near_window += 1;
@@ -519,7 +594,7 @@ pub(in crate::problem_report) fn collect_in(
     terminal_memory: (&[LogLine], u64),
     budget: usize,
     mut clean: impl FnMut(Source, &str) -> Option<String>,
-    mut progress: impl FnMut(usize, usize),
+    mut progress: impl FnMut(usize, usize, Option<Vec<LogBlock>>),
 ) -> Vec<LogBlock> {
     let evidence = Evidence::new(Span::window(request), runs, live);
     let marker = request.attached.map(|a| applog::task_marker(a.task));
@@ -612,17 +687,28 @@ pub(in crate::problem_report) fn collect_in(
         raw.push((block, rows));
         // Share the reserve too, so selecting many noisy cores does not multiply cleaner work.
         limit::fit(&mut raw, budget.saturating_mul(2));
-        progress(raw.len(), 2 * total);
+        progress(raw.len(), 2 * total, None);
     }
     let mut blocks = Vec::new();
+    let mut last_preview = None;
     for (mut block, rows) in raw {
         let rows = rows.clean(&mut block, budget, &mut clean);
-        if block.state == CoverageState::Whole && block.notes.cleaner_drops != 0 {
-            block.state = CoverageState::Cut;
-        }
         blocks.push((block, rows));
         limit::fit(&mut blocks, budget);
-        progress(total + blocks.len(), 2 * total);
+        // Later sources can change earlier cuts. Never publish the pre-fit records.
+        let partial = (blocks.len() < total
+            && prefix_due(&mut last_preview, std::time::Instant::now()))
+        .then(|| limit::finish(blocks.clone()));
+        progress(total + blocks.len(), 2 * total, partial);
     }
     limit::finish(blocks)
+}
+
+/// Keep polling commands at every boundary but copy large cleaned prefixes at most twice a second.
+pub(super) fn prefix_due(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    if last.is_some_and(|then| now.duration_since(then) < std::time::Duration::from_millis(500)) {
+        return false;
+    }
+    *last = Some(now);
+    true
 }

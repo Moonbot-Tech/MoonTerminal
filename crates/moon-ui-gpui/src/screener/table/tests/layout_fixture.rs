@@ -61,6 +61,7 @@ fn entry(core: u64) -> Entry {
         coin_uc: coin.into(),
         venue: EntryVenue {
             label: LONG_VENUE.into(),
+            private: false,
             id: Some(ExchangeId::new(4)),
             brand: Some(Brand::Binance),
             kind: Some(MarketKind::Quarterly),

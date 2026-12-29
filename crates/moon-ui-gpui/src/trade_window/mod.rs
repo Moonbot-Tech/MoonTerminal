@@ -49,6 +49,7 @@ pub(crate) mod frame;
 mod hotkeys;
 pub(crate) mod open_record;
 mod render;
+mod report;
 mod saved_chart;
 mod settings;
 mod stored_prices;
@@ -167,6 +168,11 @@ pub(crate) enum TradeWindowState {
 }
 
 impl TradeWindowState {
+    /// Permanent failures also need a report action, even when retry cannot help.
+    fn reportable(&self) -> bool {
+        matches!(self, Self::Empty(_) | Self::Failed(_))
+    }
+
     /// Whether a Retry button can achieve anything from this state.
     ///
     /// A missing endpoint and a degenerate window are permanent facts about this trade, and
@@ -419,6 +425,10 @@ fn strategy_name(backend: &Backend, core: CoreId, id: i64) -> Option<&str> {
 
 /// One trade-detail window.
 pub(crate) struct TradeWindowView {
+    /// Resolve the source copy at report time, even after the trader rearranges the dock.
+    report_source: Option<crate::panels::instance::BlockCx>,
+    /// Identity from the published row, absent for chart-only and ticker opens.
+    report_details: Option<crate::controls::coin_menu::ReportDetails>,
     backend: Entity<Backend>,
     /// The chart this window draws, carrying the frozen replay.
     panel: Entity<ChartPanel>,
@@ -559,6 +569,11 @@ pub(crate) struct TradeWindowView {
 }
 
 impl TradeWindowView {
+    /// Read the actual replay coin without interpreting the localized title.
+    pub(crate) fn report_coin(&self) -> String {
+        self.record.coin.clone()
+    }
+
     /// Adopt a newly clicked Report snapshot without resetting the existing window's view.
     /// A replica correction can change the newly read focus stamp; this window deliberately keeps
     /// its original record and replay, so prepare neighbours around THAT record off-thread too.

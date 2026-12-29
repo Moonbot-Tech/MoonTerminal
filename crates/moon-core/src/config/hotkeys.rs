@@ -203,6 +203,10 @@ pub struct HotkeysConfig {
     #[serde(default = "default_chart_shot")]
     pub chart_shot: String,
 
+    /// The report key resolves after every existing binding so older files retain their actions.
+    #[serde(default = "default_report_problem")]
+    pub report_problem: String,
+
     /// Figure drawing layer: arms a tool. Pressing the same hotkey again disarms it, leaving the
     /// drawn figures in place. Defaults are on Ctrl because Moonbot has no drawing hotkeys to
     /// inherit, not because Alt is unavailable — it reaches the handler on both platforms.
@@ -428,6 +432,7 @@ impl Default for HotkeysConfig {
             toggle_live: default_toggle_live(),
             switch_figure: default_switch_figure(),
             chart_shot: default_chart_shot(),
+            report_problem: default_report_problem(),
             draw_hline: default_draw_hline(),
             draw_horizontal_ray: String::new(),
             draw_segment: default_draw_segment(),
@@ -559,6 +564,11 @@ fn default_toggle_live() -> String {
 ///     The default GPUI keystroke for copying the active chart.
 fn default_chart_shot() -> String {
     "ctrl-f10".into()
+}
+
+/// Kept distinct from the built-in window reset on Ctrl+Shift+F10.
+fn default_report_problem() -> String {
+    "ctrl-shift-f9".into()
 }
 
 // Moonbot's own bindings, taken from its Hotkeys page. `scale_plus`/`scale_minus` (Ctrl+Q/Ctrl+W)

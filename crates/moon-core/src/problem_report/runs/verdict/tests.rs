@@ -192,6 +192,32 @@ fn skip_seen_opening_and_expired_runs_but_keep_orphan_crashes() {
     assert!(verdict(runs[2].run.as_ref(), runs[2].crash.as_ref()).opening_report);
 }
 
+/// Beyond the base twenty launches, retain just the latest twenty older pending incidents.
+#[test]
+fn extra_unseen_incidents_are_bounded_by_incident_time() {
+    let pairs = (1..=45)
+        .map(|start| {
+            let mut run = RunRecord::new(start, "test");
+            run.state = State::Running;
+            run.last_alive = 100 - start;
+            run.freeze = Some(OpenFreeze {
+                since: start,
+                operation: None,
+            });
+            PreviousRun {
+                id: run.id.clone(),
+                run: Some(run),
+                crash: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let expired = expired(&pairs, 2 * HOUR);
+    assert_eq!(expired.len(), 5);
+    for pair in &pairs[20..25] {
+        assert!(expired.contains(&pair.id.as_str()));
+    }
+}
+
 /// Thirty later launches must not erase a 23-hour-old crash or any run in the last hour.
 #[test]
 fn retention_reserves_recent_crashes_and_busy_hours() {

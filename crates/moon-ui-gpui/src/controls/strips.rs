@@ -341,7 +341,7 @@ pub(super) fn size_strip(
                 .size(design::INPUT_SIZE),
         );
     }
-    segment.render()
+    crate::problem_report::covers::covered_sum(segment.render())
 }
 
 /// Build the fixed-sell preset strip beside the main take-profit button.
@@ -434,9 +434,12 @@ pub(super) fn sell_strip(
     if let Some(index) = edit_ix.filter(|index| interactive && *index < cells.count) {
         segment = segment.replace_item(
             index,
-            MoonInput::new("toolbar-sell-edit")
-                .state(input)
-                .size(design::INPUT_SIZE),
+            crate::problem_report::covers::covered_input(
+                input,
+                MoonInput::new("toolbar-sell-edit")
+                    .state(input)
+                    .size(design::INPUT_SIZE),
+            ),
         );
     }
     segment.render()

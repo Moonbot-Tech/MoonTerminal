@@ -78,7 +78,7 @@ pub(crate) fn line_card(line: &CardLine<'_>, now_ms: f64, p: MoonPalette, cx: &A
             age_text(now_ms - line.born_ms),
         )
     });
-    MoonSurface::new()
+    let card = MoonSurface::new()
         .variant(MoonSurfaceVariant::Card)
         // Opaque over a busy chart: the Card variant's faint tint is unreadable against candles.
         .bg_color(p.card)
@@ -103,5 +103,11 @@ pub(crate) fn line_card(line: &CardLine<'_>, now_ms: f64, p: MoonPalette, cx: &A
                 .children(age)
                 .child(row(t!("auto_figures_chart.card.event"), event)),
         )
-        .into_any_element()
+        .into_any_element();
+    // The title can wrap or overhang the card, so refuse the layer while a private title is up.
+    if matches!(line.title, RowTitle::Named(_)) {
+        crate::problem_report::covers::guarded_layer(card)
+    } else {
+        card
+    }
 }

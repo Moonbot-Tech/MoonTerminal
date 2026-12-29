@@ -11,6 +11,196 @@ use crate::problem_report::{
 };
 use fixtures::case;
 
+/// Both endpoints are core-local without a measurement, even when the raw seconds look plausible.
+#[test]
+fn unmeasured_trade_is_never_on_the_utc_timeline() {
+    for name in ["trade", "deal"] {
+        let mut i = case(name);
+        let trade = match &mut i.origin {
+            Origin::TradeRow(trade) | Origin::Deal { trade, .. } => trade,
+            _ => unreachable!(),
+        };
+        trade.offset_secs = None;
+        let report = file(name, &i);
+        assert_eq!(
+            report
+                .text
+                .matches("по часам ядра, часы ядра не сверены")
+                .count(),
+            2
+        );
+        let measured = file(name, &case(name));
+        assert!(measured.text.contains("часы ядра +0 с к UTC"));
+        assert!(!measured.text.contains("часы ядра не сверены"));
+    }
+}
+
+/// A partial entry must never read as either an empty or a completed fill.
+#[test]
+fn tiny_partial_entries_remain_partial() {
+    assert_eq!(
+        entry_fill("BuySet", 0.04),
+        "вход исполнен <0.1 %, остаток >99.9 %"
+    );
+    assert_eq!(
+        entry_fill("BuySet", 99.96),
+        "вход исполнен >99.9 %, остаток <0.1 %"
+    );
+}
+
+/// Repeated ordinals are local to the group window that published the panel.
+#[test]
+fn another_group_cannot_claim_the_press() {
+    let mut i = case("hidden");
+    let table = i.table.as_mut().unwrap();
+    table.copy = Some(2);
+    table.in_press_window = Some(false);
+    i.charts.push(Chart {
+        in_press_window: Some(true),
+        copy: Some(2),
+        core: 3,
+        coin: Some("XALPHA".into()),
+        retaken_ms: None,
+        updated_ms: None,
+        absent: vec![82],
+    });
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let text = compose(&i, &mut cleaner, &[]).text;
+    assert!(!text.contains("Таблица при нажатии"));
+    assert!(text.contains("Таблица «Ордера, 2-я копия» в другом окне"));
+    assert!(text.contains("График, 2-я копия в окне нажатия, Ядро 3"));
+}
+
+/// The object, warnings and per-table counts must not silently revert to registration order.
+#[test]
+fn panel_ordinals_survive_composition() {
+    let mut i = case("hidden");
+    i.table.as_mut().unwrap().copy = Some(2);
+    i.origin = Origin::OrderRow {
+        order: Order {
+            uid: 3,
+            copy: Some(PanelCopy::Orders(2)),
+            ..Default::default()
+        },
+        price: None,
+        state: None,
+    };
+    i.charts.push(Chart {
+        in_press_window: None,
+        copy: Some(3),
+        core: 3,
+        coin: Some("XALPHA".into()),
+        retaken_ms: None,
+        updated_ms: None,
+        absent: vec![82],
+    });
+    let display = DisplayFacts {
+        other_panels: vec![PanelFacts {
+            table: TableFacts {
+                copy: Some(1),
+                kind: Some(OrderKind::Emulated),
+                rows: vec![TableRow {
+                    uid: 3,
+                    shown: Some(2),
+                    hidden: Some(3),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            filters: vec![],
+        }],
+        ..Default::default()
+    };
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let words = clean_words(&i, &mut cleaner);
+    let text = with_display(&i, &mut cleaner, &[], &words, &display).text;
+    let object = text
+        .split_once("ОТКРЫТО ИЗ")
+        .unwrap()
+        .1
+        .split_once("ЯДРА")
+        .unwrap()
+        .0;
+    assert!(object.contains("Ордера, 2-я копия"));
+    assert!(text.contains("Ордера, 1-я копия: скрыто 3"));
+    assert!(text.contains("Ордера, 2-я копия: 2 ордера скрыты"));
+    assert!(text.contains("Таблица при нажатии: Ордера, 2-я копия"));
+    let extra = text.split_once("Таблица «Ордера, 1-я копия»").unwrap().1;
+    assert!(extra.contains("вид эмуляторные") && extra.contains("в таблице 2, скрыто 3"));
+    assert!(text.contains("График, 3-я копия, Ядро 3, при нажатии: линия (82)"));
+    let mut trade = case("trade");
+    let Origin::TradeRow(row) = &mut trade.origin else {
+        unreachable!()
+    };
+    row.order.copy = Some(PanelCopy::Report(2));
+    assert!(
+        compose(&trade, &mut cleaner, &[])
+            .text
+            .contains("Отчёт, 2-я копия")
+    );
+}
+
+/// Independent windows and a later capture must not rewrite the incident or imply a remote count.
+#[test]
+fn pictured_markets_and_published_tables_stay_separate() {
+    let mut i = case("hidden");
+    i.origin = Origin::StatusBar;
+    i.cores[0].open = Some(0);
+    i.cores[0].emulator = Some(0);
+    i.system.screens.push(Screen {
+        pixels: None,
+        scale: None,
+        main: None,
+    });
+    i.charts.push(Chart {
+        in_press_window: None,
+        copy: None,
+        core: 8,
+        coin: Some("SOL".into()),
+        retaken_ms: Some(at(11, 25, 0)),
+        updated_ms: None,
+        absent: vec![111],
+    });
+    let mut facts = DisplayFacts {
+        chart_core: Some(3),
+        status_window: Some(Window::Orders { grouped: true }),
+        ..Default::default()
+    };
+    facts.other_panels.push(PanelFacts {
+        filters: vec![],
+        table: TableFacts {
+            rows: vec![TableRow {
+                uid: 3,
+                hidden: Some(1),
+                hidden_by: Some(Filter::Kind(OrderKind::Real)),
+                only_store: vec![22],
+                only_panel: vec![23],
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    });
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let words = clean_words(&i, &mut cleaner);
+    let text = with_display(&i, &mut cleaner, &[], &words, &facts).text;
+    for label in [
+        "у терминала",
+        "0  неизвестно",
+        "График показывает Ядро 3",
+        "отдельное окно «Ордера · группа», без объекта",
+        "Ядро 3, при нажатии",
+        "Ядро 8, повторный снимок 11:25:00",
+        "линия (111)",
+        "таблица 2: скрыто 1",
+        "(22) только у терминала",
+        "(23) только в данных панели",
+        "неизвестно xнеизвестно",
+    ] {
+        assert!(text.contains(label), "{label}");
+    }
+    assert!(!text.contains("Объект отчёта"));
+}
+
 /// Drive the actual disk and memory paths with independent launch evidence.
 fn file(name: &str, input: &ReportInput) -> Report {
     let dir = tempfile::tempdir().unwrap();
@@ -126,6 +316,28 @@ golden!(
     no_cores, no_disk, update, second, empty, order, trade, fault, core_log
 );
 
+/// Both replica and archive identifiers survive final cleaning independently of the task.
+#[test]
+fn trade_identity_survives_the_final_file() {
+    let mut input = case("trade");
+    let Origin::TradeRow(trade) = &mut input.origin else {
+        panic!("trade fixture")
+    };
+    trade.newrecid = Some(34678);
+    trade.report_uid = Some(8623450123456789);
+    let text = file("trade", &input).text;
+    assert!(text.contains("newrecid     34678"));
+    assert!(text.contains("report_uid   8623450123456789"));
+    let Origin::TradeRow(trade) = &mut input.origin else {
+        unreachable!()
+    };
+    trade.newrecid = None;
+    trade.report_uid = Some(0);
+    let text = file("trade", &input).text;
+    assert!(text.contains("newrecid     неизвестно"));
+    assert!(text.contains("report_uid   неизвестно"));
+}
+
 /// A build label or system default must never supply an unrelated measured value.
 #[test]
 fn one_measurement_changes_only_its_cell() {
@@ -219,12 +431,15 @@ fn partly_filled_order() {
     let Origin::OrderRow { state, .. } = &mut i.origin else {
         unreachable!()
     };
-    *state = Some(OrderState::PartlyFilled);
+    *state = Some(OrderState::Entry {
+        phase: "BuySet",
+        percent: 30.,
+    });
     assert_eq!(
         file("order", &i).text,
         include_str!("order.txt").trim_end().replace(
-            "открыт, не исполнен",
-            "исполнен частично, остаток ещё стоит"
+            "вход исполнен 0 %, остаток 100 %",
+            "вход исполнен 30 %, остаток 70 %"
         )
     );
 }
@@ -250,7 +465,7 @@ fn notes_rank_observations_across_cores() {
         });
     }
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let notes = notes::render(&i, None, None, None, &mut cleaner);
+    let notes = notes::render(&i, None, None, None, &mut cleaner, &[]);
     let mut lines = notes.lines().skip(1);
     for expected in [
         "Ядро 4       идёт подключение",
@@ -277,7 +492,7 @@ fn notes_need_known_discrepancies() {
     for shown in [None, Some(7), Some(usize::MAX)] {
         i.table.as_mut().unwrap().rows[0].shown = shown;
         assert!(
-            notes::render(&i, None, None, None, &mut cleaner)
+            notes::render(&i, None, None, None, &mut cleaner, &[])
                 .ends_with("явных отклонений не видно, таблицы ниже")
         );
     }
@@ -519,6 +734,8 @@ fn edited_words_keep_all_sources() {
                 at_ms: CLICK,
                 text: format!("{index}:{row:04} {}", "я".repeat(996)),
                 dropped_bytes: 0,
+                memory: false,
+                receipt: false,
             })
             .collect();
         LogBlock {
@@ -645,7 +862,7 @@ fn aborted_panic_owns_the_origin() {
     crash.count = 2;
     crash.native = fixtures::crash("windows").crash.native;
     i.pressed_at += 86_400_000;
-    i.system.crashes_in_day = Some(0);
+    i.system.crashes_in_day = CrashCount::Exact(0);
     let text = file("panic", &i).text;
     assert!(text.contains("27.12 11:19:40, паника"));
     assert!(text.contains("место        moon-ui-gpui/src/panels/report/rows.rs:218:31"));
@@ -696,6 +913,8 @@ fn previous_run_with_core_log() {
         at_ms: at(11, 17, 58),
         text: "started".into(),
         dropped_bytes: 0,
+        memory: false,
+        receipt: false,
     });
     let report = compose(&i, &mut cleaner, &[block]);
     assert!(
@@ -861,6 +1080,8 @@ fn log_times_cross_midnight() {
             at_ms: last,
             text: "ok".into(),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         }],
     };
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
@@ -895,6 +1116,8 @@ fn coverage_explains_clock_and_owner_gaps() {
             at_ms: CLICK,
             text: "ok".into(),
             dropped_bytes: 0,
+            memory: false,
+            receipt: false,
         }],
     };
     let mut cleaner = Cleaner::new(Default::default()).unwrap();

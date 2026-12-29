@@ -16,6 +16,7 @@ mod controls;
 mod origin;
 mod persist;
 mod render;
+mod report;
 mod sort;
 mod strategy_mask;
 mod table;
@@ -150,7 +151,7 @@ fn collect_scoped<'a>(
 /// Share entries and their calculated keys, comparing row contents only after a core update.
 fn collect_scoped_shared<'a>(
     cores: impl Iterator<Item = (CoreId, &'a str, &'a [OrderRow])>,
-    keep: impl Fn(CoreId, &OrderRow) -> bool,
+    mut keep: impl FnMut(CoreId, &OrderRow) -> bool,
     previous: &HashMap<(CoreId, u64), &OrderEntry>,
     revisions: &HashMap<CoreId, u64>,
     previous_revisions: &HashMap<CoreId, u64>,
@@ -317,11 +318,7 @@ fn prepare_entries(
     previous: &[OrderEntry],
     previous_signature: Option<u64>,
 ) -> (Vec<OrderEntry>, usize, usize, u64) {
-    entries.retain(|entry| match view.kind {
-        OrderKind::All => true,
-        OrderKind::Real => !entry.row.emulator,
-        OrderKind::Emu => entry.row.emulator,
-    });
+    entries.retain(|entry| report::kind_allows(view.kind, &entry.row));
     let count_real = entries.iter().filter(|entry| !entry.row.emulator).count();
     let count_emu = entries.len() - count_real;
     let signature = sort_or_reuse_entries(
@@ -362,6 +359,8 @@ pub struct OrdersPanel {
     gate: RenderGate,
     cache_key: Option<OrdersCacheKey>,
     cached_entries: Rc<Vec<OrderEntry>>,
+    /// Task numbers and rejection reasons from the same publication as the visible rows.
+    cached_hidden: report::Hidden,
     /// Comparator order before Main-on-top presentation lifting, used by the next revision.
     cached_base_entries: Rc<Vec<OrderEntry>>,
     /// Active comparator signature of `cached_base_entries`, reused by the next revision.
@@ -450,12 +449,14 @@ impl OrdersPanel {
     }
 
     /// Install identity before any observer or cache can consult the first table.
+    /// Register the weak window association too, for panels restored from disk.
     fn without_cached_rows(
         backend: Entity<Backend>,
         block: BlockCx,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        report::register(window, cx);
         let coin_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(
             &coin_input,
@@ -612,6 +613,7 @@ impl OrdersPanel {
             gate: RenderGate::default(),
             cache_key: None,
             cached_entries: Rc::new(Vec::new()),
+            cached_hidden: Default::default(),
             cached_base_entries: Rc::new(Vec::new()),
             cached_sort_signature: None,
             order_revisions: HashMap::new(),
@@ -862,17 +864,17 @@ impl OrdersPanel {
         view: &OrdersViewState,
         current: &Option<(CoreId, String)>,
         revisions: &HashMap<CoreId, u64>,
+        hidden: &mut report::Hidden,
     ) -> (Vec<OrderEntry>, usize, usize, u64) {
         let store = b.session.store();
         let cores = b
             .session
             .sessions()
             .iter()
-            .filter(|session| session.group == self.group)
+            .filter(|session| session.group == self.group && scope.ids().contains(&session.id))
             .filter_map(|session| {
-                store
-                    .core(session.id)
-                    .map(|data| (session.id, session.name.as_str(), data.orders.as_slice()))
+                let data = store.core(session.id)?;
+                Some((session.id, session.name.as_str(), data.orders.as_slice()))
             });
         // Apply the effective Classic or Auto core scope, the current-market, coin, strategy-mask
         // and origin filters before the order-kind filter, so the footer counts what the table
@@ -882,23 +884,15 @@ impl OrdersPanel {
             .iter()
             .map(|entry| ((entry.core, entry.row.uid), entry))
             .collect();
+        let filters = report::Filters::new(
+            self,
+            scope,
+            view,
+            current.as_ref().map(|(id, m)| (*id, m.as_str())),
+        );
         let entries = collect_scoped_shared(
             cores,
-            |core, row| {
-                let by_source = scope.contains(core);
-                by_source
-                    && (!view.only_current_market
-                        || match current {
-                            Some((c, m)) => core == *c && &row.market == m,
-                            None => true,
-                        })
-                    && coin_filter::matches_coin(&row.coin, &self.coin_query)
-                    && strategy_mask::matches_strategy_mask(row, &self.strategy_query)
-                    && (view.origin == OrderOrigin::All
-                        || view
-                            .origin
-                            .admits(origin::is_manual_order(row.strat_id, &row.strat)))
-            },
+            |core, row| filters.admit(core, row, view.kind, hidden),
             &previous,
             revisions,
             &self.order_revisions,
@@ -937,8 +931,16 @@ impl OrdersPanel {
                 .collect()
         };
         // Build the primary plus newest/oldest base order and the real/emulated footer counts.
-        let (mut entries, count_real, count_emu, sort_signature) =
-            self.build_entries(b, scope, &key.view, &key.current, &order_revisions);
+        let mut hidden = report::Hidden::default();
+        let (mut entries, count_real, count_emu, sort_signature) = self.build_entries(
+            b,
+            scope,
+            &key.view,
+            &key.current,
+            &order_revisions,
+            &mut hidden,
+        );
+        self.cached_hidden = hidden;
         self.count_real = count_real;
         self.count_emu = count_emu;
         self.cached_sort_signature = Some(sort_signature);

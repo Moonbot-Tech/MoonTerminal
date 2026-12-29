@@ -333,6 +333,7 @@ impl PresetCx<'_, '_> {
             .manual_applied
             .then(|| self.shell.dock.read(self.app).dump(self.app));
         self.shell.backend.update(self.app, |b, app| {
+            crate::problem_report::work::remember_settings(b, app);
             if let Some(dock) = dock {
                 b.store_classic_dock_state(self.shell.group.clone(), dock);
                 if let Some(stored) = b.dock_states.get_mut(&self.shell.group) {
@@ -369,6 +370,7 @@ impl PresetCx<'_, '_> {
                 }
             }
             b.presets = state;
+            crate::problem_report::work::remember_settings(b, app);
             if switched || reset_filter {
                 b.report_revision.update(app, |_, cx| cx.notify());
             }

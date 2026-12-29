@@ -103,7 +103,6 @@ pub(super) fn duration(ms: i64) -> String {
 /// The observer can explicitly confirm that no updates arrived.
 pub(super) fn age(value: &Age) -> String {
     match value {
-        Age::Never => "не было".into(),
         Age::Unknown => UNKNOWN.into(),
         Age::Millis(ms) => duration(*ms),
     }
@@ -135,4 +134,24 @@ pub(super) fn grid<const N: usize>(
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Show the entry fraction even during an exit, without implying an unfilled exit quantity.
+pub(super) fn entry_fill(phase: &str, percent: f32) -> String {
+    let rounded = |n: f32| {
+        let value = (n * 10.).round() / 10.;
+        if n > 0. && value == 0. {
+            "<0.1".to_owned()
+        } else if n < 100. && value == 100. {
+            ">99.9".to_owned()
+        } else {
+            value.to_string()
+        }
+    };
+    let filled = rounded(percent);
+    let mut line = format!("вход исполнен {filled} %");
+    if phase == "BuySet" {
+        line.push_str(&format!(", остаток {} %", rounded(100. - percent)));
+    }
+    line
 }

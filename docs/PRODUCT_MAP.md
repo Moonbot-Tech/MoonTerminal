@@ -10,7 +10,7 @@ feature — a row in the map, a new user word — a row in the dictionary.
 
 1. `locales/<lang>/*.yml` — all UI labels (`grep -rni "слово" locales/`). The same key is written in `ru`, `en`, `es`, `uk`, `tr`, `pt`, `vi`, and `zh`, so an English reader can grep any folder.
    Found a string — the key is next to it, and the code is grepped by that key. Files by area:
-   shell, interface, settings, hotkeys, orders, report, analytics,
+   shell, interface, settings, hotkeys, orders, report, problem_report (the Report a problem window), analytics,
    strategies, screener, news, connections, core_status, core_run,
    core_expert (the Core settings window; its shared `core_settings.*` keys sit in shell),
    core_move (a core moved onto a Linux server: steps and outcomes),
@@ -33,7 +33,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
 2. The dictionary below — users' words that are not in the labels.
 3. `docs/ARCHITECTURE.md` — chapters on the mechanics (Rendering, Data Path, manual
    trading, Core order, Classic/Auto, venue directory, editing strategies,
-   Report replication, USDT valuation, backups, Telegram, windows, self-update).
+   Report replication, [problem reports](ARCHITECTURE.md#problem-reports), USDT valuation,
+   backups, Telegram, windows, self-update).
 4. Found nowhere — the feature most likely does not exist; but that is settled by the code,
    not by a miss in grep.
 
@@ -139,6 +140,14 @@ feature — a row in the map, a new user word — a row in the dictionary.
   (@kostmain), a genre of the project chat; after each — a wave of fixes.
 
 ## Feature map by area
+
+**Report a problem** opens a separate window from the status bar, the report hotkey,
+a trade, an order's menu or a core fault. Add a description, choose the covered pictures
+and preview the Russian text file with its recent logs. Copy the files and paste them
+into chat yourself. On Linux, show the file and drag it into chat. Nothing is sent automatically.
+After a crash or a freeze that lasted until the process stopped, the next launch offers
+the report once, without a picture. A picture taken now shows the new session.
+Manual reports include the last crash for 24 hours, even after the window was closed.
 
 **Workspaces**: Classic and Auto (AUTO mode — an overview of Auto cores:
 core rail grouped by exchange and, when switched on, by server above that, their own panels,

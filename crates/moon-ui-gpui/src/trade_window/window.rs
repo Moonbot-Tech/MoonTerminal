@@ -66,6 +66,15 @@ pub(crate) fn open_trade_window(backend: &Entity<Backend>, seed: TradeSeed, cx: 
             root.view().clone().downcast::<TradeWindowView>().ok()
         }) {
             view.update(cx, |view, cx| {
+                if seed.report_details.is_some()
+                    && view.record.coin == seed.record.coin
+                    && view.record.buy_date == seed.record.buy_date
+                    && view.record.close_date == seed.record.close_date
+                    && view.record.report_uid == seed.record.report_uid
+                {
+                    view.report_details = seed.report_details;
+                    view.report_source = seed.report_source;
+                }
                 view.replace_history(seed.history, seed.prepared, cx)
             });
         }
@@ -173,6 +182,8 @@ fn native_title(record: &ChartTradeRecord, stamps: &(String, String)) -> String 
 /// Everything a trade view is built from, resolved from the replica
 /// (`open_record::resolve_trade_record`).
 pub(crate) struct TradeSeed {
+    pub(crate) report_source: Option<crate::panels::instance::BlockCx>,
+    pub(crate) report_details: Option<crate::controls::coin_menu::ReportDetails>,
     /// The trade being shown.
     pub(crate) record: ChartTradeRecord,
     /// What the trade carried beside its prices — the detect line and the exit reason. The
@@ -214,23 +225,17 @@ pub(crate) fn embedded_trade_view(
     cx.new(|vcx| new_view(backend, seed, Host::Embedded, None, vcx))
 }
 
-/// Build the view and its chart, for either host.
-///
-/// Args:
-///     owner: Shared application state.
-///     seed: The resolved trade.
-///     host: A window of its own, or a pane.
-///     window: The window of its own; a pane passes none — it takes nothing from the window it
-///         is drawn in.
-///     vcx: The new view's context.
-fn new_view(
+/// Build the view and chart before attaching observers or starting any replay work.
+/// Return the entry time on the same axis for the strategy lookup.
+pub(super) fn build_view(
     owner: &Entity<Backend>,
     seed: TradeSeed,
     host: Host,
-    window: Option<&mut Window>,
     vcx: &mut Context<TradeWindowView>,
-) -> TradeWindowView {
+) -> (TradeWindowView, i64) {
     let TradeSeed {
+        report_source,
+        report_details,
         record,
         meta,
         history,
@@ -329,9 +334,11 @@ fn new_view(
             layout.trade_window_ticks.unwrap_or(true),
         )
     };
-    let mut this = TradeWindowView {
+    let this = TradeWindowView {
+        report_source,
+        report_details,
         backend: owner.clone(),
-        panel: panel.clone(),
+        panel,
         // The identity discriminates this VIEW's series from any other's, so two views on the
         // same trade cannot be told "nothing changed" by each other's revision. A pane has no
         // window of its own, so a process-wide count stands in for one.
@@ -394,6 +401,19 @@ fn new_view(
         focus: vcx.focus_handle(),
         modifier_watch: moon_ui::MoonHotkeyModifierWatch::default(),
     };
+    (this, buy_utc_ms)
+}
+
+/// Attach observers before requesting any data. A pane borrows no window from its host.
+fn new_view(
+    owner: &Entity<Backend>,
+    seed: TradeSeed,
+    host: Host,
+    window: Option<&mut Window>,
+    vcx: &mut Context<TradeWindowView>,
+) -> TradeWindowView {
+    let (mut this, buy_utc_ms) = build_view(owner, seed, host, vcx);
+    let embedded = this.host.embedded();
     let display_time = owner.read(vcx).display_time_revision.clone();
     if embedded {
         vcx.observe(&display_time, |this: &mut TradeWindowView, _, cx| {
@@ -479,7 +499,7 @@ fn new_view(
     // Captions edited from this view's own chart menu, relayed up by the panel for its OWNER to
     // store — the same observer the detached chart window runs, for the same reason: the panel
     // applies, the owner persists.
-    vcx.observe(&panel, |this: &mut TradeWindowView, _panel, cx| {
+    vcx.observe(&this.panel, |this: &mut TradeWindowView, _panel, cx| {
         this.drain_panel_labels(cx);
         // Whatever moved a ticker's chart notified its panel.
         this.follow_view(cx);

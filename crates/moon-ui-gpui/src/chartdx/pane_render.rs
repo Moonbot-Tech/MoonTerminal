@@ -85,6 +85,8 @@ pub(in crate::chartdx) struct PaneRender {
     pub(in crate::chartdx) caption_rows: Option<text::RowPlanCache>,
     /// Venue label for the pane's core, resolved during order sync beside `core_name`.
     pub(in crate::chartdx) venue: String,
+    /// Whether this exact caption includes text supplied by the core.
+    pub(in crate::chartdx) private_venue: bool,
     /// Quote currency of this pane's market, resolved with the ticker from the same label.
     pub(in crate::chartdx) quote: String,
     /// `market_currency` of this pane's market — the CORE's own name for the coin, resolved from
@@ -722,6 +724,7 @@ impl PaneRender {
             labels: text::LabelState::default(),
             caption_rows: None,
             venue: String::new(),
+            private_venue: false,
             quote: String::new(),
             coin: String::new(),
             labels_shot_substituted: false,

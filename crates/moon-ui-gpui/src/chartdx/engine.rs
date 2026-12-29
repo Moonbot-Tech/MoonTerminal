@@ -16,6 +16,7 @@ pub use ghost::ChartGhostCursor;
 use ghost::{hex3, initial_palette_from_theme};
 
 impl ChartEngine {
+    /// Create an engine with empty text caches until its first complete canvas pass.
     pub fn new(epoch: f64, theme: ChartTheme) -> Self {
         let container = Rc::new(RefCell::new(Container::default()));
         let state = Rc::new(RefCell::new(RenderState {
@@ -30,6 +31,7 @@ impl ChartEngine {
             camera_shift_count: 0,
             camera_shift_hz: 0.0,
             last_gpu_prepare_generation: 0,
+            report_text: Default::default(),
             text_runs: Vec::new(),
             text_run_cursor: 0,
             caption_runs: Vec::new(),

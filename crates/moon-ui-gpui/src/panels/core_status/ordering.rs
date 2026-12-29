@@ -340,6 +340,8 @@ pub(super) struct FlatSection {
     pub(super) section: ExchangeSection,
     /// Caption, from [`crate::controls::venue_section_label`].
     pub(super) label: String,
+    /// Keep the origin of the rendered name alongside the cached section.
+    pub(super) private_venue: bool,
     /// Brand whose logo the heading shows, when the directory names one. `None` draws no logo and
     /// deliberately no placeholder glyph.
     pub(super) brand: Option<Brand>,
@@ -384,6 +386,7 @@ pub(super) fn flat_lines(
             // means, so the heading and the partition it heads cannot drift apart.
             section: core_order::section_of(venue),
             label: stable_section_label(venue, &members, rows, venues),
+            private_venue: venue.is_some_and(crate::problem_report::covers::private_venue),
             // Identity, not caption: every member of one section shares an `ExchangeId`, so the
             // brand is the same whichever member the partition handed back.
             brand: venue.and_then(CoreVenue::brand),

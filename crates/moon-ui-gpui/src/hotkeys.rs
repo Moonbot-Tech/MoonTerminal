@@ -254,6 +254,8 @@ pub enum HotkeyAction {
     /// [`crate::panels::chart::shot`] for which chart is chosen, which rectangle is read and how
     /// it reaches the clipboard.
     ChartShot,
+    /// Report from the window receiving the press, without a trading target.
+    ReportProblem,
 }
 
 /// What the dispatcher actually compares a keystroke by: its modifiers and its key, nothing else.
@@ -562,7 +564,9 @@ pub fn resolve_modifiers(
     typing: bool,
 ) -> Option<HotkeyAction> {
     match watch.modifiers_changed(ev.modifiers, ev.capslock, !typing) {
-        MoonHotkeyCapture::Commit(keystroke) => resolve_binding(&keystroke, hk),
+        MoonHotkeyCapture::Commit(keystroke) => {
+            resolve_binding(&keystroke, hk).filter(|action| *action != HotkeyAction::ReportProblem)
+        }
         _ => None,
     }
 }
@@ -617,6 +621,7 @@ impl HotkeyAction {
                 | Self::SwitchFigure
                 | Self::StepChartTab { .. }
                 | Self::ChartShot
+                | Self::ReportProblem
                 | Self::ToggleLive
                 // One press closes one thing: the press that closed a coin list is spent there, and
                 // its repeats would go on to the chart, then to the next one that took its place.
@@ -625,12 +630,18 @@ impl HotkeyAction {
     }
 }
 
+/// A tooltip advertises a configured shortcut only if no earlier binding owns the chord.
+pub(crate) fn report_shortcut(keys: &HotkeysConfig) -> Option<Keystroke> {
+    parse_binding(&keys.report_problem)
+        .filter(|key| resolve_binding(key, keys) == Some(HotkeyAction::ReportProblem))
+}
+
 /// Resolve a key-down event to the first matching configured or built-in action.
 ///
 /// Branch order defines collision precedence: configured figure actions; built-in Shift+Escape,
 /// Escape, reset, and Tab/Delete; configured scale actions and the chart shot; order-size and
 /// fixed-sell presets; active-market and active-core trading actions; configured `switch_charts`;
-/// then manual strategies; and cancel buys on all cores last of all. Returns `None` when no
+/// then manual strategies; cancel buys on all cores, then the report fallback. Returns `None` when no
 /// binding matches.
 pub(crate) fn resolve_binding(event: &Keystroke, hk: &HotkeysConfig) -> Option<HotkeyAction> {
     DISPATCH.iter().find_map(|step| match step {
@@ -770,11 +781,13 @@ pub const DISPATCH: &[Step] = &[
     Step::Slot(KeySlot::ManualStrategy(9)),
     Step::Slot(KeySlot::ImmuneAll),
     Step::Slot(KeySlot::ImmuneClear),
-    // Last on purpose: the widest action there is, and nothing guards a keystroke from landing on
+    // Last trading slot: the widest action there is, and nothing guards a keystroke from landing on
     // it twice — the Moonbot import writes keys with no clash check. On a shared key every other
     // action wins, so a collision costs the fan-out rather than silently replacing, say, the
     // Panic Sell the import put there.
     Step::Slot(KeySlot::CancelAllBuysAllCores),
+    // An earlier binding in an existing file wins even with a different spelling.
+    Step::Slot(KeySlot::ReportProblem),
 ];
 
 /// Every configurable slot in [`DISPATCH`], in its order — for the tests that hold the list to
@@ -844,6 +857,7 @@ pub fn action_of(slot: KeySlot, hk: &HotkeysConfig) -> HotkeyAction {
         KeySlot::ToggleLive => A::ToggleLive,
         KeySlot::SwitchFigure => A::SwitchFigure,
         KeySlot::ChartShot => A::ChartShot,
+        KeySlot::ReportProblem => A::ReportProblem,
         KeySlot::DrawHline => A::FigTool(FigureTool::HLine),
         KeySlot::DrawHorizontalRay => A::FigTool(FigureTool::HorizontalRay),
         KeySlot::DrawSegment => A::FigTool(FigureTool::Segment),
@@ -1495,7 +1509,8 @@ pub fn apply(
         | A::CancelHoveredOrder
         | A::CloseAllCharts
         | A::CloseActiveChart
-        | A::ChartShot => false,
+        | A::ChartShot
+        | A::ReportProblem => false,
     }
 }
 

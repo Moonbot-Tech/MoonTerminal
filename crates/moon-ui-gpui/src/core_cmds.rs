@@ -36,7 +36,7 @@ pub(crate) fn open_on(
     start: bool,
     cx: &mut App,
 ) {
-    backend.update(cx, |b, _| b.core_cmds.refresh_hosts());
+    backend.update(cx, |b, cx| b.refresh_command_hosts(cx));
     if !cx.has_global::<Windows>() {
         cx.set_global(Windows::default());
     }

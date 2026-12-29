@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Separate test processes because Windows can deny access when temporary names collide.
+fn scratch_file() -> io::Result<File> {
+    Ok(tempfile::Builder::new()
+        .prefix(&format!("run-{}-", std::process::id()))
+        .tempfile()?
+        .into_file())
+}
+
 /// A later heartbeat must never replace a clean exit, even with an older timestamp.
 #[test]
 fn round_trip_and_monotonic_shutdown() -> io::Result<()> {
@@ -48,7 +56,7 @@ fn retry_and_freeze_churn_keep_open_logs() -> io::Result<()> {
             operation: Some("paint".repeat(700)),
         });
     }
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     writer.save(Some(facts), false)?;
@@ -176,7 +184,7 @@ fn short_run_records_logs_and_registered_links() -> io::Result<()> {
             ..
         }]
     ));
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     writer.save(Some(facts), false)?;
@@ -207,9 +215,9 @@ fn native_before_panic_survives() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("10-3.crash");
     let log = CrashLog::create(&path, "10-3")?;
-    log.native(12, 4, Some((22, 33)));
+    log.native(12, 4, None, Some((22, 33)));
     std::thread::scope(|s| {
-        s.spawn(|| log.panic(13, "other", "work", "panic"))
+        s.spawn(|| log.panic(13, "other", None, "work", "panic"))
             .join()
             .unwrap()
     })?;
@@ -226,7 +234,7 @@ fn native_before_panic_survives() -> io::Result<()> {
 #[test]
 fn torn_and_foreign_slots() -> io::Result<()> {
     use std::io::Write;
-    let mut file = tempfile::tempfile()?;
+    let mut file = scratch_file()?;
     let run = RunRecord::new(100, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     writer.run().state = State::Running;
@@ -248,7 +256,7 @@ fn torn_and_foreign_slots() -> io::Result<()> {
 /// Dropping an arbitrary suffix would hide the observations nearest the fault.
 #[test]
 fn escaped_facts_keep_the_newest_within_budget() -> io::Result<()> {
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(100, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     let mut facts = Facts::default();
@@ -282,16 +290,22 @@ fn crash_alone_and_bounded_panic_flood() -> io::Result<()> {
     assert!(unreadable[0].run.is_none() && unreadable[0].crash.is_none());
     assert!(newest_unseen(&unreadable, 20).is_none());
     for at in 1..=10 {
-        log.panic(at, "worker", "test", "message\nrun=10-3 utc=55 kind=native")?;
+        log.panic(
+            at,
+            "worker",
+            None,
+            "test",
+            "message\nrun=10-3 utc=55 kind=native",
+        )?;
     }
     let size = path.metadata()?.len();
     for at in 11..=1_000 {
-        log.panic(at, "worker", "test", "last")?;
+        log.panic(at, "worker", None, "test", "last")?;
     }
     log.panic_details(1_000, Some("rss=8"), &["moonterminal sample".into()]);
     assert_eq!(path.metadata()?.len(), size);
     assert!(size < 100 * 1024);
-    log.native(1_100, 4, Some((22, 33)));
+    log.native(1_100, 4, None, Some((22, 33)));
     log.native_field("dump", "failed");
     let pair = previous_runs(dir.path())?.pop().unwrap();
     assert!(pair.run.is_none());
@@ -318,7 +332,7 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
         for at in start..start + 100 {
             assert!(
                 catch_unwind(|| {
-                    log.panic(at, "ui", "render", "skipped").unwrap();
+                    log.panic(at, "ui", None, "render", "skipped").unwrap();
                     std::panic::resume_unwind(Box::new(()));
                 })
                 .is_err()
@@ -332,7 +346,7 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
     let mut run = RunRecord::new(1, "test");
     assert_eq!(verdict(None, Some(&caught)).verdict, Verdict::None);
     assert_eq!(verdict(Some(&run), Some(&caught)).verdict, Verdict::None);
-    let count = log.panic(110, "worker", "work", "fatal")?;
+    let count = log.panic(110, "worker", None, "work", "fatal")?;
     let expected = Verdict::Crash { at: 110 };
     assert_eq!(verdict(None, Some(&read())).verdict, expected);
     flood(111);
@@ -351,13 +365,13 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
     Ok(())
 }
 
-/// A process killed mid-draw leaves no recovery proof, even after a later UI tick.
+/// A killed draw stays fatal until an independent checkpoint covers that exact sequence.
 #[test]
 fn interrupted_guarded_draw_is_fatal() -> io::Result<()> {
     if let Some(path) = std::env::var_os("RUN_DRAW_FIXTURE") {
         let log = CrashLog::create(Path::new(&path), "10-3")?;
         std::panic::set_hook(Box::new(move |_| {
-            let _ = log.panic(10, "ui", "render", "draw failed");
+            let _ = log.panic(10, "ui", None, "render", "draw failed");
             std::process::exit(42);
         }));
         let _ = catch_unwind(|| panic!("draw failed"));
@@ -375,11 +389,18 @@ fn interrupted_guarded_draw_is_fatal() -> io::Result<()> {
     let record = crash::read(File::open(path)?, "10-3").unwrap();
     assert!(record.panics[0].caught);
     let mut run = RunRecord::new(1, "test");
-    run.recovered = Some(2);
+    run.ui = Some(20);
+    run.recovered = Some(0);
     let result = verdict(Some(&run), Some(&record));
     assert_eq!(result.verdict, Verdict::Crash { at: 10 });
     assert!(result.survived.is_empty());
     assert_eq!(result.unresolved, record.panics);
+    for sequence in [1, 2] {
+        run.recovered = Some(sequence);
+        let result = verdict(Some(&run), Some(&record));
+        assert_eq!(result.verdict, Verdict::None);
+        assert_eq!(result.survived, record.panics);
+    }
     Ok(())
 }
 
@@ -394,7 +415,7 @@ fn returned_mark_is_bound_to_one_slot_generation() -> io::Result<()> {
     for at in 1..=8 {
         assert!(
             catch_unwind(|| {
-                let count = log.panic(at, &long, &long, &long).unwrap();
+                let count = log.panic(at, &long, None, &long, &long).unwrap();
                 log.panic_details(count, Some(&long), &frames);
                 std::panic::resume_unwind(Box::new(()));
             })
@@ -404,8 +425,8 @@ fn returned_mark_is_bound_to_one_slot_generation() -> io::Result<()> {
     }
     assert!(
         catch_unwind(|| {
-            log.panic(9, "ui", "outer", "skipped").unwrap();
-            catch_unwind(|| log.panic(10, "ui", "inner", "unfinished"))
+            log.panic(9, "ui", None, "outer", "skipped").unwrap();
+            catch_unwind(|| log.panic(10, "ui", None, "inner", "unfinished"))
                 .unwrap()
                 .unwrap();
             std::panic::resume_unwind(Box::new(()));
@@ -427,18 +448,24 @@ fn displaced_abort_keeps_the_same_threads_cause() -> io::Result<()> {
     let path = dir.path().join("10-3.crash");
     let log = CrashLog::create(&path, "10-3")?;
     for at in 1..=9 {
-        log.panic(at, "ui", "click", "original")?;
+        log.panic(at, "ui", None, "click", "original")?;
     }
     std::thread::scope(|s| {
         s.spawn(|| {
-            let _ = catch_unwind(|| log.panic(10, "other", "draw", "guarded"));
-            log.panic(11, "other", "task", "later")
+            let _ = catch_unwind(|| log.panic(10, "other", None, "draw", "guarded"));
+            log.panic(11, "other", None, "task", "later")
         })
         .join()
         .unwrap()
     })?;
-    log.panic(12, "ui", "ffi", "panic in a function that cannot unwind")?;
-    log.panic(13, "other", "task", "after abort")?;
+    log.panic(
+        12,
+        "ui",
+        None,
+        "ffi",
+        "panic in a function that cannot unwind",
+    )?;
+    log.panic(13, "other", None, "task", "after abort")?;
     let record = crash::read(File::open(path)?, "10-3").unwrap();
     assert!(record.panics.iter().any(|p| p.sequence == 10 && p.caught));
     let cause = record.panics.iter().find(|p| p.aborted).unwrap();
@@ -461,7 +488,13 @@ fn destructor_notice_without_a_cause_is_itself_fatal() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("10-3.crash");
     let log = CrashLog::create(&path, "10-3")?;
-    log.panic(11, "ui", "draw", "panic in a destructor during cleanup")?;
+    log.panic(
+        11,
+        "ui",
+        None,
+        "draw",
+        "panic in a destructor during cleanup",
+    )?;
     let record = crash::read(File::open(path)?, "10-3").unwrap();
     assert_eq!(record.count, 1);
     assert!(record.panics[0].aborted);
@@ -498,7 +531,13 @@ fn abort_notices_keep_the_callee_and_drop_causes() -> io::Result<()> {
     if let Some(path) = std::env::var_os("RUN_ABORT_FIXTURE") {
         let log = CrashLog::create(Path::new(&path), "10-3")?;
         std::panic::set_hook(Box::new(move |info| {
-            let _ = log.panic(10, "ui", "callback", info.payload_as_str().unwrap_or("?"));
+            let _ = log.panic(
+                10,
+                "ui",
+                None,
+                "callback",
+                info.payload_as_str().unwrap_or("?"),
+            );
         }));
         if std::env::var_os("RUN_ABORT_DRAW").is_some() {
             let _ = catch_unwind(|| {
@@ -584,7 +623,7 @@ fn background_hook_interruption_and_quit() -> io::Result<()> {
     if let Some(path) = std::env::var_os("RUN_BACKGROUND_FIXTURE") {
         let log = CrashLog::create(Path::new(&path), "10-3")?;
         std::panic::set_hook(Box::new(move |_| {
-            let _ = log.panic(10, "worker", "work", "background");
+            let _ = log.panic(10, "worker", None, "work", "background");
             if std::env::var_os("RUN_INTERRUPT_HOOK").is_some() {
                 std::process::exit(42);
             }
@@ -708,7 +747,7 @@ fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
         }
         run.facts = facts.clone();
         verify(run.clone(), Some(&run.id));
-        let file = tempfile::tempfile()?;
+        let file = scratch_file()?;
         let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
         writer.save(Some(facts.clone()), false)?;
         verify(record::read(file, &run.id).unwrap(), None);
@@ -719,7 +758,7 @@ fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
 /// A full page of open drops yields to writers. A full page of writers still saves the UI stamp.
 #[test]
 fn oversized_open_intervals_do_not_stop_heartbeats() -> io::Result<()> {
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     let mut facts = Facts::default();
@@ -756,7 +795,7 @@ fn oversized_open_intervals_do_not_stop_heartbeats() -> io::Result<()> {
 /// Logging transitions are bounded and persist even without a new facts page.
 #[test]
 fn transitions_survive_header_only_updates() -> io::Result<()> {
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let mut run = RunRecord::new(1, "test");
     run.disk_logging = false;
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
@@ -779,7 +818,7 @@ fn transitions_survive_header_only_updates() -> io::Result<()> {
 #[test]
 fn full_disk_keeps_last_page_until_retry() -> io::Result<()> {
     use std::io::Write;
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     let mut facts = Facts::default();

@@ -152,6 +152,11 @@ thread_local! {
 }
 
 impl ExchangeBooksPanel {
+    /// A consumed key turns a pending modifier tap into a chord even before capture.
+    pub(crate) fn interrupt_modifier(&mut self) {
+        self.modifier_watch.interrupt();
+    }
+
     /// Answer from the frame on screen, or `None` while the pointer is not on this panel.
     fn aim(&self, window: &Window) -> Option<Aim> {
         if !self.gate.is_active() || !pointer_in(window) {
@@ -233,7 +238,7 @@ impl ExchangeBooksPanel {
             };
         // A modifier held for a chord or a mouse gesture is not a binding of its own.
         let interrupt = move |cx: &mut App| {
-            let _ = panel.update(cx, |this, _| this.modifier_watch.interrupt());
+            let _ = panel.update(cx, |this, _| this.interrupt_modifier());
         };
         let on_mouse = interrupt.clone();
         let slot = areas.slot.mark_slot();

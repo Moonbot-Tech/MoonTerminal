@@ -65,14 +65,15 @@ pub(super) fn version_mark(parts: BuildParts, p: MoonPalette, app: &App, end: bo
             div()
                 .flex_none()
                 .when(!shown, |slot| slot.invisible())
-                .child(
+                .child(crate::problem_report::covers::covered_if(
+                    shown,
                     MoonBadge::new(label)
                         .variant(MoonBadgeVariant::Soft)
                         .tone(MoonTone::Info)
                         .size(MoonBadgeSize::Tier(MoonSize::Xs))
                         .mono(true)
                         .render_with_theme(p, MoonTheme::active_tokens(app)),
-                ),
+                )),
         )
 }
 

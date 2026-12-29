@@ -402,7 +402,7 @@ pub fn manual_strategy_controls(
                     // once (same conversion as the header core pill).
                     let pill_h_units =
                         design::action_control_h_value(cx) / design::ui_value(cx, 1.0);
-                    MoonSelectorPill::new("header-ms-pill")
+                    let pill = MoonSelectorPill::new("header-ms-pill")
                         .height(pill_h_units)
                         .radius(pill_h_units / 2.0)
                         .leading_dot(dot_color)
@@ -412,15 +412,23 @@ pub fn manual_strategy_controls(
                                 .weight(500.0)
                                 .font_size(design::body_font_base(cx, 0.0)),
                         )
-                        .render()
+                        .render();
+                    if sel_row.is_some() {
+                        crate::problem_report::covers::covered_name(
+                            crate::problem_report::covers::Alias::Strategy(id),
+                            pill,
+                        )
+                    } else {
+                        pill.into_any_element()
+                    }
                 })
-                .content(
+                .content(crate::problem_report::covers::guarded_layer(
                     MoonPopupMenu::new("header-ms-menu")
                         .fit_width(200.0, 560.0)
                         .size(MoonSize::Xs)
                         .items(items)
                         .render(),
-                )
+                ))
         }));
     // Ten quick-select buttons: the fit ladder resolved above decides the label mode and how many
     // slots to render; `0` renders none, leaving the toggle and the pill as the last two standing.
@@ -446,6 +454,8 @@ pub fn manual_strategy_controls(
             let hooked = !hook.is_empty();
             // The SELECTED slot keeps its caption even at the number-only clip level: the row's
             // job is to say which strategy a new order will use, and a lone digit does not.
+            let shows_name = !strategy.is_empty()
+                && (selected || !matches!(fit.label_mode, LabelMode::NumberOnly));
             let label = match fit.label_mode {
                 LabelMode::NumberOnly if !selected => numeric_label,
                 _ => caption.clone(),
@@ -536,7 +546,14 @@ pub fn manual_strategy_controls(
                             cx.notify();
                         });
                     })
-                    .child(btn.render())
+                    .child(match (shows_name, sid) {
+                        (true, Some(id)) => crate::problem_report::covers::covered_name(
+                            crate::problem_report::covers::Alias::Strategy(id),
+                            btn.render(),
+                        ),
+                        (true, None) => crate::problem_report::covers::covered_whole(btn.render()),
+                        (false, _) => btn.render().into_any_element(),
+                    })
                     .child(
                         div()
                             .absolute()
@@ -560,8 +577,10 @@ pub fn manual_strategy_controls(
                                     })
                                     .trigger(div().w(px(0.0)).h(px(0.0)))
                                     .when(menu_open, |menu| {
-                                        menu.content(slot_menu_content(
-                                            core, i, &strategy, &manuals, backend, shell,
+                                        menu.content(crate::problem_report::covers::guarded_layer(
+                                            slot_menu_content(
+                                                core, i, &strategy, &manuals, backend, shell,
+                                            ),
                                         ))
                                     }),
                             ),
@@ -580,7 +599,13 @@ pub fn manual_strategy_controls(
                 .text_size(design::t_caption(cx))
                 .font_family(design::mono())
                 .text_color(rgb(p.text_soft))
-                .child(summary),
+                .child(
+                    if sel_row.is_some_and(|row| !crate::backend::hook_of(row, schema).is_empty()) {
+                        crate::problem_report::covers::covered_whole(summary)
+                    } else {
+                        summary.into_any_element()
+                    },
+                ),
         );
     }
     Some((row.into_any_element(), minimum))

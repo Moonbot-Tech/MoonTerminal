@@ -185,14 +185,17 @@ impl AssetsView {
                 )
                 .to_string()
             };
-            list = list.child(
-                div()
-                    .px(design::ui_px(cx, 6.0))
-                    .py(design::ui_px(cx, 2.0))
-                    .text_size(design::t_body(cx))
-                    .text_color(rgb(p.text_muted))
-                    .child(empty),
-            );
+            let note = div()
+                .px(design::ui_px(cx, 6.0))
+                .py(design::ui_px(cx, 2.0))
+                .text_size(design::t_body(cx))
+                .text_color(rgb(p.text_muted))
+                .child(empty);
+            list = list.child(if snapshot.total_count == 0 {
+                note.into_any_element()
+            } else {
+                crate::problem_report::covers::covered_sum(note)
+            });
         }
         for a in &snapshot.rows {
             let drag = AssetDrag {
@@ -269,13 +272,13 @@ impl AssetsView {
                         div()
                             .flex_none()
                             .text_color(rgb(p.text_muted))
-                            .child(qty_txt),
+                            .child(crate::problem_report::covers::covered_sum(qty_txt)),
                     )
                     .child(
                         div()
                             .flex_none()
                             .text_color(rgb(p.text_soft))
-                            .child(value_txt),
+                            .child(crate::problem_report::covers::covered_sum(value_txt)),
                     )
                     .on_drag(drag, move |_d, _pos, _w, cx| {
                         cx.new(|_| AssetDragPreview {

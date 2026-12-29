@@ -12,12 +12,6 @@ const REPORT_WINDOW_MARGIN: f32 = 24.0;
 const REPORT_WINDOW_MIN_W: f32 = 900.0;
 const REPORT_WINDOW_MIN_H: f32 = 520.0;
 
-/// Track independent Report windows by handle so a closed window stops adding an offset.
-#[derive(Default)]
-struct MultiCoinWindows(Vec<AnyWindowHandle>);
-
-impl gpui::Global for MultiCoinWindows {}
-
 /// Only the reusable Report window owns the persisted bounds.
 fn persists_report_bounds(subject: &ReportScopeSubject) -> bool {
     !matches!(subject, ReportScopeSubject::Coins { .. })
@@ -162,13 +156,13 @@ pub(super) fn report_header(
         .when(design::is_facet(cx), |this| {
             design::facet_bottom_rule(this, design::facet_ink(p, design::FACET_CHROME_RULE))
         })
-        .child(
+        .child(crate::problem_report::covers::covered_whole(
             MoonWindowFrame::tool("report-titlebar-title", 0.0)
                 .title_cluster(title, cx)
                 .h_full()
                 .flex_1()
                 .min_w_0(),
-        )
+        ))
         .child(crate::persistence::table_persist::reset_button(
             "report-reset-widths-window",
             table_state,
@@ -392,11 +386,14 @@ pub fn open_scoped(
     };
     if !singleton {
         let live = cx.windows();
-        let windows = cx.default_global::<MultiCoinWindows>();
-        windows.0.retain(|handle| live.contains(handle));
+        let count = backend.update(cx, |b, _| {
+            b.multi_coin_windows
+                .retain(|handle| live.contains(&(*handle).into()));
+            b.multi_coin_windows.len()
+        });
         // Leave the first unsaved Report centred. Other Reports need distinct title bars.
-        if saved.is_some() || !windows.0.is_empty() {
-            bounds = cascade_report_bounds(bounds, visible, windows.0.len());
+        if saved.is_some() || count != 0 {
+            bounds = cascade_report_bounds(bounds, visible, count);
         }
     }
     let title_scope = scope.clone();
@@ -438,9 +435,7 @@ pub fn open_scoped(
                     backend.report_window = Some(handle);
                 });
             } else {
-                cx.default_global::<MultiCoinWindows>()
-                    .0
-                    .push(handle.into());
+                backend.update(cx, |b, _| b.multi_coin_windows.push(handle));
             }
             crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
             crate::window::windowing::activate_new_window(handle.into(), cx);

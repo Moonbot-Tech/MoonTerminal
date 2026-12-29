@@ -4,6 +4,50 @@ use super::layout::us_letter;
 use gpui::Keystroke;
 use moon_core::config::HotkeysConfig;
 
+/// Existing keys win regardless of case, modifier order or dispatch position.
+#[test]
+fn report_yields_to_an_older_binding_and_can_be_reassigned() {
+    use super::{HotkeyAction as A, resolve_binding};
+    let mut keys = HotkeysConfig::default();
+    let stroke = Keystroke::parse("ctrl-shift-f9").unwrap();
+    assert_eq!(resolve_binding(&stroke, &keys), Some(A::ReportProblem));
+    keys.cancel_all_buys_all_cores = "shift-ctrl-f9".into();
+    assert_eq!(
+        resolve_binding(&stroke, &keys),
+        Some(A::CancelAllBuysAllCores)
+    );
+    assert!(super::report_shortcut(&keys).is_none());
+    keys.report_problem = "alt-f9".into();
+    assert_eq!(
+        super::report_shortcut(&keys),
+        Keystroke::parse("alt-f9").ok()
+    );
+    assert_eq!(
+        resolve_binding(&Keystroke::parse("alt-f9").unwrap(), &keys),
+        Some(A::ReportProblem)
+    );
+}
+
+/// A manually imported lone modifier cannot dispatch a report on a subset of window hosts.
+#[test]
+fn modifier_release_never_opens_a_report() {
+    use gpui::{Capslock, Modifiers, ModifiersChangedEvent};
+    let mut watch = moon_ui::MoonHotkeyModifierWatch::default();
+    let keys = HotkeysConfig {
+        report_problem: "capslock".into(),
+        ..Default::default()
+    };
+    watch.prime(Modifiers::none(), Capslock { on: false });
+    let event = ModifiersChangedEvent {
+        modifiers: Modifiers::none(),
+        capslock: Capslock { on: true },
+    };
+    assert_ne!(
+        super::resolve_modifiers(&mut watch, &event, &keys, false),
+        Some(super::HotkeyAction::ReportProblem)
+    );
+}
+
 use super::{binding_id, market_entry_price, same_binding};
 
 /// Step bindings coexist with the Main coin shortcut and the default Center chart key.

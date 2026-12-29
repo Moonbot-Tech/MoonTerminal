@@ -223,14 +223,22 @@ impl Render for AssetsView {
         // Footer: visible-row count and Σ on the left, scope account equity on the right.
         root = root.child(footer);
         if windowed {
-            root = root.child(
-                MoonWindowFrame::tool("assets-window-frame-hit", chrome_width)
-                    .controls(moon_ui::MoonWindowFrameControls::MinimizeMaximizeClose)
-                    .header_height(ASSETS_HEADER_H)
-                    .leading_inset(design::titlebar_leading_inset())
-                    .show_controls(design::show_custom_window_controls())
-                    .hit_overlay(),
-            );
+            crate::hotkeys::restore_root_focus(&self.focus, window, cx);
+            root = root
+                .child(
+                    MoonWindowFrame::tool("assets-window-frame-hit", chrome_width)
+                        .controls(moon_ui::MoonWindowFrameControls::MinimizeMaximizeClose)
+                        .header_height(ASSETS_HEADER_H)
+                        .leading_inset(design::titlebar_leading_inset())
+                        .show_controls(design::show_custom_window_controls())
+                        .hit_overlay(),
+                )
+                .children(crate::problem_report::covers::host_stamp(
+                    &self.backend,
+                    crate::problem_report::covers::Host::Panel("Assets"),
+                    window,
+                    cx,
+                ));
         }
         root
     }

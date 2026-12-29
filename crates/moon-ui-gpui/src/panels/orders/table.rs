@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
+use crate::problem_report::covers::{Alias, Kind, covered_name, private_cell};
 use moon_core::feed::order_math::MONEY_DECIMALS;
 use moon_core::feed::{OrderRow, OrderStopKind};
 use moon_core::session::CoreId;
@@ -21,7 +22,11 @@ fn open_row_coin_menu(
     app.stop_propagation();
     let panel = view.read(app);
     let ctx = row_coin_menu(panel, panel.backend.read(app), core, row);
-    crate::controls::open_coin_menu(ctx, panel.backend.clone(), pos, window, app);
+    let backend = panel.backend.clone();
+    let copy = panel
+        .report_copy(app)
+        .map(moon_core::problem_report::input::PanelCopy::Orders);
+    ctx.open_order(Some(row), copy, &backend, pos, window, app);
 }
 
 /// Both token and strategy cells hand the menu the same snapshot at click time.
@@ -263,7 +268,7 @@ fn cell_for(
         OrdCol::Core => MoonDataCell::element(core_cell(e, view, p)),
         OrdCol::Side => MoonDataCell::element(side_cell(e, view, p)),
         OrdCol::Token => MoonDataCell::element(token_cell(e, view, p)),
-        OrdCol::Size => MoonDataCell::text(num(r.size)),
+        OrdCol::Size => private_cell(Kind::Sum, num(r.size)),
         OrdCol::Sl => flag_toggle_cell(
             e,
             view,
@@ -331,7 +336,7 @@ pub(in crate::panels) fn side_label(r: &OrderRow, executed: bool) -> (String, Mo
 /// Build the PNL TP cell as a signed colored delta, or a dash without a position or target.
 fn pnl_tp_cell(e: &OrderEntry) -> MoonDataCell {
     match e.pnl_tp.and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
-        Some((text, sign)) => MoonDataCell::text(text)
+        Some((text, sign)) => private_cell(Kind::Sum, text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
         None => MoonDataCell::text("–").tone(MoonTone::Muted),
@@ -343,7 +348,7 @@ fn pnl_cell(e: &OrderEntry) -> MoonDataCell {
     // Fixed decimals without `$`; this is a currency amount in a right-aligned column, not an
     // adaptive price — `fmt::signed_amount` would trim `12.00` to `12` and break the alignment.
     match e.pnl.and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
-        Some((text, sign)) => MoonDataCell::text(text)
+        Some((text, sign)) => private_cell(Kind::Sum, text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
         None => MoonDataCell::text("–").tone(MoonTone::Muted),
@@ -652,7 +657,7 @@ fn strat_name_cell(e: &OrderEntry, view: &Entity<OrdersPanel>, p: MoonPalette) -
         .text_color(rgb(MoonTone::Muted.color(p)))
         .font_weight(FontWeight::MEDIUM)
         .tooltip(crate::panels::common::text_tooltip_value(name.clone()))
-        .child(name)
+        .child(covered_name(Alias::Strategy(strat_id), name))
         .on_click(move |_, window, app| open_strat_goto(&view, core, strat_id, window, app));
     MoonDataCell::element(el)
 }
@@ -717,7 +722,7 @@ fn core_cell(
         .items_center()
         .cursor_pointer()
         .text_color(rgb(MoonTone::Muted.color(p)))
-        .child(e.core_name.clone())
+        .child(covered_name(Alias::Core(core), e.core_name.clone()))
         .on_click(move |_, _window, app| {
             view.update(app, |this, cx| this.filter_to_core(core, cx));
         })
@@ -744,6 +749,7 @@ fn token_cell(
 
     div()
         .id(SharedString::from(format!("ord-tok-{core}-{uid}")))
+        .debug_selector(move || format!("ord-tok-{core}-{uid}"))
         // Make the full cell clickable because a one-letter ticker is otherwise a narrow target.
         // The column is right-aligned, so align its content to the end as well.
         .w_full()

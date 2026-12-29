@@ -145,7 +145,7 @@ pub(super) fn amount(text: String, color: u32, cx: &App) -> Div {
     div()
         .text_size(design::t_body(cx))
         .text_color(rgb(color))
-        .child(text)
+        .child(crate::problem_report::covers::covered_sum(text))
 }
 
 /// One core's balance figure with its trust marker, for the Wallets core list.
@@ -584,17 +584,19 @@ impl Render for SummaryTipView {
                 })
             }),
         );
-        MoonTooltip::empty("assets-balance-tip")
-            .mono(false)
-            .max_width(TIP_MAX_W)
-            .child(figures)
-            .child(
-                v_flex()
-                    .mt(design::ui_px(cx, 8.0))
-                    .gap(design::ui_px(cx, 1.0))
-                    .child(facts)
-                    .children(tip.notes.iter().map(|note| small(note.clone()).wrap())),
-            )
+        crate::problem_report::covers::covered_whole(
+            MoonTooltip::empty("assets-balance-tip")
+                .mono(false)
+                .max_width(TIP_MAX_W)
+                .child(figures)
+                .child(
+                    v_flex()
+                        .mt(design::ui_px(cx, 8.0))
+                        .gap(design::ui_px(cx, 1.0))
+                        .child(facts)
+                        .children(tip.notes.iter().map(|note| small(note.clone()).wrap())),
+                ),
+        )
     }
 }
 

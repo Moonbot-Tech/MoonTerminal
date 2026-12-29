@@ -2,6 +2,7 @@
 //! open its chart, assign a strategy, and the pair of action buttons.
 
 use super::*;
+use crate::problem_report::covers::{Alias, Kind, covered_name, private_cell};
 use moon_core::figures::AlertState;
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonCheckbox, MoonDataCell, MoonDataRow, MoonDataTable,
@@ -172,6 +173,7 @@ fn build_row(row: &FigRow, ctx: &RowCtx, app: &mut App) -> MoonDataRow {
     .selected(ctx.open_settings.as_ref().is_some_and(|t| row.is(t)))
 }
 
+/// Associate each private cell with the figure owner, even in a mixed-core table.
 fn cell_for(col: AlCol, row: &FigRow, ctx: &RowCtx, app: &mut App) -> MoonDataCell {
     match col {
         // Only a Moonbot type takes an alert at all. A Terminal type gets an EMPTY cell rather
@@ -181,7 +183,7 @@ fn cell_for(col: AlCol, row: &FigRow, ctx: &RowCtx, app: &mut App) -> MoonDataCe
             true => MoonDataCell::element(alert_cell(row, ctx)),
             false => MoonDataCell::text(""),
         },
-        AlCol::Core => MoonDataCell::text(row.core_name.clone()),
+        AlCol::Core => private_cell(Kind::Name(Alias::Core(row.core)), row.core_name.clone()),
         AlCol::Coin => MoonDataCell::element(coin_cell(row, ctx)),
         AlCol::Figure => MoonDataCell::text(row.figure.clone()),
         AlCol::Kind => {
@@ -211,6 +213,10 @@ fn cell_for(col: AlCol, row: &FigRow, ctx: &RowCtx, app: &mut App) -> MoonDataCe
             (true, AlertState::DifferentGeometry) => {
                 MoonDataCell::text(t!("alerts.arm.different").to_string()).tone(MoonTone::Warning)
             }
+            (true, _) if row.strategy_id != 0 => MoonDataCell::element(covered_name(
+                Alias::Strategy(row.strategy_id),
+                strategy_cell(row, ctx),
+            )),
             (true, _) => MoonDataCell::element(strategy_cell(row, ctx)),
             (false, _) => MoonDataCell::text(""),
         },
@@ -456,7 +462,7 @@ fn settings_popover(
             )
         });
         if let Some(content) = content {
-            popover = popover.content(content);
+            popover = popover.content(crate::problem_report::covers::guarded_layer(content));
         }
     }
     popover

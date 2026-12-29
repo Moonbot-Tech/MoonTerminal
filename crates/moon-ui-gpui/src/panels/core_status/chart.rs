@@ -79,7 +79,7 @@ pub(super) fn server_chart(
     server_points: &VecDeque<(u8, u8)>,
     ping_points: &VecDeque<u16>,
     exch_points: &VecDeque<u16>,
-    title: String,
+    title: super::frame_cache::ChartTitle,
     window: ChartWindow,
     now_sec: i64,
     view: WeakEntity<CoreStatusView>,
@@ -336,10 +336,10 @@ fn axis_label(value: u8, p: MoonPalette, cx: &App) -> impl IntoElement {
         .child(value.to_string())
 }
 
-/// Legend row: server title, window buttons, and the two server series color chips.
+/// The legend keeps its subject's cover kind through the final truncation.
 #[allow(clippy::too_many_arguments)]
 fn legend_row(
-    title: String,
+    title: super::frame_cache::ChartTitle,
     window: ChartWindow,
     view: &WeakEntity<CoreStatusView>,
     cpu_line: Hsla,
@@ -358,7 +358,10 @@ fn legend_row(
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(p.text_soft))
-                .child(title),
+                .child(crate::problem_report::covers::covered(
+                    title.cover,
+                    title.text,
+                )),
         )
         .child(window_button(ChartWindow::Min5, window, view, p))
         .child(window_button(ChartWindow::Hour1, window, view, p))

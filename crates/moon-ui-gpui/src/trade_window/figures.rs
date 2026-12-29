@@ -76,7 +76,7 @@ pub(super) fn format_duration_s(seconds: i64) -> String {
 fn cell(
     id: &'static str,
     label: String,
-    value: String,
+    value: impl IntoElement,
     tone: Hsla,
     p: MoonPalette,
     cx: &App,
@@ -205,7 +205,7 @@ pub(super) fn rail(
         cell(
             "tw-qty",
             t!("trade_window.figure.quantity").to_string(),
-            fmt::qty(record.quantity),
+            crate::problem_report::covers::covered_sum(fmt::qty(record.quantity)),
             moon(p.text),
             p,
             cx,
@@ -214,7 +214,7 @@ pub(super) fn rail(
         cell(
             "tw-profit",
             t!("trade_window.figure.profit").to_string(),
-            profit_text,
+            crate::problem_report::covers::covered_sum(profit_text),
             profit_tone,
             p,
             cx,

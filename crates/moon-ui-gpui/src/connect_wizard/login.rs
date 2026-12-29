@@ -153,7 +153,9 @@ impl ConnectWizardView {
                 result,
                 |ip, login| {
                     this.backend.update(cx, |backend, cx| {
+                        crate::problem_report::work::remember_settings(backend, cx);
                         backend.core_cmds_add_login(ip, login);
+                        crate::problem_report::work::remember_settings(backend, cx);
                         cx.notify();
                     });
                 },

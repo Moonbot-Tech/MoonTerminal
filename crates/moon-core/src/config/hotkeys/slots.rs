@@ -58,6 +58,8 @@ pub enum KeySlot {
     ToggleLive,
     SwitchFigure,
     ChartShot,
+    /// Open a problem report from the focused window.
+    ReportProblem,
     DrawHline,
     /// Optional one-click horizontal ray shortcut.
     DrawHorizontalRay,
@@ -80,7 +82,7 @@ impl KeySlot {
     /// unenumerated. What checks it is a test that serializes the config with every slot written a
     /// marker and looks for a stored keystroke that kept its own value: the STRUCT is the reference,
     /// never this list, because a test that walks this list to verify this list proves nothing.
-    pub const NAMED: [Self; 36] = [
+    pub const NAMED: [Self; 37] = [
         Self::CancelBuy,
         Self::PanicSell,
         Self::PanicSellOne,
@@ -106,6 +108,7 @@ impl KeySlot {
         Self::ToggleLive,
         Self::SwitchFigure,
         Self::ChartShot,
+        Self::ReportProblem,
         Self::DrawHline,
         Self::DrawHorizontalRay,
         Self::DrawSegment,
@@ -116,7 +119,7 @@ impl KeySlot {
         Self::FigUndo,
         Self::ImmuneAll,
         Self::ImmuneClear,
-        // Last, like its step in the UI's key dispatch: `HotkeysConfig::action_for_gesture` walks
+        // Last among the gesture slots: `HotkeysConfig::action_for_gesture` walks
         // this order, so a click bound here AND to another slot fires the other one, never the
         // widest action there is.
         Self::CancelAllBuysAllCores,
@@ -174,6 +177,7 @@ impl KeySlot {
             Self::ToggleLive => "toggle_live",
             Self::SwitchFigure => "switch_figure",
             Self::ChartShot => "chart_shot",
+            Self::ReportProblem => "report_problem",
             Self::DrawHline => "draw_hline",
             Self::DrawHorizontalRay => "draw_horizontal_ray",
             Self::DrawSegment => "draw_segment",

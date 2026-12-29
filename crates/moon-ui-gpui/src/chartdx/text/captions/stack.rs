@@ -1,7 +1,8 @@
 use super::model::*;
 use super::*;
 
-use super::fit::{fit_caption, grow_column_band};
+use super::super::report;
+use super::fit::{caption_field, fit_caption, grow_column_band};
 
 impl RenderState {
     /// Stack rows from their anchor, fitting columns before resolving their final positions.
@@ -317,6 +318,13 @@ impl RenderState {
                 }
                 // A line's own colour wins over the caption's style: an arbitrage row is coloured
                 // by its VENUE, which one style cannot say for a dozen lines.
+                let cover = self.report_text.recording().then(|| {
+                    report::caption(
+                        caption_field(&self.chart_labels.rows[item.row], item.part),
+                        self.panes[idx].core,
+                        self.panes[idx].private_venue,
+                    )
+                });
                 let value_color = match entry.color {
                     Some(rgb) => gpui::rgb(rgb).into(),
                     None => self.caption_color(item.style.color, entry.sign, caption_fg),
@@ -406,6 +414,9 @@ impl RenderState {
                         drawn_w = drawn_w.max(w);
                         let box_left = if rightwards { line_x } else { line_x - w };
                         let line_rect = [box_left, y, w, metrics.line_height.as_f32()];
+                        if let Some(cover) = cover {
+                            self.report_text.record(ctx, line, line_rect, cover);
+                        }
                         if over_ladder {
                             self.panes[idx].ladder_captions.push(line_rect);
                         }
@@ -557,7 +568,17 @@ impl RenderState {
                             value_color,
                         )?;
                         crate::diag::bump(&crate::diag::CHART_CAPTION_DRAW);
-                        (metrics.width.as_f32(), metrics.line_height.as_f32())
+                        let w = metrics.width.as_f32();
+                        let h = metrics.line_height.as_f32();
+                        if let Some(cover) = cover {
+                            self.report_text.record(
+                                ctx,
+                                &text,
+                                [value_x - cell_ax * w, y, w, h],
+                                cover,
+                            );
+                        }
+                        (w, h)
                     }
                 };
                 let w = text_w + prefix_w;

@@ -94,6 +94,98 @@ fn pair(app: &mut gpui::TestAppContext, backend: Entity<Backend>) -> Stand {
     stand
 }
 
+/// A report opened on a line must outrank a previous rest on another chart.
+#[test]
+fn report_chart_follows_the_press() {
+    with_cores(
+        concat!(module_path!(), "::report_chart_follows_the_press"),
+        |app, backend| {
+            let mut stand = pair(app, backend.clone());
+            stand.point_at(FIRST);
+            stand.rest();
+            stand.visual.update(|window, cx| {
+                let b = backend.read(cx);
+                let hosts = &b.preset_charts[GROUP];
+                let id = window.window_handle().window_id();
+                let pane = hosts
+                    .visible_panes()
+                    .find(|p| p.market == key(SECOND))
+                    .unwrap();
+                assert_eq!(hosts.report_copy(pane.pane.entity_id()), Some(2));
+                assert_eq!(hosts.report_target(b, id, cx), Some((key(FIRST), Some(1))));
+            });
+            // The second strip has no unique fallback market. The order line must win.
+            let front = stand.visual.update(|window, cx| {
+                let tabs = backend.read(cx).preset_charts[GROUP].named(COPY).unwrap();
+                tabs.update(cx, |tabs, cx| {
+                    let stack = tabs.restored_add_stack(1, ChartBucket::Shared, cx);
+                    stack.update(cx, |stack, cx| fill(stack, &[SECOND, THIRD], cx));
+                    tabs.watch_regular_stack_target(&stack, cx);
+                    tabs.add.push((1, ChartBucket::Shared, stack));
+                    tabs.active = Tab::Add(1, ChartBucket::Shared);
+                    tabs.sync_inactive_chart_visibility(cx);
+                    tabs.sync_main_chart_target(cx);
+                    cx.notify();
+                });
+                window.window_handle()
+            });
+            stand.draw();
+            let at = stand.visual.update(|_, cx| {
+                let pane = backend.read(cx).preset_charts[GROUP]
+                    .visible_panes()
+                    .find(|p| p.market == key(THIRD))
+                    .unwrap()
+                    .pane
+                    .upgrade()
+                    .unwrap();
+                let mut row = fixtures::order_row(0, &[]);
+                row.market = THIRD.1.into();
+                row.coin = "XGAMMA".into();
+                row.sell_create_time_ms = row.create_time_ms;
+                let price = row.sell_price;
+                backend.update(cx, |b, _| {
+                    let core = b.session.store_mut().core_mut(THIRD.0).unwrap();
+                    core.apply(moon_core::feed::FeedMsg::OrdersConfirmed);
+                    core.apply(moon_core::feed::FeedMsg::OrderLines(vec![row].into()));
+                });
+                pane.update(cx, |chart, _| chart.report_line_position(price as f32))
+            });
+            stand
+                .visual
+                .simulate_mouse_move(at, None, Modifiers::none());
+            stand
+                .visual
+                .simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+            let report = app.update(|cx| {
+                crate::problem_report::work::tests::menu_snapshot(&backend, front, cx)
+            });
+            assert_eq!(
+                report.origin.panel_copy(),
+                Some(moon_core::problem_report::input::PanelCopy::Chart(2))
+            );
+            let chart = report.charts.first().expect("pressed chart");
+            assert_eq!((chart.core, chart.copy), (THIRD.0, Some(2)));
+            assert_eq!(chart.absent, [1]);
+            // Re-read the same visible line with no selected core. The production
+            // inventory must still find its pane and pass the live identity check.
+            let overview = app.update(|cx| {
+                backend.update(cx, |b, _| {
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(GROUP.into(), moon_core::config::WorkspaceMode::AutoTrading);
+                    b.layout.auto_workspace_core_by_group.remove(GROUP);
+                    assert!(b.is_auto_overview_scope(GROUP));
+                });
+                crate::problem_report::work::tests::observe_menu(&report.origin);
+                crate::problem_report::work::tests::menu_snapshot(&backend, front, cx)
+            });
+            let chart = overview.charts.first().expect("pressed overview chart");
+            assert_eq!((chart.core, chart.copy), (THIRD.0, Some(2)));
+            stand.close();
+        },
+    );
+}
+
 /// A pointer crossing or the last publishing host must not select an unpointed trading target.
 #[test]
 fn two_hosts_send_only_to_the_chart_under_the_pointer() {

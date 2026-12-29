@@ -230,11 +230,12 @@ impl Shell {
                             .text_color(rgb(p.text_muted))
                             .child(t!("header.ticker_pick").to_string()),
                     )
-                    .child(
+                    .child(crate::problem_report::covers::covered_input(
+                        &self.ticker_input,
                         MoonInput::new("header-ticker-query")
                             .state(&self.ticker_input)
                             .size(design::INPUT_SIZE),
-                    )
+                    ))
                     .child(list),
             );
         let shell = cx.weak_entity();

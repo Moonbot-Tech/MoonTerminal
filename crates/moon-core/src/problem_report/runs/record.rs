@@ -1,5 +1,6 @@
 //! Alternating checkpoints. Small heartbeat slots reference independently rotated fact pages.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -86,10 +87,19 @@ pub enum WriterHistory {
 /// The bounded, infrequently written portion of a checkpoint.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Facts {
+    /// Read from the heartbeat header so rotating or trimming a facts page cannot erase it.
+    #[serde(skip)]
+    pub(super) acknowledged_through: Option<i64>,
+    /// Latest crash removed by retention, carried in the same header as the receipt.
+    #[serde(skip)]
+    pub(super) pruned_through: Option<i64>,
     pub omitted: bool,
     /// Old pages with only an omission flag cannot prove which facts were discarded.
     #[serde(default)]
     pub writers: Option<WriterHistory>,
+    /// Byte lengths before the first append of this launch, keyed by dated basename.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) prefixes: BTreeMap<String, u64>,
     pub entries: Vec<Fact>,
 }
 
@@ -201,6 +211,11 @@ impl Facts {
         if bytes.len() <= LIMIT {
             return Ok(bytes);
         }
+        // The writer list is essential. Boundaries only refine clock-based attribution.
+        if !self.prefixes.is_empty() {
+            self.prefixes.clear();
+            return self.encode();
+        }
         self.entries.sort_by_key(|fact| {
             (
                 matches!(fact, Fact::LogFile { .. }),
@@ -302,6 +317,11 @@ impl Logging {
 /// The checksum covers the sequence and the reference to the fact page too.
 #[derive(Serialize, Deserialize)]
 struct Slot {
+    /// The newest incident painted by this launch covers earlier unseen incidents too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acknowledged_through: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pruned_through: Option<i64>,
     sequence: u64,
     page: u8,
     length: u32,
@@ -312,18 +332,27 @@ struct Slot {
     run: RunRecord,
 }
 
-/// Only the watchdog writes after the initial checkpoint.
+/// The watchdog owns both its live file and any acknowledgements of closed files.
 pub(super) struct Writer {
     file: File,
     slot: Slot,
 }
 
 impl Writer {
+    /// Resume the actual committed sequence and page when acknowledging a closed run.
+    pub(super) fn mark_seen(mut file: File, id: &str) -> io::Result<()> {
+        let mut slot = latest(&mut file, id).ok_or(io::ErrorKind::InvalidData)?;
+        slot.run.seen = true;
+        Self { file, slot }.save(None, true)
+    }
+
     /// Create a committed starting mark before installing crash hooks.
     pub(super) fn create(file: File, run: RunRecord) -> io::Result<Self> {
         let mut writer = Self {
             file,
             slot: Slot {
+                acknowledged_through: None,
+                pruned_through: None,
                 sequence: 0,
                 page: 1,
                 length: 0,
@@ -355,7 +384,13 @@ impl Writer {
         write_page: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         let mut next = Slot {
-            sequence: self.slot.sequence + 1,
+            acknowledged_through: self.slot.run.facts.acknowledged_through,
+            pruned_through: self.slot.run.facts.pruned_through,
+            sequence: self
+                .slot
+                .sequence
+                .checked_add(1)
+                .ok_or(io::ErrorKind::InvalidData)?,
             page: self.slot.page,
             length: self.slot.length,
             checksum: self.slot.checksum,
@@ -429,6 +464,8 @@ fn read_slot(file: &mut File, index: u64, id: &str) -> Option<Slot> {
         return None;
     }
     slot.run.facts = serde_json::from_slice(&bytes).ok()?;
+    slot.run.facts.acknowledged_through = slot.acknowledged_through;
+    slot.run.facts.pruned_through = slot.pruned_through;
     if slot.stale {
         slot.run.facts.omitted = true;
         slot.run.facts.writers = Some(WriterHistory::OpenLost);
@@ -437,9 +474,13 @@ fn read_slot(file: &mut File, index: u64, id: &str) -> Option<Slot> {
 }
 
 /// Both slots stand alone, even when the last write was interrupted.
-pub(super) fn read(mut file: File, id: &str) -> Option<RunRecord> {
+fn latest(file: &mut File, id: &str) -> Option<Slot> {
     (0..2)
-        .filter_map(|index| read_slot(&mut file, index, id))
+        .filter_map(|index| read_slot(file, index, id))
         .max_by_key(|s| s.sequence)
-        .map(|s| s.run)
+}
+
+/// Expose only the evidence to readers that do not own the writer.
+pub(super) fn read(mut file: File, id: &str) -> Option<RunRecord> {
+    latest(&mut file, id).map(|s| s.run)
 }

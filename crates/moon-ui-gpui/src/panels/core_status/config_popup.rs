@@ -320,9 +320,9 @@ impl CoreStatusView {
             // Already-rendered pixels, resolved from the same metrics the rows lay themselves out
             // with — see `WarnCfgMetrics` for why neither `content_width_ui` nor
             // `content_width_font` can bound this row on its own.
-            popover = popover
-                .content_width(m.content_w())
-                .content(self.warn_cfg_content(m, cx));
+            popover = popover.content_width(m.content_w()).content(
+                crate::problem_report::covers::guarded_layer(self.warn_cfg_content(m, cx)),
+            );
         }
         popover
     }

@@ -302,7 +302,9 @@ fn plan_report_row_with_strategy() {
             StrategyReport(19),
             Sep,
             Blacklist,
-            ResetSession
+            ResetSession,
+            Sep,
+            ReportProblem
         ]
     );
 }
@@ -323,7 +325,9 @@ fn plan_report_row_without_strategy() {
             CopyTicker,
             Sep,
             Blacklist,
-            ResetSession
+            ResetSession,
+            Sep,
+            ReportProblem
         ]
     );
 }
@@ -346,7 +350,9 @@ fn plan_report_row_missing_task_keeps_disabled_log_in_place() {
             CopyTicker,
             Sep,
             Blacklist,
-            ResetSession
+            ResetSession,
+            Sep,
+            ReportProblem
         ]
     );
     // A stored Report ticker remains usable even when the market catalog cannot resolve it.
@@ -361,7 +367,9 @@ fn plan_report_row_missing_task_keeps_disabled_log_in_place() {
             Sep,
             FilterHere(()),
             CoinReport,
-            CopyTicker
+            CopyTicker,
+            Sep,
+            ReportProblem
         ]
     );
 }
@@ -396,7 +404,9 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             Blacklist,
             ResetSession,
             Sep,
-            ServerHistory
+            ServerHistory,
+            Sep,
+            ReportProblem
         ]
     );
     facts.split_n = 3;
@@ -420,7 +430,9 @@ fn plan_chart_sell_line_splits_behind_own_separator() {
             Blacklist,
             ResetSession,
             Sep,
-            ServerHistory
+            ServerHistory,
+            Sep,
+            ReportProblem
         ]
     );
 }
@@ -449,7 +461,9 @@ fn plan_chart_buy_line_cancel_after_separator_no_filter() {
             Blacklist,
             ResetSession,
             Sep,
-            ServerHistory
+            ServerHistory,
+            Sep,
+            ReportProblem
         ]
     );
 }
@@ -542,7 +556,9 @@ fn plan_orders_table_row() {
             CopyTicker,
             Sep,
             Blacklist,
-            ResetSession
+            ResetSession,
+            Sep,
+            ReportProblem
         ]
     );
 }
@@ -619,6 +635,14 @@ fn plan_never_leading_trailing_or_double_separator() {
                     immune: has(64).then_some(true),
                     server_auto: has(64),
                 });
+                assert_eq!(
+                    slots.ends_with(&[Sep, ReportProblem]),
+                    order.is_some() || has(8)
+                );
+                assert_eq!(
+                    slots.iter().filter(|s| **s == ReportProblem).count(),
+                    usize::from(order.is_some() || has(8))
+                );
                 assert_ne!(slots.first(), Some(&Sep));
                 assert_ne!(slots.last(), Some(&Sep));
                 assert!(!slots.windows(2).any(|pair| pair == [Sep, Sep]));
@@ -805,4 +829,90 @@ fn plan_immunity_follows_the_clicked_order() {
         }
     }
     assert!(own(None, Some(true)).is_empty());
+}
+
+/// The same task may switch legs or be repriced while the context menu is still open.
+#[test]
+fn report_menu_preserves_the_published_leg_and_price() {
+    use moon_core::problem_report::input::{OrderState, Origin, Side};
+    let mut row = crate::test_support::fixtures::order_row(0, &[]);
+    row.status = "BuySet".into();
+    row.buy_price = 12.;
+    row.sell_price = 18.;
+    row.fill_pct = 30.;
+    row.filled = true;
+    let mut live = row.clone();
+    live.buy_price = 13.;
+    for target in [Some(row.uid), None] {
+        if target.is_none() {
+            live.status = "SellSet".into();
+        }
+        let selected = super::problem::diagnostic_row(
+            Some(&row),
+            target,
+            &row.market,
+            Some(std::slice::from_ref(&live)),
+        )
+        .unwrap();
+        assert_eq!(selected.buy_price, 12.);
+        assert_eq!(selected.status, "BuySet");
+    }
+    let subject = super::problem::order_subject(Default::default(), None, false, Some(&row));
+    let short = super::problem::order_subject(Default::default(), None, true, Some(&row));
+    assert!(
+        matches!(short, Origin::OrderRow { order, price: Some(12.), .. } if matches!(order.side, Some(Side::Sell)))
+    );
+    row.status = "SellSet".into();
+    row.buy_price = 14.;
+    row.fill_pct = 100.;
+    let next = super::problem::order_subject(Default::default(), None, false, Some(&row));
+    let exit = super::problem::order_subject(Default::default(), None, true, Some(&row));
+    assert!(
+        matches!(exit, Origin::OrderRow { order, price: Some(18.), .. } if matches!(order.side, Some(Side::Buy)))
+    );
+    let explicit = super::problem::order_subject(
+        Default::default(),
+        Some(super::OrderSide::Buy),
+        true,
+        Some(&row),
+    );
+    assert!(
+        matches!(explicit, Origin::OrderRow { order, price: Some(14.), .. } if matches!(order.side, Some(Side::Sell)))
+    );
+    let Origin::OrderRow {
+        order,
+        price,
+        state,
+    } = subject
+    else {
+        panic!("order")
+    };
+    assert!(matches!(order.side, Some(Side::Buy)));
+    assert_eq!(price, Some(12.));
+    assert!(matches!(
+        state,
+        Some(OrderState::Entry {
+            phase: "BuySet",
+            percent: 30.
+        })
+    ));
+    let Origin::OrderRow { order, price, .. } = next else {
+        panic!("next order")
+    };
+    assert!(matches!(order.side, Some(Side::Sell)));
+    assert_eq!(price, Some(18.));
+}
+
+/// A disappeared target may be reported but must never re-enable a trading command.
+#[test]
+fn stale_order_keeps_only_the_diagnostic_group() {
+    let mut expected = plan(&market_facts());
+    expected.extend([Sep, ReportProblem]);
+    assert_eq!(
+        plan(&MenuFacts {
+            order: Some(Order::Diagnostic),
+            ..market_facts()
+        }),
+        expected
+    );
 }

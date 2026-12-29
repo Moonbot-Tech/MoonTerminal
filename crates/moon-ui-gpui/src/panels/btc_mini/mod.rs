@@ -602,3 +602,6 @@ impl Render for BtcMiniPanel {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod leak_fixture;

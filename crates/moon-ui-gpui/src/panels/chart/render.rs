@@ -15,6 +15,7 @@ use rust_i18n::t;
 use crate::chartdx::now_unix_ms;
 
 use super::render_input;
+use super::report_trades::ReportTradesStatus;
 use super::{ChartPanel, chart_bootstrap_present_rate_hz};
 
 /// Fixed clearance for the chart's top-left control strip, so the status row never competes with
@@ -36,6 +37,21 @@ const RETRY_BUTTON_PX: f32 = 72.0;
 /// button — so the row only appears where it has somewhere to go.
 const HISTORY_STATUS_MIN_SLOT_W: u32 =
     ((OVERLAY_LEFT_PX + OVERLAY_RIGHT_MARGIN_PX + RETRY_BUTTON_PX) * 2.0) as u32;
+
+impl ReportTradesStatus {
+    /// Busy and recovery guidance can name the local database directory. Leave the
+    /// neighboring Retry action and the ordinary progress labels outside the plate.
+    pub(super) fn badge(self) -> Option<AnyElement> {
+        let status = self.overlay_label()?;
+        Some(crate::problem_report::covers::covered_if(
+            matches!(self, Self::Failed(_)),
+            MoonBadge::new(status)
+                .variant(MoonBadgeVariant::Soft)
+                .size(MoonSize::Xs.into())
+                .render(),
+        ))
+    }
+}
 
 impl ChartPanel {
     /// Prefer the side with room. Above the pointer the bottom edge is the anchor,
@@ -97,6 +113,7 @@ impl Render for ChartPanel {
         // Cache DPI for the data-prepare path, which has no Window. DPI changes infrequently.
         self.last_ppp = ppp;
         self.chart.set_last_ppp(ppp);
+        self.chart.report_text(window);
         // Device pixels per content pixel: what the engine's device-pixel geometry is divided
         // by to place a GPUI overlay in the slot. `ppp` above would land it at `zoom` times the
         // distance under UI zoom.
@@ -394,7 +411,7 @@ impl Render for ChartPanel {
         // markets, whose badge would sit on top of the price.
         let status_fits = self.chart.slot_dev_size().0 >= HISTORY_STATUS_MIN_SLOT_W;
         let trade_status = if status_fits {
-            self.report_trades.status.overlay_label()
+            self.report_trades.status.badge()
         } else {
             None
         };
@@ -521,12 +538,7 @@ impl Render for ChartPanel {
                     // the backstop for that estimate being an estimate, not a layout mode this
                     // row is meant to reach.
                     .overflow_hidden()
-                    .children(trade_status.map(|status| {
-                        MoonBadge::new(status)
-                            .variant(MoonBadgeVariant::Soft)
-                            .size(moon_ui::MoonSize::Xs.into())
-                            .render()
-                    }))
+                    .children(trade_status)
                     .when(trade_retry, |this| {
                         this.child(
                             MoonButton::new("chart-trade-history-retry")
