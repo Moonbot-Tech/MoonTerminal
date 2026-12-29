@@ -583,7 +583,7 @@ impl Shell {
                 ),
             )
             .child(report_entry(
-                compact,
+                chrome_width,
                 p,
                 self.backend.clone(),
                 self.group.clone(),
@@ -609,15 +609,13 @@ impl Shell {
 
 /// Keep the report icon outside the clipped metrics region even in compact mode.
 fn report_entry(
-    compact: bool,
+    width: f32,
     p: MoonPalette,
     backend: Entity<crate::Backend>,
     group: String,
     cx: &App,
 ) -> impl IntoElement {
     let active = crate::problem_report::front::is_open(cx);
-    let color = if active { p.text } else { p.text_soft };
-    let image = crate::problem_report::front::icon(color);
     let mut tip = t!("problem_report.title").to_string();
     let b = backend.read(cx);
     let keys = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
@@ -625,39 +623,6 @@ fn report_entry(
         tip.push_str(" · ");
         tip.push_str(&gpui_component::kbd::Kbd::format(&key));
     }
-    let entry = div()
-        .id("status-report")
-        .debug_selector(|| "status-report".into())
-        .flex_none()
-        .h_full()
-        .px(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .cursor_pointer()
-        .tab_stop(true)
-        .when(active, |s| s.bg(design::moon(p.table_selected)))
-        .hover(move |s| s.bg(design::moon(p.table_hover)))
-        .focus_visible(move |s| s.border_1().border_color(design::moon(p.accent)))
-        .tooltip(crate::panels::common::tooltip_face(tip, false, None))
-        .child(
-            img(image)
-                .size(px(15.))
-                .flex_none()
-                .debug_selector(|| "status-report-icon".into()),
-        );
-    let entry = if compact {
-        entry
-    } else {
-        entry.child(
-            div()
-                .font_family(design::ui_font())
-                .text_size(px(13.))
-                .text_color(design::moon(color))
-                .whitespace_nowrap()
-                .child(t!("problem_report.report").to_string()),
-        )
-    };
     let open = move |window: &mut Window, cx: &mut App| {
         let b = backend.read(cx);
         let from = crate::problem_report::front::before_click(window.window_handle(), cx);
@@ -679,6 +644,57 @@ fn report_entry(
             window,
             cx,
         );
+    };
+    report_button(width, p, active, tip, open, cx)
+}
+
+/// The same tab stop and activation path serves the compact and labelled entries.
+fn report_button(
+    width: f32,
+    p: MoonPalette,
+    active: bool,
+    tip: String,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let color = if active { p.accent } else { p.text_soft };
+    let image = crate::problem_report::front::icon(color);
+    let entry = div()
+        .id("status-report")
+        .debug_selector(|| "status-report".into())
+        .flex_none()
+        .h(px(20.))
+        .rounded(px(5.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .tab_index(0)
+        .when(active, |s| s.bg(design::moon(p.table_selected)))
+        .hover(move |s| s.bg(design::moon(p.table_hover)))
+        .focus_visible(move |s| s.border_1().border_color(design::moon(p.accent)))
+        .tooltip(crate::panels::common::tooltip_face(tip, false, None))
+        .child(
+            img(image)
+                .size(px(15.))
+                .flex_none()
+                .debug_selector(|| "status-report-icon".into()),
+        );
+    let metrics = moon_ui::MoonTheme::active_tokens(cx).text(10., 13.);
+    let entry = if width < design::ui_value(cx, 880.) {
+        entry
+    } else {
+        entry.child(
+            div()
+                .debug_selector(|| "status-report-caption".into())
+                .whitespace_nowrap()
+                .font_family(design::mono())
+                .text_size(px(metrics.font_size))
+                .line_height(px(metrics.line_height))
+                .text_color(design::moon(color))
+                .child(t!("problem_report.report").to_string()),
+        )
     };
     entry.on_click(move |_, w, cx| open(w, cx))
 }

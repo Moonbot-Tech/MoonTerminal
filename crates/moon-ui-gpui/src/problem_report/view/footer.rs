@@ -10,21 +10,40 @@ pub(super) fn location(d: &Draft) -> Option<String> {
     ))
 }
 
+/// The Linux fallback is usable in the file manager without revealing the home directory.
+pub(super) fn portable_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    if let Some(tail) = home.and_then(|home| path.strip_prefix(home).ok()) {
+        return format!(
+            "~/{}",
+            tail.to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        );
+    }
+    path.to_string_lossy().into_owned()
+}
+
 /// Decimal punctuation follows the interface locale, including in the outgoing viewer.
 pub(super) fn size_text(bytes: usize) -> String {
     let mut size = format!("{:.1}", bytes as f64 / 1_000_000.);
     if !matches!(rust_i18n::locale().as_ref(), "en" | "zh") {
         size = size.replace('.', ",");
     }
-    t!("problem_report.size", size = size).to_string()
+    t!("common.size_mb", value = size).to_string()
 }
 
 /// A section smaller than a kilobyte retains its exact byte count.
 pub(super) fn section_size(bytes: usize) -> String {
-    if bytes < 1024 {
+    if bytes < 1_000 {
         t!("problem_report.bytes", count = bytes).to_string()
-    } else if bytes < 1024 * 1024 {
-        t!("common.size_kb", value = bytes.div_ceil(1024)).to_string()
+    } else {
+        file_size(bytes)
+    }
+}
+
+/// Use a nonzero kilobyte count even for a short nonempty report.
+pub(super) fn file_size(bytes: usize) -> String {
+    if bytes < 1_000_000 {
+        t!("common.size_kb", value = bytes.div_ceil(1_000)).to_string()
     } else {
         size_text(bytes)
     }
@@ -56,7 +75,7 @@ pub(super) fn contents(d: &Draft) -> String {
             .filter_map(|o| o.picture.as_ref().ok()?.as_ref())
             .map(|p| p.png.len())
             .sum::<usize>();
-    format!("{label}, {}", section_size(bytes))
+    format!("{label}, {}", file_size(bytes))
 }
 
 /// Every outcome is described separately so a failed copy never reads as a busy clipboard.
@@ -88,16 +107,19 @@ impl Report {
         let p = MoonPalette::active(cx);
         let linux = self.platform == Platform::Linux;
         let waiting = d.stage == Stage::Wait;
+        let narrow = width < 490.;
         let mut bar = row()
-            .h(px(62.))
+            .h(px(if narrow { 104. } else { 62. }))
             .flex_none()
             .px(px(20.))
-            .gap(px(12.))
+            .gap(px(if narrow { 4. } else { 12. }))
+            .when(narrow, |r| r.flex_col().items_end().py(px(6.)))
             .bg(moon(p.panel_head))
             .border_t_1()
             .border_color(moon(p.border_soft))
             .debug_selector(|| "report-footer".into());
         let mut status = row()
+            .when(narrow, |r| r.w_full())
             .flex_1()
             .min_w_0()
             .gap(px(9.))
@@ -129,6 +151,7 @@ impl Report {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(moon(p.text))
                                 .text_size(design::t_body_step_px(cx, 1.))
+                                .line_height(px(20.))
                                 .debug_selector(|| "report-paste".into())
                                 .child(status_text(d, linux))
                                 .child(
@@ -136,7 +159,9 @@ impl Report {
                                         .flex_none()
                                         .font_family(design::mono())
                                         .text_size(design::t_body_step_px(cx, -1.))
-                                        .px(px(6.))
+                                        .px(px(7.))
+                                        .bg(moon(p.card))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .border_1()
                                         .border_color(moon(p.border_hover))
                                         .rounded(px(5.))
@@ -146,6 +171,7 @@ impl Report {
                         .child(
                             div()
                                 .text_size(design::t_body_step_px(cx, -2.))
+                                .line_height(px(16.))
                                 .child(contents(d)),
                         ),
                 );
@@ -155,6 +181,7 @@ impl Report {
                     .debug_selector(|| "report-action".into())
                     .child(
                         link("report-folder", t!("backtest_files.show").to_string(), cx)
+                            .padding_x(0.)
                             .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
                             .render(),
                     ),
@@ -178,15 +205,47 @@ impl Report {
                     .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
                     .render(),
                 );
-        } else if d.outcome == Outcome::NoFolder {
+        } else if d.outcome == Outcome::NoFolder
+            && let Some((_, file)) = &d.saved
+        {
+            let path = portable_path(file, std::env::home_dir().as_deref());
+            let copied = self.copied_path.as_ref() == Some(&path);
             status = status.child(
-                div().min_w_0().child(text).child(
-                    div()
-                        .font_family(design::mono())
-                        .text_size(design::t_body_step_px(cx, -2.))
-                        .debug_selector(|| "report-location".into())
-                        .children(location(d)),
-                ),
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(div().truncate().child(text))
+                    .child(
+                        row()
+                            .id("report-copy-location")
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .gap(px(4.))
+                            .text_color(moon(readable(p.accent, p.panel_head)))
+                            .hover(|s| s.underline())
+                            .focus_visible(|s| s.underline())
+                            .debug_selector(|| "report-location".into())
+                            .tooltip(crate::panels::common::tooltip_face(
+                                path.clone(),
+                                false,
+                                Some(420.),
+                            ))
+                            .when(copied, |r| r.child(icon("icons/check.svg", p.green_text)))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_family(design::mono())
+                                    .text_size(design::t_body_step_px(cx, -2.))
+                                    .child(path.clone()),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                                this.copied_path = Some(path.clone());
+                                this.changed_clipboard(cx);
+                                cx.notify();
+                            })),
+                    ),
             );
         } else {
             status =
@@ -249,7 +308,10 @@ impl Report {
                         .on_click(cx.listener(|this, _, w, cx| {
                             if this.session.borrow().draft.failed {
                                 this.restart(w, cx, true);
-                            } else if this.session.borrow().draft.outcome == Outcome::Shown {
+                            } else if matches!(
+                                this.session.borrow().draft.outcome,
+                                Outcome::Shown | Outcome::NoFolder
+                            ) {
                                 this.reveal(cx);
                             } else {
                                 this.session.borrow_mut().draft.request();

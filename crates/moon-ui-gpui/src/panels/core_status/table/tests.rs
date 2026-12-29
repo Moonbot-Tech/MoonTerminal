@@ -1448,19 +1448,14 @@ fn keyboard_fault_card_survives_a_held_click(cx: &mut gpui::TestAppContext) {
         assert!(
             action.top() >= px(0.) && action.bottom() <= px(303.) && action.right() <= px(547.)
         );
-        visual.simulate_mouse_down(
-            action.center(),
-            gpui::MouseButton::Left,
-            gpui::Modifiers::none(),
-        );
+        assert_eq!(action.size.height, px(28.));
+        assert!(action.left() - popup.left() <= px(10.));
+        let target = gpui::point(action.left() + px(16.), action.center().y);
+        visual.simulate_mouse_down(target, gpui::MouseButton::Left, gpui::Modifiers::none());
         draw(&mut visual);
         assert_eq!(calls.get(), 0);
         assert!(visual.debug_bounds("fault-report-action").is_some());
-        visual.simulate_mouse_up(
-            action.center(),
-            gpui::MouseButton::Left,
-            gpui::Modifiers::none(),
-        );
+        visual.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
         assert_eq!(calls.get(), 1);
         visual.update(|w, _| w.remove_window());
     }

@@ -1,5 +1,5 @@
 //! Read the synthetic report's own client pixels without capturing the desktop.
-use super::{STATES, Shot, attachments, design, fixture, preview};
+use super::{STATES, Shot, attachments, fixture, preview};
 use crate::panels::chart::shot::win::own::capture_own_window;
 use gpui::{AppContext as _, Bounds, WindowBounds, px, size};
 use moon_core::config::UiThemeMode;
@@ -87,7 +87,7 @@ fn capture() {
                         report.lines = Some(preview::Lines::new(
                             text,
                             cx.text_system().clone(),
-                            design::t_body_step_px(cx, -2.),
+                            preview::Layout::new(1094., cx),
                         ));
                     }
                     report
@@ -107,7 +107,7 @@ fn capture() {
                 window.resize(viewport);
                 let content = if name == "picture" {
                     let session = report.read(app).session.clone();
-                    attachments::snapshot_viewer(session, Shot(0), app)
+                    attachments::tests::snapshot_viewer(session, Shot(0), app)
                 } else {
                     report.into()
                 };

@@ -576,7 +576,10 @@ impl TradeWindowView {
             .size_full()
             .items_center()
             .justify_center()
-            .gap(design::ui_px(cx, 8.0))
+            .gap(design::ui_px(
+                cx,
+                if self.state.reportable() { 14. } else { 8. },
+            ))
             .child(
                 div()
                     .max_w(design::font_w_px(cx, MESSAGE_MAX_W))
@@ -612,7 +615,17 @@ impl TradeWindowView {
                         })
                         .child(
                             MoonButton::new("trade-window-report")
-                                .primary()
+                                .outline()
+                                .mono(false)
+                                .size(moon_ui::MoonButtonSize::Custom {
+                                    height: 28.
+                                        - (design::fit_h_value(cx, 16., 16., 0.) - 16.).max(0.),
+                                    radius: 5.,
+                                    font_size: design::body_font_base(cx, -1.),
+                                    line_height: 16.,
+                                    gap: 6.,
+                                })
+                                .padding_x(10.)
                                 .icon(crate::problem_report::REPORT_ICON)
                                 .label(t!("problem_report.report").to_string())
                                 .on_click(cx.listener(|this, _, window, cx| {

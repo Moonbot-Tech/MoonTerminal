@@ -2,6 +2,28 @@
 use crate::test_support::fixtures;
 use gpui::{AppContext, VisualTestContext, px, size};
 
+/// Exercise the real bar target with a harmless stand-in for opening a report.
+struct Entry(f32, std::rc::Rc<std::cell::Cell<usize>>);
+
+impl gpui::Render for Entry {
+    /// Keep a single tab stop so both keyboard gestures have a deterministic target.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let calls = self.1.clone();
+        super::report_button(
+            self.0,
+            moon_ui::MoonPalette::active(cx),
+            false,
+            "Report".into(),
+            move |_, _| calls.set(calls.get() + 1),
+            cx,
+        )
+    }
+}
+
 /// Losing the icon removes the only visible route to a report in a compact shell.
 #[test]
 fn compact_bar_keeps_the_report_icon() {
@@ -48,6 +70,26 @@ fn compact_bar_keeps_the_report_icon() {
                     "{icon:?}"
                 );
                 visual.update(|w, _| w.remove_window());
+                for (width, caption) in [(1094., true), (1094. / 1.25, false)] {
+                    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+                    let h = app
+                        .open_window(size(px(width), px(60.)), |_, _| Entry(width, calls.clone()));
+                    let mut entry = VisualTestContext::from_window(h.into(), &app);
+                    entry.update(|w, app| {
+                        let _ = w.draw(app);
+                        w.focus_next(app);
+                        let _ = w.draw(app);
+                    });
+                    assert_eq!(
+                        entry.debug_bounds("status-report-caption").is_some(),
+                        caption
+                    );
+                    for (n, key) in ["enter", "space"].into_iter().enumerate() {
+                        entry.simulate_keystrokes(key);
+                        assert_eq!(calls.get(), n + 1, "{key} at {width}");
+                    }
+                    entry.update(|w, _| w.remove_window());
+                }
             });
         },
     );

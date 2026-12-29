@@ -89,6 +89,8 @@ pub enum NoPicture {
 pub struct Offer {
     pub shot: Shot,
     pub title: String,
+    /// Why the last attempt left the previous covered picture in place.
+    pub retake: Option<NoPicture>,
     /// Ok(None) has a covered body and is rendered when included.
     pub picture: Result<Option<Picture>, NoPicture>,
 }

@@ -124,6 +124,9 @@ fn inside(d: &Draft) -> String {
     let Some(preview) = &d.preview else {
         return t!("problem_report.preparing").to_string();
     };
+    if !preview.pending.is_empty() {
+        return t!("problem_report.preparing").to_string();
+    }
     let terminal = has_log(preview, Source::Terminal);
     let cores = preview
         .sections
@@ -139,7 +142,7 @@ fn inside(d: &Draft) -> String {
         _ if !any => t!("problem_report.without_logs"),
         _ if d.cores.is_empty() => t!("problem_report.terminal_only"),
         _ if !cores => t!("problem_report.no_log"),
-        _ if !terminal || !preview.incomplete.is_empty() || !preview.pending.is_empty() => {
+        _ if !terminal || !preview.incomplete.is_empty() => {
             t!("problem_report.partial")
         }
         _ => t!("problem_report.inside"),
@@ -249,11 +252,19 @@ fn object(d: &Draft) -> Option<(String, String)> {
                 .closed
                 .and_then(moon_core::util::display_time::wall_from_millis)
             {
-                details.push(time.strftime("%d.%m %H:%M:%S UTC").to_string());
+                let stamp = time.strftime("%d.%m %H:%M:%S").to_string();
+                details.push(if trade.offset_secs.is_some() {
+                    format!("{stamp} UTC")
+                } else {
+                    stamp
+                });
             }
             if let Origin::Deal { display, .. } = &press.origin
                 && let Some(message) = &display.local_screen
             {
+                if display.failure.is_some() {
+                    details.clear();
+                }
                 details.push(format!("«{message}»"));
             }
             details.retain(|v| !v.is_empty());
@@ -289,13 +300,15 @@ pub(super) struct Report {
     pub session: Session,
     input: Entity<MoonTextAreaState>,
     focus: FocusHandle,
+    picture_focus: FocusHandle,
     lines: Option<preview::Lines>,
-    indexing: Option<(std::sync::Arc<str>, Task<()>)>,
+    indexing: Option<(std::sync::Arc<str>, preview::Layout, Task<()>)>,
     images: Vec<std::sync::Arc<RenderImage>>,
     scroll: UniformListScrollHandle,
-    first_line: std::rc::Rc<std::cell::Cell<usize>>,
+    position: std::rc::Rc<preview::Position>,
     platform: Platform,
     title: String,
+    copied_path: Option<String>,
     expanded: bool,
     editor_scroll: ScrollHandle,
     names_scroll: ScrollHandle,
@@ -409,12 +422,14 @@ impl Report {
             session,
             input,
             focus: cx.focus_handle(),
+            picture_focus: cx.focus_handle(),
             lines: None,
             indexing: None,
             images: Vec::new(),
             scroll: UniformListScrollHandle::new(),
-            first_line: Default::default(),
+            position: Default::default(),
             title: String::new(),
+            copied_path: None,
             expanded: false,
             editor_scroll: ScrollHandle::new(),
             names_scroll: ScrollHandle::new(),
@@ -499,6 +514,7 @@ impl Report {
                         t!("problem_report.preview").to_string(),
                         cx,
                     )
+                    .padding_x(0.)
                     .on_click(cx.listener(|this, _, w, cx| this.layer(Layer::Preview, w, cx)))
                     .render(),
                 ),
@@ -591,6 +607,7 @@ impl Report {
     fn body(
         &self,
         state: &super::state::State,
+        focused: bool,
         width: f32,
         height: f32,
         cx: &Context<Self>,
@@ -686,7 +703,7 @@ impl Report {
                     }),
             ),
         )
-        .child(self.attachments(d, width, cx))
+        .child(self.attachments(d, width, focused, cx))
         .child(div().flex_none().child(self.facts(d, width, height, cx)))
     }
 }
@@ -733,6 +750,9 @@ impl Render for Report {
                     }
                 });
             });
+        }
+        if d.outcome != Outcome::NoFolder {
+            self.copied_path = None;
         }
         self.sync_images(d, window);
         let title = if layer == Layer::Preview {
@@ -783,11 +803,15 @@ impl Render for Report {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(design::t_body_step_px(cx, -0.5))
+                                    .min_w_0()
+                                    .truncate()
                                     .debug_selector(|| "report-heading".into())
                                     .child(title.to_string()),
                             )
                             .when(
-                                matches!(layer, Layer::Editor | Layer::Names) && !d.automatic,
+                                width >= 420.
+                                    && matches!(layer, Layer::Editor | Layer::Names)
+                                    && !d.automatic,
                                 |r| {
                                     r.child(
                                         div()
@@ -825,7 +849,13 @@ impl Render for Report {
         match layer {
             Layer::Editor | Layer::Names | Layer::Picture(_) => {
                 root = root
-                    .child(self.body(&state, width, height, cx))
+                    .child(self.body(
+                        &state,
+                        self.picture_focus.is_focused(window),
+                        width,
+                        height,
+                        cx,
+                    ))
                     .when(d.folder_failed && d.outcome != Outcome::NoFolder, |root| {
                         root.child(
                             row()

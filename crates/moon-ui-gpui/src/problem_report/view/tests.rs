@@ -66,6 +66,7 @@ const STATES: &[&str] = &[
     "nopicture",
     "late",
     "stale",
+    "retake_failed",
     "detached",
     "full",
     "nolog",
@@ -124,6 +125,7 @@ fn offer(i: u64) -> Offer {
     }
     Offer {
         shot: Shot(i),
+        retake: None,
         title: if i == 0 {
             t!("problem_report.main_window").to_string()
         } else {
@@ -257,6 +259,7 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
         }
         "late" => offers[0].picture = Err(NoPicture::OutOfTime),
         "stale" => offers[0].picture = Err(NoPicture::Stale),
+        "retake_failed" => offers[0].retake = Some(NoPicture::OutOfTime),
         "nopicture" => offers[0].picture = Err(NoPicture::OpenLayer),
         "crash" | "crash_nolog" | "freeze_nolog" | "frozen" | "linux" | "nofolder" | "shown" => {
             offers.clear()
@@ -398,7 +401,15 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
     };
     if matches!(name, "nofolder" | "copy_folder_failed") {
         d.folder_failed = name == "copy_folder_failed";
-        d.saved = Some((7, "home/PRIVATE/7/report.txt".into()));
+        let home = std::env::home_dir().expect("synthetic host home");
+        d.saved = Some((7, home.join("reports/7/report.txt")));
+        assert_eq!(
+            footer::portable_path(
+                std::path::Path::new("/elsewhere/report.txt"),
+                Some(std::path::Path::new("/home/test"))
+            ),
+            "/elsewhere/report.txt"
+        );
         assert_eq!(footer::location(d).as_deref(), Some("…/7/report.txt"));
     }
     let mut report = Report::editor(Rc::new(RefCell::new(s)), window, cx);
@@ -454,7 +465,17 @@ fn assert_text(name: &str, report: &Report) {
         }
         "trade" | "deal" | "badtime" => {
             let (_, detail) = object(d).expect("trade");
-            assert!(detail.contains("SHORT") && detail.contains("01.01 00:01:00"));
+            if name == "trade" {
+                assert_eq!(detail, "SHORT, 01.01 00:01:00");
+                let mut measured = draft();
+                let mut source = press("trade");
+                let Origin::TradeRow(trade) = &mut source.origin else {
+                    unreachable!()
+                };
+                trade.offset_secs = Some(0);
+                measured.source = Some(source);
+                assert_eq!(object(&measured).unwrap().1, "SHORT, 01.01 00:01:00 UTC");
+            }
             assert_eq!(warning(d), name != "trade");
             if name != "trade" {
                 let message = if name == "badtime" {
@@ -462,7 +483,7 @@ fn assert_text(name: &str, report: &Report) {
                 } else {
                     t!("trade_window.state.failed")
                 };
-                assert!(detail.contains(&format!("«{message}»")));
+                assert_eq!(detail, format!("«{message}»"));
             }
             if name == "deal" {
                 let mut ready = draft();
@@ -486,7 +507,8 @@ fn assert_text(name: &str, report: &Report) {
         "nocores" => "problem_report.terminal_only",
         "missing_logs" => "problem_report.without_logs",
         "no_sources" => "problem_report.version_only",
-        "team" | "collect" | "wait" | "tail" | "fail" => "problem_report.partial",
+        "team" | "collect" | "wait" => "problem_report.preparing",
+        "tail" | "fail" => "problem_report.partial",
         "nolog" => "problem_report.no_log",
         _ => "problem_report.inside",
     };
@@ -614,7 +636,11 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         cx.read_from_clipboard()
                             .and_then(|item| item.text())
                             .as_deref(),
-                        Some("UNIT_01")
+                        Some(if case == "nofolder" {
+                            "~/reports/7/report.txt"
+                        } else {
+                            "UNIT_01"
+                        })
                     );
                 }
                 if case == "team" {
@@ -648,6 +674,10 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         );
                     } else {
                         assert_eq!(action.size.height, px(36.), "{context}");
+                    }
+                    if case == "retake_failed" {
+                        assert!(visual.debug_bounds("report-retake-refusal").is_some());
+                        assert!(visual.debug_bounds("report-frame").is_some());
                     }
                     if case == "wins" {
                         let chip = visual.debug_bounds("report-chip").expect("chip");
@@ -705,16 +735,52 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
             }
         }
     }
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+            app,
+        )
+    });
+    let h = editor_window(cx, "wins", size(px(620.), px(586.)), 1.);
+    let mut visual = VisualTestContext::from_window(h.into(), cx);
+    visual.update(|w, app| {
+        let _ = w.draw(app);
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 2.),
+            app,
+        );
+        w.set_content_zoom(2., app);
+        let _ = w.draw(app);
+        let _ = w.draw(app);
+    });
+    let frame = visual.debug_bounds("report-frame").expect("scaled picture");
+    assert!(
+        frame.left() >= px(0.) && frame.right() <= px(310.),
+        "{frame:?}"
+    );
+    let action = visual.debug_bounds("report-action").expect("scaled action");
+    assert!(
+        action.left() >= px(0.) && action.right() <= px(310.) && action.bottom() <= px(293.),
+        "{action:?}"
+    );
+    visual.update(|w, _| w.remove_window());
 }
 
-/// A long ASCII line cannot determine the scroll extent when a shorter fallback line is wider.
+/// Wrap fallback glyphs as well as ASCII, retaining the exact original bytes and section anchors.
 #[gpui::test]
 fn preview_width_uses_shaped_lines(cx: &mut TestAppContext) {
     cx.update(moon_ui::init);
     cx.update(|app| {
         let text = format!("{}\n{}\n", "i".repeat(160), "界".repeat(145));
         let size = design::t_body_step_px(app, -2.);
-        let lines = preview::Lines::new(text.clone().into(), app.text_system().clone(), size);
+        let lines = preview::Lines::new(
+            text.clone().into(),
+            app.text_system().clone(),
+            preview::Layout {
+                font: size,
+                width: px(156.),
+            },
+        );
         let width = |s: &str| {
             let run = TextRun {
                 len: s.len(),
@@ -725,12 +791,17 @@ fn preview_width_uses_shaped_lines(cx: &mut TestAppContext) {
                 .shape_line(s.to_owned().into(), size, &[run], None)
                 .width
         };
-        let row = text
-            .lines()
-            .nth(lines.widest.expect("measured line"))
-            .expect("row");
-        assert!(text.lines().all(|s| width(s) <= width(row)));
-        assert_eq!(lines.row(161), 1);
+        let mut rebuilt = String::new();
+        for (i, &start) in lines.starts.iter().enumerate() {
+            let end = lines.starts.get(i + 1).copied().unwrap_or(text.len());
+            let row = &text[start..end];
+            assert!(width(row.trim_end_matches('\n')) <= px(157.), "{row:?}");
+            rebuilt.push_str(row);
+        }
+        assert_eq!(rebuilt, text);
+        let next = lines.row(161);
+        assert!(next > 1);
+        assert_eq!(lines.starts[next], 161);
         let preview = Preview {
             text: text.clone().into(),
             file_name: "report.txt".into(),
@@ -749,8 +820,16 @@ fn preview_width_uses_shaped_lines(cx: &mut TestAppContext) {
                 },
             ]),
         };
-        assert_eq!(lines.active(&preview, 0), 0);
-        assert_eq!(lines.active(&preview, 1), 1);
+        let position = preview::Position::default();
+        assert_eq!(lines.active(&preview, &position), 0);
+        let scroll = gpui::UniformListScrollHandle::new();
+        position.jump(1, next, &scroll);
+        position.visible(0);
+        assert_eq!(lines.active(&preview, &position), 1);
+        position.visible(1);
+        assert_eq!(lines.active(&preview, &position), 0);
+        position.visible(next);
+        assert_eq!(lines.active(&preview, &position), 1);
     });
 }
 
@@ -779,7 +858,11 @@ fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
             }
             let (fill, ink, muted) = preview::section_colors(p);
             assert_eq!(
-                footer::section_size(4096),
+                footer::file_size(49999),
+                t!("common.size_kb", value = 50).to_string()
+            );
+            assert_eq!(
+                footer::section_size(4000),
                 t!("common.size_kb", value = 4).to_string()
             );
             assert_eq!(
@@ -815,6 +898,14 @@ fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
                 let label = attachments::chip_label(&title, &offers, app);
                 assert!(label.contains("SOL") && label.contains(&time[..8]));
             }
+            let coin = "XALPHA".repeat(12);
+            offers[0].title = format!("MoonTerminal - {coin} - 2026-12-27 11:06:27.123");
+            offers[1].title = format!("MoonTerminal - {coin} - 2026-12-27 11:06:27.456");
+            let chips = attachments::chip_names(&offers, app);
+            assert!(chips[0].0.ends_with(".123") && chips[1].0.ends_with(".456"));
+            offers[1].title = format!("MoonTerminal - {coin} - 2026-12-28 11:06:27.123");
+            let chips = attachments::chip_names(&offers, app);
+            assert!(chips[0].0.ends_with("12-27") && chips[1].0.ends_with("12-28"));
         });
     }
 }

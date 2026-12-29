@@ -724,3 +724,5 @@ local_core.name_demo: es tr pt vi
 # "min" is the abbreviation of the minute in Spanish and Portuguese too.
 backtest_conditions.minutes: es pt
 backtest_conditions.shortest_unit: es pt
+# Byte abbreviation in the report file index.
+problem_report.bytes: es tr pt vi zh

@@ -39,13 +39,13 @@ fn unsupported(d: &Draft) -> Option<&NoPicture> {
 fn trade_title(name: &str) -> Option<(&str, &str)> {
     let (coin, stamp) = name.strip_prefix("MoonTerminal - ")?.rsplit_once(" - ")?;
     let (_, time) = stamp.rsplit_once(' ')?;
-    time.contains(':').then_some((coin, time))
+    time.contains(':').then_some((coin, stamp))
 }
 
 /// Only multiple deals for the same coin need a closing timestamp.
 pub(super) fn chip_label(name: &str, offers: &[super::super::model::Offer], cx: &App) -> String {
     let measure = |s: &str| design::ui_text_width_zoomed(cx, s, 13., 500., false);
-    if let Some((coin, time)) = trade_title(name) {
+    if let Some((coin, stamp)) = trade_title(name) {
         if offers
             .iter()
             .filter(|o| trade_title(&o.title).is_some_and(|(other, _)| other == coin))
@@ -54,12 +54,27 @@ pub(super) fn chip_label(name: &str, offers: &[super::super::model::Offer], cx: 
         {
             return design::fit_text(&t!("problem_report.deal", coin = coin), 116., measure).0;
         }
-        let time = if measure(&format!("{coin} · {time}")) > 116. {
-            time.split_once('.').map_or(time, |(seconds, _)| seconds)
-        } else {
-            time
-        };
-        let suffix = format!(" · {time}");
+        let (date, time) = stamp.rsplit_once(' ').unwrap_or_default();
+        let seconds = time.split('.').next().unwrap_or(time);
+        let mut precision = seconds;
+        for other in offers.iter().filter_map(|o| trade_title(&o.title)) {
+            if other.0 != coin || other.1 == stamp {
+                continue;
+            }
+            if let Some((other_date, other_time)) = other.1.rsplit_once(' ')
+                && other_time.split('.').next() == Some(seconds)
+            {
+                if date != other_date {
+                    precision = date;
+                    break;
+                }
+                precision = time;
+            }
+        }
+        let suffix = format!(" · {precision}");
+        if measure(&suffix) >= 116. {
+            return precision.to_owned();
+        }
         let (short, _) = design::fit_text(coin, (116. - measure(&suffix)).max(1.), measure);
         return format!("{short}{suffix}");
     }
@@ -179,6 +194,7 @@ impl Report {
                         let active = d.included.len() > 1 && d.current == Some(shot);
                         div()
                             .id(("report-chip-host", i))
+                            .when(!available, |chip| chip.opacity(0.55))
                             .flex_none()
                             .h(px(28.))
                             .whitespace_nowrap()
@@ -246,6 +262,7 @@ impl Report {
         &self,
         d: &Draft,
         width: f32,
+        focused: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let p = MoonPalette::active(cx);
@@ -254,7 +271,14 @@ impl Report {
             (!d.offered && !d.failed) || d.current.is_some_and(|s| picture(d, s).is_none());
         let frame = has_frame(d, self.platform);
         let heading = caption(t!("problem_report.picture").to_string())
-            .child(div().flex_1())
+            .when(width < 420. && d.current.is_some(), |r| {
+                r.h(px(44.)).flex_wrap()
+            })
+            .child(
+                div()
+                    .when(width < 420., |s| s.w_full().h(px(0.)))
+                    .when(width >= 420., |s| s.flex_1()),
+            )
             .when(d.current.is_some(), |r| {
                 r.child(
                     link("report-retake", t!("problem_report.retake").to_string(), cx)
@@ -266,6 +290,7 @@ impl Report {
                 )
                 .child(
                     link("report-remove", t!("problem_report.remove").to_string(), cx)
+                        .padding_x(0.)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.session.borrow_mut().draft.remove();
                             cx.notify();
@@ -274,11 +299,19 @@ impl Report {
                 )
             });
         let stack = width < 40. + 410. + 12. + 158.;
-        let mut area = row().h(px(if frame { 240. } else { 40. })).gap(px(12.));
+        let hero_width = (width - 40.).clamp(1., 410.);
+        let hero_height = if frame {
+            240. * hero_width / 410.
+        } else if width < 420. {
+            78.
+        } else {
+            40.
+        };
+        let mut area = row().h(px(hero_height)).gap(px(12.));
         let mut hero = div()
             .id("report-frame")
             .h_full()
-            .when(frame, |hero| hero.w(px(410.)).flex_none())
+            .when(frame, |hero| hero.w(px(hero_width)).flex_none())
             .when(!frame, |hero| hero.flex_1())
             .min_w_0()
             .flex()
@@ -299,13 +332,17 @@ impl Report {
         {
             hero = hero
                 .relative()
+                .group("report-hero")
+                .track_focus(&self.picture_focus)
                 .child(image)
                 .child(
                     div()
                         .absolute()
                         .top(px(8.))
                         .right(px(8.))
-                        .p(px(4.))
+                        .opacity(if focused { 1. } else { 0. })
+                        .group_hover("report-hero", |s| s.opacity(1.))
+                        .p(px(6.))
                         .rounded(px(4.))
                         .bg(moon(p.shell_high))
                         .child(icon("icons/maximize.svg", p.text)),
@@ -327,58 +364,76 @@ impl Report {
                 .px(px(10.))
                 .gap(px(10.))
                 .text_color(moon(readable(p.text_muted, p.gutter)))
-                .when(frame, |r| r.flex_col())
+                .when(frame || width < 420., |r| r.flex_col())
                 .when(!frame, |r| r.justify_start())
                 .child(div().min_w_0().child(message))
                 .when(!unavailable && d.offered, |r| {
-                    r.when(!frame, |r| r.child(div().flex_1())).child(
-                        MoonButton::new("report-restore")
-                            .size(MoonButtonSize::Custom {
-                                height: button_height(cx, 26., 16.),
-                                radius: 5.,
-                                font_size: design::body_font_base(cx, -1.),
-                                line_height: 16.,
-                                gap: 6.,
-                            })
-                            .mono(false)
-                            .tab_stop(true)
-                            .label(
-                                if d.dropped.is_some() {
-                                    t!("problem_report.restore")
-                                } else {
-                                    t!("problem_report.take")
-                                }
-                                .to_string(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let mut state = this.session.borrow_mut();
-                                let draft = &mut state.draft;
-                                if let Some(shot) = draft.dropped {
-                                    draft.select(shot);
-                                } else {
-                                    draft.retake();
-                                }
-                                cx.notify();
-                            }))
-                            .render(),
-                    )
+                    r.when(!frame && width >= 420., |r| r.child(div().flex_1()))
+                        .child(
+                            MoonButton::new("report-restore")
+                                .padding_x(10.)
+                                .size(MoonButtonSize::Custom {
+                                    height: button_height(cx, 26., 16.),
+                                    radius: 5.,
+                                    font_size: design::body_font_base(cx, -1.),
+                                    line_height: 16.,
+                                    gap: 6.,
+                                })
+                                .mono(false)
+                                .tab_stop(true)
+                                .label(
+                                    if d.dropped.is_some() {
+                                        t!("problem_report.restore")
+                                    } else {
+                                        t!("problem_report.take")
+                                    }
+                                    .to_string(),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let mut state = this.session.borrow_mut();
+                                    let draft = &mut state.draft;
+                                    if let Some(shot) = draft.dropped {
+                                        draft.select(shot);
+                                    } else {
+                                        draft.retake();
+                                    }
+                                    cx.notify();
+                                }))
+                                .render(),
+                        )
                 });
         }
         area = area.child(hero);
         if frame && !stack && !d.offers.is_empty() {
             area = area.child(self.chips(d, cx));
         }
-        div().flex_none().child(heading).child(area).when(
-            stack && frame && !d.offers.is_empty(),
-            |r| {
+        let refusal = d
+            .current
+            .and_then(|id| d.offers.iter().find(|o| o.shot == id))
+            .and_then(|o| o.retake.as_ref());
+        div()
+            .flex_none()
+            .child(heading)
+            .child(area)
+            .when_some(refusal, |r, error| {
+                r.child(
+                    row()
+                        .gap(px(6.))
+                        .mt(px(6.))
+                        .text_color(moon(p.text))
+                        .debug_selector(|| "report-retake-refusal".into())
+                        .child(icon("icons/triangle-alert.svg", p.amber))
+                        .child(div().min_w_0().truncate().child(reason(error))),
+                )
+            })
+            .when(stack && frame && !d.offers.is_empty(), |r| {
                 r.child(
                     div()
                         .mt(px(6.))
                         .h(px((d.offers.len().min(7) * 34 - 6) as f32))
                         .child(self.chips(d, cx)),
                 )
-            },
-        )
+            })
     }
 
     /// An auxiliary image has no lifetime beyond the report that owns it.
@@ -464,18 +519,8 @@ fn selected(d: &Draft, shot: Shot) -> Option<std::sync::Arc<RenderImage>> {
         .map(|p| p.shown.clone())
 }
 
-/// Mount the real image viewer directly in a nonactivating snapshot client.
 #[cfg(all(test, windows))]
-pub(super) fn snapshot_viewer(session: Session, shot: Shot, app: &mut App) -> AnyView {
-    let image = selected(&session.borrow().draft, shot).expect("included test shot");
-    app.new(|cx| Enlargement {
-        focus: cx.focus_handle(),
-        image,
-        session,
-        shot,
-    })
-    .into()
-}
+pub(super) mod tests;
 
 /// The image stays in the editor's atlas lease for as long as it remains current.
 struct Enlargement {

@@ -1548,6 +1548,17 @@ impl RenderOnce for FaultCard {
             }
         });
         let send = MoonButton::new("core-status-report")
+            .outline()
+            .mono(false)
+            .size(moon_ui::MoonButtonSize::Custom {
+                height: 28. - (design::fit_h_value(cx, 16., 16., 0.) - 16.).max(0.),
+                radius: 5.,
+                font_size: design::body_font_base(cx, -1.),
+                line_height: 16.,
+                gap: 6.,
+            })
+            .padding_x(10.)
+            .icon(crate::problem_report::REPORT_ICON)
             .tab_stop(true)
             .label(t!("problem_report.report").to_string())
             .on_click(move |_, window, cx| {
@@ -1575,22 +1586,11 @@ impl RenderOnce for FaultCard {
                             .child(self.body),
                     )
                     .child(
-                        h_flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_2()
-                            .justify_end()
-                            .child(
-                                img(crate::problem_report::front::icon(
-                                    MoonPalette::active(cx).text_soft,
-                                ))
-                                .size(px(15.)),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| "fault-report-action".into())
-                                    .child(send),
-                            ),
+                        h_flex().flex_none().items_center().child(
+                            div()
+                                .debug_selector(|| "fault-report-action".into())
+                                .child(send),
+                        ),
                     ),
             )
     }
