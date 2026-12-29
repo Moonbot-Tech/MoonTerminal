@@ -360,9 +360,12 @@ Runtime state is deliberately separated from layout:
 Classic keeps its previous semantics in full. Local panel filters and singleton-window filters remain
 their own and are not rewritten on Auto entry. The
 `active_trade_core_by_group` map is also unchanged: the live core selected in Auto only temporarily becomes
-`active_trade_core`, and Overview uses the saved Classic core or the previous fallback. Therefore
-manual commands always have one core and Overview does not turn them into a broadcast; header/chart
-producers in Auto do not write the temporary choice back into Classic.
+`active_trade_core`, and Overview uses the saved Classic core or the previous fallback.
+Header and chart controls in Auto never write the temporary choice back into Classic.
+Overview does not turn a single-core command into a broadcast. In a group window, **Cancel All Buys**
+requires a selected core in Auto. In Overview it cancels nothing and shows one prompt per press
+to select a core. A detached chart still targets its own core. **Cancel buys in all bots** still
+addresses every connected core, including in Overview.
 
 For a group panel the effective scope is computed at read time:
 
