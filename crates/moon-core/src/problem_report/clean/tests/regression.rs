@@ -623,6 +623,34 @@ fn private_currency_names_keep_their_unit_role() {
     }
 }
 
+/// A currency-shaped prefix must not suppress inspection of the rest of a password.
+#[test]
+fn private_units_require_complete_amounts() {
+    let mut cleaner = Cleaner::new(KnownValues {
+        panel_labels: vec!["EUR".into()],
+        ..Default::default()
+    })
+    .unwrap();
+    for token in [
+        "EUR42Sunrise!",
+        "Sunrise42EUR!",
+        "EUR42kSunrise!",
+        "Sunrise42kEUR!",
+    ] {
+        let line = format!("login password {token}");
+        assert_eq!(cleaner.words(&line), "login <скрыто>", "{line}");
+        assert_eq!(cleaner.quote(&line), "login <скрыто>", "{line}");
+        for source in [Source::Core, Source::Own] {
+            let log = cleaner.log(&format!("{line}\n"), source);
+            assert_eq!(log.dropped, 1, "{line}");
+            assert!(log.text.is_empty());
+        }
+    }
+    for amount in ["EUR42", "42EUR", "EUR1.5k", "1.5kEUR"] {
+        check(&mut cleaner, amount, "<сумма>", &["EUR"]);
+    }
+}
+
 /// Only catalogue tickers depend on the distinction between prose and diagnostics.
 #[test]
 fn lowercase_currencies_and_tickers() {

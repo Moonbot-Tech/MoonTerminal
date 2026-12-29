@@ -25,6 +25,48 @@ fn values() -> KnownValues {
     }
 }
 
+/// A cached label belongs to the event even when a new name has the same spelling.
+#[test]
+fn cached_aliases_survive_a_rename_but_raw_names_do_not() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let first = cleaner.log("core 2 «CORE_B» lost connection SilverFinch\n", Source::Own);
+    assert_eq!(first.text, "Ядро 2 lost connection SilverFinch\n");
+    let aliases = [
+        "Ядро 2",
+        "Ядро ?",
+        "Ядро ?1",
+        "Стратегия 55",
+        "стратегия 55",
+        "стратегия ?",
+        "группа",
+        "свой пресет",
+        "<адрес>",
+        "<сумма>",
+        "<Стратегия 55>",
+    ];
+    let mut changed = values();
+    changed.cores[0].1 = "Ядро 2".into();
+    changed.panel_labels = aliases[1..].iter().map(|s| s.to_string()).collect();
+    changed.strategies.push((1, 7, "SilverFinch".into()));
+    cleaner.refresh(changed).unwrap();
+    assert_eq!(cleaner.log("Ядро 2\n", Source::Own).text, "Ядро 1\n");
+    assert_eq!(
+        cleaner
+            .recheck_record(first.text.trim_end(), Source::Own)
+            .as_deref(),
+        Some("Ядро 2 lost connection Стратегия 7")
+    );
+    for source in [Source::Own, Source::Core] {
+        for alias in aliases {
+            let row = format!("{alias} | SilverFinch");
+            let expected = format!("{alias} | Стратегия 7");
+            let checked = cleaner.recheck_record(&row, source).unwrap();
+            assert_eq!(checked, expected);
+            assert_eq!(cleaner.recheck_record(&checked, source).unwrap(), expected);
+        }
+    }
+}
+
 /// A second pass must never reinterpret the aliases or consume extra diagnostics.
 fn words(cleaner: &mut Cleaner, examples: &[(&str, &str)]) {
     for &(input, expected) in examples {

@@ -324,11 +324,12 @@ impl Pending<String> {
 impl LogBlock {
     /// Reject a suspect row without losing unrelated evidence. The source's last observed
     /// timestamp and omission intervals describe the original read, not the retained subset.
-    pub fn recheck(&mut self, mut clean: impl FnMut(&str) -> Option<String>) {
+    pub fn recheck(&mut self, cleaner: &mut super::super::clean::Cleaner) {
         let before = self.records.len();
         let mut tail = self.notes.memory_is_tail;
+        let source = self.source.into();
         self.records.retain_mut(|row| {
-            if let Some(text) = clean(&row.text) {
+            if let Some(text) = cleaner.recheck_record(&row.text, source) {
                 row.text = text;
                 true
             } else {

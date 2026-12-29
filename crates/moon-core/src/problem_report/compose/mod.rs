@@ -70,11 +70,7 @@ impl Report {
 
 /// Adapt the collector's complete TSV record (without LF) to the cleaner's framed input.
 pub fn clean_record(cleaner: &mut Cleaner, source: logs::Source, line: &str) -> Option<String> {
-    let source = match source {
-        logs::Source::Terminal => clean::Source::Own,
-        logs::Source::Core(_) => clean::Source::Core,
-    };
-    let mut result = cleaner.log(&format!("{line}\n"), source);
+    let mut result = cleaner.log(&format!("{line}\n"), clean::Source::from(source));
     if result.dropped != 0 {
         return None;
     }

@@ -218,7 +218,8 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
         notes: Default::default(),
         records: vec![CleanRecord {
             at_ms: at,
-            text: "11:00:00.000\tINFO\tapp\tfinished section SilverFinch size=<сумма>".into(),
+            text: "11:00:00.000\tINFO\tapp\tЯдро 2 finished section SilverFinch size=<сумма>"
+                .into(),
             dropped_bytes: 0,
             memory: false,
             receipt: false,
@@ -240,6 +241,7 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     assert!(file.text.contains("SilverFinch"));
     let changed = || {
         Some(Some(KnownValues {
+            cores: vec![(1, "Ядро 2".into())],
             strategies: vec![(1, 7, "SilverFinch".into())],
             ..Default::default()
         }))
@@ -249,7 +251,7 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     draft.compose(&mut cleaner, &[]).unwrap();
     let updated = &draft.preview.as_ref().unwrap().text;
     assert!(!updated.contains("SilverFinch"));
-    assert!(updated.contains("finished section Стратегия 7 size=<сумма>"));
+    assert!(updated.contains("Ядро 2 finished section Стратегия 7 size=<сумма>"));
     draft.accept_logs(vec![retained.clone()], &mut cleaner);
     draft.compose(&mut cleaner, &[]).unwrap();
     assert!(!draft.preview.as_ref().unwrap().text.contains("SilverFinch"));

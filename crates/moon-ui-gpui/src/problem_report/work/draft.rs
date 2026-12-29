@@ -226,8 +226,7 @@ impl Draft<'_> {
     /// Reinspect each cached row and let the collector account for individual refusals.
     fn clean_logs(&mut self, cleaner: &mut Cleaner) {
         for block in &mut self.logs {
-            let source = block.source;
-            block.recheck(|text| compose::clean_record(cleaner, source, text));
+            block.recheck(cleaner);
         }
     }
 

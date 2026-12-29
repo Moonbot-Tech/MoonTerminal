@@ -63,6 +63,20 @@ pub(super) const ORDINARY_UNITS: &[&str] = &[
 /// Report aliases and sink markers that angle brackets cannot turn into strategies.
 pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+)>";
 
+// The unbracketed forms are shared by the writers, resolved fields and cached log rows.
+pub(super) const CORE_WORD: &str = "Ядро";
+pub(super) const STRATEGY_WORD: &str = "Стратегия";
+pub(super) const STRATEGY_LABEL: &str = "стратегия";
+pub(super) const GROUP_ALIAS: &str = "группа";
+pub(super) const PRESET_ALIAS: &str = "свой пресет";
+
+/// Include ambiguous and report-local numbers as well as configured identities.
+pub(super) fn bare_aliases() -> String {
+    format!(
+        r"(?:(?:{CORE_WORD}|{STRATEGY_WORD}|{STRATEGY_LABEL}) (?:\?[0-9]*|[0-9]+)|{GROUP_ALIAS}|{PRESET_ALIAS})"
+    )
+}
+
 /// Only paths rooted at workspace crates have diagnostic provenance in ordinary text.
 pub(super) const CRATES: &[&str] = &[
     "moonterminal",

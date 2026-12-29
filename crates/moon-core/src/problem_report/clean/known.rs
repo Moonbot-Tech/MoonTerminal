@@ -6,7 +6,10 @@ use std::fmt;
 use regex::{Regex, RegexBuilder};
 
 use super::record::Record;
-use super::vocabulary::{CRATES, Kind, diagnostic_word, kind};
+use super::vocabulary::{
+    CORE_WORD, CRATES, GROUP_ALIAS, Kind, PRESET_ALIAS, STRATEGY_LABEL, STRATEGY_WORD,
+    diagnostic_word, kind,
+};
 
 /// Plain data collected for one report. Never serialize or log the contents.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -195,7 +198,10 @@ impl Known {
         for (name, identity) in &known.core_names {
             add(
                 name.clone(),
-                identity.map_or_else(|| "Ядро ?".into(), |uid| format!("Ядро {uid}")),
+                identity.map_or_else(
+                    || format!("{CORE_WORD} ?"),
+                    |uid| format!("{CORE_WORD} {uid}"),
+                ),
             );
         }
         for (uid, id, name) in &input.strategies {
@@ -219,9 +225,9 @@ impl Known {
             add(name.clone(), strategy(*identity));
         }
         for (names, alias) in [
-            (input.groups, "группа"),
-            (input.own_presets, "свой пресет"),
-            (input.workspaces, "группа"),
+            (input.groups, GROUP_ALIAS),
+            (input.own_presets, PRESET_ALIAS),
+            (input.workspaces, GROUP_ALIAS),
             (input.panel_labels, "<имя>"),
             (input.servers, "<адрес>"),
             (input.hosts, "<адрес>"),
@@ -260,13 +266,14 @@ impl Known {
                 r"(?i)\b{{start-half}}(?:{alternatives})\b{{end-half}}"
             ))?;
         }
-        // Digit adjacency suppresses a word boundary. Capture the name alone,
-        // leaving the number and scale for the same amount grammar as spaced units.
+        // A unit slot inside an unrelated token would split it before password
+        // inspection. Match a complete amount but capture only the private name.
         let units: Vec<_> = keys.iter().copied().filter(|key| unit_name(key)).collect();
         if !units.is_empty() {
             let unit = alternatives(&units, 0, 32);
+            let number = super::shapes::NUMBER;
             known.glued_units = compile(format!(
-                r"(?i)\b{{start-half}}({unit})[0-9]|[0-9][kкmм]?({unit})\b{{end-half}}"
+                r"(?i)\b{{start-half}}(?:({unit}){number}[kкmм]?|{number}[kкmм]?({unit}))\b{{end-half}}"
             ))?;
         }
         keys.retain(|key| known.strategies.contains_key(*key));
@@ -298,9 +305,9 @@ impl Known {
     /// A removed spelling and its numeric log label share one report-local number.
     pub fn core_alias(&self, identity: Option<u64>) -> String {
         match identity {
-            Some(uid) if self.cores.contains(&uid) => format!("Ядро {uid}"),
+            Some(uid) if self.cores.contains(&uid) => format!("{CORE_WORD} {uid}"),
             Some(uid) => self.history.removed_alias(uid),
-            None => "Ядро ?".into(),
+            None => format!("{CORE_WORD} ?"),
         }
     }
 
@@ -387,6 +394,19 @@ impl Known {
             record.edit(|text, out| {
                 let mut names = pattern.find_iter(text).peekable();
                 for parts in units.captures_iter(text) {
+                    // A sign can only be part of the parsed number. Do not restart
+                    // inside a signed token or accept a shorter decimal prefix.
+                    let whole = parts.get(0).expect("complete amount match");
+                    let left = &text[..whole.start()];
+                    let right = &text[whole.end()..];
+                    if left.ends_with(['+', '-', '−', '/', '.'])
+                        || right.starts_with(['+', '-', '−', '/'])
+                        || right
+                            .strip_prefix('.')
+                            .is_some_and(|tail| tail.starts_with(super::word))
+                    {
+                        continue;
+                    }
                     let Some(unit) = parts.get(1).or_else(|| parts.get(2)) else {
                         continue;
                     };
@@ -453,7 +473,7 @@ impl Known {
                     .flatten();
                 // A free heading must not become a Russian field on the next export.
                 let heading =
-                    (header && class.is_none() && matches!(alias, "группа" | "свой пресет"))
+                    (header && class.is_none() && matches!(alias, GROUP_ALIAS | PRESET_ALIAS))
                         .then(|| format!("<{alias}>"));
                 let alias = heading.as_deref().unwrap_or(alias);
                 // BTC can also be a private strategy name before any markets have arrived.
@@ -496,7 +516,10 @@ fn workspace_segment(mut before: &str, name: &str, after: &str) -> bool {
 
 /// Standalone names use the report's capitalized form, labels have their own grammar.
 fn strategy(identity: Option<(u64, u64)>) -> String {
-    identity.map_or_else(|| "стратегия ?".into(), |(_, id)| format!("Стратегия {id}"))
+    identity.map_or_else(
+        || format!("{STRATEGY_LABEL} ?"),
+        |(_, id)| format!("{STRATEGY_WORD} {id}"),
+    )
 }
 
 /// A private label may consume the currency on either edge of a longer name.

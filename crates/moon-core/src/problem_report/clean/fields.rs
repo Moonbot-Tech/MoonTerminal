@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::record::{LABEL, MASK, Record, UNIT};
-use super::vocabulary::{Kind, SUFFIXES, kind};
+use super::vocabulary::{GROUP_ALIAS, Kind, PRESET_ALIAS, STRATEGY_LABEL, SUFFIXES, kind};
 use super::{Cleaner, fixed, word};
 
 /// A header of any class, including innocuous fields that terminate preceding values.
@@ -321,8 +321,9 @@ fn looks_like_path(value: &str) -> bool {
 fn resolved(value: &str, kind: Kind) -> Option<&str> {
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         fixed(&format!(
-            r"^(?:[\x00-\x02]|{}|(?:Ядро|[Сс]тратегия) (?:\?[0-9]*|[0-9]+)|группа|свой пресет|(?i:none|true|false)|\?|[0-9]+)",
-            super::vocabulary::PLACEHOLDER
+            r"^(?:[\x00-\x02]|{}|{}|(?i:none|true|false)|\?|[0-9]+)",
+            super::vocabulary::PLACEHOLDER,
+            super::vocabulary::bare_aliases()
         ))
     });
     let head = PREFIX.find(value)?.as_str();
@@ -397,7 +398,7 @@ impl Cleaner {
                         let alias = if kind == Kind::Core {
                             self.core_number(head)
                         } else {
-                            format!("стратегия {head}")
+                            format!("{STRATEGY_LABEL} {head}")
                         };
                         out.hide(span.start..span.start + head.len(), &alias);
                     }
@@ -418,11 +419,11 @@ impl Cleaner {
                 let alias = match kind {
                     Kind::Core => self.known.core(value),
                     Kind::Strategy => self.known.strategy(value),
-                    Kind::Group => "группа".into(),
+                    Kind::Group => GROUP_ALIAS.into(),
                     Kind::Preset if self.known.shipped.contains(&value.to_lowercase()) => {
                         value.into()
                     }
-                    Kind::Preset => "свой пресет".into(),
+                    Kind::Preset => PRESET_ALIAS.into(),
                     Kind::Name => "<имя>".into(),
                     Kind::Address => "<адрес>".into(),
                     Kind::Path => "<путь>".into(),

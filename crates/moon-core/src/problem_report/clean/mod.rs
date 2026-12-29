@@ -9,6 +9,7 @@ use regex::Regex;
 use known::Known;
 pub use known::KnownValues;
 use record::Record;
+use vocabulary::CORE_WORD;
 
 mod angles;
 mod fields;
@@ -28,6 +29,16 @@ mod tests;
 pub enum Source {
     Own,
     Core,
+}
+
+impl From<super::logs::Source> for Source {
+    /// Keep the origin of a collector row identical on its first and later inspections.
+    fn from(source: super::logs::Source) -> Self {
+        match source {
+            super::logs::Source::Terminal => Self::Own,
+            super::logs::Source::Core(_) => Self::Core,
+        }
+    }
 }
 
 /// Complete surviving records, including their line endings, and count of omitted records.
@@ -50,7 +61,7 @@ impl MaskHistory {
     fn removed_alias(&self, uid: u64) -> String {
         let mut gone = self.removed.lock().unwrap_or_else(|e| e.into_inner());
         let next = gone.len() + 1;
-        format!("Ядро ?{}", gone.entry(uid).or_insert(next))
+        format!("{CORE_WORD} ?{}", gone.entry(uid).or_insert(next))
     }
 }
 
@@ -101,19 +112,19 @@ impl Cleaner {
 
     /// Keep the trader's text readable, visibly marking suspicious fragments.
     pub fn words(&mut self, text: &str) -> String {
-        self.clean(text, None, false, true)
+        self.clean(Record::new(text), None, false, true)
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
     /// Quoted diagnostics use the same currency and ticker rules as logs.
     pub fn quote(&mut self, text: &str) -> String {
-        self.clean(text, None, false, false)
+        self.clean(Record::new(text), None, false, false)
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
     /// Clean a code place or a stack frame that `crash_text` has already validated.
     pub fn code(&mut self, text: &str) -> String {
-        self.clean(text, None, true, false)
+        self.clean(Record::new(text), None, true, false)
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
@@ -141,7 +152,7 @@ impl Cleaner {
                 continue;
             };
             let body = line.strip_suffix('\r').unwrap_or(line);
-            if let Some(clean) = self.clean(body, Some(source), false, false) {
+            if let Some(clean) = self.clean(Record::new(body), Some(source), false, false) {
                 result.text.push_str(&clean);
                 result.text.push_str(&record[body.len()..]);
             } else {
@@ -151,15 +162,33 @@ impl Cleaner {
         result
     }
 
+    /// Only cached records contain trusted aliases. Restore them to slots before
+    /// the new vocabulary can confuse a recorded identity with a later name.
+    pub(super) fn recheck_record(&mut self, text: &str, source: Source) -> Option<String> {
+        static ALIASES: LazyLock<Regex> = LazyLock::new(|| {
+            fixed(&format!(
+                r"{}|\b{{start-half}}{}\b{{end-half}}",
+                vocabulary::PLACEHOLDER,
+                vocabulary::bare_aliases()
+            ))
+        });
+        let mut record = Record::new(text);
+        record.edit(|text, out| {
+            for alias in ALIASES.find_iter(text) {
+                out.hide(alias.range(), alias.as_str());
+            }
+        });
+        self.clean(record, Some(source), false, false)
+    }
+
     /// Work on the whole record so a newline or nested label cannot expose half a key.
     fn clean(
         &mut self,
-        text: &str,
+        mut record: Record,
         source: Option<Source>,
         code: bool,
         prose: bool,
     ) -> Option<String> {
-        let mut record = Record::new(text);
         secrets::hide(&mut record, &self.secrets);
         self.labels(&mut record);
         if !code {
@@ -175,7 +204,7 @@ impl Cleaner {
     /// Removed cores receive a stable local ordinal, never an invented configured uid.
     fn core_number(&self, digits: &str) -> String {
         let Ok(uid) = digits.parse::<u64>() else {
-            return "Ядро ?".into();
+            return format!("{CORE_WORD} ?");
         };
         self.known.core_alias(Some(uid))
     }

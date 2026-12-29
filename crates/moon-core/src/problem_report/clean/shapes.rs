@@ -306,7 +306,7 @@ fn keys(record: &mut Record) {
 }
 
 /// Share the grouping and decimal grammar between labelled and free amounts.
-const NUMBER: &str = r"[+−-]?[0-9]+(?:(?:[.,]|[^\S\r\n]+)[0-9]+)*(?:[eE][+-]?[0-9]+)?";
+pub(super) const NUMBER: &str = r"[+−-]?[0-9]+(?:(?:[.,]|[^\S\r\n]+)[0-9]+)*(?:[eE][+-]?[0-9]+)?";
 
 /// Match the horizontal whitespace in NUMBER without joining two log lines.
 fn gap(c: char) -> bool {
