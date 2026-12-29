@@ -116,7 +116,7 @@ fn panel_key(
     bindings: &moon_core::config::HotkeysConfig,
     typing: bool,
 ) -> bool {
-    if !matches!(kind, ReportWindow::Panel | ReportWindow::NotYet) {
+    if kind != ReportWindow::Panel {
         return false;
     }
     // The interceptor precedes the input's action bindings, including alternate paste and word moves.

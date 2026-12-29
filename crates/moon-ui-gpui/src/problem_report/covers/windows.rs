@@ -14,7 +14,6 @@ pub enum ReportWindow {
     Panel,
     Chart,
     Trade,
-    NotYet,
     Never,
 }
 
@@ -151,6 +150,18 @@ pub(crate) enum Host<'a> {
     Trade,
 }
 
+/// A singleton tool must never certify a different window of the same kind.
+fn owns_tool(backend: &Backend, host: &Host<'_>, handle: AnyWindowHandle) -> bool {
+    let owner = match host {
+        Host::Analytics => backend.analytics_window,
+        Host::ProfitMonitor => backend.profit_monitor_window,
+        Host::Screener => backend.screener_window,
+        Host::Strategies => backend.strategies_window,
+        Host::Group(_) | Host::Panel(_) | Host::Chart | Host::Trade => return false,
+    };
+    owner.is_some_and(|window| window.window_id() == handle.window_id())
+}
+
 /// Check each armed draw against the registered owner and the live content. The chart pass
 /// and deferred paint can still invalidate the union after this decision.
 pub(crate) fn host_stamp(
@@ -168,32 +179,7 @@ pub(crate) fn host_stamp(
         _ if unwrapped_layer(window, cx) => Some(Refusal::UnwrappedLayer),
         (ReportWindow::Group, Host::Group(dock)) => inspect_dock(dock.read(cx), cx),
         (ReportWindow::Panel, Host::Panel(name)) => unproven(name),
-        (ReportWindow::Panel, Host::Screener)
-            if backend
-                .read(cx)
-                .screener_window
-                .is_some_and(|w| w.window_id() == handle.window_id()) =>
-        {
-            None
-        }
-        (ReportWindow::Panel, Host::ProfitMonitor)
-            if backend
-                .read(cx)
-                .profit_monitor_window
-                .is_some_and(|w| w.window_id() == handle.window_id()) =>
-        {
-            None
-        }
-        // A singleton tool must never certify a dock panel with the same persistence name.
-        (ReportWindow::Panel, Host::Strategies)
-            if backend
-                .read(cx)
-                .strategies_window
-                .is_some_and(|handle| handle.window_id() == window.window_handle().window_id()) =>
-        {
-            None
-        }
-        (ReportWindow::Panel, Host::Analytics) => None,
+        (ReportWindow::Panel, host) if owns_tool(backend.read(cx), &host, handle) => None,
         (ReportWindow::Chart, Host::Chart) => unproven("ChartTabs"),
         (ReportWindow::Trade, Host::Trade) => None,
         _ => Some(Refusal::WrongWindow),
