@@ -642,6 +642,16 @@ impl Shell {
                 });
                 true
             }
+            // Overview has no single owner. The group's fallback can still be the MANUAL core.
+            HotkeyAction::CancelAllBuys if self.backend.read(cx).is_auto_overview_scope(&group) => {
+                if !press.repeat {
+                    crate::hotkeys::warn_in_active_window(
+                        cx,
+                        rust_i18n::t!("hotkeys.cancel_all_buys_no_core").to_string(),
+                    );
+                }
+                true
+            }
             other => {
                 let target = if other.addresses_market() {
                     let (own, authority) = self.backend.read(cx).window_aim(&group);

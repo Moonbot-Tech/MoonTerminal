@@ -60,6 +60,7 @@ hotkeys.panic_sell_hint: "Bật Panic Sell cho mọi lệnh thoát đang hoạt 
 hotkeys.panic_sell_one: "Panic Sell One"
 hotkeys.panic_sell_one_hint: "Gửi lệnh thị trường để đóng vị thế của coin này. Phím mặc định của Moonbot Classic là Alt+5."
 hotkeys.cancel_all_buys: "Cancel All Buys"
+hotkeys.cancel_all_buys_no_core: "Chưa chọn core trong “Tổng hợp đầy đủ” nên không có lệnh nào bị hủy. Hãy chọn một core."
 hotkeys.cancel_all_buys_hint: "Hủy mọi lệnh vào Long và Short, kể cả lệnh chờ, trên tất cả cặp của bot đang chọn. Giữ nguyên lệnh của các bot khác. Phím mặc định của Moonbot Classic là Alt+A."
 hotkeys.cancel_all_buys_all_cores: "Cancel buys in all bots"
 hotkeys.cancel_all_buys_all_cores_hint: "Hủy mọi lệnh vào Long và Short, kể cả lệnh chờ, trên tất cả bot đã kết nối mà không cần xác nhận. Bỏ qua bot ngoại tuyến và giữ nguyên lệnh thoát. Dùng được ở các cửa sổ hỗ trợ phím giao dịch, trừ cửa sổ chi tiết giao dịch. Mặc định chưa gán phím."

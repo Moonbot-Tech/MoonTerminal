@@ -132,6 +132,89 @@ fn exits(s: &mut Stand, market: (CoreId, &str), allowed: bool) {
     }
 }
 
+/// Check the exact recipients at the session boundary and return the notices for this press.
+fn cancel_buys(s: &mut Stand, action: HotkeyAction, repeat: bool, cores: &[CoreId]) -> Vec<String> {
+    take_sent_core_commands();
+    WARNED.take();
+    let press = HotkeyPress { repeat, key: None };
+    assert!(s.dispatch(action, press));
+    let sent = take_sent_core_commands();
+    assert_eq!(sent.len(), cores.len(), "{sent:?}");
+    for (request, core) in sent.iter().zip(cores) {
+        assert_eq!(request.core, *core);
+        assert_eq!(
+            request.command,
+            format!("CancelMarketBuys {{ market: {:?} }}", FIRST.1)
+        );
+    }
+    WARNED.take()
+}
+
+/// Falling back to MANUAL in Overview would cancel unseen orders. A detached chart still
+/// owns its core, and only the separate all-bots key may reach the whole fleet.
+#[test]
+fn cancel_all_buys_respects_the_window_scope() {
+    use HotkeyAction::{CancelAllBuys, CancelAllBuysAllCores};
+    with_cores(
+        concat!(
+            module_path!(),
+            "::cancel_all_buys_respects_the_window_scope"
+        ),
+        |app, backend| {
+            let mut s = pair(app, backend.clone());
+            let cores = [MAIN.0, FIRST.0, SECOND.0, THIRD.0];
+            event(&mut s, |b, _| {
+                for core in cores {
+                    let mut order = fixtures::order_row(0, &[]);
+                    order.filled = false;
+                    order.fill_pct = 0.;
+                    order.status = "BuySet".into();
+                    b.session
+                        .store_mut()
+                        .core_mut(core)
+                        .unwrap()
+                        .apply(moon_core::feed::FeedMsg::Orders(vec![order].into()));
+                }
+                b.set_active_trade_core(GROUP, THIRD.0);
+            });
+            assert!(cancel_buys(&mut s, CancelAllBuys, false, &[THIRD.0]).is_empty());
+            event(&mut s, |b, c| {
+                assert!(b.set_workspace_mode(GROUP, WorkspaceMode::AutoTrading, c));
+                assert!(b.is_auto_overview_scope(GROUP));
+                assert_eq!(b.active_trade_core(GROUP), Some(THIRD.0));
+            });
+            for repeat in [false, true, true, false] {
+                let warnings = cancel_buys(&mut s, CancelAllBuys, repeat, &[]);
+                if repeat {
+                    assert!(warnings.is_empty());
+                } else {
+                    assert_eq!(
+                        warnings,
+                        [rust_i18n::t!("hotkeys.cancel_all_buys_no_core").to_string()]
+                    );
+                }
+            }
+            assert!(cancel_buys(&mut s, CancelAllBuysAllCores, false, &cores).is_empty());
+            let (mut detached, _) = Stand::detached(app, backend, &[MAIN]);
+            assert!(cancel_buys(&mut detached, CancelAllBuys, false, &[MAIN.0]).is_empty());
+            rail(&mut s, SECOND.0);
+            assert!(cancel_buys(&mut s, CancelAllBuys, false, &[SECOND.0]).is_empty());
+            // Closing a chart can enqueue a relay reset on the next window update.
+            detached.close();
+            finish(s);
+
+            let empty = app.update(|cx| fixtures::backend(Vec::new(), cx));
+            let mut manual = Stand::group(app, empty);
+            take_sent_core_commands();
+            WARNED.take();
+            assert!(!manual.dispatch(CancelAllBuys, HotkeyPress::POINTER));
+            assert!(take_sent_core_commands().is_empty());
+            assert!(WARNED.take().is_empty());
+            manual.close();
+        },
+    );
+}
+
 /// A comparison leads the header and its exits must obey the same rail as Main.
 #[test]
 fn comparison_anchor_obeys_the_rail() {

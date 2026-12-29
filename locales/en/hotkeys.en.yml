@@ -60,6 +60,7 @@ hotkeys.panic_sell_hint: "Toggles Panic Sell for all active exit orders on this 
 hotkeys.panic_sell_one: "Panic Sell One"
 hotkeys.panic_sell_one_hint: "Sends a market order to close the position for this coin. Moonbot Classic defaults to Alt+5."
 hotkeys.cancel_all_buys: "Cancel All Buys"
+hotkeys.cancel_all_buys_no_core: "No core selected in Full summary. Nothing was cancelled. Select a core."
 hotkeys.cancel_all_buys_hint: "Cancels all Long and Short entries, including pending ones, across every pair in the active bot. Other bots keep their orders. Moonbot Classic defaults to Alt+A."
 hotkeys.cancel_all_buys_all_cores: "Cancel buys in all bots"
 hotkeys.cancel_all_buys_all_cores_hint: "Cancels all Long and Short entries, including pending ones, in every connected bot without confirmation. Skips offline bots and leaves exit orders in place. Works in windows that accept trading hotkeys, excluding the trade detail window. Unbound by default."

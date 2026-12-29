@@ -267,6 +267,13 @@ impl Stand {
     ) -> (Vec<(CoreId, String)>, Vec<String>) {
         AIMED.take();
         WARNED.take();
+        self.dispatch(action, press);
+        let aimed = AIMED.take().into_iter().map(|(_, market)| market).collect();
+        (aimed, WARNED.take())
+    }
+
+    /// Return whether the window consumed the press, including refusals that send no command.
+    fn dispatch(&mut self, action: HotkeyAction, press: HotkeyPress) -> bool {
         let keys = &self.keys;
         self.visual.update(|window, cx| match keys {
             Keys::Group(shell) => shell.update(cx, |shell, cx| {
@@ -275,9 +282,7 @@ impl Stand {
             Keys::Detached(host) => host.update(cx, |host, cx| {
                 host.dispatch_hotkey(action, press, window, cx)
             }),
-        });
-        let aimed = AIMED.take().into_iter().map(|(_, market)| market).collect();
-        (aimed, WARNED.take())
+        })
     }
 
     /// Every market key acts on `chart` and on nothing else.
