@@ -355,7 +355,7 @@ fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
                 .flex_none()
                 .items_end()
                 .gap(design::ui_px(cx, 4.0))
-                .child(
+                .child(crate::analytics::covered_figure(
                     div()
                         .debug_selector(|| layout::kpi_value("hero"))
                         .flex_none()
@@ -365,8 +365,8 @@ fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
                         .line_height(hero_size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, r.profit)))
-                        .child(crate::analytics::covered_pnl(value)),
-                )
+                        .child(value),
+                ))
                 .child(
                     div()
                         .debug_selector(|| layout::kpi_value("unit"))
@@ -515,8 +515,8 @@ fn tile(
                 .text_color(moon(p.text_soft))
                 .child(metric.label.clone()),
         )
-        .child(
-            div()
+        .child({
+            let figure = div()
                 .debug_selector(move || layout::kpi_value(name))
                 .flex_none()
                 .min_w(px(value_w))
@@ -525,12 +525,13 @@ fn tile(
                 .text_size(design::t_title(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(moon(metric.color))
-                .child(if matches!(name, "dd" | "avg") {
-                    crate::analytics::covered_pnl(metric.value.clone())
-                } else {
-                    metric.value.clone().into_any_element()
-                }),
-        )
+                .child(metric.value.clone());
+            if matches!(name, "dd" | "avg") {
+                crate::analytics::covered_figure(figure)
+            } else {
+                figure.into_any_element()
+            }
+        })
         .children(meter)
         .children(delta.map(|d| d.0.mt_auto().pt(design::ui_px(cx, 2.0))))
 }

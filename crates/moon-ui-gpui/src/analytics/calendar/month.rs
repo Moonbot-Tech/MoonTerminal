@@ -385,13 +385,13 @@ fn cal_cell(
             let t = &d.totals;
             v_flex()
                 .items_end()
-                .child(
+                .child(crate::analytics::covered_figure(
                     div()
                         .text_size(design::t_title(cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, t.profit)))
-                        .child(crate::analytics::covered_pnl(fmt_signed(t.profit))),
-                )
+                        .child(fmt_signed(t.profit)),
+                ))
                 // Rate first, with the counts it rests on — the shape the month KPI uses too.
                 .child(muted(match t.winrate() {
                     Some(wr) => format!("{wr:.1}% ({}/{})", t.wins, t.trades),
@@ -562,19 +562,18 @@ pub(super) fn kpi_tile(
                 .text_color(moon(p.text_soft))
                 .child(label),
         )
-        .child(
-            div()
+        .child({
+            let figure = div()
                 .text_size(design::t_title(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(value_color)
-                .child(match id {
-                    "cal-day-profit" | "cal-month-profit" => crate::analytics::covered_pnl(value),
-                    "cal-month-volume" | "cal-month-costs" | "cal-month-funding" => {
-                        covers::covered_sum(value)
-                    }
-                    _ => value.into_any_element(),
-                }),
-        )
+                .child(value);
+            match id {
+                "cal-day-profit" | "cal-month-profit" | "cal-month-volume" | "cal-month-costs"
+                | "cal-month-funding" => crate::analytics::covered_figure(figure),
+                _ => figure.into_any_element(),
+            }
+        })
         .child(delta_el);
     if let Some(tooltip) = tooltip {
         tile.tooltip(crate::panels::common::text_tooltip(tooltip))

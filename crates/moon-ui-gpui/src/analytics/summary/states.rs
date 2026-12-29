@@ -324,11 +324,11 @@ pub(in crate::analytics) fn error_el(
                 .child("!"),
         )
         .child(state_title(t!("common.db_read_failed").to_string(), cx))
-        .child(state_body(
+        .child(covers::covered_whole(state_body(
             crate::load_state::db_read_failed_hint(kind),
             p,
             cx,
-        ))
+        )))
         .child(
             div()
                 .debug_selector(|| "sum-state-detail".into())

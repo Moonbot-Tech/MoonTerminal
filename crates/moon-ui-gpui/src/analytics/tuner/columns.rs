@@ -53,11 +53,9 @@ pub(super) struct MetricCol {
 }
 
 impl MetricCol {
-    /// Average order stays a currency amount even in percent mode.
-    pub(in crate::analytics::tuner) fn private_amount(&self) -> bool {
-        covers::active()
-            && (self.key == COL_AVG_ORDER.key
-                || (self.total == TotalRule::Money && !crate::analytics::pnl_is_pct()))
+    /// A table can still show the previous unit while its new rows load.
+    fn private_amount(&self) -> bool {
+        covers::active() && (self.key == COL_AVG_ORDER.key || self.total == TotalRule::Money)
     }
 
     /// The table and its totals must agree on which metrics are public.

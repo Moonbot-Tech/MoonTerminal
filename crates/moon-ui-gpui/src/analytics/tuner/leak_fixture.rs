@@ -29,11 +29,15 @@ impl AnalyticsView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.strat_mode = match case {
-            "filter" | "save" | "popover" | "folded" | "copy" => StratMode::Filters,
+            "filter" | "threshold-pct" | "save" | "popover" | "folded" | "copy" => {
+                StratMode::Filters
+            }
             "coins" | "coins-pct" | "auto" => StratMode::Coins,
-            "time" => StratMode::Time,
-            "ticks" | "ticks-pct" | "ticks-empty" | "confirm" => StratMode::Ticks,
-            "sets" | "rename" | "backtest" | "manage" | "cut" => StratMode::Backtest,
+            "time" | "time-pct" => StratMode::Time,
+            "ticks" | "schema" | "ticks-pct" | "ticks-empty" | "confirm" => StratMode::Ticks,
+            "sets" | "rename" | "backtest" | "count-pct" | "trades-pct" | "manage" | "cut" => {
+                StratMode::Backtest
+            }
             _ => panic!("missing Analytics fixture {case}"),
         };
         let profit = if unit == ProfitUnit::Percent {
@@ -58,7 +62,10 @@ impl AnalyticsView {
             worst: -profit,
             ..Default::default()
         };
+        // The base has already switched to percent. Independent axis reads retain cash.
+        let profit = amount;
         let coin = GroupStat {
+            profit,
             name: "XALPHA".into(),
             key: "XALPHA".into(),
             ..group.clone()
@@ -75,6 +82,9 @@ impl AnalyticsView {
         };
         self.tuner_host_width = 2400.;
         self.strat_active_only = false;
+        if case == "threshold-pct" {
+            self.strat_conditions.seed_threshold(amount + 300.);
+        }
         *self.strat_mode.cols_slot(&mut self.strat_cols) = super::STRAT_COLS_ALL;
         self.side_collapsed = case == "folded";
         self.hist_collapsed = case == "folded";
@@ -167,7 +177,7 @@ impl AnalyticsView {
             StratMode::Ticks | StratMode::Backtest => {
                 self.seed_replay(case, suffix, amount, stats);
                 if self.strat_mode == StratMode::Backtest {
-                    self.seed_sets(case, suffix, window, cx);
+                    self.seed_sets(case, suffix, amount, window, cx);
                 }
             }
         }

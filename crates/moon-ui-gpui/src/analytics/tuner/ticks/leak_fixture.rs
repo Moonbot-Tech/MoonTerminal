@@ -34,7 +34,15 @@ impl AnalyticsView {
             entry_line: None,
             held: None,
         };
-        let section = ParamSection::StrategySettings;
+        let section = if case == "schema" {
+            ParamSection::Schema(if suffix == 'A' {
+                "SECTION_A"
+            } else {
+                "SECTION_B"
+            })
+        } else {
+            ParamSection::StrategySettings
+        };
         let values = [
             ("Formula", format!("TEXT_{suffix}")),
             (
@@ -83,6 +91,9 @@ impl AnalyticsView {
         state
             .variant
             .insert("OrderSize".into(), (amount + 50.).to_string());
+        if case == "schema" {
+            state.variant.insert("UnknownLimit".into(), "12".into());
+        }
         state.sugg_note = Some(format!("NOTE_{suffix}"));
         if case == "confirm" {
             state.write_confirm = Some(super::summary::WriteConfirm {

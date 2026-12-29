@@ -36,10 +36,37 @@ fn picture(case: &str, suffix: char) -> Result<Draw, Refusal> {
 
 /// A lost wrapper must identify the exact run even when every other class is protected.
 fn compare(case: &str, here: &Draw, other: &Draw, required: &[&str], public: &[&str]) {
+    if case == "busy" {
+        let path = moon_core::config::paths::db_dir_path()
+            .display()
+            .to_string();
+        let mut path_glyphs = here
+            .glyphs
+            .iter()
+            .filter(|g| g.text.contains(&path))
+            .peekable();
+        assert!(path_glyphs.peek().is_some(), "missing busy path");
+        assert!(path_glyphs.all(|g| here.covers(g)), "exposed busy path");
+    }
     let changed = here.private_against(other);
     let runs = || here.glyphs.iter().map(|g| &*g.text).collect::<HashSet<_>>();
-    for glyph in &changed {
-        assert!(here.covers(glyph), "{case} exposed {glyph:?}");
+    let exposed: HashSet<_> = changed
+        .iter()
+        .filter(|glyph| !here.covers(glyph))
+        .map(|g| (&g.text, g.edges[1], g.edges[3]))
+        .collect();
+    assert!(exposed.is_empty(), "{case} exposed runs: {exposed:?}");
+    // The title occurs in both the parameter grid and the separate change card.
+    if case == "schema" {
+        let headings: HashSet<_> = changed
+            .iter()
+            .filter(|g| g.text.contains("SECTION_"))
+            .map(|g| g.edges[1])
+            .collect();
+        assert!(
+            headings.len() >= 2,
+            "missing a schema heading: {headings:?}"
+        );
     }
     for token in required {
         let glyph = changed
@@ -100,26 +127,36 @@ fn analytics_private_values_never_reach_a_picture() {
             fixtures::on_visual_stack(|| {
                 let _locale = crate::test_locale::force("en");
                 let cases: &[(&str, &[&str], &[&str])] = &[
-                    ("summary", &["RULE_", "CORE_", ".25"], &["XALPHA", "75"]),
+                    (
+                        "summary",
+                        &["RULE_", "CORE_", "total +", ".25"],
+                        &["XALPHA", "75"],
+                    ),
                     ("new-loss", &["CORE_", ".25"], &["XALPHA"]),
-                    ("summary-pct", &["RULE_", "CORE_"], &["XALPHA", "7.25%"]),
+                    ("summary-pct", &["RULE_", "CORE_"], &["XALPHA"]),
                     ("fold", &["CORE_", ".25"], &["XALPHA"]),
                     ("undated", &["CORE_", ".25"], &["XALPHA"]),
                     ("loading", &["MASK_"], &[]),
                     ("empty", &["MASK_"], &[]),
                     ("unavailable", &["MASK_"], &[]),
+                    ("busy", &["FILE_"], &[]),
                     ("error", &["FILE_", "DRIVER_", "WRITE_"], &[]),
                     ("split", &[".25"], &[]),
                     ("day", &[".25"], &["75"]),
                     ("month", &[".25"], &["75"]),
                     ("year", &[".25"], &[]),
-                    ("month-pct", &["MASK_"], &["7.25%"]),
+                    ("month-pct", &["MASK_"], &[]),
                     ("previous-error", &["FILE_", "DRIVER_"], &[]),
                     ("filter", &["RULE_", "NODE_", "PICK_", ".25"], &["MoonShot"]),
                     ("folded", &["RULE_"], &["MoonShot"]),
                     ("coins", &["RULE_", "LIST_", ".25"], &["XALPHA"]),
                     ("auto", &["RULE_", ".25"], &["XALPHA"]),
-                    ("coins-pct", &["RULE_"], &["XALPHA", "7.25%"]),
+                    ("coins-pct", &["RULE_", ".25"], &["XALPHA"]),
+                    ("threshold-pct", &[".25"], &[]),
+                    ("time-pct", &[".25"], &["MoonShot"]),
+                    ("count-pct", &[".25"], &["XALPHA"]),
+                    ("trades-pct", &[".25"], &[]),
+                    ("schema", &["SECTION_"], &["6.75"]),
                     ("time", &["RULE_", "EDIT_", ".25"], &["MoonShot"]),
                     (
                         "ticks",
@@ -138,12 +175,20 @@ fn analytics_private_values_never_reach_a_picture() {
                     ("manage", &["SET_"], &[]),
                     ("cut", &["SET_"], &[]),
                 ];
+                let mut failed = Vec::new();
                 for &(case, required, public) in cases {
-                    let a = picture(case, 'A').unwrap_or_else(|e| panic!("{case}: {e:?}"));
-                    let b = picture(case, 'B').unwrap_or_else(|e| panic!("{case}: {e:?}"));
-                    compare(case, &a, &b, required, public);
-                    compare(case, &b, &a, required, public);
+                    if std::panic::catch_unwind(|| {
+                        let a = picture(case, 'A').unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                        let b = picture(case, 'B').unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                        compare(case, &a, &b, required, public);
+                        compare(case, &b, &a, required, public);
+                    })
+                    .is_err()
+                    {
+                        failed.push(case);
+                    }
                 }
+                assert!(failed.is_empty(), "failed: {failed:?}");
                 for case in ["hover", "save", "copy", "confirm", "popover"] {
                     assert!(
                         matches!(picture(case, 'A'), Err(Refusal::UnwrappedLayer)),

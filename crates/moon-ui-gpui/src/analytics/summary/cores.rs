@@ -618,7 +618,7 @@ pub(in crate::analytics) fn cores_el(
                 .flex_none()
                 .text_size(design::t_caption(cx))
                 .text_color(moon(p.text_muted))
-                .child(sub_text(cores)),
+                .child(crate::analytics::covered_pnl(sub_text(cores))),
         )
         .child(
             div()

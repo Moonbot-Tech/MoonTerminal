@@ -185,13 +185,13 @@ impl AnalyticsView {
         } else {
             cell = cell
                 .child(div().flex_1())
-                .child(
+                .child(crate::analytics::covered_figure(
                     div()
                         .text_size(design::t_title(cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, profit)))
-                        .child(crate::analytics::covered_pnl(fmt_signed(profit))),
-                )
+                        .child(fmt_signed(profit)),
+                ))
                 .child(
                     div()
                         .text_size(design::t_caption(cx))

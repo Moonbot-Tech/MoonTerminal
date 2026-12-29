@@ -965,7 +965,10 @@ impl AnalyticsView {
                     .cursor_pointer()
                     .text_size(design::t_body(cx))
                     .text_color(moon(if modelled { p.text } else { p.text_muted }))
-                    .child(title)
+                    .child(covers::covered_if(
+                        covers::active() && !crate::strategies::sections::known_heading(&title),
+                        title,
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ticks_toggle_section(axis, which, cx)
                     })),

@@ -107,12 +107,18 @@ use refresh::{
     visible_refresh,
 };
 
-/// The same cell can show a public return or an account amount. Unknown units are private.
+/// A retained result can still contain cash after the active unit switches to percent.
 fn covered_pnl(child: impl IntoElement) -> AnyElement {
-    if covers::active() && !pnl_is_pct() {
-        covers::covered_sum(child)
+    covers::covered_sum(child)
+}
+
+/// Large digits can extend beyond a tight line box. Constrain the ink to its plate
+/// during capture while preserving the original layout and normal paint.
+fn covered_figure(cell: Div) -> AnyElement {
+    if covers::active() {
+        covers::covered_sum(cell.overflow_hidden())
     } else {
-        child.into_any_element()
+        cell.into_any_element()
     }
 }
 

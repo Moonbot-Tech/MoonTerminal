@@ -53,7 +53,7 @@ analytics/tuner/kpi.rs kpi_matrix_body_with .child(label public-control-label
 analytics/tuner/kpi.rs kpi_matrix_body_with .child(label public-control-label
 analytics/tuner/kpi.rs kpi_matrix_body_with .child(label public-control-label
 analytics/tuner/kpi.rs kpi_matrix_body_with .child(label public-control-label
-analytics/tuner/list/conditions.rs condition_chip .label(label covered-amount-or-public-condition
+analytics/tuner/list/conditions.rs condition_chip .label(label covered-threshold
 analytics/tuner/list/conditions.rs conditions_content input tracked-popover
 analytics/tuner/list/conditions.rs conditions_content keyed-item tracked-popover
 analytics/tuner/list/conditions.rs conditions_content keyed-item tracked-popover
@@ -98,7 +98,6 @@ analytics/tuner/ticks/grid.rs choice_cell_el keyed-item tracked-popover
 analytics/tuner/ticks/grid.rs field_name_el .child(label public-field-label
 analytics/tuner/ticks/grid.rs field_row_el .child(name public-field-label
 analytics/tuner/ticks/grid.rs fixed_row_el .child(name public-field-label
-analytics/tuner/ticks/grid.rs ticks_section_header .child(title public-control-label
 analytics/tuner/ticks/grid.rs variant_cell_el input covered-amount-or-invalid
 analytics/tuner/ticks/mod.rs chips_el .label(label public-control-label
 analytics/tuner/ticks/mod.rs deal_header_el .child(title public-control-label

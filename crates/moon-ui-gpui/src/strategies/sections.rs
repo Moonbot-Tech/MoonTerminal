@@ -121,7 +121,7 @@ pub(crate) fn section_display_title(raw_title: &str, human_labels: bool) -> Stri
 }
 
 /// Accept a glossary suffix only when it is the one the terminal added.
-pub(super) fn known_heading(title: &str) -> bool {
+pub(crate) fn known_heading(title: &str) -> bool {
     match title.split_once(" · ") {
         Some((raw, gloss)) => section_label_key(raw).is_some_and(|key| t!(key) == gloss),
         None => section_label_key(title).is_some(),

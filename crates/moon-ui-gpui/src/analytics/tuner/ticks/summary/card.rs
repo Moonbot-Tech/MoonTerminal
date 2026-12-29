@@ -301,7 +301,7 @@ fn check_row(row: &CheckRow, id: &'static str, p: MoonPalette, cx: &App) -> Stat
         )
         .child(label(row.label.clone(), p.text, cx))
         .child(covers::covered_if(
-            covers::active() && id == "an-ticks-sum-best" && !crate::analytics::pnl_is_pct(),
+            covers::active() && id == "an-ticks-sum-best",
             prose(row.value.clone(), p.text_soft, cx).flex_1(),
         ))
 }
@@ -640,7 +640,13 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                                     div()
                                         .text_size(design::t_caption(cx))
                                         .text_color(moon(p.text_muted))
-                                        .child(row.section.clone()),
+                                        .child(covers::covered_if(
+                                            covers::active()
+                                                && !crate::strategies::sections::known_heading(
+                                                    &row.section,
+                                                ),
+                                            row.section.clone(),
+                                        )),
                                 ),
                         )
                         .child(

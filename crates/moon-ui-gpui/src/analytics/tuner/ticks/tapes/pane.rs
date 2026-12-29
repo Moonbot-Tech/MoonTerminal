@@ -7,6 +7,8 @@
 //! focus is one for the chart, the strip and the list, and so are the inks ([`super::inks`]).
 
 mod cut;
+#[cfg(test)]
+mod leak_fixture;
 pub(super) mod list;
 mod rows;
 pub(super) mod strip;

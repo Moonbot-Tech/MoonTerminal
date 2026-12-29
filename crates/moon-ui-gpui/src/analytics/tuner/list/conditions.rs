@@ -167,7 +167,11 @@ fn condition_row(
                 .gap(design::ui_px(cx, 6.0))
                 .child(column)
                 .child(operator)
-                .child(div().w(design::ui_px(cx, 100.0)).child(input))
+                .child(
+                    div()
+                        .w(design::ui_px(cx, 100.0))
+                        .child(covers::covered_sum(input)),
+                )
                 .child(remove),
         )
         .children(invalid.then(|| {
@@ -315,11 +319,8 @@ impl AnalyticsView {
                 }),
                 cx,
             );
-            chips.push(if METRIC_COLS[row.column].private_amount() {
-                covers::covered_sum(chip)
-            } else {
-                chip
-            });
+            // Changing the selected column does not clear a previously entered cash threshold.
+            chips.push(covers::covered_sum(chip));
         }
         Some(chips_row(
             chips,
@@ -357,14 +358,7 @@ impl AnalyticsView {
                     .w_full()
                     .truncate()
                     .tooltip(crate::panels::common::text_tooltip(text.clone()))
-                    .child(covers::covered_if(
-                        covers::active()
-                            && self
-                                .strat_conditions
-                                .active()
-                                .any(|r| METRIC_COLS[r.column].private_amount()),
-                        text,
-                    )),
+                    .child(covers::covered_sum(text)),
             )
             .child(
                 MoonButton::new("condition-empty-reset")

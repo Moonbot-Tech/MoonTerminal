@@ -18,7 +18,7 @@ pub(crate) fn window(
         b.analytics_window = Some(window.window_handle().downcast().expect("Analytics root"));
         b.layout.analytics_backtest_sets_folded = case == "sets";
     });
-    cx.new(|cx| {
+    let view = cx.new(|cx| {
         let mut view = AnalyticsView::from_preferences(backend, window, cx);
         let core = format!("CORE_{suffix}");
         let amount = if suffix == 'A' { 41.25 } else { 42.25 };
@@ -37,7 +37,11 @@ pub(crate) fn window(
         });
         view.tab = Tab::Summary;
         let failure = || ReadFail::Failed {
-            kind: FailKind::Other,
+            kind: if case == "busy" {
+                FailKind::Busy
+            } else {
+                FailKind::Other
+            },
             msg: format!("DRIVER_{suffix}").into(),
             path: format!("FILE_{suffix}").into(),
             operation: "read",
@@ -62,7 +66,7 @@ pub(crate) fn window(
                 }
             }
             "unavailable" => view.data = ProfitLoadState::NotReady,
-            "error" => {
+            "error" | "busy" => {
                 view.data = ProfitLoadState::Failed(failure());
                 view.undated_error = Some(failure());
                 view.write_error = Some(format!("WRITE_{suffix}"));
@@ -131,8 +135,12 @@ pub(crate) fn window(
             }
         }
         view
-    })
-    .into()
+    });
+    if case == "trades-pct" {
+        AnalyticsView::trade_picture(view, cx)
+    } else {
+        view.into()
+    }
 }
 
 /// Scale both buckets together so the curve, win rate and recovery factor stay constant.
