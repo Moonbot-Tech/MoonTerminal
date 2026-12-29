@@ -14,6 +14,7 @@ use crate::load_state::LoadState;
 use moon_core::db::analytics::HourStat;
 use moon_core::db::tuner::{
     SliderProfiles, TimeAxes, TimeWindow, VarStats, Variant, format_week_span, format_working_time,
+    is_full_week, parse_minute_of_hour, parse_time_of_day, parse_week_endpoint,
 };
 /// Variants besides the "Fact" one (v1, v2) — same as the filter tuner's N_VAR.
 pub(in crate::analytics::tuner) const TIME_N_VAR: usize = 2;
@@ -204,8 +205,8 @@ impl TimeTunerState {
             return None;
         }
         Some((
-            parse_week_ep(from, false).unwrap_or(0),
-            parse_week_ep(to, true).unwrap_or(WEEK_MIN - 1),
+            parse_week_endpoint(from, false).unwrap_or(0),
+            parse_week_endpoint(to, true).unwrap_or(WEEK_MIN - 1),
         ))
     }
 
@@ -213,9 +214,9 @@ impl TimeTunerState {
     pub(super) fn minute_range(&self, vi: usize, field: usize) -> (u16, u16) {
         let (from, to) = &self.bounds[vi][field];
         let (f, t, period) = if field == 1 {
-            (parse_time(from), parse_time(to), 1440)
+            (parse_time_of_day(from), parse_time_of_day(to), 1440)
         } else {
-            (parse_moh(from), parse_moh(to), 60)
+            (parse_minute_of_hour(from), parse_minute_of_hour(to), 60)
         };
         (f.unwrap_or(0), (t.unwrap_or(0) + period - 1) % period)
     }
@@ -224,11 +225,12 @@ impl TimeTunerState {
     pub(in crate::analytics::tuner) fn tod(&self, vi: usize) -> Option<TimeWindow> {
         let field = self.active_wt(vi)?;
         let (f, t) = self.minute_range(vi, field);
-        if field == 1 {
-            ((f, t) != (0, 1439)).then_some(TimeWindow::Day(f, t))
+        let window = if field == 1 {
+            TimeWindow::Day(f, t)
         } else {
-            ((f, t) != (0, 59)).then_some(TimeWindow::Hour(f as u8, t as u8))
-        }
+            TimeWindow::Hour(f as u8, t as u8)
+        };
+        (!window.is_full()).then_some(window)
     }
 
     /// Which of the Day/In-hour pair currently HOLDS the WorkingTime value (dims the unused
@@ -257,7 +259,7 @@ impl TimeTunerState {
             // A full week/day window is "no restriction" — same rule the KPI variants use,
             // so it must not reach the sweep as a constraint either.
             fixed_week: (!self.enabled[0])
-                .then(|| self.week_span(0).filter(|&s| s != (0, WEEK_MIN - 1)))
+                .then(|| self.week_span(0).filter(|&s| !is_full_week(s)))
                 .flatten(),
             // Pinned only when NEITHER format may be searched: with either row ticked the
             // sweep owns the field and would overwrite the pin anyway (it is one field).
@@ -272,7 +274,7 @@ impl TimeTunerState {
     pub(in crate::analytics::tuner) fn field_value(&self, vi: usize, which: usize) -> String {
         if which == 0 {
             self.week_span(vi)
-                .filter(|&s| s != (0, WEEK_MIN - 1))
+                .filter(|&s| !is_full_week(s))
                 .map(format_week_span)
                 .unwrap_or_default()
         } else {
@@ -286,7 +288,7 @@ impl TimeTunerState {
         for vi in 0..self.bounds.len() {
             out.push(Variant {
                 // A full week == no restriction (== "Fact").
-                week_span: self.week_span(vi).filter(|&s| s != (0, WEEK_MIN - 1)),
+                week_span: self.week_span(vi).filter(|&s| !is_full_week(s)),
                 tod: self.tod(vi),
                 ..Default::default()
             });
@@ -386,53 +388,6 @@ impl TimeTunerState {
 /// day boundary): the start of the week/day for "from" and the end for "to" — short, no time.
 pub(in crate::analytics::tuner) fn fmt_week_ep(wm: u16, is_to: bool) -> String {
     moon_core::util::time::format_week_endpoint(wm, is_to)
-}
-
-/// Parse one edge of a week span from the field: "day" or "day.hh:mm" (day 1..7) →
-/// minute of the week 0..WEEK_MIN-1. Without a time: "from" → start of the day, "to" → end of
-/// the day. Empty/garbage/outside 1..7 → None.
-fn parse_week_ep(s: &str, is_to: bool) -> Option<u16> {
-    let s = s.trim();
-    if s.is_empty() {
-        return None;
-    }
-    let (day_s, tod) = match s.split_once('.') {
-        Some((d, t)) => (d, parse_time(t)?),
-        None => (s, if is_to { 1440 } else { 0 }),
-    };
-    let day: u16 = day_s.trim().parse().ok()?;
-    if !(1..=7).contains(&day) {
-        return None;
-    }
-    let minute = (day - 1) * 1440 + tod;
-    Some(if is_to {
-        (minute + WEEK_MIN - 1) % WEEK_MIN
-    } else {
-        minute
-    })
-}
-
-/// Minute of the hour 0..59 from the field. Empty/garbage → None; above 59 is clamped to 59.
-fn parse_moh(s: &str) -> Option<u16> {
-    s.trim().parse::<u8>().ok().map(|v| v.min(59).into())
-}
-
-/// Time of day from the field: "hh:mm" or minutes of the day; empty/garbage = None.
-fn parse_time(s: &str) -> Option<u16> {
-    let s = s.trim();
-    if s.is_empty() {
-        return None;
-    }
-    if let Some((h, m)) = s.split_once(':') {
-        let h: u16 = h.trim().parse().ok()?;
-        let m: u16 = m.trim().parse().ok()?;
-        if h > 23 || m > 59 {
-            return None;
-        }
-        Some(h * 60 + m)
-    } else {
-        s.parse::<u16>().ok().map(|v| v.min(1439))
-    }
 }
 
 #[cfg(test)]

@@ -74,7 +74,8 @@ fn what_the_schema_admits_the_reader_reads() {
         .chars()
         .take(16)
         .collect();
-    let read = json!({"run":id,"view":"events","variant":1,"tape":0,"limit":10});
+    let read =
+        json!({"run":id,"view":"deals","variant":1,"tape":0,"limit":10,"entry_snapshot":true});
     assert!(schema(READ).is_valid(&read));
     serde_json::from_value::<view::Ask>(read).unwrap();
     // A nested value would reach the strategy's text as JSON.
@@ -117,8 +118,11 @@ fn runs_over_recorded_tapes() {
     let summary = read(json!({"run":run.id}));
     println!("{summary:#}");
     assert_eq!(summary["state"], "finished");
-    let deals = read(json!({"run":run.id,"view":"deals","limit":5}));
+    let deals = read(json!({"run":run.id,"view":"deals","entry_snapshot":true}));
     println!("{deals}");
+    let entry = deals["rows"][0].as_array().unwrap();
+    assert_eq!(entry.len(), deals["columns"].as_array().unwrap().len());
+    assert!(entry.last().unwrap().is_i64(), "the library told no market");
     println!("{}", read(json!({"run":run.id,"view":"tapes","limit":5})));
     let tape = deals["rows"][0][0].clone();
     let events = read(json!({"run":run.id,"view":"events","tape":tape,"limit":12}));

@@ -2270,7 +2270,9 @@ need read access alone: no order, strategy or setting is touched.
 - A run is a thread; the call answers a handle. One calculation at a time for the host, the last four
   runs are kept in memory, each for the caller that began it. A run follows the caller's grant, not
   the ten-minute token its call came with, and ends when the grant does.
-- Deals carry what closed them by the library's own word (run flag 128). Events are calculated again
+- Deals carry what closed them by the library's own word (run flag 128), and the market their entry
+  filters saw (flag 64), which `view=deals` tells on request under the report's own column names. A
+  library that refuses flag 64 calculates without it, and the run says so. Events are calculated again
   for the one tape and variant asked for, with the same seed and clock phase, and the answer says so
   if the inputs have changed since.
 

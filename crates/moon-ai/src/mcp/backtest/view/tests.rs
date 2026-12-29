@@ -14,6 +14,7 @@ fn deal(entry_ms: f64, exit_ms: Option<f64>, net: f64) -> Deal {
         fees: 0.1,
         net,
         percent: net,
+        snapshot: None,
     }
 }
 
@@ -56,4 +57,18 @@ fn a_tape_without_an_answer_keeps_the_places_of_the_others() {
 fn names_are_spelt_as_the_other_answers_spell_them() {
     assert_eq!(snake("StopLoss"), "stop_loss");
     assert_eq!(snake("Buy"), "buy");
+}
+
+#[test]
+fn a_figure_of_four_bytes_shows_only_the_digits_it_has() {
+    let mut values = [0.0; SNAPSHOT_FIELDS.len()];
+    (values[0], values[1]) = (1.0404041, f32::NAN);
+    let told = snapshot_cells(Some(&EntrySnapshot {
+        values,
+        lag_tp_ms: 27,
+    }));
+    assert_eq!(json!(told[..3]).to_string(), "[1.0404041,null,0.0]");
+    assert_eq!(told.last(), Some(&json!(27)));
+    // A deal without one keeps the columns of the others.
+    assert_eq!(snapshot_cells(None).len(), told.len());
 }

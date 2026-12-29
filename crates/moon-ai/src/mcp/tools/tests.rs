@@ -176,7 +176,12 @@ fn report_schemas_agree_with_their_parsers() {
         ),
         (
             "blacklist_candidates",
-            json!({"filter":filter,"min_trades":5,"holdout_pct":30}),
+            json!({"filter":filter,"min_trades":5,"holdout_pct":30,"list":"white"}),
+        ),
+        (
+            "working_time_candidates",
+            json!({"core":"1","strategy_id":"7","from_ms":1,"to_ms":2,"axes":["week","day","hour"],"working_week_time":"1-5",
+                "working_time":"5-40","min_trades":5,"holdout_pct":30,"include_emulator":true}),
         ),
         (
             "strategy_effect",
@@ -730,6 +735,10 @@ fn report_tools_read_an_integer_written_as_a_whole_float() {
         (
             "blacklist_candidates",
             json!({"filter":filter,"min_trades":5.0,"holdout_pct":30.0}),
+        ),
+        (
+            "working_time_candidates",
+            json!({"core":"1","strategy_id":"2","from_ms":1.0,"to_ms":2.0,"min_trades":5.0,"holdout_pct":30.0}),
         ),
         (
             "reports_whatif",

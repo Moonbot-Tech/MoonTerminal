@@ -14,6 +14,7 @@ mod aggregate;
 pub mod deal;
 mod filter;
 mod rows;
+mod schedule;
 mod stats;
 mod trade;
 mod whatif;
@@ -77,8 +78,8 @@ impl MarketCatalog {
 /// Run one report tool by name on an authorized scope.
 ///
 /// Args:
-///     tool: `reports_aggregate`, `reports_query`, `reports_whatif`, `blacklist_candidates` or
-///         `strategy_effect`.
+///     tool: `reports_aggregate`, `reports_query`, `reports_whatif`, `blacklist_candidates`,
+///         `working_time_candidates` or `strategy_effect`.
 ///     scope: Authorized cores, already checked against the client's grant.
 ///     args: The tool's arguments, already checked against its schema.
 ///
@@ -106,6 +107,7 @@ pub fn run(tool: &str, scope: &Scope, args: Value) -> Result<Value> {
         }
         "reports_whatif" => whatif::whatif(scope, serde_json::from_value(args)?)?,
         "blacklist_candidates" => whatif::blacklist(scope, serde_json::from_value(args)?)?,
+        "working_time_candidates" => schedule::run(scope, serde_json::from_value(args)?)?,
         "strategy_effect" => whatif::effect(scope, serde_json::from_value(args)?)?,
         other => anyhow::bail!("{other} is not a report tool"),
     };
@@ -209,6 +211,7 @@ pub fn check_args(tool: &str, args: Value) -> Result<()> {
         "reports_query" => drop(serde_json::from_value::<rows::Args>(args)?),
         "reports_whatif" => drop(serde_json::from_value::<whatif::WhatIfArgs>(args)?),
         "blacklist_candidates" => drop(serde_json::from_value::<whatif::BlacklistArgs>(args)?),
+        "working_time_candidates" => drop(serde_json::from_value::<schedule::ScheduleArgs>(args)?),
         "strategy_effect" => drop(serde_json::from_value::<whatif::EffectArgs>(args)?),
         "strategy_versions" => drop(serde_json::from_value::<super::strategy_history::Args>(
             args,

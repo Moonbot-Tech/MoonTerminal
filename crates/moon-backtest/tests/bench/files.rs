@@ -292,6 +292,7 @@ fn run(
         events: true,
         delay_prints: false,
         exit_reasons: false,
+        entry_snapshots: false,
         fixed_phase: true,
         timezone_minutes: 0,
         balance: 1e6,

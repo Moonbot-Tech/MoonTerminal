@@ -40,9 +40,11 @@ pub use strategy_read::{
     strategy_current_values, strategy_current_values_opt, strategy_filters, strategy_kinds,
     strategy_kinds_checked, strategy_values_at,
 };
+pub(crate) use time::{Money, parse_week_span, parse_working_time, suggest_time_usdt_on};
 pub use time::{
     SliderProfiles, TimeAxes, TimeEvaluation, TimeSuggest, TimeWindow, format_week_span,
-    format_working_time, slider_profiles, suggest_time, suggest_time_checked,
+    format_working_time, is_full_week, parse_minute_of_hour, parse_time_of_day,
+    parse_week_endpoint, slider_profiles, suggest_time, suggest_time_checked,
 };
 
 /// Range for one field; `None` means the bound is unset.

@@ -12,8 +12,12 @@ use crate::request::UnixUs;
 /// Bytes of one deal.
 const DEAL_BYTES: usize = 124;
 
-/// Bytes of one deal with what closed it after it ([`crate::request::Setup::exit_reasons`]).
-const DEAL_REASON_BYTES: usize = DEAL_BYTES + 1;
+/// Bytes of the market at a deal's entry, after the deal
+/// ([`crate::request::Setup::entry_snapshots`]).
+const SNAPSHOT_BYTES: usize = 100;
+
+/// Bytes of what closed a deal, the last of its row ([`crate::request::Setup::exit_reasons`]).
+const REASON_BYTES: usize = 1;
 
 /// [`RunDeal::exit_code`] of an exit that was filled where it was first placed.
 const FIRST_TAKE_PROFIT: u8 = 19;
@@ -156,7 +160,48 @@ pub struct RunDeal {
     /// ([`Report::exit_reason`] reads it): zero before any, an [`ExitReason`], or 19 for an exit
     /// nothing had moved.
     pub exit_code: Option<u8>,
+    /// The market at the entry, where the run was asked for it.
+    pub snapshot: Option<EntrySnapshot>,
 }
+
+/// The market as the strategy's filters saw it when a deal was entered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntrySnapshot {
+    /// The figures, in the order of [`SNAPSHOT_FIELDS`]. What the run was not given is zero: the
+    /// exchange's deltas, the mark price, BTC.
+    pub values: [f32; SNAPSHOT_FIELDS.len()],
+    /// From the last fill of the entry to the first take on the exchange, ms; zero when it was not
+    /// measured.
+    pub lag_tp_ms: i64,
+}
+
+/// What [`EntrySnapshot::values`] are, by the names the report has for the same figures of a real
+/// trade.
+pub const SNAPSHOT_FIELDS: [&str; 23] = [
+    "btc1hdelta",
+    "btc24hdelta",
+    "btc5mdelta",
+    "dbtc1m",
+    "exchange1hdelta",
+    "exchange24hdelta",
+    "bvsvratio",
+    "pump1h",
+    "dump1h",
+    "d24h",
+    "d3h",
+    "d1h",
+    "d15m",
+    "d5m",
+    "d1m",
+    "pricebug",
+    "vd1m",
+    "hvol",
+    "hvolf",
+    "dvol",
+    "da1m",
+    "d5s",
+    "dmark",
+];
 
 /// Something that happened in the run.
 #[derive(Clone, Debug, PartialEq)]
@@ -501,17 +546,26 @@ pub(crate) fn state(reply: &[u8]) -> Result<State<'_>, Malformed> {
     Ok(state)
 }
 
+/// The length of a deal's row, with what the run was asked to put after the deal.
+const fn deal_bytes(snapshot: bool, reason: bool) -> usize {
+    DEAL_BYTES + if snapshot { SNAPSHOT_BYTES } else { 0 } + if reason { REASON_BYTES } else { 0 }
+}
+
 /// Read the three sections of an ordinary run.
 pub(crate) fn report([summary, deals, events]: [&[u8]; 3]) -> Result<Report, Malformed> {
     let (summary, count) = read_summary(summary)?;
     // The row is as long as the run was asked to make it; the count tells which it is.
-    let size = match count.checked_mul(DEAL_REASON_BYTES) {
-        Some(whole) if whole == deals.len() => DEAL_REASON_BYTES,
-        _ => DEAL_BYTES,
-    };
+    let (snapshot, reason) = [(false, true), (true, false), (true, true)]
+        .into_iter()
+        .find(|&(snapshot, reason)| {
+            count.checked_mul(deal_bytes(snapshot, reason)) == Some(deals.len())
+        })
+        .unwrap_or((false, false));
     Ok(Report {
         summary,
-        deals: rows(deals, size, |row| read_deal(row, size == DEAL_REASON_BYTES))?,
+        deals: rows(deals, deal_bytes(snapshot, reason), |row| {
+            read_deal(row, snapshot, reason)
+        })?,
         events: rows(events, EVENT_BYTES, read_event)?,
     })
 }
@@ -597,7 +651,7 @@ fn read_summary(section: &[u8]) -> Result<(Summary, usize), Malformed> {
 }
 
 /// Read one deal's row.
-fn read_deal(b: &mut Bytes<'_>, reasoned: bool) -> Result<RunDeal, Malformed> {
+fn read_deal(b: &mut Bytes<'_>, snapshot: bool, reason: bool) -> Result<RunDeal, Malformed> {
     let (id, strategy_id, tape_id) = (b.u64()?, b.u64()?, b.u64()?);
     let (entry_order, exit_order) = (b.u64()?, b.u64()?);
     let (market, short, closed) = (b.u16()?, b.flag()?, b.flag()?);
@@ -625,7 +679,25 @@ fn read_deal(b: &mut Bytes<'_>, reasoned: bool) -> Result<RunDeal, Malformed> {
         realized: b.f64()?,
         mark_price: b.f64()?,
         unrealized: b.f64()?,
-        exit_code: if reasoned { Some(b.u8()?) } else { None },
+        // The reason is the last byte of the row, after the snapshot.
+        snapshot: if snapshot {
+            Some(read_snapshot(b)?)
+        } else {
+            None
+        },
+        exit_code: if reason { Some(b.u8()?) } else { None },
+    })
+}
+
+/// Read the market at a deal's entry.
+fn read_snapshot(b: &mut Bytes<'_>) -> Result<EntrySnapshot, Malformed> {
+    let mut values = [0.0; SNAPSHOT_FIELDS.len()];
+    for value in &mut values {
+        *value = f32::from_le_bytes(b.array()?);
+    }
+    Ok(EntrySnapshot {
+        values,
+        lag_tp_ms: i64::from_le_bytes(b.array()?),
     })
 }
 

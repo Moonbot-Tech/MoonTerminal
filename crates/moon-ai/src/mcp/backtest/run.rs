@@ -8,7 +8,7 @@ use anyhow::Result;
 use moon_backtest::library::Library;
 use moon_backtest::pool::{Answers, Job};
 use moon_backtest::remote;
-use moon_backtest::reply::{ExitReason, Report, RunDeal};
+use moon_backtest::reply::{EntrySnapshot, ExitReason, Report, RunDeal};
 use moon_backtest::session::{History, RunError, Session};
 use moon_backtest::tuner::tapes::trade_of;
 use moon_core::automation::backtest::{Calculator, Fault, Scope};
@@ -34,6 +34,8 @@ pub(super) enum Stopped {
     Tape(String),
     /// Nothing more can be.
     All(String),
+    /// The library there does not know something the run asks of it.
+    Unknown(String),
     Cancelled,
 }
 
@@ -75,14 +77,23 @@ impl Engine {
 /// all.
 fn refused(text: String) -> Stopped {
     if text.contains("Unsupported run flags") {
-        Stopped::All(format!(
-            "MoonBacktest there is older than build 20261224191211, which this needs; it is \
-             replaced by itself after a restart of the program that holds it. {text}"
-        ))
+        Stopped::Unknown(text)
     } else {
         Stopped::Tape(text)
     }
 }
+
+/// Why nothing can be calculated by a library that lacks even what no run goes without.
+fn too_old(text: &str) -> String {
+    format!(
+        "MoonBacktest there is older than build 20261224191211, which this needs; it is \
+         replaced by itself after a restart of the program that holds it. {text}"
+    )
+}
+
+/// Told of every tape calculated without the market at the entries.
+pub(super) const NO_SNAPSHOTS: &str = "MoonBacktest there is too old to tell the market at the \
+     entries: these deals have no entry snapshot";
 
 /// A deal of a run as it is kept, counted as a real one is in the reports.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +112,8 @@ pub(super) struct Deal {
     pub(super) net: f64,
     /// The same in per cent of what the core books as spent on the position.
     pub(super) percent: f64,
+    /// The market at the entry; `None` from a library that cannot tell it.
+    pub(super) snapshot: Option<EntrySnapshot>,
 }
 
 impl Deal {
@@ -123,6 +136,7 @@ impl Deal {
                 fees: made.terms.cost * worth,
                 net: trade.money,
                 percent: trade.percent,
+                snapshot: deal.snapshot.clone(),
             })
         };
         let mut deals: Vec<Self> = report.deals.iter().filter_map(one).collect();
@@ -175,6 +189,8 @@ pub(super) struct Run {
     /// The one asked for last.
     pictured: Mutex<Option<Arc<Picture>>>,
     stop: AtomicBool,
+    /// Whether the library there tells the market at the entries, as far as is known.
+    tells_snapshots: AtomicBool,
     found: Mutex<Found>,
 }
 
@@ -196,6 +212,7 @@ impl Run {
             inputs: OnceLock::new(),
             pictured: Mutex::default(),
             stop: AtomicBool::new(false),
+            tells_snapshots: AtomicBool::new(true),
             found: Mutex::new(Found {
                 stage: Stage::Preparing,
                 tapes: Vec::new(),
@@ -230,6 +247,7 @@ impl Run {
                 Ok(done) => done,
                 Err(Stopped::Tape(why)) => (vec![Err(why); self.plan.names.len()], Vec::new()),
                 Err(Stopped::All(why)) => return Stage::Failed(why),
+                Err(Stopped::Unknown(why)) => return Stage::Failed(too_old(&why)),
                 Err(Stopped::Cancelled) => return Stage::Stopped,
             };
             let mut found = self.found();
@@ -256,11 +274,16 @@ impl Run {
         go_on: &mut dyn FnMut() -> bool,
     ) -> Result<(Vec<Cell>, Vec<String>), Stopped> {
         let made = inputs.make(&self.scope, &self.plan, at);
-        let made = made.map_err(|missing| Stopped::Tape(missing.to_string()))?;
-        let answers = self.engine.calculate(&made.job, go_on)?;
+        let mut made = made.map_err(|missing| Stopped::Tape(missing.to_string()))?;
+        let answers = with_snapshots(&self.tells_snapshots, &mut made.job, |job| {
+            self.engine.calculate(job, go_on)
+        })?;
         // The library says a thing of the tape's market by its name; of many tapes it is one thing.
         let market = format!("{}: ", made.job.setup.markets[0].symbol);
         let mut notes = made.remarks.clone();
+        if !made.job.setup.entry_snapshots {
+            notes.push(NO_SNAPSHOTS.to_owned());
+        }
         for (answer, name) in answers.iter().zip(&self.plan.names) {
             for note in answer.iter().flat_map(|report| &report.summary.notes) {
                 let note = match note.strip_prefix(&market) {
@@ -314,6 +337,7 @@ impl Run {
         let answer = match self.engine.calculate(&made.job, &mut || true) {
             Ok(mut answers) => answers.pop(),
             Err(Stopped::Tape(why) | Stopped::All(why)) => anyhow::bail!(why),
+            Err(Stopped::Unknown(why)) => anyhow::bail!(too_old(&why)),
             Err(Stopped::Cancelled) => None,
         };
         let report = answer.ok_or_else(|| anyhow::anyhow!("no answer"))??;
@@ -321,6 +345,28 @@ impl Run {
         let picture = Arc::new(Picture { of, report, deals });
         *pictured = Some(picture.clone());
         Ok(picture)
+    }
+}
+
+/// Calculate a job with the market at its entries, or without it by a library that cannot tell it.
+///
+/// Args:
+///     tells: Whether the library can, as far as is known: one that refused is not asked again.
+///     job: Left as it was calculated.
+///     calculate: Makes one calculation.
+fn with_snapshots(
+    tells: &AtomicBool,
+    job: &mut Job,
+    mut calculate: impl FnMut(&Job) -> Result<Answers, Stopped>,
+) -> Result<Answers, Stopped> {
+    job.setup.entry_snapshots = tells.load(Ordering::Relaxed);
+    match calculate(job) {
+        Err(Stopped::Unknown(_)) if job.setup.entry_snapshots => {
+            tells.store(false, Ordering::Relaxed);
+            job.setup.entry_snapshots = false;
+            calculate(job)
+        }
+        done => done,
     }
 }
 

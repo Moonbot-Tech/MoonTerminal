@@ -145,6 +145,41 @@ fn a_reason_after_each_deal_is_read_without_events() {
 }
 
 #[test]
+fn the_market_at_the_entry_is_read_with_and_without_a_reason_after_it() {
+    let snapshot = |first: f32, lag: i64| {
+        let mut out = Vec::new();
+        for place in 0..23_u8 {
+            out.extend((first + f32::from(place)).to_le_bytes());
+        }
+        out.extend(lag.to_le_bytes());
+        out
+    };
+    let mut summary = summary();
+    summary[33..41].copy_from_slice(&2_u64.to_le_bytes());
+    let read = |rows: [Vec<u8>; 2]| report([&summary, &rows.concat(), &[]]).unwrap().deals;
+    let told = |deal: &RunDeal| {
+        let snapshot = deal.snapshot.as_ref().unwrap();
+        let named =
+            |name| snapshot.values[SNAPSHOT_FIELDS.iter().position(|f| *f == name).unwrap()];
+        (
+            named("btc1hdelta"),
+            named("dmark"),
+            snapshot.lag_tp_ms,
+            deal.exit_code,
+        )
+    };
+    let row = |id, first, lag, reason: &[u8]| {
+        [deal(id, 1, 300), snapshot(first, lag), reason.to_vec()].concat()
+    };
+    let bare = read([row(1, 100.0, 27, &[]), row(2, 200.0, 0, &[])]);
+    assert_eq!(told(&bare[0]), (100.0, 122.0, 27, None));
+    assert_eq!(told(&bare[1]), (200.0, 222.0, 0, None));
+    let both = read([row(1, 100.0, 27, &[15]), row(2, 200.0, -1, &[19])]);
+    assert_eq!(told(&both[0]), (100.0, 122.0, 27, Some(15)));
+    assert_eq!(told(&both[1]), (200.0, 222.0, -1, Some(19)));
+}
+
+#[test]
 fn a_run_under_way_and_a_stopped_one_are_told_apart() {
     assert_eq!(state(&[0, 0x10, 0x27]), Ok(State::Running(10_000)));
     assert_eq!(state(&[2]), Ok(State::Stopped));

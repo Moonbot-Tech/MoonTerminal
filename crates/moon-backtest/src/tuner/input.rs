@@ -454,6 +454,7 @@ impl TapeRun {
                 trade,
                 events: false,
                 exit_reasons: false,
+                entry_snapshots: false,
                 delay_prints: false,
                 fixed_phase: true,
                 timezone_minutes: profile.timezone_minutes,
