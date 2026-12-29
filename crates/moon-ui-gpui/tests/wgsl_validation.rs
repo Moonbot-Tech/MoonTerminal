@@ -4,7 +4,9 @@
 /// introducing invalid WGSL, must fail here instead of leaving Linux with an invalid pipeline.
 #[test]
 fn native_chart_shaders_parse_and_validate() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chartdx/shaders");
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .with_file_name("moon-ui-gpui")
+        .join("src/chartdx/shaders");
     let mut files: Vec<_> = std::fs::read_dir(&directory)
         .expect("chart shader directory exists")
         .map(|entry| entry.expect("shader entry is readable").path())
