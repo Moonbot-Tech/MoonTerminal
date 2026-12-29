@@ -74,6 +74,7 @@ enum Surface {
     Sample(&'static str, char, gpui::Entity<crate::Backend>),
     Wallet(gpui::Entity<crate::panels::AssetsView>, char),
     Control(&'static str, bool),
+    HistoryBadges(bool),
 }
 
 impl Render for Surface {
@@ -90,6 +91,7 @@ impl Render for Surface {
             }
             Self::Control(text, true) => covered_name(Alias::Core(7), *text),
             Self::Control(text, false) => (*text).into_any_element(),
+            Self::HistoryBadges(failed) => crate::panels::ChartPanel::history_badges(*failed),
         };
         div()
             .size_full()
@@ -331,8 +333,36 @@ fn panel(name: &'static str, scale: f32, second: bool) -> Draw {
     })
 }
 
+/// The test process has a single data root. Require the actual busy path and every
+/// visible failure glyph under a plate, with both ordinary badges still readable.
+fn chart_history_badges() {
+    let path = moon_core::config::paths::db_dir_path()
+        .display()
+        .to_string();
+    for scale in [1., 1.5, 2.] {
+        let failed = draw_scene(scale, 4800., None, |_, _| Surface::HistoryBadges(true));
+        assert!(
+            failed.glyphs.iter().any(|g| g.text.contains(&path)),
+            "missing busy path at {scale}"
+        );
+        assert!(
+            failed.glyphs.iter().all(|g| failed.covers(g)),
+            "uncovered chart failure at {scale}"
+        );
+        let public = draw(scale, |_, _| Surface::HistoryBadges(false));
+        for label in [
+            rust_i18n::t!("chart.trade_history.loading"),
+            rust_i18n::t!("chart.trade_history.not_ready"),
+        ] {
+            assert!(public.glyphs.iter().any(|g| g.text.contains(&*label)));
+        }
+        assert!(public.glyphs.iter().all(|g| !public.covers(g)));
+    }
+}
+
 /// Exercise resting fields with no matching rows and both kinds of in-panel database alert.
 fn private_controls() {
+    chart_history_badges();
     for name in [
         "Orders",
         "Alerts",

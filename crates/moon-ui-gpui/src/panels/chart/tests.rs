@@ -9,6 +9,25 @@ use moon_core::{
 };
 
 impl super::ChartPanel {
+    /// Render the live history badges without needing a GPU chart or a locked database.
+    pub(crate) fn history_badges(failed: bool) -> gpui::AnyElement {
+        use super::report_trades::ReportTradesStatus as Status;
+        use gpui::{IntoElement, ParentElement, Styled};
+        use moon_core::db::FailKind;
+        let states = if failed {
+            [
+                Status::Failed(FailKind::Busy),
+                Status::Failed(FailKind::ReplicaAccessDenied),
+            ]
+        } else {
+            [Status::Loading, Status::NotReady]
+        };
+        moon_ui::v_flex()
+            .items_start()
+            .children(states.into_iter().filter_map(Status::badge))
+            .into_any_element()
+    }
+
     /// How the last press this chart received counts for its trading gestures: `Some(0)` is one it
     /// refused, `None` means that no press reached it.
     pub(crate) fn last_press_count(&self) -> Option<usize> {
