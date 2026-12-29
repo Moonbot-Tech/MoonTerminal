@@ -1,46 +1,32 @@
-//! Opt-in D3D readback of a single hidden fixture, with no terminal or account.
-use super::{Report, STATES, fixture};
-use gpui::{
-    AppContext as _, Bounds, Context, Entity, GpuCanvasDrawContext, GpuCanvasDriver,
-    GpuFrameDecision, GpuFrameInfo, IntoElement, ParentElement as _, Render, Styled as _, Window,
-    WindowBounds, div, gpu_canvas, px, size,
-};
+//! Read the synthetic report's own client pixels without capturing the desktop.
+use super::{STATES, fixture};
+use crate::panels::chart::shot::win::own::capture_own_window;
+use gpui::{AppContext as _, Bounds, WindowBounds, px, size};
 use moon_core::config::UiThemeMode;
-use moon_ui::MoonTheme;
+use moon_ui::{MoonTheme, Root};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rust_i18n::t;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
+use windows::Win32::{Foundation::HWND, Graphics::Dwm::DwmFlush, UI::WindowsAndMessaging::*};
 
-/// The over-scene pass sees the same text and pictures as the user.
-struct Readback;
-impl GpuCanvasDriver for Readback {
-    /// Request a complete frame before the readback.
-    fn frame(&mut self, _: GpuFrameInfo) -> GpuFrameDecision {
-        GpuFrameDecision::RequestPresent
-    }
-    /// Save the rendered target, never the desktop.
-    fn draw(&mut self, ctx: &mut GpuCanvasDrawContext<'_>) -> anyhow::Result<()> {
-        let (device, context, target) = crate::chartdx::gpu::borrow_d3d(&ctx.gpu)
-            .ok_or_else(|| anyhow::anyhow!("no D3D target"))?;
-        crate::chartdx::gpu::debug_dump_rtv_once(&device, &context, &target);
-        Ok(())
-    }
-}
-
-/// Delay readback until fonts and controls have settled.
-struct Host(Entity<Report>, bool);
-impl Render for Host {
-    /// Overlay the readback driver without consuming layout space.
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().relative().size_full().child(self.0.clone()).children(
-            self.1
-                .then(|| gpu_canvas(Readback).over().absolute().inset_0().size_full()),
-        )
-    }
+/// Print the client on a worker so the UI remains free to service WM_PRINT.
+fn save(handle: isize, output: PathBuf) -> anyhow::Result<()> {
+    // SAFETY: this worker owns no graphics state and just waits for the compositor.
+    unsafe { DwmFlush()? };
+    let (_, dib) = capture_own_window(HWND(handle as *mut _))?;
+    let image = image::RgbImage::from_raw(dib.width, dib.height, dib.to_rgb_top_down())
+        .ok_or_else(|| anyhow::anyhow!("invalid synthetic client dimensions"))?;
+    anyhow::ensure!(
+        image.pixels().any(|pixel| pixel != image.get_pixel(0, 0)),
+        "blank frame"
+    );
+    image.save(output)?;
+    Ok(())
 }
 
 /// Run one exact case per process because the native event loop owns shutdown.
 #[test]
-#[ignore = "native hidden-window pixel fixture"]
+#[ignore = "native nonactivating client fixture"]
 fn capture() {
     let Ok(request) = std::env::var("MOON_REPORT_SNAPSHOT") else {
         return;
@@ -58,7 +44,11 @@ fn capture() {
     };
     let output = PathBuf::from(std::env::var_os("MOON_CHART_DUMP_FRAME").expect("path"));
     assert!(!output.exists());
-    let _locale = crate::test_locale::force(if name == "es" { "es" } else { "ru" });
+    let _locale = crate::test_locale::force(if name == "es" || (name == "refused" && zoom == 2.) {
+        "es"
+    } else {
+        "ru"
+    });
     gpui_platform::application()
         .with_assets(crate::problem_report::TerminalAssets)
         .run(move |app| {
@@ -87,20 +77,44 @@ fn capture() {
                 window.resize(viewport);
                 window.set_content_zoom(zoom, app);
                 let report = app.new(|cx| fixture(name, window, cx));
-                let host = app.new(|_| Host(report, false));
-                let ready = host.clone();
-                window.on_next_frame(move |window, _| {
-                    window.refresh();
-                    window.on_next_frame(move |window, app| {
-                        ready.update(app, |h, cx| {
-                            h.1 = true;
-                            cx.notify();
-                        });
-                        window.refresh();
-                        window.on_next_frame(|_, app| app.quit());
-                    });
-                });
-                app.new(|cx| crate::window::windowing::frame(moon_ui::Root::new(host, window, cx)))
+                let RawWindowHandle::Win32(client) =
+                    HasWindowHandle::window_handle(window).unwrap().as_raw()
+                else {
+                    panic!("expected Win32 window")
+                };
+                let handle = client.hwnd.get();
+                let hwnd = HWND(handle as *mut _);
+                // SAFETY: this test owns the new client. Keep it inactive below other windows.
+                unsafe {
+                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+                    SetWindowPos(
+                        hwnd,
+                        Some(HWND_BOTTOM),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+                    )
+                    .expect("present fixture");
+                }
+                app.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
+                    let result = cx
+                        .background_spawn(async move { save(handle, output) })
+                        .await;
+                    if let Err(error) = result {
+                        eprintln!("report capture failed: {error:#}");
+                        std::process::exit(1);
+                    }
+                    eprintln!("captured {name}");
+                    cx.update(|app| app.quit());
+                })
+                .detach();
+                app.new(|cx| crate::window::windowing::frame(Root::new(report, window, cx)))
             })
             .expect("fixture window");
         });

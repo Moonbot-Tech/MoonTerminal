@@ -79,10 +79,32 @@ fn show(window: &Window) {
 fn four_windows() {
     assert!(std::env::args().any(|a| a == "--exact"));
     assert_eq!(std::env::var("MOON_REPORT_SIZE").as_deref(), Ok("1440"));
-    let root = std::env::temp_dir().join(format!("report-four-{}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
-    assert!(paths::set_data_dir_override(root.clone()));
-    let (send, receive) = mpsc::channel();
+    // On Windows GPUI exits the process directly when its event loop stops.
+    // The parent verifies an explicit receipt and cleans up after process teardown.
+    const DIR: &str = "MOON_REPORT_FOUR_DIR";
+    let Some(root) = std::env::var_os(DIR) else {
+        let path = std::env::temp_dir().join(format!("report-four-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        let name = concat!(module_path!(), "::four_windows")
+            .split_once("::")
+            .unwrap()
+            .1;
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env(DIR, &path)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+        let receipt = String::from_utf8_lossy(&result.stderr);
+        eprint!("{receipt}");
+        assert!(
+            result.status.success()
+                && receipt.contains("1440p offered=4")
+                && receipt.contains("checked four clients")
+        );
+        return;
+    };
+    assert!(paths::set_data_dir_override(root.into()));
     crate::test_locale::warm();
     gpui_platform::application()
         .with_assets(moon_ui::MoonAssets)
@@ -130,14 +152,14 @@ fn four_windows() {
                         (shots.len(), accepted, start.elapsed())
                     })
                     .await;
-                send.send(counts).unwrap();
+                let (offered, accepted, elapsed) = counts;
+                eprintln!("1440p offered={offered} accepted={accepted} elapsed={elapsed:?}");
+                if offered != 4 || accepted == 0 {
+                    std::process::exit(1);
+                }
+                eprintln!("checked four clients");
                 cx.update(|app| app.quit());
             })
             .detach();
         });
-    let (offered, accepted, elapsed) = receive.recv().unwrap();
-    std::fs::remove_dir_all(root).unwrap();
-    println!("1440p offered={offered} accepted={accepted} elapsed={elapsed:?}");
-    assert_eq!(offered, 4);
-    assert!(accepted > 0, "no native client met the shared deadline");
 }
