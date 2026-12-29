@@ -93,6 +93,52 @@ fn session_names_survive_rechecks_and_replacement() {
     );
 }
 
+/// A refusal is retried even when another window was selected. A successful replacement
+/// clears the old refusal instead of leaving a permanent warning beside fresh pixels.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn retake_repairs_unselected_failures_and_clears_the_reason() {
+    let (_commands, recv) = std::sync::mpsc::channel();
+    let (send, _updates) = updates();
+    let mut missing = super::super::tests::synthetic_shots(1);
+    missing[0].body = None;
+    missing[0].offer.picture = Err(NoPicture::OpenLayer);
+    assert!(shots::wanted(&missing, Some(Shot(5)), Shot(4)));
+    let mut worker = Draft::new(recv, send, missing);
+    worker.merge(Some(Shot(5)), super::super::tests::synthetic_shots(2));
+    assert!(!shots::wanted(&worker.shots, Some(Shot(5)), Shot(4)));
+    worker.merge(Some(Shot(4)), vec![]);
+    assert_eq!(worker.shots[0].offer.retake, Some(NoPicture::NotReadable));
+    worker.merge(Some(Shot(4)), super::super::tests::synthetic_shots(3));
+    assert_eq!(worker.shots[0].offer.retake, None);
+    let mut narrow = super::super::tests::synthetic_shots(4);
+    narrow[0].body = crate::problem_report::picture::Body::cover(
+        image::RgbImage::new(10, 50),
+        crate::problem_report::covers::CoverMap {
+            width: 10,
+            height: 50,
+            scale: 1.,
+            frames: vec![1],
+            plates: vec![],
+        },
+        crate::problem_report::picture::Strip {
+            core: None,
+            exchange: None,
+            taken_ms: 4,
+            theme: moon_core::config::UiThemeMode::Light,
+            labels: crate::problem_report::picture::Labels::new("ru"),
+        },
+    );
+    assert!(narrow[0].body.is_some());
+    worker.merge(Some(Shot(4)), narrow);
+    let offer = &worker.shots[0].offer;
+    assert_eq!(offer.retake, Some(NoPicture::NotReadable));
+    assert_eq!(
+        offer.picture.as_ref().unwrap().as_ref().unwrap().taken_at,
+        3
+    );
+}
+
 /// Group names belong only on the editor's duplicate chips. Changing a group must not
 /// change the exported PNG, the composed text or the worker's entry diagnostic.
 #[cfg(any(windows, target_os = "macos"))]

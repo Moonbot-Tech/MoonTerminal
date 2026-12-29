@@ -96,7 +96,10 @@ pub(super) fn first_readable(
 
 /// An existing shot costs no capture time unless it is the explicit target.
 pub(super) fn wanted(known: &[ShotBody], target: Option<Shot>, shot: Shot) -> bool {
-    target == Some(shot) || !known.iter().any(|s| s.offer.shot == shot)
+    target == Some(shot)
+        || !known
+            .iter()
+            .any(|s| s.offer.shot == shot && s.body.is_some())
 }
 
 /// Preserve eligibility refusals even if another click currently owns the reader.
@@ -137,6 +140,7 @@ pub(super) fn capture_all(
                 offer: Offer {
                     shot: w.shot,
                     title: w.title,
+                    retake: None,
                     picture,
                 },
                 body,

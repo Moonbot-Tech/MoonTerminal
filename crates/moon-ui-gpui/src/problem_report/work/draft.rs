@@ -49,7 +49,10 @@ impl Edits {
                 self.quiet = Some(Instant::now() + Duration::from_millis(150));
                 self.repaint = true;
             }
-            Command::Retake(_, target) => self.retake = Some(target),
+            Command::Retake(_, target) => {
+                self.retake = Some(target);
+                self.check_words = true;
+            }
             Command::Include(_, ids) => self.include = ids,
             Command::Save(_) => {
                 if rev == self.rev {
@@ -294,15 +297,38 @@ impl Draft<'_> {
 
     /// Keep a closed or unreadable window's last good picture, and append only new windows.
     fn merge(&mut self, target: Option<Shot>, fresh: Vec<ShotBody>) {
-        for shot in fresh {
+        // A closed window is absent from the new inventory altogether.
+        if let Some(old) = self
+            .shots
+            .iter_mut()
+            .find(|s| Some(s.offer.shot) == target && s.body.is_some())
+        {
+            old.offer.retake = Some(NoPicture::NotReadable);
+        }
+        for mut shot in fresh {
             if let Some(old) = self
                 .shots
                 .iter_mut()
                 .find(|s| s.offer.shot == shot.offer.shot)
             {
-                if old.body.is_none() || shot.body.is_some() {
-                    *old = shot;
+                if old.body.is_some() {
+                    let Some(body) = &shot.body else {
+                        old.offer.retake = shot.offer.picture.err();
+                        continue;
+                    };
+                    // A narrower replacement can pass capture but fail to fit its caption.
+                    // Keep the old image until the new one can actually be offered.
+                    let words = self
+                        .clean
+                        .as_ref()
+                        .filter(|_| !self.edits.words.trim().is_empty());
+                    let Some(picture) = attempt(|| body.caption(words)).flatten() else {
+                        old.offer.retake = Some(NoPicture::NotReadable);
+                        continue;
+                    };
+                    shot.offer.picture = Ok(Some(picture));
                 }
+                *old = shot;
             } else {
                 self.shots.push(shot);
             }

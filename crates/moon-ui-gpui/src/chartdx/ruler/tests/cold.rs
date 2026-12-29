@@ -43,6 +43,16 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::covers::leak_tests::layers::open_report_strategy_list_refuses_the_picture",
     "problem_report::work::tests::joined::broken_caption_still_saves_text",
     "problem_report::work::tests::backend_to_saved_folder",
+    "problem_report::work::draft::tests::session_names_survive_rechecks_and_replacement",
+    "problem_report::picture::tests::metadata_tracks_the_pictured_window_across_midnight",
+    "problem_report::picture::tests::strip_uses_only_directory_labels_and_the_captured_language",
+    "problem_report::picture::tests::theme_plates_cover_the_last_pixel_of_each_private_region",
+    #[cfg(any(windows, target_os = "macos"))]
+    "problem_report::picture::tests::png_has_opaque_anonymous_plates_and_two_bounded_lines",
+    #[cfg(any(windows, target_os = "macos"))]
+    "problem_report::work::draft::tests::retake_repairs_unselected_failures_and_clears_the_reason",
+    #[cfg(any(windows, target_os = "macos"))]
+    "problem_report::work::draft::tests::group_suffixes_are_local_to_duplicate_offers",
     "problem_report::work::tests::retake_preserves_closed_and_included_windows",
     "problem_report::work::tests::joined::editor_and_worker_share_revisions_and_recover",
     "problem_report::view::tests::footer_and_picture_fit",

@@ -255,6 +255,7 @@ fn attachment_order_and_retake_are_revision_bound() {
         Offer {
             shot: Shot(i),
             title: format!("UNIT_{i}"),
+            retake: None,
             picture: Ok(Some(Picture {
                 taken_at: 10,
                 shown,
@@ -413,6 +414,7 @@ fn pictures_wait_through_edits_retake_and_swap() {
             vec![Offer {
                 shot,
                 title: "UNIT_01".into(),
+                retake: None,
                 picture: Ok(Some(pic.clone())),
             }],
             vec![shot],
@@ -452,6 +454,7 @@ fn skipped_offer_cannot_block_a_new_save() {
         vec![Offer {
             shot: id,
             title: "A".into(),
+            retake: None,
             picture: Ok(None),
         }],
         vec![id],

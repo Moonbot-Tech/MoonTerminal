@@ -564,6 +564,7 @@ pub(super) fn synthetic_shots(at: i64) -> Vec<shots::ShotBody> {
         offer: Offer {
             shot: Shot(4),
             title: "Test".into(),
+            retake: None,
             picture: Ok(None),
         },
         body: Some(body),
@@ -672,6 +673,14 @@ fn retake_preserves_closed_and_included_windows() {
                         Update::Offers(rev, items, ids) => {
                             offers.push(rev);
                             assert_eq!(items.len(), 2);
+                            assert_eq!(
+                                items[0].retake,
+                                match rev {
+                                    3 => Some(NoPicture::NotReadable),
+                                    4 => Some(NoPicture::OpenLayer),
+                                    _ => None,
+                                }
+                            );
                             if rev == 0 {
                                 assert_eq!(ids, [Shot(4)]);
                                 assert!(matches!(items[1].picture, Ok(None)));
@@ -740,7 +749,8 @@ fn retake_preserves_closed_and_included_windows() {
                         offer: Offer {
                             shot: Shot(4),
                             title: "Test".into(),
-                            picture: Err(NoPicture::NotReadable),
+                            retake: None,
+                            picture: Err(NoPicture::OpenLayer),
                         },
                         body: None,
                         chart: None,
