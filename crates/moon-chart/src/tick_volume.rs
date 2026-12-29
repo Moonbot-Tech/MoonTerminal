@@ -541,6 +541,17 @@ fn bar_height_px(row: &LodRow, band_h: f32, buy_inv: f32, sell_inv: f32) -> u8 {
     }
 }
 
+/// End (exclusive) of the run of row indices sharing the `key` of `ids[start]`: one column, or one
+/// side class within a column. `ids` is already grouped by that key; `start` must be in range.
+fn run_end<K: Eq>(ids: &[u32], start: usize, key: impl Fn(u32) -> K) -> usize {
+    let first = key(ids[start]);
+    start
+        + ids[start..]
+            .iter()
+            .take_while(|&&k| key(k) == first)
+            .count()
+}
+
 /// Stable 3-way partition of each column by `side.min(2)`, preserving `(row, k)` order.
 ///
 /// `kept` is already grouped by column and ordered by `(col, row, k)`.
@@ -549,12 +560,7 @@ fn partition_kept_by_side(kept: &mut [u32], rows: &[LodRow], scratch: &mut Vec<u
     scratch.resize(kept.len(), 0);
     let mut col_start = 0;
     while col_start < kept.len() {
-        let col = rows[kept[col_start] as usize].col;
-        let col_end = col_start
-            + kept[col_start..]
-                .iter()
-                .take_while(|&&k| rows[k as usize].col == col)
-                .count();
+        let col_end = run_end(kept, col_start, |k| rows[k as usize].col);
         let mut class_count = [0usize; 3];
         for &k in &kept[col_start..col_end] {
             class_count[rows[k as usize].side.min(2) as usize] += 1;
@@ -650,12 +656,7 @@ pub fn reduce_crosses(
     }
     let mut col_start = 0;
     while col_start < kept.len() {
-        let col = rows[kept[col_start] as usize].col;
-        let col_end = col_start
-            + kept[col_start..]
-                .iter()
-                .take_while(|&&k| rows[k as usize].col == col)
-                .count();
+        let col_end = run_end(kept, col_start, |k| rows[k as usize].col);
         if col_end - col_start <= LOD_MAX_ROWS {
             for &k in &kept[col_start..col_end] {
                 keep[k as usize] = true;
@@ -663,12 +664,9 @@ pub fn reduce_crosses(
         } else {
             let mut side_start = col_start;
             while side_start < col_end {
-                let class = rows[kept[side_start] as usize].side.min(2);
-                let side_end = side_start
-                    + kept[side_start..col_end]
-                        .iter()
-                        .take_while(|&&k| rows[k as usize].side.min(2) == class)
-                        .count();
+                let side_end = run_end(&kept[..col_end], side_start, |k| {
+                    rows[k as usize].side.min(2)
+                });
                 let side_rows = &kept[side_start..side_end];
                 let stride = side_rows.len().div_ceil(LOD_MAX_ROWS).max(1);
                 for (pos, &k) in side_rows.iter().enumerate() {
@@ -740,12 +738,7 @@ pub fn reduce_volume(
     keep.resize(n, false);
     let mut start = 0;
     while start < order.len() {
-        let col = rows[order[start] as usize].col;
-        let end = start
-            + order[start..]
-                .iter()
-                .take_while(|&&k| rows[k as usize].col == col)
-                .count();
+        let end = run_end(order, start, |k| rows[k as usize].col);
         let group = &order[start..end];
         // No bar can be obscured when its entire column fits the overlap budget.
         // Skip the per-side maxima and the coverage histogram in sparse columns.
