@@ -50,6 +50,12 @@ pub(crate) fn menu_snapshot(
         && let Some(chart) = &window.chart
     {
         assert_eq!(window.strip.core, Some(chart.core));
+        assert_eq!(
+            window
+                .identity
+                .verify_live(backend.read(cx), front.window_id(), cx),
+            Ok(())
+        );
         input.charts.push(chart.as_fact());
     }
     input

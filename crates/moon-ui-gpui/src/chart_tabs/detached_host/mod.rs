@@ -416,6 +416,13 @@ impl DetachedChartHost {
         self.window_target(cx).market()
     }
 
+    /// A line on a non-anchor chart can open a report even when the stack has no single target.
+    pub(crate) fn report_pane(&self, market: &(CoreId, String), cx: &App) -> Option<EntityId> {
+        self.panel.read(cx).chart_panels().find_map(|pane| {
+            (pane.read(cx).active_target().as_ref() == Some(market)).then(|| pane.entity_id())
+        })
+    }
+
     /// Handle a detached chart window hotkey through the single [`crate::hotkeys`] recognizer.
     ///
     /// Scale belongs to this window panel and is applied directly, without group revision routing.

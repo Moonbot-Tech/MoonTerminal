@@ -302,11 +302,13 @@ impl SettingsView {
     ///     Nothing; the method removes the row when it exists and clears row-owned transient state.
     pub(super) fn delete_server(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.backend.update(cx, |b, bcx| {
+            crate::problem_report::work::remember_settings(b, bcx);
             if let Some(p) = b.preview.as_mut()
                 && i < p.servers.len()
             {
                 p.servers.remove(i);
                 sync_groups_from_servers(&p.servers, &mut p.groups);
+                crate::problem_report::work::remember_settings(b, bcx);
                 bcx.notify();
             }
         });

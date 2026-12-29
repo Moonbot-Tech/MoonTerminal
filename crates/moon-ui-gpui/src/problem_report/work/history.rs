@@ -4,20 +4,44 @@ use crate::Backend;
 use gpui::{App, Entity, Global};
 use moon_core::{config::ChartTabKind, problem_report::clean::RemovedCores};
 use moon_remote::setup::FirstAccess;
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    sync::{Arc, Mutex, mpsc},
+};
+
+#[cfg(test)]
+mod tests;
+
+/// Unmerged settings and the parsed keys that must be encoded off the UI thread.
+type Capture = (KnownValues, Vec<FirstAccess>);
 
 /// Keep only configured spellings. Public catalogue additions must never weaken an old mask.
 struct History {
-    last: known::Vocabulary,
+    pending: mpsc::Receiver<Capture>,
     names: KnownValues,
     keys: Vec<FirstAccess>,
     revision: u64,
-    removed: RemovedCores,
 }
 
-/// Backend notifications and explicit press checks run on the same foreground thread.
-struct Session(RefCell<History>);
+/// Only explicit report requests and settings commits take snapshots. The UI never waits
+/// for a catalogue sort, including when a second report starts during the first one.
+struct Session {
+    last: RefCell<known::Vocabulary>,
+    rows: RefCell<Vec<String>>,
+    send: mpsc::Sender<Capture>,
+    shared: Arc<Mutex<History>>,
+    removed: RemovedCores,
+    #[cfg(test)]
+    collections: Cell<usize>,
+}
 impl Global for Session {}
+
+/// A report cannot consume the change notification of an older, suspended draft.
+pub(super) struct Reader {
+    shared: Arc<Mutex<History>>,
+    seen: Cell<u64>,
+    pub removed: RemovedCores,
+}
 
 /// Both a draft and its session can encounter the same spelling many times.
 fn extend<T: Ord>(target: &mut Vec<T>, values: Vec<T>) -> bool {
@@ -63,62 +87,102 @@ impl History {
         }
     }
 
-    /// Row names live in the layout, outside the settings and feed revision counters.
-    fn observe(&mut self, b: &Backend) {
-        if let Some((values, keys)) = self.last.refresh(b) {
+    /// Either worker can collect the queue, but both must see all prior settings commits.
+    fn drain(&mut self) {
+        while let Ok((values, keys)) = self.pending.try_recv() {
             self.remember(values, keys);
-        }
-        for kind in ChartTabKind::ALL {
-            for row in &b.layout.auto_figures_for(kind).rows {
-                if !row.name.is_empty()
-                    && let Err(i) = self.names.panel_labels.binary_search(&row.name)
-                {
-                    self.names.panel_labels.insert(i, row.name.clone());
-                    self.revision += 1;
-                }
-            }
         }
     }
 }
 
-/// Start once on the first draft. Observe even between drafts or while the editor is idle.
-pub(super) fn attach(backend: &Entity<Backend>, cx: &mut App) -> RemovedCores {
+impl Session {
+    /// Row names live outside the settings and feed revision counters.
+    fn capture(&self, b: &Backend) -> bool {
+        #[cfg(test)]
+        self.collections.set(self.collections.get() + 1);
+        let next = self.last.borrow_mut().refresh(b);
+        let rows: Vec<_> = ChartTabKind::ALL
+            .into_iter()
+            .flat_map(|kind| &b.layout.auto_figures_for(kind).rows)
+            .filter(|row| !row.name.is_empty())
+            .map(|row| row.name.clone())
+            .collect();
+        if next.is_none() && *self.rows.borrow() == rows {
+            return false;
+        }
+        let (mut values, keys) = next.unwrap_or_default();
+        self.rows.replace(rows.clone());
+        values.panel_labels.extend(rows);
+        self.send.send((values, keys)).is_ok()
+    }
+}
+
+/// Start once on the first draft. Keep its values even if it is closed before collection.
+pub(super) fn attach(backend: &Entity<Backend>, cx: &mut App) -> Reader {
     if !cx.has_global::<Session>() {
         let b = backend.read(cx);
-        let mut history = History {
-            last: known::vocabulary(b),
+        let (send, pending) = mpsc::channel();
+        let history = History {
+            pending,
             names: KnownValues::default(),
             keys: vec![],
             revision: 1,
-            removed: RemovedCores::default(),
         };
-        let (values, keys) = known::collect(b);
-        history.remember(values, keys);
-        cx.set_global(Session(RefCell::new(history)));
-        cx.observe(backend, |backend, cx| {
-            cx.global::<Session>()
-                .0
-                .borrow_mut()
-                .observe(backend.read(cx));
-        })
-        .detach();
+        let session = Session {
+            last: RefCell::new(known::vocabulary(b)),
+            rows: RefCell::default(),
+            send,
+            shared: Arc::new(Mutex::new(history)),
+            removed: RemovedCores::default(),
+            #[cfg(test)]
+            collections: Cell::new(0),
+        };
+        let _ = session.send.send(known::collect(b));
+        cx.set_global(session);
     }
-    let mut history = cx.global::<Session>().0.borrow_mut();
-    history.observe(backend.read(cx));
-    history.removed.clone()
+    let session = cx.global::<Session>();
+    session.capture(backend.read(cx));
+    Reader {
+        shared: session.shared.clone(),
+        seen: Cell::new(0),
+        removed: session.removed.clone(),
+    }
 }
 
-/// Each worker tracks its own revision so a check in one cannot consume another's changes.
-pub(super) fn current(
-    b: &Backend,
-    seen: &mut u64,
-    cx: &App,
-) -> Option<(KnownValues, Vec<FirstAccess>)> {
-    let mut history = cx.global::<Session>().0.borrow_mut();
-    history.observe(b);
-    if *seen == history.revision {
-        return None;
+/// The report worker drains this snapshot immediately after the foreground callback.
+pub(super) fn capture(b: &Backend, cx: &App) {
+    cx.global::<Session>().capture(b);
+}
+
+/// A settings commit can happen between reports. Fold it off-thread even with no editor.
+pub(crate) fn remember_settings(b: &Backend, cx: &App) {
+    if let Some(session) = cx.try_global::<Session>()
+        && session.capture(b)
+    {
+        let shared = session.shared.clone();
+        cx.background_executor()
+            .spawn(async move {
+                if let Ok(mut history) = shared.lock() {
+                    history.drain();
+                }
+            })
+            .detach();
     }
-    *seen = history.revision;
-    Some((history.names.clone(), history.keys.clone()))
+}
+
+impl Reader {
+    /// Merge, deduplicate, clone and encode keys only on a worker. Fail closed on a poisoned lock.
+    pub(super) fn current(&self) -> Option<Option<KnownValues>> {
+        let mut history = self.shared.lock().ok()?;
+        history.drain();
+        if self.seen.get() == history.revision {
+            return Some(None);
+        }
+        self.seen.set(history.revision);
+        let mut values = history.names.clone();
+        let keys = history.keys.clone();
+        drop(history);
+        known::include_keys(&mut values, keys)?;
+        Some(Some(values))
+    }
 }

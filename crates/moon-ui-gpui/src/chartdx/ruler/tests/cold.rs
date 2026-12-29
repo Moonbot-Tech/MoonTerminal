@@ -45,6 +45,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::work::tests::joined::broken_caption_still_saves_text",
     "problem_report::work::tests::backend_to_saved_folder",
     "problem_report::work::draft::tests::session_names_survive_rechecks_and_replacement",
+    "problem_report::work::history::tests::idle_notifications_do_not_collect_names",
     "problem_report::picture::tests::metadata_tracks_the_pictured_window_across_midnight",
     "problem_report::picture::tests::strip_uses_only_directory_labels_and_the_captured_language",
     "problem_report::picture::tests::theme_plates_cover_the_last_pixel_of_each_private_region",

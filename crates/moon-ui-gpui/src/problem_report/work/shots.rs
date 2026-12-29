@@ -250,12 +250,7 @@ fn read(
         |(handle, identity, armed), image| {
             let union = ui.read(move |local, cx| {
                 let guard = local.armed.take().ok_or(NoPicture::NotReadable)?;
-                identity.verify(&super::ui::Identity::read(
-                    local.backend.read(cx),
-                    handle.window_id(),
-                    None,
-                    cx,
-                ))?;
+                identity.verify_live(local.backend.read(cx), handle.window_id(), cx)?;
                 handle
                     .update(cx, |_, window, cx| adapter::finish(guard, window, cx))
                     .map_err(|_| NoPicture::NotReadable)?

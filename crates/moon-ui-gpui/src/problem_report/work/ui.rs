@@ -18,7 +18,6 @@ use std::{
 /// All native guards remain on their owning thread.
 pub(super) struct Local {
     pub backend: Entity<Backend>,
-    pub seen: u64,
     #[cfg(any(windows, target_os = "macos"))]
     pub armed: Option<covers::Armed>,
 }
@@ -26,7 +25,7 @@ type Request = Box<dyn FnOnce(&mut Local, &mut App) + Send>;
 
 /// One producer per draft. Registering the waker and checking the queue are atomic.
 pub(super) struct Ui {
-    pub removed: moon_core::problem_report::clean::RemovedCores,
+    pub history: super::history::Reader,
     send: Option<mpsc::Sender<Request>>,
     wake: Arc<Mutex<Option<Waker>>>,
 }
@@ -37,11 +36,10 @@ impl Ui {
         let (send, recv) = mpsc::channel::<Request>();
         let wake = Arc::new(Mutex::new(None));
         let shared = wake.clone();
-        let removed = super::history::attach(&backend, cx);
+        let history = super::history::attach(&backend, cx);
         cx.spawn(async move |cx| {
             let mut local = Local {
                 backend,
-                seen: 0,
                 #[cfg(any(windows, target_os = "macos"))]
                 armed: None,
             };
@@ -65,7 +63,7 @@ impl Ui {
         })
         .detach();
         Self {
-            removed,
+            history,
             send: Some(send),
             wake,
         }
@@ -120,7 +118,7 @@ pub(super) fn host(cx: &App) -> Option<(Entity<Backend>, Option<u32>)> {
 /// Before a retake even the set of windows must be read afresh.
 pub(super) struct Candidate {
     pub handle: AnyWindowHandle,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", test))]
     pub identity: Identity,
     pub shot: Shot,
     pub title: String,
@@ -133,17 +131,28 @@ pub(super) struct Candidate {
 
 type ChartTarget = ((u64, String), Option<usize>);
 
+/// A menu identifies a second subject independently of the active chart in the same window.
+#[derive(Clone, PartialEq, Eq)]
+struct PressedPane {
+    target: ChartTarget,
+    pane: Option<gpui::EntityId>,
+    venue: Option<moon_core::feed::ExchangeId>,
+}
+
 /// Keep the canonical market and venue discriminator even when their display names coincide.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Identity {
     chart: Option<ChartTarget>,
+    pressed: Option<PressedPane>,
     trade: Option<(u64, i64)>,
     venue: Option<moon_core::feed::ExchangeId>,
 }
 
 impl Identity {
-    /// A menu may select one pane at the press. Verification always reads the live target.
-    pub fn read(b: &Backend, id: gpui::WindowId, pressed: Option<ChartTarget>, cx: &App) -> Self {
+    /// Always read the active target independently. Resolve the menu's market against
+    /// visible live panes, never by echoing the menu through report_target.
+    fn read(b: &Backend, id: gpui::WindowId, pressed: Option<ChartTarget>, cx: &App) -> Self {
+        let mut pane = None;
         let trade = b
             .trade_windows
             .iter()
@@ -154,23 +163,37 @@ impl Identity {
                 b.preset_charts
                     .get(group)
                     .filter(|_| !b.is_auto_overview_scope(group))
-                    .and_then(|hosts| hosts.report_target(b, id, pressed, cx))
+                    .and_then(|hosts| {
+                        if let Some((market, copy)) = &pressed {
+                            pane = hosts.visible_panes().find_map(|p| {
+                                let id = p.pane.entity_id();
+                                (hosts.report_copy(id) == *copy
+                                    && p.pane.upgrade()?.read(cx).active_target().as_ref()
+                                        == Some(market))
+                                .then_some(id)
+                            });
+                        }
+                        hosts.report_target(b, id, None, cx)
+                    })
             } else if let Some((group, w)) = b
                 .detached_chart_windows
                 .iter()
                 .find(|(_, w)| w.window_id() == id)
                 && !b.is_auto_overview_scope(group)
             {
-                pressed
-                    .map(|(market, _)| market)
-                    .or_else(|| {
-                        let root = w.read(cx).ok()?;
+                w.read(cx)
+                    .ok()
+                    .and_then(|root| {
                         let view = root
                             .view()
                             .clone()
                             .downcast::<crate::chart_tabs::DetachedChartHost>()
                             .ok()?;
-                        view.read(cx).report_market(cx)
+                        let host = view.read(cx);
+                        if let Some((market, _)) = &pressed {
+                            pane = host.report_pane(market, cx);
+                        }
+                        host.report_market(cx)
                     })
                     .map(|market| (market, None))
             } else {
@@ -180,17 +203,39 @@ impl Identity {
             .map(|(uid, _)| uid)
             .or_else(|| chart.as_ref().map(|((uid, _), _)| *uid));
         let venue = core.and_then(|uid| b.session.core_venues().get(&uid).map(|v| v.id));
+        let pressed = pressed.map(|target @ ((uid, _), _)| PressedPane {
+            venue: b.session.core_venues().get(&uid).map(|v| v.id),
+            target,
+            pane,
+        });
         Self {
             chart,
+            pressed,
             trade,
             venue,
         }
     }
 
+    /// The line's market supplies the file and strip, even when the active chart differs.
+    fn subject(&self) -> Option<ChartTarget> {
+        self.pressed
+            .as_ref()
+            .map(|p| &p.target)
+            .or(self.chart.as_ref())
+            .cloned()
+    }
+
+    /// The second read must match both the active chart and the pane that supplied the line.
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub fn verify_live(&self, b: &Backend, id: gpui::WindowId, cx: &App) -> Result<(), NoPicture> {
+        let target = self.pressed.as_ref().map(|p| p.target.clone());
+        self.verify(&Self::read(b, id, target, cx))
+    }
+
     /// A stamped frame is insufficient proof when its subject changed after inventory.
     #[cfg(any(windows, target_os = "macos", test))]
-    pub fn verify(&self, live: &Self) -> Result<(), NoPicture> {
-        if self == live {
+    fn verify(&self, live: &Self) -> Result<(), NoPicture> {
+        if self == live && self.pressed.as_ref().is_none_or(|p| p.pane.is_some()) {
             Ok(())
         } else {
             Err(NoPicture::Stale)
@@ -276,7 +321,7 @@ pub(super) fn inventory_at(
         let Some((display, scale)) = geometry else {
             candidates.push(Candidate {
                 handle,
-                #[cfg(any(windows, target_os = "macos"))]
+                #[cfg(any(windows, target_os = "macos", test))]
                 identity: Identity::default(),
                 shot: Shot(handle.window_id().as_u64()),
                 title,
@@ -312,8 +357,7 @@ pub(super) fn inventory_at(
         let identity = Identity::read(b, id, pressed, cx);
         let own = identity.trade.map(|(uid, _)| uid);
         let chart = identity
-            .chart
-            .clone()
+            .subject()
             .and_then(|(market, copy)| facts::chart(b, market, copy));
         let public =
             if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
@@ -358,7 +402,7 @@ pub(super) fn inventory_at(
         let refusal = eligible.err();
         candidates.push(Candidate {
             handle,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", test))]
             identity,
             title,
             group,

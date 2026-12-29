@@ -27,8 +27,9 @@ fn session_names_survive_rechecks_and_replacement() {
                 };
                 let (_, visible) = ui::inventory(&backend, None, cx);
                 let snap = facts::snapshot(press, backend.read(cx), visible, cx);
-                let removed = history::attach(&backend, cx);
-                let cleaner = Cleaner::with_removed(snap.known.clone(), removed).unwrap();
+                let reader = history::attach(&backend, cx);
+                let cleaner =
+                    Cleaner::with_removed(snap.known.clone(), reader.removed.clone()).unwrap();
                 let (commands, recv) = std::sync::mpsc::channel();
                 let (send, updates) = updates();
                 let mut worker = Draft::new(recv, send, vec![]);
@@ -37,20 +38,14 @@ fn session_names_survive_rechecks_and_replacement() {
                 worker.initial_offers().unwrap();
                 let offers = editor.work.updates.try_recv().unwrap();
                 editor.update(offers);
-                (worker, editor, cleaner)
+                (worker, editor, cleaner, reader)
             };
             backend.update(cx, |b, _| b.config.servers[0].name = "CORE_A".into());
-            let (mut worker, editor, mut cleaner) = make(cx);
+            let (mut worker, editor, mut cleaner, reader) = make(cx);
             let mut state = state::State::new(editor);
-            let revision = std::cell::Cell::new(0);
-            let changes = std::cell::RefCell::new(None);
-            let current = || Some(changes.borrow_mut().take());
+            let current = || reader.current();
             worker.current = Some(&current);
-            let refresh = |cx: &gpui::App| {
-                let mut seen = revision.get();
-                changes.replace(history::current(backend.read(cx), &mut seen, cx).map(|p| p.0));
-                revision.set(seen);
-            };
+            let refresh = |cx: &gpui::App| history::capture(backend.read(cx), cx);
             let receive = |state: &mut state::State| {
                 while let Ok(update) = state.draft.work.updates.try_recv() {
                     state.draft.update(update);
@@ -77,10 +72,10 @@ fn session_names_survive_rechecks_and_replacement() {
             worker.compose(&mut cleaner, &[]).unwrap();
             receive(&mut state);
             backend.update(cx, |b, _| b.config.servers.clear());
-            let (mut next, editor, mut other) = make(cx);
+            let (mut next, editor, mut other, next_reader) = make(cx);
             state.replace(editor);
-            next.current = Some(&current);
-            revision.set(0);
+            let next_current = || next_reader.current();
+            next.current = Some(&next_current);
             refresh(cx);
             next.drain().unwrap();
             next.compose(&mut other, &[]).unwrap();

@@ -7,6 +7,8 @@ mod shots;
 pub(crate) mod tests;
 mod ui;
 
+pub(crate) use history::remember_settings;
+
 use super::{
     facts::{self, Snapshot},
     known,
@@ -85,14 +87,8 @@ pub fn begin(press: Press, cx: &mut App) -> Work {
                     recv,
                     send,
                     || {
-                        let Some((mut values, keys)) = ui.read(|local, cx| {
-                            history::current(local.backend.read(cx), &mut local.seen, cx)
-                        })?
-                        else {
-                            return Some(None);
-                        };
-                        known::include_keys(&mut values, keys)?;
-                        Some(Some(values))
+                        ui.read(|local, cx| history::capture(local.backend.read(cx), cx))?;
+                        ui.history.current()
                     },
                     |at| shots::capture_all(&ui, windows, pressed, at),
                     |known, shot| shots::retake(&ui, front, known, shot),
@@ -197,7 +193,8 @@ fn prepare(
     {
         history::include(&mut snapshot.known, values);
     }
-    let mut cleaner = Cleaner::with_removed(snapshot.known.clone(), ui.removed.clone()).ok()?;
+    let mut cleaner =
+        Cleaner::with_removed(snapshot.known.clone(), ui.history.removed.clone()).ok()?;
     draft.collect(snapshot, &mut cleaner, retake)?;
     Some(cleaner)
 }
