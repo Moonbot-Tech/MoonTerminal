@@ -798,7 +798,12 @@ fn plot_el(
     };
     let chart = canvas(
         move |b, _, _| prepaint.set(b),
-        move |b, _, window, _| paint.paint(b, window),
+        move |b, _, window, _| {
+            // The final marker extends beyond the canvas and its rectangular cover.
+            if !covers::active() {
+                paint.paint(b, window);
+            }
+        },
     )
     .absolute()
     .left_0()

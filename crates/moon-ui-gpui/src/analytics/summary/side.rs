@@ -71,7 +71,12 @@ fn category(tag: InsightTag, p: MoonPalette) -> (u32, String) {
         InsightTag::Time => (p.blue, "analytics.sum.ins.tag.time"),
         InsightTag::Quality => (p.blue, "analytics.sum.ins.tag.quality"),
     };
-    (color, t!(key).to_uppercase())
+    let stripe = if covers::active() {
+        p.text_muted
+    } else {
+        color
+    };
+    (stripe, t!(key).to_uppercase())
 }
 
 /// Palette token of an insight value.
@@ -189,7 +194,7 @@ pub(in crate::analytics) fn insights_el(
                     .text_size(design::t_caption(cx))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(moon(tone))
-                    .child(cat),
+                    .child(covers::covered_if(it.tag != InsightTag::Quality, cat)),
             )
             .child(
                 line("what")

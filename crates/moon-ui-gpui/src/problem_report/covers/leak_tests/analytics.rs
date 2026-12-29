@@ -68,6 +68,15 @@ fn compare(case: &str, here: &Draw, other: &Draw, required: &[&str], public: &[&
         .collect();
     assert!(exposed.is_empty(), "{case} exposed runs: {exposed:?}");
     if case == "summary" {
+        for result in ["profitable 1", "losing 0"] {
+            assert!(
+                !here
+                    .glyphs
+                    .iter()
+                    .any(|g| g.text.contains(result) && !here.covers(g)),
+                "exposed result: {result}"
+            );
+        }
         // Both factors are above two, so this private verdict is identical in the pair.
         let mut verdict = here
             .glyphs

@@ -585,9 +585,14 @@ pub(in crate::analytics) fn cores_el(
     ];
     let seg = MoonSegmentedControl::new("an-sum-core-filter")
         .items(filters.map(|(f, key, n)| {
-            MoonSegmentItem::new("", t!(key, n = n).to_string())
+            let text = if covers::active() && f != CoreFilter::All {
+                t!(key, n = "—").to_string()
+            } else {
+                t!(key, n = n).to_string()
+            };
+            MoonSegmentItem::new("", text)
                 .fit_width(cx, 40.0, 160.0)
-                .selected(ui.core_filter == f)
+                .selected(ui.core_filter == f && (f == CoreFilter::All || !covers::active()))
         }))
         .on_click(move |ix, _, window, app| {
             let f = match ix {

@@ -428,7 +428,8 @@ fn sparkline(pts: std::rc::Rc<[f32]>, profit: f64, p: MoonPalette, cx: &App) -> 
                     let w = f32::from(bounds.size.width);
                     let h = f32::from(bounds.size.height);
                     let n = pts.len();
-                    if w < 4.0 || h < 4.0 || n < 2 {
+                    // The last point is centred on the edge and can extend outside the cover.
+                    if crate::problem_report::covers::active() || w < 4.0 || h < 4.0 || n < 2 {
                         return;
                     }
                     let lo = pts.iter().copied().fold(0.0f32, f32::min);
@@ -613,7 +614,7 @@ fn delta_el(
             .whitespace_nowrap()
             .text_color(moon(color))
             .child(
-                if name != "tr" && !(name == "avg" && k == 1 && line.prev_text.is_none()) {
+                if k == 0 || (name != "tr" && (name != "avg" || line.prev_text.is_some())) {
                     crate::analytics::covered_pnl(text)
                 } else {
                     text.into_any_element()
