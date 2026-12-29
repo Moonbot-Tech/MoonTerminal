@@ -82,6 +82,12 @@ const LINE: usize = 512;
 /// `pthread_self()` of the installing thread, so the report can say whether the fault was on it.
 static MAIN_THREAD: AtomicUsize = AtomicUsize::new(0);
 
+/// A signal handler may only consult the pre-recorded id, without allocating.
+pub(super) fn is_main(thread: usize) -> Option<bool> {
+    let main = MAIN_THREAD.load(Ordering::Relaxed);
+    (main != 0).then_some(thread == main)
+}
+
 /// Both the id and descriptor are owned by the process-lifetime crash log.
 static RUN: std::sync::OnceLock<(&'static str, libc::c_int)> = std::sync::OnceLock::new();
 
@@ -105,6 +111,9 @@ fn write_run(sig: libc::c_int, info: *mut libc::siginfo_t, thread: usize) {
     line.number(b" utc=", ms);
     line.push(b" kind=native\n");
     line.number(b"thread=", thread as u64);
+    if let Some(main) = is_main(thread) {
+        line.number(b"\nmain_thread=", u64::from(main));
+    }
     line.number(b"\ncode=", sig as u64);
     // SAFETY: SA_SIGINFO supplies the fault's siginfo for the duration of this handler.
     if let Some(info) = unsafe { info.as_ref() } {
@@ -280,7 +289,6 @@ fn write_head(
         .map(|i| (unsafe { i.si_addr() } as usize, i.si_code))
         .unwrap_or((0, 0));
     let thread = unsafe { libc::pthread_self() } as usize;
-    let main = MAIN_THREAD.load(Ordering::Relaxed);
     let note = if entry == 0 {
         ""
     } else {
@@ -292,7 +300,7 @@ fn write_head(
         signal_name(sig)
     );
     let _ = buf.write_str("  ");
-    let _ = super::write_header(buf, thread as u64, main != 0 && thread == main);
+    let _ = super::write_header(buf, thread as u64, is_main(thread).unwrap_or(false));
     let _ = buf.write_str("\n");
 }
 

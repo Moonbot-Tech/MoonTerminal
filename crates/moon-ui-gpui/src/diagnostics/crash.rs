@@ -39,10 +39,19 @@ pub(crate) fn record_panic(
     if !guarded {
         super::watchdog::panic_started();
     }
+    // SAFETY: both calls return the id of the calling thread without dereferencing data.
+    #[cfg(windows)]
+    let main_thread =
+        context::is_main(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() });
+    #[cfg(unix)]
+    let main_thread = posix::is_main(unsafe { libc::pthread_self() } as usize);
+    #[cfg(not(any(windows, unix)))]
+    let main_thread = None;
     let count = log
         .panic(
             at,
             &format!("{:?} {}", thread.id(), thread.name().unwrap_or_default()),
+            main_thread,
             &source_location(location),
             payload,
         )
@@ -308,6 +317,7 @@ unsafe extern "system" fn native_exception_filter(
         && log.native(
             moon_core::util::now_unix_ms_i64(),
             this_thread,
+            context::is_main(this_thread),
             record.map(|r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize)),
         )
     {

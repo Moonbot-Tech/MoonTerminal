@@ -60,6 +60,8 @@ pub struct Incident {
     pub aborted: bool,
     pub sequence: u64,
     pub thread: Option<String>,
+    /// Independent of thread names, absent on old or incomplete records.
+    pub main_thread: Option<bool>,
     pub code: Option<String>,
     pub address: Option<String>,
     pub location: Option<String>,
@@ -129,7 +131,13 @@ impl CrashLog {
     }
 
     /// Record the fault before asking any system library for details.
-    pub fn native(&self, at: i64, thread: u32, fault: Option<(u32, usize)>) -> bool {
+    pub fn native(
+        &self,
+        at: i64,
+        thread: u32,
+        main_thread: Option<bool>,
+        fault: Option<(u32, usize)>,
+    ) -> bool {
         let mut bytes = [0u8; 256];
         let mut line = &mut bytes[..];
         if write!(
@@ -138,6 +146,10 @@ impl CrashLog {
             self.id
         )
         .is_err()
+        {
+            return false;
+        }
+        if main_thread.is_some_and(|main| writeln!(line, "main_thread={}", u8::from(main)).is_err())
         {
             return false;
         }
@@ -158,7 +170,14 @@ impl CrashLog {
     }
 
     /// Reserve space for details. An abort notice returns zero so its frames cannot replace the cause.
-    pub fn panic(&self, at: i64, thread: &str, location: &str, text: &str) -> io::Result<u64> {
+    pub fn panic(
+        &self,
+        at: i64,
+        thread: &str,
+        main_thread: Option<bool>,
+        location: &str,
+        text: &str,
+    ) -> io::Result<u64> {
         let mut writer = self.panics.lock().unwrap_or_else(|e| e.into_inner());
         if writer.aborted {
             return Ok(0);
@@ -215,6 +234,13 @@ impl CrashLog {
         );
         if aborted {
             line.push_str("aborted=1\n");
+        }
+        if let Some(main) = main_thread {
+            line.push_str(if main {
+                "main_thread=1\n"
+            } else {
+                "main_thread=0\n"
+            });
         }
         line.push_str(&field("thread", thread, 256));
         line.push_str(&field("location", location, 1024));
@@ -383,6 +409,13 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
                 "returned" => event.returned = event.caught && value.parse() == Ok(event.sequence),
                 "code" => event.code = Some(value.into()),
                 "address" => event.address = Some(value.into()),
+                "main_thread" => {
+                    event.main_thread = match value {
+                        "0" => Some(false),
+                        "1" => Some(true),
+                        _ => None,
+                    }
+                }
                 "thread" => event.thread = Some(value.into()),
                 "location" => event.location = Some(value.into()),
                 "text" => event.text = Some(value.into()),

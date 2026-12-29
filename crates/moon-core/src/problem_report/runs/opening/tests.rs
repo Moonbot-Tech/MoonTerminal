@@ -34,7 +34,7 @@ fn composed_incidents_stop_at_the_last_owned_row() -> io::Result<()> {
                         operation: None,
                     });
                 } else {
-                    assert!(log.native(end, 1, None));
+                    assert!(log.native(end, 1, None, None));
                 }
                 owner.writer.save(Some(facts), true)?;
                 let app = dir.join("2026-12-27_app.log");
@@ -126,7 +126,7 @@ fn earlier_core_calendar_date_is_not_a_lost_boundary() -> io::Result<()> {
     facts.open_log(1, "CORE_A".into(), start);
     owner.writer.run().disk_logging = true;
     owner.writer.save(Some(facts), true)?;
-    assert!(log.native(end, 1, None));
+    assert!(log.native(end, 1, None, None));
     fs::write(
         dir.join("2024-01-01_CORE_A.log"),
         "21:00:00.000\tINFO\t\tprevious\n",
@@ -229,7 +229,7 @@ fn raw_core_log(boundary: bool, row: &str) -> io::Result<crate::problem_report::
             .open(&file)?
             .write_all(row.as_bytes())?;
     }
-    assert!(log.native(end, 1, None));
+    assert!(log.native(end, 1, None, None));
     let now = end + 10_000;
     let (mut next, _) = launch(dir, now)?;
     let mut later = runs::Facts::default();
@@ -323,10 +323,10 @@ fn startup_decision_table_from_disk() -> io::Result<()> {
         let dir = dir.path();
         let (mut owner, log) = launch(dir, 1)?;
         if panic {
-            log.panic(10, "main", "test.rs:1", "sample")?;
+            log.panic(10, "main", None, "test.rs:1", "sample")?;
         }
         if native {
-            assert!(log.native(40, 1, None));
+            assert!(log.native(40, 1, None, None));
         }
         if state != Starting {
             owner.checkpoint(
@@ -370,7 +370,7 @@ fn only_the_first_paint_acknowledges_history() -> io::Result<()> {
     let dir = dir.path();
     for start in [1, 10] {
         let (_, log) = launch(dir, start)?;
-        assert!(log.native(start + 1, 1, None));
+        assert!(log.native(start + 1, 1, None, None));
     }
     let (mut hidden, _) = launch(dir, 20)?;
     assert!(hidden.review_in(dir, 20)?.is_some());
@@ -389,7 +389,7 @@ fn only_the_first_paint_acknowledges_history() -> io::Result<()> {
     assert!(!read(dir, 30).opening_report);
     let (mut next, _) = launch(dir, 50)?;
     assert!(next.review_in(dir, 50)?.is_none());
-    assert!(log.native(40, 1, None));
+    assert!(log.native(40, 1, None, None));
     assert!(matches!(
         next.review_in(dir, 50)?.unwrap().origin,
         Origin::AttachedCrash { at: 40, .. }
@@ -403,7 +403,7 @@ fn failed_guard_is_not_an_opening() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let dir = dir.path();
     let (_, log) = launch(dir, 1)?;
-    assert!(log.native(2, 1, None));
+    assert!(log.native(2, 1, None, None));
     let (mut owner, _) = launch(dir, 10)?;
     let report = owner.review_in(dir, 10)?.unwrap();
     owner.writer.run().build = "x".repeat(4096);
@@ -423,11 +423,11 @@ fn interrupted_opening_cannot_replay_its_trigger() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let dir = dir.path();
     let (_, log) = launch(dir, 1)?;
-    assert!(log.native(2, 1, None));
+    assert!(log.native(2, 1, None, None));
     let (mut owner, log) = launch(dir, 10)?;
     let report = owner.review_in(dir, 10)?.unwrap();
     owner.begin_report(&report)?;
-    assert!(log.native(12, 1, None));
+    assert!(log.native(12, 1, None, None));
     let (mut next, third) = launch(dir, 20)?;
     assert!(next.review_in(dir, 20)?.is_none());
     assert!(!read(dir, 1).seen);
@@ -438,7 +438,7 @@ fn interrupted_opening_cannot_replay_its_trigger() -> io::Result<()> {
             .count(),
         2
     );
-    assert!(third.native(22, 1, None));
+    assert!(third.native(22, 1, None, None));
     let (mut fourth, _) = launch(dir, 30)?;
     assert!(matches!(
         fourth.review_in(dir, 30)?.unwrap().origin,
@@ -453,7 +453,7 @@ fn retry_until_visible_then_crash_during_collection() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let dir = dir.path();
     let (_, log) = launch(dir, 1)?;
-    assert!(log.native(2, 1, None));
+    assert!(log.native(2, 1, None, None));
     let (mut owner, current) = launch(dir, 10)?;
     let report = owner.review_in(dir, 10)?.unwrap();
     for _ in 0..3 {
@@ -466,7 +466,7 @@ fn retry_until_visible_then_crash_during_collection() -> io::Result<()> {
     }
     owner.begin_report(&report)?;
     owner.paint_report(&report)?;
-    assert!(current.native(15, 1, None));
+    assert!(current.native(15, 1, None, None));
     let (mut next, _) = launch(dir, 20)?;
     assert!(next.review_in(dir, 20)?.is_none());
     Ok(())
@@ -478,7 +478,7 @@ fn paint_after_timeout_never_rearms_the_guard() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let dir = dir.path();
     let (_, log) = launch(dir, 1)?;
-    assert!(log.native(2, 1, None));
+    assert!(log.native(2, 1, None, None));
     let (mut owner, _) = launch(dir, 10)?;
     let report = owner.review_in(dir, 10)?.unwrap();
     owner.begin_report(&report)?;
@@ -500,10 +500,10 @@ fn interrupted_future_launch_has_no_veto() -> io::Result<()> {
         let (mut future, log) = launch(dir, start)?;
         future.writer.run().opening_report = true;
         future.writer.save(None, true)?;
-        assert!(log.native(start + 1, 1, None));
+        assert!(log.native(start + 1, 1, None, None));
     }
     let (_, old) = launch(dir, 1)?;
-    assert!(old.native(2, 1, None));
+    assert!(old.native(2, 1, None, None));
     let (mut owner, _) = launch(dir, 10)?;
     assert!(matches!(
         owner.review_in(dir, 10)?.unwrap().origin,
@@ -522,7 +522,7 @@ fn paint_receipt_survives_a_failed_historical_write() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let dir = dir.path();
     let (_, old) = launch(dir, 1)?;
-    assert!(old.native(2, 1, None));
+    assert!(old.native(2, 1, None, None));
     let (mut owner, _) = launch(dir, 10)?;
     let report = owner.review_in(dir, 10)?.unwrap();
     owner.begin_report(&report)?;
@@ -542,7 +542,7 @@ fn paint_receipt_survives_a_failed_historical_write() -> io::Result<()> {
     assert!(next.review_in(dir, 23 * HOUR)?.is_none());
     assert!(newest_unseen(&previous_runs(dir)?, 23 * HOUR).is_none());
     assert!(!read(dir, 1).seen);
-    assert!(log.native(23 * HOUR + 1, 1, None));
+    assert!(log.native(23 * HOUR + 1, 1, None, None));
     let (mut later, _) = launch(dir, 23 * HOUR + 2)?;
     assert!(later.review_in(dir, 23 * HOUR + 2)?.is_some());
     Ok(())
@@ -555,14 +555,15 @@ fn orphan_panics_require_native_or_abort_evidence() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let dir = dir.path();
         let log = CrashLog::create(&dir.join("1-1.crash"), "1-1")?;
-        log.panic(2, "main", "test.rs:1", "sample")?;
+        log.panic(2, "main", None, "test.rs:1", "sample")?;
         if native {
-            assert!(log.native(3, 1, None));
+            assert!(log.native(3, 1, None, None));
         }
         if aborted {
             log.panic(
                 3,
                 "main",
+                None,
                 "test.rs:1",
                 "panic in a function that cannot unwind",
             )?;
@@ -581,7 +582,7 @@ fn orphan_receipt_survives_restart_and_retention() -> io::Result<()> {
         let dir = dir.path();
         let id = "1-1";
         let log = CrashLog::create(&dir.join("1-1.crash"), id)?;
-        assert!(log.native(2, 1, None));
+        assert!(log.native(2, 1, None, None));
         if torn {
             fs::write(dir.join("1-1.run"), b"bad")?;
         }
@@ -603,6 +604,28 @@ fn orphan_receipt_survives_restart_and_retention() -> io::Result<()> {
         let runs = previous_runs(dir)?;
         assert!(!verdict::expired(&runs, 23 * HOUR).contains(&id));
         assert!(verdict::expired(&runs, DAY + 2).contains(&id));
+    }
+    Ok(())
+}
+
+/// The selected incident owns its thread identity. Old files cannot infer it from a name.
+#[test]
+fn crash_thread_role_survives_disk_and_incident_selection() -> io::Result<()> {
+    for native in [true, false] {
+        for role in [Some(true), Some(false), None] {
+            let dir = tempfile::tempdir()?;
+            let (_owner, log) = launch(dir.path(), 1)?;
+            if native {
+                assert!(log.native(2, 7, role, None));
+                log.panic(3, "main", role.map(|v| !v), "task", "later")?;
+            } else {
+                log.panic(2, "main", role, "task", "failure")?;
+            }
+            drop(log);
+            let record = previous_runs(dir.path())?.pop().expect("record");
+            let facts = record.into_crash_facts().expect("crash");
+            assert_eq!(facts.main_thread, role);
+        }
     }
     Ok(())
 }

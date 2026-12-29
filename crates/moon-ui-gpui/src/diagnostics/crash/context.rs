@@ -48,12 +48,21 @@ pub(super) fn remember_main_thread() {
     MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
 }
 
+/// Leave the role unknown until the installing thread has published its id.
+pub(super) fn is_main(thread: u32) -> Option<bool> {
+    let main = MAIN_THREAD.load(Ordering::Relaxed);
+    (main != 0).then_some(thread == main)
+}
+
 /// `build: … · uptime … · thread=…` — which binary, how long it ran, which thread died.
 pub(super) fn header() -> String {
     let thread = unsafe { GetCurrentThreadId() };
-    let main = MAIN_THREAD.load(Ordering::Relaxed);
     let mut out = String::new();
-    let _ = super::write_header(&mut out, u64::from(thread), main != 0 && thread == main);
+    let _ = super::write_header(
+        &mut out,
+        u64::from(thread),
+        is_main(thread).unwrap_or(false),
+    );
     out
 }
 

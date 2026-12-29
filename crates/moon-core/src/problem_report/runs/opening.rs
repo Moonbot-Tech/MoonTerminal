@@ -26,8 +26,13 @@ pub struct PendingReport {
 impl PreviousRun {
     /// Both automatic and manual reports interpret native fields on the recording platform.
     pub fn into_crash_facts(self) -> Option<CrashFacts> {
+        // Use the same fatal incident as the composer. Another thread can panic later.
+        let crash = self.crash?;
+        let main_thread = verdict(self.run.as_ref().filter(|r| r.id == crash.id), Some(&crash))
+            .fatal
+            .and_then(|incident| incident.main_thread);
         Some(CrashFacts {
-            crash: self.crash?,
+            crash,
             run: self.run,
             platform: if cfg!(windows) {
                 Platform::Windows
@@ -41,7 +46,7 @@ impl PreviousRun {
             } else {
                 None
             },
-            main_thread: None,
+            main_thread,
         })
     }
 }
