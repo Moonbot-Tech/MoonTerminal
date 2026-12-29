@@ -38,7 +38,7 @@ pub enum Alias {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Kind {
     Name(Alias),
-    /// Account amounts and liquidation prices are private. Leverage and margin mode
+    /// Account amounts, aggregate returns and liquidation prices are private. Leverage and margin mode
     /// describe the trading setup and remain visible for diagnosis.
     Sum,
     Whole,

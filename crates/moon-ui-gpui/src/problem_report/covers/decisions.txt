@@ -1,4 +1,4 @@
-analytics/calendar/day.rs hour_cell .child(label covered-amount-or-public-percent
+analytics/calendar/day.rs hour_cell .child(label covered-hour-result
 analytics/calendar/mod.rs cal_nav .child(label public-control-label
 analytics/calendar/mod.rs cal_nav .label(label public-control-label
 analytics/calendar/month.rs kpi_tile .child(label public-control-label

@@ -159,7 +159,11 @@ impl StrategiesView {
         let side = kind.id();
         line = line.children(ordered[..shown].iter().map(|chip| {
             let stat = stat_of(&chip.coin);
-            let tone = match look(chip.state, stat.and_then(|s| s.comparable_profit())) {
+            let tone = match look(
+                chip.state,
+                stat.filter(|_| !crate::problem_report::covers::active())
+                    .and_then(|s| s.comparable_profit()),
+            ) {
                 Look::Gone => MoonTone::Muted,
                 Look::Blocked => MoonTone::Danger,
                 Look::Duplicate => MoonTone::Warning,
