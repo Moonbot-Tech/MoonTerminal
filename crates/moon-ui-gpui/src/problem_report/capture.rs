@@ -79,7 +79,15 @@ impl Job {
             scale,
             self.pressed,
             frames,
-            || capture_own_window(HWND(handle as *mut _)).ok(),
+            || {
+                let read = capture_own_window(HWND(handle as *mut _)).ok();
+                #[cfg(test)]
+                if std::env::var_os("MOON_REPORT_FOUR_DIR").is_some() {
+                    let obtained = read.as_ref().map(|(at, _)| at.duration_since(self.pressed));
+                    eprintln!("native acquisition after press: {obtained:?}");
+                }
+                read
+            },
             |dib| RgbImage::from_raw(dib.width, dib.height, dib.to_rgb_top_down()),
         )
     }

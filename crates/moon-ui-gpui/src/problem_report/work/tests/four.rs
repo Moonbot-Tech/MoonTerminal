@@ -127,6 +127,14 @@ fn four_windows() {
                 let handle = app
                     .open_window(opts, move |window, cx| {
                         show(window);
+                        // The native resize happened inside open_window, before GPUI
+                        // could deliver WM_SIZE to the new handle. The map and DIB
+                        // must describe the same client before we start the clock.
+                        window.bounds_changed(cx);
+                        let physical = window
+                            .viewport_size()
+                            .to_device_pixels(window.scale_factor());
+                        assert_eq!((physical.width.0, physical.height.0), (2560, 1440));
                         let panel = cx.new(|_| Panel(owner));
                         cx.new(|cx| windowing::frame(Root::new(panel, window, cx).bordered(false)))
                     })
