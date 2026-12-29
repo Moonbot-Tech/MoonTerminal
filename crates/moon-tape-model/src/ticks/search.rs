@@ -68,8 +68,8 @@ use crate::threshold_search::{SearchHandle, train_split};
 /// types items for tick searches.
 mod types;
 pub use types::{
-    Candidate, DEFAULT_MAX_PASSES, PreparedDeal, SampleItem, SearchMiss, SearchParams,
-    SearchResult, SearchStats,
+    Candidate, DEFAULT_MAX_PASSES, DEFAULT_RESTARTS, PreparedDeal, SampleItem, SearchMiss,
+    SearchParams, SearchResult, SearchStats,
 };
 
 /// descent items for tick searches.

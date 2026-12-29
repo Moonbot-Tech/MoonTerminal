@@ -57,10 +57,29 @@ pub(super) struct Ask {
     pub(super) calculate_on: Option<Value>,
 }
 
+impl Ask {
+    /// One strategy as it is saved, over the tapes chosen as a run's are.
+    pub(super) fn alone(
+        strategy: u64,
+        select: Option<Vec<Stretch>>,
+        same_tapes_as: Option<String>,
+    ) -> Self {
+        Self {
+            _core: Value::Null,
+            strategies: vec![json!(strategy.to_string())],
+            select,
+            same_tapes_as,
+            variants: Vec::new(),
+            balance: None,
+            calculate_on: None,
+        }
+    }
+}
+
 /// Every tape of a market, or of all of them, inside two moments, both included.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Stretch {
+pub(super) struct Stretch {
     market: Option<String>,
     from_ms: i64,
     to_ms: i64,

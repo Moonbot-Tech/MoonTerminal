@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use moon_core::automation::{Action, markets};
+use moon_core::automation::{Action, markets, reports};
 use moon_core::station_api::mcp::{CoreAccess, Scope};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ListResourcesResult, ListToolsResult,
@@ -361,6 +361,9 @@ impl Server {
         if let Some(call) = site_tool(&name) {
             return self.site_call(&who, call, arguments).await;
         }
+        if super::searches::answers(&name) {
+            return super::searches::call(&self.0, &who, &name, &arguments);
+        }
         if name == "market_candles" {
             return self.candles(who, arguments).await;
         }
@@ -418,6 +421,7 @@ const REPORT_TOOLS: &[&str] = &[
     "reports_whatif",
     "blacklist_candidates",
     "working_time_candidates",
+    reports::FILTER_SEARCH,
     "strategy_effect",
 ];
 
@@ -431,7 +435,32 @@ impl Server {
     /// The owner thread holds the grant's per-core scopes and the live strategy lists; the read
     /// itself can take seconds over a year of trades and must not stall the owner, which also
     /// serves every live command.
-    async fn report(&self, who: Caller, name: String, arguments: Value) -> anyhow::Result<Value> {
+    async fn report(
+        &self,
+        who: Caller,
+        name: String,
+        mut arguments: Value,
+    ) -> anyhow::Result<Value> {
+        // A finished backtest in place of the report: nothing of the sessions is needed for it.
+        if let Some(asked) = arguments
+            .as_object_mut()
+            .and_then(|all| all.remove("backtest"))
+        {
+            let sample = super::backtest::sample::sample(&self.0, &who, &asked)?;
+            let cores = vec![sample.core];
+            let scope = reports::Scope {
+                cores: cores.clone(),
+                ..Default::default()
+            };
+            if name == reports::FILTER_SEARCH {
+                return self.search_filters(&who, scope, Some(sample), arguments, Value::Null);
+            }
+            return self
+                .read_reports(who, cores, move || {
+                    reports::run_on(&name, &scope, Some(&sample), arguments)
+                })
+                .await;
+        }
         // The evaluator ignores variant.cores. Every explicit core selector still needs access.
         if let Some(values) = arguments["variant"]["cores"]
             .as_array()
@@ -443,6 +472,10 @@ impl Server {
                 .collect::<anyhow::Result<Vec<_>>>()?;
             who.check(&self.0, Scope::Read, &selected)?;
         }
+        anyhow::ensure!(
+            name != "working_time_candidates" || !arguments["core"].is_null(),
+            "supply core, strategy_id, from_ms and to_ms, or backtest to search in a finished run"
+        );
         let single = |key: &str| -> anyhow::Result<u64> {
             moon_core::automation::ids::parse(&arguments[key])
         };
@@ -498,21 +531,20 @@ impl Server {
                     }
                 }
             }
-            let mut result = self
-                .read_reports(who, cores.clone(), move || {
-                    moon_core::automation::reports::run(
-                        &name,
-                        &moon_core::automation::reports::Scope {
-                            cores,
-                            live_names,
-                            markets,
-                        },
-                        arguments,
-                    )
-                })
-                .await?;
-            result["replica_observation"] = json!({"catch_up_before_read":sync,
+            let scope = reports::Scope {
+                cores: cores.clone(),
+                live_names,
+                markets,
+            };
+            let observed = json!({"catch_up_before_read":sync,
                 "coverage":"Only rows available in the Station replica under this filter. Feed progress was sampled separately before the SQL read; its absence or a retained checkpoint does not prove complete producer history."});
+            if name == reports::FILTER_SEARCH {
+                return self.search_filters(&who, scope, None, arguments, observed);
+            }
+            let mut result = self
+                .read_reports(who, cores, move || reports::run(&name, &scope, arguments))
+                .await?;
+            result["replica_observation"] = observed;
             return Ok(result);
         };
         who.check(&self.0, Scope::Read, &cores)?;
@@ -520,6 +552,39 @@ impl Server {
             moon_core::automation::strategy_history::run(serde_json::from_value(arguments)?)
         })
         .await
+    }
+
+    /// Begin `filter_candidates`: the arguments are judged now, the trades are read and searched on
+    /// a thread of the search's own.
+    ///
+    /// Args:
+    ///     observed: What is known of the replica the trades are read from; null for a backtest.
+    fn search_filters(
+        &self,
+        who: &Caller,
+        scope: reports::Scope,
+        sample: Option<reports::RunSample>,
+        arguments: Value,
+        observed: Value,
+    ) -> anyhow::Result<Value> {
+        let search =
+            reports::FilterSearch::new(serde_json::from_value(arguments)?, sample.as_ref())?;
+        let leave = self.0.searches.over_trades()?;
+        let cores = scope.cores.clone();
+        super::searches::start(
+            &self.0,
+            who,
+            reports::FILTER_SEARCH,
+            cores,
+            leave,
+            move |handle| {
+                let mut found = search.run(&scope, sample.as_ref(), handle)?;
+                if !observed.is_null() {
+                    found["replica_observation"] = observed;
+                }
+                Ok(found)
+            },
+        )
     }
 
     /// One bounded read on a blocking worker, then the grant rechecked before the answer leaves:
@@ -936,6 +1001,7 @@ const SERDE_READERS: &[&str] = &[
     super::backtest::TAPES,
     super::backtest::RUN,
     super::backtest::READ,
+    super::backtest::SEARCH,
 ];
 
 /// Hand a serde reader every member its tool's schema types `integer` (nested objects and array
@@ -1002,6 +1068,9 @@ fn tool(
                     | "market_chart_text"
                     | super::book_observation::TOOL
                     | super::backtest::RUN
+                    | super::backtest::SEARCH
+                    | reports::FILTER_SEARCH
+                    | super::searches::STOP
             ),
     );
     annotations.open_world_hint = Some(false);
@@ -1204,6 +1273,7 @@ fn build_catalog() -> Vec<Tool> {
         "include_emulator":{"type":"boolean"}});
     let filter = json!({"type":"object","properties":conditions,"required":["from_ms","to_ms"],"additionalProperties":false});
     let variant = json!({"type":"object","properties":conditions,"additionalProperties":false});
+    let run_sample = super::backtest::sample::schema(&core);
     let site_lang =
         json!({"enum":site::LANGS,"description":"The reader's language; answer in it. Default ru"});
     let sort = json!({"type":"array","maxItems":4,"items":{"type":"object","properties":{"by":{"type":"string","maxLength":32},"dir":{"enum":["asc","desc"]}},"required":["by"],"additionalProperties":false}});
@@ -1366,20 +1436,32 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "blacklist_candidates",
-            "Suggest coins for a strategy's own coin list with the tuner's coin pick, per strategy, checked on a later held-out part of the window. list=black (default) searches coins to stop trading, for CoinsBlackList; list=white searches the coins to trade alone, for CoinsWhiteList, which stops every other coin. One list per call, and nothing is written. Coins already in the saved blacklist are not proposed again. White candidates are a whole list, not additions: where the strategy has a saved whitelist, they are the part of it to keep. A plain list of losing or winning coins is mostly noise; read verdict and holdout. Boundary times use report close timestamps, in milliseconds where available and whole seconds otherwise; cores_on_own_clock identifies cores without a measured offset.",
-            json!({"filter":filter.clone(),"min_trades":{"type":"integer","minimum":1,"maximum":100},"holdout_pct":{"type":"integer","minimum":0,"maximum":90},"list":{"enum":["black","white"]}}),
-            &["filter"],
+            "Suggest coins for a strategy's own coin list with the tuner's coin pick, per strategy, checked on a later held-out part of the window. list=black (default) searches coins to stop trading, for CoinsBlackList; list=white searches the coins to trade alone, for CoinsWhiteList, which stops every other coin. One list per call, and nothing is written. Coins already in the saved blacklist are not proposed again. White candidates are a whole list, not additions: where the strategy has a saved whitelist, they are the part of it to keep. Supply filter to search the report, or backtest to search the closed deals of a finished backtest_run of yours instead. A plain list of losing or winning coins is mostly noise; read verdict and holdout. Boundary times use report close timestamps, in milliseconds where available and whole seconds otherwise; cores_on_own_clock identifies cores without a measured offset.",
+            json!({"filter":filter.clone(),"min_trades":{"type":"integer","minimum":1,"maximum":100},"holdout_pct":{"type":"integer","minimum":0,"maximum":90},"list":{"enum":["black","white"]},"backtest":run_sample.clone()}),
+            &[],
             true,
         ),
         tool(
             "working_time_candidates",
-            "Search working hours for one strategy with the time tuner's own search over its closed trades, and return them spelled as the strategy fields WorkingWeekTime and WorkingTime. The search fits on the oldest part of the half-open UTC close window and checks the result on the later part. axes says what may change: week is WorkingWeekTime; day (hh:mm-hh:mm) and hour (minutes of every hour, N-M) are two formats of WorkingTime, and with both the better one is returned. Default is all three. To keep the schedule of a field you do not search, pass it as working_week_time or working_time as strategy_read gives it; otherwise the search assumes that field is free. min_trades is how many trades of the fitting part a schedule must keep, by default a tenth. Nothing is written. A schedule fitted to few trades rarely holds: compare holdout with fact_holdout.",
+            "Search working hours for one strategy with the time tuner's own search over its closed trades, and return them spelled as the strategy fields WorkingWeekTime and WorkingTime. The search fits on the oldest part of the half-open UTC close window and checks the result on the later part. axes says what may change: week is WorkingWeekTime; day (hh:mm-hh:mm) and hour (minutes of every hour, N-M) are two formats of WorkingTime, and with both the better one is returned. Default is all three. To keep the schedule of a field you do not search, pass it as working_week_time or working_time as strategy_read gives it; otherwise the search assumes that field is free. min_trades is how many trades of the fitting part a schedule must keep, by default a tenth. Nothing is written. A schedule fitted to few trades rarely holds: compare holdout with fact_holdout. Supply core, strategy_id, from_ms and to_ms to search the report, or backtest alone to search the closed deals of a finished backtest_run of yours.",
             json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer"},"to_ms":{"type":"integer"},
                 "axes":{"type":"array","minItems":1,"maxItems":3,"uniqueItems":true,"items":{"enum":["week","day","hour"]}},
                 "working_week_time":{"type":"string","maxLength":64},"working_time":{"type":"string","maxLength":64},
                 "min_trades":{"type":"integer","minimum":1,"maximum":100_000},"holdout_pct":{"type":"integer","minimum":0,"maximum":90},
-                "include_emulator":{"type":"boolean"}}),
-            &["core", "strategy_id", "from_ms", "to_ms"],
+                "include_emulator":{"type":"boolean"},"backtest":run_sample.clone()}),
+            &[],
+            true,
+        ),
+        tool(
+            reports::FILTER_SEARCH,
+            "Search entry filter bounds for one strategy with the filter tuner's own search: which ranges of the report's entry fields would have kept the good trades and dropped the bad ones. Returns a handle at once; poll search_read. The search fits on the oldest part and checks the ranges on the later part. fields are report entry columns such as d1m, dvol or btc1hdelta; by default every one a strategy can hold a bound for. One field is searched alone, several together. compose=true also chooses which of them to use; stopped before the sets are compared it has no answer. Supply filter naming one core in cores and one strategy in strategy_ids to search the report, or backtest to search the closed deals of a finished backtest_run of yours. min_trades is how many trades of the fitting part the ranges must keep, by default a tenth. restarts (default 100), depth (quantile steps per field, default 32) and seed set how hard it looks; the same seed repeats a completed search. Nothing is written. Use reports_whatif to judge a filter you already have. One such search runs at a time.",
+            json!({"filter":filter.clone(),"backtest":run_sample,
+                "fields":{"type":"array","minItems":1,"maxItems":40,"uniqueItems":true,"items":{"type":"string","maxLength":32}},
+                "compose":{"type":"boolean"},"min_trades":{"type":"integer","minimum":1,"maximum":100_000},
+                "holdout_pct":{"type":"integer","minimum":0,"maximum":90},
+                "restarts":{"type":"integer","minimum":1,"maximum":10_000},"depth":{"type":"integer","minimum":4,"maximum":512},
+                "seed":{"type":"string","pattern":"^[0-9]{1,20}$"}}),
+            &[],
             true,
         ),
         archive_selector(tool(
@@ -1499,10 +1581,15 @@ fn build_catalog() -> Vec<Tool> {
                 .unwrap_or_default(),
         )),
     ];
+    tools.extend(
+        super::searches::schemas().map(|(name, description, properties, required)| {
+            tool(name, description, properties, required, true)
+        }),
+    );
     tools.extend(backtest.map(|(name, description, properties, required)| {
         // They send nothing to the market, but candles a run lacks come from the exchange.
         let tool = tool(name, description, properties, required, true);
-        if name == super::backtest::RUN {
+        if [super::backtest::RUN, super::backtest::SEARCH].contains(&name) {
             open_world(tool)
         } else {
             tool

@@ -255,9 +255,14 @@ fn the_pool_keeps_order_and_stops() {
         Ok::<_, RunError>((job, ()))
     };
     let control = SearchHandle::new();
-    let answers = pool::run(library, 24, THREADS, &control, job, |_, (), answers| {
-        answers
-    });
+    let answers = pool::run(
+        &*pool::here(library),
+        24,
+        THREADS,
+        &control,
+        job,
+        |_, (), answers| answers,
+    );
     assert_eq!((answers.len(), control.completed()), (24, 24));
     for (index, answer) in answers.iter().enumerate() {
         if index == 3 {
@@ -281,7 +286,7 @@ fn the_pool_keeps_order_and_stops() {
     let (answers, asked) = std::thread::scope(|scope| {
         let running = scope.spawn(|| {
             pool::run(
-                library,
+                &*pool::here(library),
                 100_000,
                 THREADS,
                 &control,

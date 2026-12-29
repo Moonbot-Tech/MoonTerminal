@@ -34,7 +34,8 @@ use crate::analytics::bg::ReadLane;
 use crate::analytics::refresh::{CatchUpOutcome, report_result_is_stale};
 use moon_core::db::ReadFail;
 use moon_core::db::order_traces::{TraceEntry, read_many};
-use moon_core::db::tuner::ticks::params::range::{FieldSpan, Population, field_span};
+use moon_core::db::tuner::ticks::known_fields::range_spans;
+use moon_core::db::tuner::ticks::params::range::FieldSpan;
 use moon_core::db::tuner::ticks::unmodelled::watched_keys;
 use moon_core::db::tuner::ticks::{
     Deal, DealsRead, EntryParams, ModelSettings, OwnLines, deltas, infer_tick, model_window,
@@ -286,7 +287,7 @@ impl AnalyticsView {
                         kinds
                     })
                     .unwrap_or_default();
-                let spans = Arc::new(range_spans(&table_numbers(), &kinds, &selected, &defaults, &deps));
+                let spans = Arc::new(range_spans(&table_numbers(), &kinds, &values_of(&selected), &defaults, &deps));
                 let scope = deals
                     .as_ref()
                     .ok()
@@ -1250,6 +1251,11 @@ pub(super) fn now_values(
 /// A selected strategy's current values, by `(strategy_id, core)`.
 pub(super) type SelectedValues = ((i64, Option<u64>), Arc<HashMap<String, String>>);
 
+/// The strategies' values alone.
+pub(super) fn values_of(selected: &[SelectedValues]) -> Vec<&HashMap<String, String>> {
+    selected.iter().map(|(_, values)| &**values).collect()
+}
+
 /// Bind projected slots to one shared comparison structure, refusing missing or mixed formulas.
 pub(super) fn projected_formula_identity<'a>(
     values: impl IntoIterator<Item = &'a HashMap<String, String>>,
@@ -1259,62 +1265,6 @@ pub(super) fn projected_formula_identity<'a>(
     identities
         .all(|identity| identity.as_ref() == Some(&first))
         .then_some(first)
-}
-
-/// Each number knob's automatic search span: the live strategies of the scope's `kinds`, read
-/// once per state of the strategies file (`live_strategies`), under the field rules `deps`,
-/// widened to the schema default and the selected strategies' values — a strategy that leaves a
-/// field out holds its default. A field nothing is known of is left out.
-pub(super) fn range_spans(
-    numbers: &[&'static str],
-    kinds: &[String],
-    selected: &[SelectedValues],
-    defaults: &HashMap<String, f64>,
-    deps: &FieldDeps,
-) -> HashMap<&'static str, FieldSpan> {
-    // The knobs and every field their rules read, so "in effect" is asked of real values.
-    let mut keys: Vec<String> = numbers.iter().map(|k| k.to_string()).collect();
-    keys.push("SellByCustomEMA".into());
-    for key in numbers {
-        for condition in deps.conditions_of(key) {
-            if !keys.iter().any(|k| k.eq_ignore_ascii_case(condition)) {
-                keys.push(condition.to_string());
-            }
-        }
-    }
-    let started = std::time::Instant::now();
-    let live = moon_core::db::tuner::live_strategies(&keys);
-    let population = Population::of(&live, numbers, defaults, deps);
-    let spans: HashMap<&'static str, FieldSpan> = numbers
-        .iter()
-        .filter_map(|&key| {
-            let default = defaults.get(&key.to_ascii_lowercase()).copied();
-            let own: Vec<f64> = selected
-                .iter()
-                .filter_map(|(_, values)| {
-                    params::formula_slot_values(values)
-                        .get(key)
-                        .copied()
-                        .or_else(|| {
-                            values
-                                .get(key)
-                                .and_then(|text| text.trim().replace(',', ".").parse::<f64>().ok())
-                                .or(default)
-                        })
-                })
-                .collect();
-            let span = field_span(&population.values(kinds, key), default, &own)?;
-            Some((key, span))
-        })
-        .collect();
-    log::info!(
-        target: moon_core::diagnostics::TICKS_AXIS_TARGET,
-        "[x] ticks ranges: {} span(s) over {} live strategies of kinds {kinds:?} in {} ms",
-        spans.len(),
-        live.len(),
-        started.elapsed().as_millis()
-    );
-    spans
 }
 
 /// Every strategy of `deals` as it stands now, read once per `(strategy_id, core)` — the base

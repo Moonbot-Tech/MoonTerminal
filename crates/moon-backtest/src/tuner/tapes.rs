@@ -46,9 +46,12 @@ use moon_market_record::venue::{MarketKind, Venue};
 use moon_tape_model::coin_key::{CoinMask, coin_match_key, split_coin_list};
 use moon_tape_model::metrics::Tally;
 use moon_tape_model::threshold_search::SearchHandle;
-use moon_tape_model::ticks::batch_search::{BatchScorer, Changes, Results};
+use moon_tape_model::ticks::batch_search::{
+    BatchScorer, BatchSearch, Changes, Results, batch_search_size,
+};
+use moon_tape_model::ticks::params::TickParam;
 use moon_tape_model::ticks::search::{
-    MIN_SEARCH_DEALS, ReplayedDeal, SampleItem, VariantScore, default_min_n, fold,
+    MIN_SEARCH_DEALS, ReplayedDeal, SampleItem, SearchParams, VariantScore, default_min_n, fold,
 };
 use moon_tape_model::ticks::{Deal, Exit, ExitKind, Fill, Sizing, move_pct};
 
@@ -57,6 +60,7 @@ use super::engine::Engine;
 use super::input::{Missing, Note, Remark, TapeRun, usual_fee};
 use super::{Refused, strategy};
 use crate::library::Library;
+use crate::pool::Runner;
 use crate::reply::{ExitReason, Report, RunDeal};
 
 /// One tape: a market of an exchange, as the tape store spells them, and the stretch it is held
@@ -344,6 +348,14 @@ where
         }
     }
 
+    /// [`Self::new`] over whoever has the library elsewhere.
+    pub fn by(runner: Arc<Runner>, load: L) -> Self {
+        Self {
+            engine: Engine::by(runner),
+            load,
+        }
+    }
+
     /// Run every variant over every tape, laid over its strategy ([`Tested::own`]).
     ///
     /// The runs are repeatable: one seed and one clock phase, so two variants differ by their
@@ -496,6 +508,34 @@ where
     ) -> Duration {
         self.engine.estimate(kinds, variants)
     }
+}
+
+/// (Tape, variant) pairs up to which a search of both groups walks the exit under every entry it
+/// tries: it reaches an entry that pays only with its own exit, at many times the price.
+const NEST_EVALUATIONS: f64 = 60_000.0;
+
+/// The search over `fields`, as it is run and as it is counted.
+///
+/// Args:
+///     tapes: How many tapes its training slice holds.
+pub fn search_over<'a>(
+    fields: &'a [&'static TickParam],
+    params: &SearchParams<'a>,
+    tapes: usize,
+    scorer: &'a dyn BatchScorer<TapeTask>,
+) -> BatchSearch<'a, TapeTask> {
+    let mut search = BatchSearch {
+        // The corridor rule reads the model's entry, which no tape carries.
+        params: SearchParams {
+            keep_corridor: false,
+            ..*params
+        },
+        fields,
+        nest: true,
+        scorer,
+    };
+    search.nest = batch_search_size(&search, tapes).evaluations() <= NEST_EVALUATIONS;
+    search
 }
 
 impl<L> BatchScorer<TapeTask> for TapeBacktest<L>

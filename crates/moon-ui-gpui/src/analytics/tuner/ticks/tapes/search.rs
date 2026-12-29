@@ -7,9 +7,8 @@ use std::time::Duration;
 
 use gpui::Context;
 use moon_backtest::tuner::TapeTask;
-use moon_core::db::tuner::ticks::batch_search::{
-    BatchScorer, BatchSearch, batch_search_size, suggest_batched,
-};
+use moon_backtest::tuner::tapes::search_over;
+use moon_core::db::tuner::ticks::batch_search::{batch_search_size, suggest_batched};
 use moon_core::db::tuner::ticks::params::TickParam;
 use moon_core::db::tuner::ticks::search::{SampleItem as _, SearchParams, SearchSize, train_len};
 use moon_core::db::tuner::ticks::tapes::lost_since;
@@ -19,31 +18,6 @@ use super::super::variants::SearchSample;
 use super::count::unasked;
 use super::ground::Placed;
 use crate::analytics::AnalyticsView;
-
-/// (Tape, variant) pairs up to which a search of both groups walks the exit under every entry it
-/// tries: it reaches an entry that pays only with its own exit, at many times the price.
-const NEST_EVALUATIONS: f64 = 60_000.0;
-
-/// The search over `fields`, as it is run and as it is counted: `tapes` is its training slice.
-fn search_over<'a>(
-    fields: &'a [&'static TickParam],
-    params: &SearchParams<'a>,
-    tapes: usize,
-    scorer: &'a dyn BatchScorer<TapeTask>,
-) -> BatchSearch<'a, TapeTask> {
-    let mut search = BatchSearch {
-        // The corridor rule reads the model's entry, which no tape carries.
-        params: SearchParams {
-            keep_corridor: false,
-            ..*params
-        },
-        fields,
-        nest: true,
-        scorer,
-    };
-    search.nest = batch_search_size(&search, tapes).evaluations() <= NEST_EVALUATIONS;
-    search
-}
 
 /// How much a search runs, its time estimate being priced on it; `None` without a library.
 pub(in crate::analytics::tuner::ticks) fn size(

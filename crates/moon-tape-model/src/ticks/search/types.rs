@@ -7,6 +7,9 @@ use crate::ticks::DealKey;
 /// caller does not say ([`SearchParams::max_passes`]).
 pub const DEFAULT_MAX_PASSES: usize = 16;
 
+/// Restarts of a search nobody chose a count for: the page's own and an AI client's.
+pub const DEFAULT_RESTARTS: usize = 20;
+
 /// One deal with its tape, ready to be replayed as often as the search asks.
 #[derive(Clone)]
 pub struct PreparedDeal {

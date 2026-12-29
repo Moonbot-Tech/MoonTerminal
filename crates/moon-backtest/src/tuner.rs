@@ -30,11 +30,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use moon_tape_model::threshold_search::SearchHandle;
 use moon_tape_model::ticks::{Deal, DealKey};
 
 use crate::library::Library;
+use crate::pool::Runner;
 use crate::session::RunError;
 
 pub mod answer;
@@ -114,8 +116,17 @@ where
     ///         the ones beside it. A deal not among them is taken for one that stood alone.
     ///     load: Makes a deal's run.
     pub fn new<'a>(library: Library, deals: impl IntoIterator<Item = &'a Deal>, load: L) -> Self {
+        Self::over(Engine::new(library), deals, load)
+    }
+
+    /// [`Self::new`] over whoever has the library elsewhere.
+    pub fn by<'a>(runner: Arc<Runner>, deals: impl IntoIterator<Item = &'a Deal>, load: L) -> Self {
+        Self::over(Engine::by(runner), deals, load)
+    }
+
+    fn over<'a>(engine: Engine, deals: impl IntoIterator<Item = &'a Deal>, load: L) -> Self {
         Self {
-            engine: Engine::new(library),
+            engine,
             load,
             places: answer::places(deals),
         }

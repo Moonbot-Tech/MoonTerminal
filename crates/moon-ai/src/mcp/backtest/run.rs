@@ -84,7 +84,7 @@ fn refused(text: String) -> Stopped {
 }
 
 /// Why nothing can be calculated by a library that lacks even what no run goes without.
-fn too_old(text: &str) -> String {
+pub(super) fn too_old(text: &str) -> String {
     format!(
         "MoonBacktest there is older than build 20261224191211, which this needs; it is \
          replaced by itself after a restart of the program that holds it. {text}"
@@ -327,7 +327,9 @@ impl Run {
             return Ok(picture.clone());
         }
         let _calculator = calculator.try_acquire().map_err(|_| {
-            anyhow::anyhow!("a backtest is being calculated; read events when it is over")
+            anyhow::anyhow!(
+                "a backtest or a backtest_search is being calculated; read events when it is over"
+            )
         })?;
         let inputs = self.inputs.get();
         let inputs = inputs.ok_or_else(|| anyhow::anyhow!("nothing is calculated yet"))?;

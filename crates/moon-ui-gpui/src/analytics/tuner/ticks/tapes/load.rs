@@ -13,6 +13,7 @@ use moon_backtest::tuner::tapes::Tested;
 use moon_core::db::analytics::Query;
 use moon_core::db::tuner::strategy_current_values;
 use moon_core::db::tuner::ticks::Deal;
+use moon_core::db::tuner::ticks::known_fields::range_spans;
 use moon_core::db::tuner::ticks::params;
 use moon_core::db::tuner::ticks::tapes::{
     Place, Tape, TapeList, field_names, mark_tapes, read_tapes,
@@ -25,7 +26,7 @@ use moon_core::strat_db::stats::{HeadRow, deleted_heads, live_heads};
 use moon_core::symbol::{coin_of_market, strip_contract_suffix};
 
 use super::super::axis::TicksAxis;
-use super::super::load::{SelectedValues, now_values, projected_formula_identity, range_spans};
+use super::super::load::{SelectedValues, now_values, projected_formula_identity, values_of};
 use super::super::sections;
 use super::super::state::{OwnValues, TicksData};
 use super::state::{Listed, Play, settings_sig};
@@ -441,7 +442,7 @@ impl AnalyticsView {
                 let deps = FieldDeps::load();
                 let kinds = kinds_of(&heads);
                 let read = ScopeRead {
-                    spans: range_spans(&numbers, &kinds, &selected, &defaults, &deps),
+                    spans: range_spans(&numbers, &kinds, &values_of(&selected), &defaults, &deps),
                     fields: names.into_iter().collect(),
                     heads,
                     own,

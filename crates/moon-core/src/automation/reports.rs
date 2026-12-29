@@ -13,13 +13,27 @@ use serde_json::{Value, json};
 mod aggregate;
 pub mod deal;
 mod filter;
+mod filters;
 mod rows;
+mod run_sample;
 mod schedule;
 mod stats;
 mod trade;
 mod whatif;
 
 pub use filter::TradeFilter;
+pub use filters::{FilterArgs, FilterSearch};
+pub use run_sample::{RunDeal, RunSample};
+
+/// The filter search: started and read apart, for it can take minutes ([`FilterSearch`]).
+pub const FILTER_SEARCH: &str = "filter_candidates";
+
+/// The tools that can search in a finished backtest instead of the report.
+pub const SEARCHES_IN_A_RUN: [&str; 3] = [
+    "blacklist_candidates",
+    "working_time_candidates",
+    FILTER_SEARCH,
+];
 
 /// Largest page an answer builds before it stops with `has_more`: a page of 65 thousand
 /// characters already overran Claude Code's tool-result limit.
@@ -86,6 +100,19 @@ impl MarketCatalog {
 /// Errors:
 ///     An unknown tool, an empty scope, a bad argument, a read failure or a time-out.
 pub fn run(tool: &str, scope: &Scope, args: Value) -> Result<Value> {
+    run_on(tool, scope, None, args)
+}
+
+/// [`run`] with the trades of a finished backtest in place of the report's, for the tools that
+/// search in them.
+///
+/// Args:
+///     sample: The backtest; the other tools take none.
+pub fn run_on(tool: &str, scope: &Scope, sample: Option<&RunSample>, args: Value) -> Result<Value> {
+    ensure!(
+        sample.is_none() || SEARCHES_IN_A_RUN.contains(&tool),
+        "{tool} reads the report alone"
+    );
     ensure!(
         !scope.cores.is_empty() && scope.cores.len() <= 64,
         "reports require 1..64 explicitly authorized cores"
@@ -106,8 +133,8 @@ pub fn run(tool: &str, scope: &Scope, args: Value) -> Result<Value> {
             answer
         }
         "reports_whatif" => whatif::whatif(scope, serde_json::from_value(args)?)?,
-        "blacklist_candidates" => whatif::blacklist(scope, serde_json::from_value(args)?)?,
-        "working_time_candidates" => schedule::run(scope, serde_json::from_value(args)?)?,
+        "blacklist_candidates" => whatif::coins(scope, sample, serde_json::from_value(args)?)?,
+        "working_time_candidates" => schedule::run(scope, sample, serde_json::from_value(args)?)?,
         "strategy_effect" => whatif::effect(scope, serde_json::from_value(args)?)?,
         other => anyhow::bail!("{other} is not a report tool"),
     };
@@ -212,6 +239,7 @@ pub fn check_args(tool: &str, args: Value) -> Result<()> {
         "reports_whatif" => drop(serde_json::from_value::<whatif::WhatIfArgs>(args)?),
         "blacklist_candidates" => drop(serde_json::from_value::<whatif::BlacklistArgs>(args)?),
         "working_time_candidates" => drop(serde_json::from_value::<schedule::ScheduleArgs>(args)?),
+        FILTER_SEARCH => drop(serde_json::from_value::<FilterArgs>(args)?),
         "strategy_effect" => drop(serde_json::from_value::<whatif::EffectArgs>(args)?),
         "strategy_versions" => drop(serde_json::from_value::<super::strategy_history::Args>(
             args,

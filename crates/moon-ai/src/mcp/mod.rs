@@ -23,6 +23,7 @@ pub mod local;
 mod local_fixture;
 mod market_diagnostics;
 mod recorded_archive;
+mod searches;
 mod site;
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -299,6 +300,8 @@ struct Shared {
     candle_slots: Arc<Semaphore>,
     /// The backtests clients started.
     backtests: backtest::Backtests,
+    /// The searches clients started.
+    searches: searches::Searches,
 }
 
 /// The station's candle copy (`klines.sqlite`), opened on first use and kept for the process.
@@ -354,6 +357,7 @@ impl Shared {
             site_slots: Arc::new(Semaphore::new(4)),
             candle_slots: Arc::new(Semaphore::new(2)),
             backtests: backtest::Backtests::default(),
+            searches: searches::Searches::default(),
         });
         (shared, calls)
     }

@@ -6,13 +6,17 @@ use std::time::{Duration, Instant};
 use moon_backtest::pool::Job;
 use moon_backtest::tuner::history::lacking_candles;
 use moon_backtest::tuner::input::tells_ticker;
-use moon_backtest::tuner::tapes::{CoreTerms, Terms};
-use moon_backtest::tuner::{History, Missing, Profile, Remark, TapeInputs, TapeRun};
+use moon_backtest::tuner::tapes::{CoreTerms, TapeKey, Terms};
+use moon_backtest::tuner::{
+    DealRun, History, Inputs as DealInputs, Missing, Profile, Remark, TapeInputs, TapeRun,
+};
 use moon_core::automation::backtest::{self, Scope};
 use moon_core::automation::candles::{STORED_BAR_BYTES, disk_has_room, venue_of_key};
-use moon_core::db::tuner::ticks::tapes::{Tape, TapeList, Unheld, round_trip_ms};
+use moon_core::db::tuner::ticks::tapes::{Tape, TapeFacts, TapeList, Unheld, round_trip_ms};
+use moon_core::db::tuner::ticks::{Deal, quotes, zone_minutes_at};
 use moon_core::market::kline_cache::KlineCache;
 use moon_core::market::kline_fill::{self, FillWindow, Priority, RETRY_AFTER};
+use moon_core::market::trade_replay::Coverage;
 
 use super::plan::{Piece, Plan};
 
@@ -37,7 +41,7 @@ pub(super) struct Ground {
 pub(super) struct Inputs {
     file: PathBuf,
     klines: Option<KlineCache>,
-    list: TapeList,
+    pub(super) list: TapeList,
     round_trip_ms: Option<f64>,
     terms: Option<CoreTerms>,
 }
@@ -144,11 +148,92 @@ impl Inputs {
     /// Make one tape's run for every variant of the plan.
     pub(super) fn make(&self, scope: &Scope, plan: &Plan, at: usize) -> Result<Made, Missing> {
         let Piece { tape: asked, trade } = &plan.pieces[at];
+        let tape = self.tape_of(asked);
+        let terms = self.terms_on(&tape.coin)?;
+        // The kinds were checked with the plan, each of them.
+        let run = self.tape_run(scope, tape, *trade, &plan.strategies[0].kind, &terms)?;
+        let usual = (!terms.known).then_some(Remark::UsualTerms);
+        let remarks = run.remarks().iter().chain(&usual).map(told).collect();
+        let contract = run.contract();
+        let mut job = run.job(false, plan.variants.clone());
+        job.setup.exit_reasons = true;
+        if let Some(balance) = plan.balance {
+            job.setup.balance = balance;
+        }
+        Ok(Made {
+            job,
+            remarks,
+            terms,
+            contract,
+        })
+    }
+
+    /// The tape as the host's list has it: a trade on it may have told the coin its market is filed
+    /// under.
+    pub(super) fn tape_of<'a>(&'a self, asked: &'a Tape) -> &'a Tape {
         let span = (asked.from_ms, asked.to_ms);
-        // A trade on the tape may have told the coin its market is filed under.
-        let tape = (self.list.tapes.iter())
+        (self.list.tapes.iter())
             .find(|tape| tape.market == asked.market && (tape.from_ms, tape.to_ms) == span)
-            .unwrap_or(asked);
+            .unwrap_or(asked)
+    }
+
+    /// What a trade on a coin costs.
+    pub(super) fn terms_on(&self, coin: &str) -> Result<Terms, Missing> {
+        Ok((self.terms.as_ref().ok_or(Missing::Exchange)?).on(coin))
+    }
+
+    /// One tape's run by its key.
+    pub(super) fn run_of(
+        &self,
+        scope: &Scope,
+        key: &TapeKey,
+        trade: (i64, i64),
+        kind: &str,
+        terms: &Terms,
+    ) -> Result<TapeRun, Missing> {
+        let tape = (self.list.tapes.iter())
+            .find(|tape| tape.market == key.market && tape.from_ms == key.from_ms)
+            .ok_or(Missing::WholeTape)?;
+        self.tape_run(scope, tape, trade, kind, terms)
+    }
+
+    /// The run of a real trade on its tape, to hold the library against it.
+    pub(super) fn deal_run(
+        &self,
+        scope: &Scope,
+        piece: &Piece,
+        deal: &Deal,
+    ) -> Result<DealRun, Missing> {
+        let tape = self.tape_of(&piece.tape);
+        let (facts, history) = self.read(scope, tape)?;
+        let ticker = venue_of_key(&tape.exchange_key).is_some_and(tells_ticker);
+        let deal = Deal {
+            round_trip_ms: self.round_trip_ms,
+            quotes: ticker
+                .then(|| quotes::read_for(&tape.exchange_key, &tape.market, deal))
+                .flatten(),
+            ..deal.clone()
+        };
+        DealRun::new(&DealInputs {
+            deal: &deal,
+            venue: venue_of_key(&tape.exchange_key),
+            ticks: &facts.ticks,
+            covered: &Coverage::one((tape.from_ms, tape.to_ms)),
+            history: &history,
+            profile: &Profile {
+                timezone_minutes: zone_minutes_at(
+                    &self.list.deals.axis,
+                    deal.core_uid,
+                    deal.buy_ms,
+                ),
+                ..Profile::default()
+            },
+        })
+    }
+
+    /// What the host keeps of a tape: its prints with what stands beside them, and its candles.
+    fn read(&self, scope: &Scope, tape: &Tape) -> Result<(TapeFacts, History), Missing> {
+        let span = (tape.from_ms, tape.to_ms);
         let venue = venue_of_key(&tape.exchange_key);
         let ticker = venue.is_some_and(tells_ticker);
         let facts = backtest::facts(&self.file, scope, &self.list, tape, ticker);
@@ -164,15 +249,26 @@ impl Inputs {
             }
             None => History::default(),
         };
-        let terms = (self.terms.as_ref().ok_or(Missing::Exchange)?).on(&tape.coin);
-        let run = TapeRun::new(&TapeInputs {
-            // The kinds were checked with the plan, each of them.
-            kind: &plan.strategies[0].kind,
+        Ok((facts, history))
+    }
+
+    /// Put one tape's run together.
+    fn tape_run(
+        &self,
+        scope: &Scope,
+        tape: &Tape,
+        trade: (i64, i64),
+        kind: &str,
+        terms: &Terms,
+    ) -> Result<TapeRun, Missing> {
+        let (facts, history) = self.read(scope, tape)?;
+        TapeRun::new(&TapeInputs {
+            kind,
             coin: &tape.coin,
-            venue,
+            venue: venue_of_key(&tape.exchange_key),
             ticks: &facts.ticks,
-            tape: span,
-            trade: *trade,
+            tape: (tape.from_ms, tape.to_ms),
+            trade,
             leverage: 1.0,
             market_deltas: &facts.market_deltas,
             quotes: facts.quotes.as_deref(),
@@ -183,20 +279,6 @@ impl Inputs {
                 timezone_minutes: facts.timezone_minutes,
                 ..Profile::default()
             },
-        })?;
-        let usual = (!terms.known).then_some(Remark::UsualTerms);
-        let remarks = run.remarks().iter().chain(&usual).map(told).collect();
-        let contract = run.contract();
-        let mut job = run.job(false, plan.variants.clone());
-        job.setup.exit_reasons = true;
-        if let Some(balance) = plan.balance {
-            job.setup.balance = balance;
-        }
-        Ok(Made {
-            job,
-            remarks,
-            terms,
-            contract,
         })
     }
 }
