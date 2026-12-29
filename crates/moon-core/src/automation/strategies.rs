@@ -1,6 +1,7 @@
 //! Exact strategy reads and schema-validated edits; formatting never participates in a write.
 
 use anyhow::{Context, Result, bail, ensure};
+use moon_strategy_ops::view::StrategyView;
 use moonproto::{
     FieldValue, MoonClient, StrategyEditor, StrategyFieldType, StrategyKind, StrategySchema,
     StrategySnapshot,
@@ -243,8 +244,6 @@ pub(super) fn annotate_lifecycle(row: &mut Value, kind: StrategyKind) {
     }
 }
 
-pub(crate) use moon_strategy_ops::ops::delete::require_deletable;
-
 /// Read retained core state; unresolved local desired values are not passed off as applied values.
 pub(super) fn read(
     client: &MoonClient,
@@ -442,7 +441,17 @@ fn select_fields(
     );
 }
 
-/// A preview refuses to compete with an existing local edit of the same strategy.
+/// Preview and recheck a delete against the confirmed row, never a timed-out desired value.
+pub(crate) fn delete_row(view: StrategyView<'_>, id: u64) -> Result<&StrategySnapshot> {
+    moon_strategy_ops::ops::delete::require_deletable(view, id)?;
+    ensure!(
+        view.edit_status(id) != Some(moonproto::StrategyEditStatus::Pending),
+        "a strategy edit is awaiting core confirmation"
+    );
+    view.snapshot(id).context("strategy not found")
+}
+
+/// Validate the saved base and reject edits competing with the requested action.
 pub(super) fn preview(
     client: &MoonClient,
     action: &Action,
@@ -473,15 +482,7 @@ pub(super) fn preview(
             }
         }
         Action::StrategyDelete { id } => {
-            let strats = snapshot.strats();
-            super::require_deletable(
-                moon_strategy_ops::view::StrategyView::from_strats(strats),
-                *id,
-            )?;
-            ensure!(
-                snapshot.strategy_edit(*id).is_none(),
-                "strategy already has a pending edit; observe its result first"
-            );
+            delete_row(StrategyView::from_strats(snapshot.strats()), *id)?;
         }
         Action::StrategyCreate { .. } => ensure!(
             snapshot.strats().strategy_edits().next().is_none(),
@@ -501,7 +502,7 @@ pub(super) fn preview(
     )
 }
 
-/// Rebuild on the effective full set (including pending edits), checking the complete preview first.
+/// Recheck the complete preview against the effective set or the single confirmed delete target.
 ///
 /// Returns:
 ///     The rebuilt preview and the revisions it puts on the wire: every strategy an edit

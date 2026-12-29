@@ -7,7 +7,7 @@ use crate::{
     },
     view::{OpenEdit, StrategyState},
 };
-use moonproto::{MoonTime, StrategyKind, StrategySnapshot};
+use moonproto::{MoonTime, StrategyEditStatus, StrategyKind, StrategySnapshot};
 
 /// Creating after a deletion must neither recycle the former top ID nor overflow on a full-width ID.
 #[test]
@@ -88,6 +88,7 @@ fn pending_create_order_survives_a_full_with_equal_submission_times() {
                 (
                     row.strategy_id,
                     OpenEdit {
+                        status: StrategyEditStatus::Pending,
                         submitted_at: MoonTime::from_unix_millis(100),
                         desired: row.clone(),
                     },

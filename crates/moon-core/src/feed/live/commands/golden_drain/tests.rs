@@ -231,6 +231,41 @@ fn automation_trading_start() {
     golden("automation_trading_start", core);
 }
 
+/// A timeout permits deleting the stopped sibling, but a global Start still needs a settled set.
+#[test]
+fn a_timed_out_edit_blocks_reapply_until_the_delete_echo() {
+    use moon_strategy_ops::view::OpenEdit;
+    use moonproto::{MoonTime, StrategyEditStatus};
+
+    let mut state = running_pair();
+    state.open_edits.insert(
+        30,
+        OpenEdit {
+            status: StrategyEditStatus::TimedOut,
+            submitted_at: MoonTime::from_unix_millis(100),
+            desired: row(30, "changed", ""),
+        },
+    );
+    let wire = RecordingCore::new(state);
+    let target = DeleteTarget {
+        id: 30,
+        name: "gamma".into(),
+        folder_path: String::new(),
+        last_edit_ms: 50,
+    };
+    handle_delete(&wire, &target, &PlacementGuard::new(), "").unwrap();
+    let mut guard = ready_selection();
+    assert_eq!(
+        disable_running_strategy(&wire, &mut guard, 10, &[10, 20]).unwrap(),
+        StrategyDisable::Conflict
+    );
+    wire.echo();
+    assert_eq!(
+        disable_running_strategy(&wire, &mut guard, 10, &[10, 20]).unwrap(),
+        StrategyDisable::Submitted { unchecked: true }
+    );
+}
+
 /// Empty folders use the zero-ID deletion with no whole-tree replacement.
 #[test]
 fn empty_folder_delete() {

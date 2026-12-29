@@ -140,7 +140,7 @@ pub enum Action {
 
 /// Whether the core reports an exchange code, so the feed can mint it a connection proof. A core
 /// that does not never gets one; a station deletion there keeps the retained-snapshot guard
-/// (`strategies::require_deletable`) it always had instead of waiting for a runtime proof forever.
+/// in `strategies::delete_row` instead of waiting for a runtime proof forever.
 pub(crate) fn reports_venue(client: &moonproto::MoonClient) -> bool {
     client
         .snapshot()
@@ -1260,7 +1260,7 @@ pub(crate) fn submit_trading(wire: &impl StrategyWire, running: bool) -> Result<
     Ok(if running { wire.start()? } else { wire.stop()? })
 }
 
-pub(crate) use strategies::{apply as apply_strategy, require_deletable};
+pub(crate) use strategies::{apply as apply_strategy, delete_row};
 
 #[cfg(test)]
 mod tests;

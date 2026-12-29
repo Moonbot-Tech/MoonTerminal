@@ -1,6 +1,6 @@
 //! Delete only the confirmed, stopped strategy the caller selected.
 
-use moonproto::MoonClientError;
+use moonproto::{MoonClientError, StrategyEditStatus};
 
 use crate::{
     fields::{strat_display_name, strat_id_name},
@@ -105,11 +105,13 @@ impl DeleteTarget {
     }
 }
 
-/// Automation has already checked its own full preview before deleting this single row.
+/// Queue a delete by ID after checking only that the row is stopped and unchecked.
+/// Use [`DeleteTarget::submit`] to guard a prior selection against edits and moves.
 pub fn delete_stopped(wire: &impl StrategyWire, id: u64) -> Result<(), DeleteRefused> {
     delete(wire, id, None, "")
 }
 
+/// Recheck the selected row and its activity in one snapshot before queuing the delete.
 fn delete(
     wire: &impl StrategyWire,
     id: u64,
@@ -124,17 +126,24 @@ fn delete(
                 error: "the core no longer has this strategy".into(),
             })?;
             let name = strat_display_name(row);
-            if expected.is_some_and(|target| {
-                target.name != name
+            if let Some(target) = expected {
+                if target.name != name
                     || target.folder_path != row.path.as_ref()
                     || target.last_edit_ms != row.last_edit_time().unix_millis()
-                    || view.open_edits().any(|(edited, ..)| edited == id)
-            }) {
-                return Err(DeleteRefused {
-                    name,
-                    stop_first: false,
-                    error: "the strategy changed before deletion".into(),
-                });
+                {
+                    return Err(DeleteRefused {
+                        name,
+                        stop_first: false,
+                        error: "the strategy changed before deletion".into(),
+                    });
+                }
+                if view.edit_status(id) == Some(StrategyEditStatus::Pending) {
+                    return Err(DeleteRefused {
+                        name,
+                        stop_first: false,
+                        error: "a strategy edit is awaiting core confirmation".into(),
+                    });
+                }
             }
             match require_deletable(view, id) {
                 Ok(()) => Ok(name),
