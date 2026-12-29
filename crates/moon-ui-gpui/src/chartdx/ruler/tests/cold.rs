@@ -43,6 +43,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::covers::leak_tests::layers::open_report_strategy_list_refuses_the_picture",
     "problem_report::covers::leak_tests::layers::inline_coin_results_refuse_even_without_hits",
     "problem_report::covers::leak_tests::layers::named_figure_hover_refuses_the_picture",
+    #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::tests::joined::broken_caption_still_saves_text",
     "problem_report::work::tests::backend_to_saved_folder",
     "problem_report::work::draft::tests::session_names_survive_rechecks_and_replacement",
@@ -56,7 +57,9 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::work::draft::tests::retake_repairs_unselected_failures_and_clears_the_reason",
     #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::draft::tests::group_suffixes_are_local_to_duplicate_offers",
+    #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::tests::retake_preserves_closed_and_included_windows",
+    #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::tests::joined::editor_and_worker_share_revisions_and_recover",
     "problem_report::view::tests::footer_and_picture_fit",
     "problem_report::view::tests::disclosure_contrast_and_trade_labels",
@@ -64,6 +67,10 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::view::tests::enlarged_picture_returns_to_its_opener",
     "problem_report::view::tests::progress_counts_only_completed_cores",
     "problem_report::window::front::tests::report_remaps_do_not_steal_copy_cut_or_paste",
+    "problem_report::window::tests::automatic_window_waits_for_a_complete_draft",
+    "problem_report::window::tests::failed_open_releases_without_paint",
+    "problem_report::window::tests::replacement_releases_an_unseen_automatic_offer",
+    "problem_report::window::tests::slot_close_cancels_the_second_frame",
     "panels::core_status::table::tests::keyboard_fault_card_survives_a_held_click",
     "shell::status_bar::tests::compact_bar_keeps_the_report_icon",
     "problem_report::covers::leak_tests::no_private_glyph_survives_outside_the_covers",

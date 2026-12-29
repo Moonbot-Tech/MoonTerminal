@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Separate test processes because Windows can deny access when temporary names collide.
+fn scratch_file() -> io::Result<File> {
+    Ok(tempfile::Builder::new()
+        .prefix(&format!("run-{}-", std::process::id()))
+        .tempfile()?
+        .into_file())
+}
+
 /// A later heartbeat must never replace a clean exit, even with an older timestamp.
 #[test]
 fn round_trip_and_monotonic_shutdown() -> io::Result<()> {
@@ -48,7 +56,7 @@ fn retry_and_freeze_churn_keep_open_logs() -> io::Result<()> {
             operation: Some("paint".repeat(700)),
         });
     }
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     writer.save(Some(facts), false)?;
@@ -176,7 +184,7 @@ fn short_run_records_logs_and_registered_links() -> io::Result<()> {
             ..
         }]
     ));
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     writer.save(Some(facts), false)?;
@@ -226,7 +234,7 @@ fn native_before_panic_survives() -> io::Result<()> {
 #[test]
 fn torn_and_foreign_slots() -> io::Result<()> {
     use std::io::Write;
-    let mut file = tempfile::tempfile()?;
+    let mut file = scratch_file()?;
     let run = RunRecord::new(100, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     writer.run().state = State::Running;
@@ -248,7 +256,7 @@ fn torn_and_foreign_slots() -> io::Result<()> {
 /// Dropping an arbitrary suffix would hide the observations nearest the fault.
 #[test]
 fn escaped_facts_keep_the_newest_within_budget() -> io::Result<()> {
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(100, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     let mut facts = Facts::default();
@@ -739,7 +747,7 @@ fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
         }
         run.facts = facts.clone();
         verify(run.clone(), Some(&run.id));
-        let file = tempfile::tempfile()?;
+        let file = scratch_file()?;
         let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
         writer.save(Some(facts.clone()), false)?;
         verify(record::read(file, &run.id).unwrap(), None);
@@ -750,7 +758,7 @@ fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
 /// A full page of open drops yields to writers. A full page of writers still saves the UI stamp.
 #[test]
 fn oversized_open_intervals_do_not_stop_heartbeats() -> io::Result<()> {
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     let mut facts = Facts::default();
@@ -787,7 +795,7 @@ fn oversized_open_intervals_do_not_stop_heartbeats() -> io::Result<()> {
 /// Logging transitions are bounded and persist even without a new facts page.
 #[test]
 fn transitions_survive_header_only_updates() -> io::Result<()> {
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let mut run = RunRecord::new(1, "test");
     run.disk_logging = false;
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
@@ -810,7 +818,7 @@ fn transitions_survive_header_only_updates() -> io::Result<()> {
 #[test]
 fn full_disk_keeps_last_page_until_retry() -> io::Result<()> {
     use std::io::Write;
-    let file = tempfile::tempfile()?;
+    let file = scratch_file()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
     let mut facts = Facts::default();

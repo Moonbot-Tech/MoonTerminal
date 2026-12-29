@@ -6,6 +6,7 @@ use gpui::{Bounds, TestAppContext, point, px, size};
 use std::sync::mpsc;
 
 /// Only the native window factory and the two ends of the worker are synthetic.
+/// Warm the dictionary before the real opening layout measures translated text.
 fn automatic_window(
     cx: &mut TestAppContext,
     fail: bool,
@@ -15,6 +16,7 @@ fn automatic_window(
     model::Publisher,
     mpsc::Receiver<ReportAction>,
 ) {
+    crate::test_locale::warm();
     let host = cx.add_window(|_, _| gpui::Empty);
     let editor = cx.add_window(|_, _| gpui::Empty);
     let (send, messages) = mpsc::channel();
