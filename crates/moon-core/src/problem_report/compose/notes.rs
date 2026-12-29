@@ -463,10 +463,9 @@ pub(super) fn render(
             )
         });
     }
-    if freezes.len() > 3 {
-        out.push("…", "Интерфейс", || {
-            format!("ещё {}", freezes.len() - 3)
-        });
+    let omitted = freezes.len().saturating_sub(3) + input.system.omitted_freezes;
+    if omitted != 0 {
+        out.push("…", "Интерфейс", || format!("ещё {omitted}"));
     }
     for event in &input.unknown_panics {
         out.push("!", "Терминал", || {

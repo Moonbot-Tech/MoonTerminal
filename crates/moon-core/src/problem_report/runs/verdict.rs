@@ -44,12 +44,10 @@ pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessme
     let (survived, mut unresolved): (Vec<_>, Vec<_>) = panics.iter().cloned().partition(|p| {
         !p.aborted
             && (clean
-                || if p.caught {
-                    p.returned
-                } else {
-                    run.and_then(|r| r.recovered)
-                        .is_some_and(|n| n >= p.sequence)
-                })
+                || p.returned
+                || run
+                    .and_then(|r| r.recovered)
+                    .is_some_and(|n| n >= p.sequence))
     });
     unresolved.sort_by_key(|p| p.sequence);
     let incident = aborted
@@ -161,8 +159,22 @@ pub fn newest_unseen(runs: &[PreviousRun], now: i64) -> Option<(&PreviousRun, As
         .map(|(_, pair, result)| (pair, result))
 }
 
+/// A killed process may leave only the guard. A clean quit before paint can retry.
+pub(super) fn interrupted(runs: &[PreviousRun], now: i64) -> Option<&RunRecord> {
+    runs.iter()
+        .filter_map(|pair| {
+            let run = pair.run.as_ref()?;
+            (run.opening_report
+                && run.start <= now
+                && (recent(run.last_alive, now, DAY) || recent(run.start, now, DAY))
+                && (run.state != State::Clean || pair.assessment().fatal.is_some()))
+            .then_some(run)
+        })
+        .max_by_key(|run| run.start)
+}
+
 /// Keep the usual twenty launches and recent hour, then at most twenty extra
-/// pending incidents, five acknowledged crashes and the latest fallback receipt.
+/// pending incidents, five acknowledged crashes, the last guard and the fallback receipt.
 pub(super) fn expired(runs: &[PreviousRun], now: i64) -> Vec<&str> {
     let mut removed = Vec::new();
     let mut by_start = Vec::new();
@@ -175,12 +187,14 @@ pub(super) fn expired(runs: &[PreviousRun], now: i64) -> Vec<&str> {
     }
     by_start.sort_by_key(|r| std::cmp::Reverse(r.start()));
     let acknowledged = receipt(runs, now);
+    let guard = interrupted(runs, now);
     let mut pending = Vec::new();
     let mut extra = 0;
     for pair in by_start.into_iter().skip(20) {
         let result = pair.assessment();
         let end = result.verdict.end();
         if acknowledged.is_some_and(|(_, owner)| owner.id == pair.id)
+            || guard.is_some_and(|owner| owner.id == pair.id)
             || pair
                 .run
                 .as_ref()

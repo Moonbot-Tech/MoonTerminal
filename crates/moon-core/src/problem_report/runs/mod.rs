@@ -68,17 +68,49 @@ pub struct PreviousRun {
     pub crash: Option<CrashRecord>,
 }
 
-/// Scan only regular files in our namespace and pair them by id, never by directory order.
+/// Readers of individual incidents can still use the intact half of an incomplete pair.
 pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
+    Ok(scan_history(dir)?.entries)
+}
+
+/// File-level uncertainty is distinct from a correctly read, empty crash record.
+#[derive(Default)]
+pub struct RunHistory {
+    pub entries: Vec<PreviousRun>,
+    pub unreadable: bool,
+}
+
+impl RunHistory {
+    /// An older retention pass may have removed evidence still within the report window.
+    pub fn pruned_in_day(&self, now: i64) -> bool {
+        self.entries.iter().any(|pair| {
+            pair.run
+                .as_ref()
+                .and_then(|r| r.facts.pruned_through)
+                .is_some_and(|at| verdict::recent(at, now, DAY))
+        })
+    }
+}
+
+/// Pair regular files by id and retain scan failures for the daily count.
+pub fn scan_history(dir: &Path) -> io::Result<RunHistory> {
+    scan(dir, |_| {})
+}
+
+/// Let retention spare unreadable evidence while it could still affect the daily count.
+fn scan(dir: &Path, mut incomplete: impl FnMut(&PreviousRun)) -> io::Result<RunHistory> {
+    let mut history = RunHistory::default();
     let mut ids = BTreeSet::new();
-    for entry in fs::read_dir(dir)?.flatten() {
+    for entry in fs::read_dir(dir)? {
+        let Ok(entry) = entry else {
+            history.unreadable = true;
+            continue;
+        };
         let path = entry.path();
-        if !entry.file_type().is_ok_and(|t| t.is_file())
-            || !matches!(
-                path.extension().and_then(|s| s.to_str()),
-                Some("run" | "crash")
-            )
-        {
+        if !matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("run" | "crash")
+        ) {
             continue;
         }
         let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -88,10 +120,16 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
             continue;
         };
         if start.parse::<i64>().is_ok_and(|n| n > 0) && pid.parse::<u32>().is_ok() {
-            ids.insert(id.to_owned());
+            match entry.file_type() {
+                Ok(t) if t.is_file() => {
+                    ids.insert(id.to_owned());
+                }
+                Err(_) => history.unreadable = true,
+                _ => {}
+            }
         }
     }
-    Ok(ids
+    history.entries = ids
         .into_iter()
         .map(|id| {
             let open = |ext| {
@@ -102,10 +140,18 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
                     .then(|| File::open(path).ok())?
             };
             let run = open("run").and_then(|file| record::read(file, &id));
-            let crash = open("crash").and_then(|file| crash::read(file, &id));
-            PreviousRun { id, run, crash }
+            let crash = open("crash").and_then(|file| crash::read(file, &id).ok());
+            let failed = run.is_none() || crash.is_none();
+            let crash = crash.filter(|c| c.native.is_some() || !c.panics.is_empty());
+            let pair = PreviousRun { id, run, crash };
+            if failed {
+                history.unreadable = true;
+                incomplete(&pair);
+            }
+            pair
         })
-        .collect())
+        .collect();
+    Ok(history)
 }
 
 /// Never strand a survived panic without the run that proves recovery.

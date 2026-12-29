@@ -48,12 +48,30 @@ fn manual(entries: Vec<runs::PreviousRun>) -> String {
     apply_runs(
         &mut input,
         &mut HashSet::new(),
-        entries,
+        runs::RunHistory {
+            entries,
+            unreadable: false,
+        },
         Some("current"),
         None,
         false,
     );
     compose(&input, &mut Cleaner::new(Default::default()).unwrap(), &[]).text
+}
+
+/// A failed read must not claim there were no crashes, even with no visible incident.
+#[test]
+fn unreadable_history_cannot_report_zero() {
+    use moon_core::problem_report::{clean::Cleaner, compose};
+    let mut i = crate::problem_report::work::tests::input(String::new());
+    let history = runs::RunHistory {
+        entries: vec![],
+        unreadable: true,
+    };
+    apply_runs(&mut i, &mut HashSet::new(), history, None, None, false);
+    let text = compose(&i, &mut Cleaner::new(Default::default()).unwrap(), &[]).text;
+    assert!(text.contains("падения      за сутки неизвестно"));
+    assert!(manual(vec![]).contains("падения      за сутки нет"));
 }
 
 /// An unresolved panic makes the daily total unknown even alongside a proven death.
@@ -77,12 +95,15 @@ fn orphan_panic_has_one_unknown_outcome_line() {
     apply_runs(
         &mut i,
         &mut HashSet::new(),
-        vec![pair.clone()],
+        runs::RunHistory {
+            entries: vec![pair.clone()],
+            unreadable: false,
+        },
         None,
         None,
         false,
     );
-    assert_eq!(i.system.crashes_in_day, None);
+    assert_eq!(i.system.crashes_in_day, CrashCount::Unknown);
     assert!(i.last_crash.is_none() && i.survived_panics.is_empty());
     let text = compose(&i, &mut Cleaner::new(Default::default()).unwrap(), &[]).text;
     assert_eq!(
@@ -103,7 +124,10 @@ fn orphan_panic_has_one_unknown_outcome_line() {
     apply_runs(
         &mut i,
         &mut HashSet::new(),
-        vec![pair, previous(48 * HOUR)],
+        runs::RunHistory {
+            entries: vec![pair, previous(48 * HOUR)],
+            unreadable: false,
+        },
         None,
         None,
         false,

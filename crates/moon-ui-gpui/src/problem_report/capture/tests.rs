@@ -3,6 +3,16 @@
 use super::*;
 use image::Rgb;
 
+/// A live sender with no pixels must not stall the draft or trigger a stale-frame retry.
+#[test]
+fn missing_client_bytes_are_unreadable() {
+    let (_sender, pixels) = std::sync::mpsc::channel();
+    assert!(matches!(
+        copied_pixels(pixels, Duration::ZERO),
+        Err(NoPicture::NotReadable)
+    ));
+}
+
 /// One client has the full click budget.
 fn single(start: Instant) -> Turn {
     Turn::share(start, start, 1)

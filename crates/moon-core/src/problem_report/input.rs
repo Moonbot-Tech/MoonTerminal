@@ -351,6 +351,15 @@ pub struct MemorySample {
     pub rss_mb: u32,
 }
 
+/// A partial history cannot establish an exact number of crashes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CrashCount {
+    #[default]
+    Unknown,
+    Exact(usize),
+    AtLeast(usize),
+}
+
 /// Missing metrics include platforms without a measurement and unwarmed samplers.
 #[derive(Default)]
 pub struct SystemFacts {
@@ -372,7 +381,8 @@ pub struct SystemFacts {
     pub language: Option<Language>,
     pub font_percent: Option<u32>,
     pub diagnostics: Option<bool>,
-    pub crashes_in_day: Option<usize>,
+    pub crashes_in_day: CrashCount,
+    pub omitted_freezes: usize,
 }
 
 /// A POSIX signal record alone cannot identify the operating system.

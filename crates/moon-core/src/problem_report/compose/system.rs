@@ -127,14 +127,24 @@ pub(super) fn render(s: &SystemFacts, at: Option<i64>, cleaner: &mut Cleaner) ->
         number(s.font_percent, "%")
     );
     let crashes = match (s.crashes_in_day, at) {
-        (Some(0), None) => "за сутки нет".into(),
-        (Some(1), Some(at)) => format!("за сутки одно: {}, запись ниже", stamp(at, false)),
-        (n, Some(at)) => format!(
-            "за сутки {}, последнее: {}, запись ниже",
-            number(n.filter(|&n| n > 0), ""),
-            stamp(at, false)
-        ),
-        (n, None) => format!("за сутки {}", number(n, "")),
+        (CrashCount::Exact(0), None) => "за сутки нет".into(),
+        (CrashCount::Exact(1), Some(at)) => {
+            format!("за сутки одно: {}, запись ниже", stamp(at, false))
+        }
+        (count, at) => {
+            let total = match count {
+                CrashCount::Unknown | CrashCount::Exact(0) => UNKNOWN.into(),
+                CrashCount::Exact(n) => n.to_string(),
+                CrashCount::AtLeast(n) => format!("не меньше {n}"),
+            };
+            match at {
+                Some(at) => format!(
+                    "за сутки {total}, последнее: {}, запись ниже",
+                    stamp(at, false)
+                ),
+                None => format!("за сутки {total}"),
+            }
+        }
     };
     [
         "ТЕРМИНАЛ".into(),

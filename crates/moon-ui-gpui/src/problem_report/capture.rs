@@ -121,7 +121,7 @@ impl Job {
         )
     }
 
-    /// AppKit timestamps the still before it sends the owned client bytes.
+    /// Judge the still by its timestamp and bound the subsequent AppKit copy separately.
     #[cfg(target_os = "macos")]
     pub(crate) fn picture(
         &mut self,
@@ -139,9 +139,12 @@ impl Job {
                     .recv_timeout(self.turn.reply_left(Instant::now()))
                     .map_err(|_| NoPicture::OutOfTime)?
                     .map_err(|_| NoPicture::NotReadable)?;
-                Ok((at, pixels))
+                if at < self.turn.pressed || self.turn.reply_left(at).is_zero() {
+                    return Err(NoPicture::OutOfTime);
+                }
+                Ok((at, copied_pixels(pixels, Duration::from_secs(2))?))
             },
-            |pixels| RawShot::new(pixels.recv().ok()?.ok()?, scale, frames),
+            |pixels| RawShot::new(pixels, scale, frames),
         )
     }
 }
@@ -232,6 +235,19 @@ fn capture_with_pause<T, R>(
         pause(Duration::from_millis(3).min(left));
     }
     Err(reason)
+}
+
+/// An on-time still with a stalled or failed byte transfer cannot be verified.
+#[cfg(any(target_os = "macos", test))]
+fn copied_pixels(
+    pixels: std::sync::mpsc::Receiver<anyhow::Result<RawClient>>,
+    timeout: Duration,
+) -> Result<RawClient, NoPicture> {
+    pixels
+        .recv_timeout(timeout)
+        .ok()
+        .and_then(Result::ok)
+        .ok_or(NoPicture::NotReadable)
 }
 
 /// Signal the timestamp before copying the native bitmap into owned storage.

@@ -860,7 +860,7 @@ fn aborted_panic_owns_the_origin() {
     crash.count = 2;
     crash.native = fixtures::crash("windows").crash.native;
     i.pressed_at += 86_400_000;
-    i.system.crashes_in_day = Some(0);
+    i.system.crashes_in_day = CrashCount::Exact(0);
     let text = file("panic", &i).text;
     assert!(text.contains("27.12 11:19:40, паника"));
     assert!(text.contains("место        moon-ui-gpui/src/panels/report/rows.rs:218:31"));

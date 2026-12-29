@@ -310,20 +310,16 @@ unsafe extern "system" fn native_exception_filter(
     // Read once so a bad pointer costs nothing below this line.
     let info_ref = unsafe { info.as_ref() };
     let record = info_ref.and_then(|i| unsafe { i.ExceptionRecord.as_ref() });
-    static RECORDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let log = crash_log();
-    if let Some(log) = log
-        && !RECORDED.load(std::sync::atomic::Ordering::Acquire)
-        && log.native(
-            moon_core::util::now_unix_ms_i64(),
-            this_thread,
-            context::is_main(this_thread),
-            record.map(|r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize)),
-        )
-    {
-        RECORDED.store(true, std::sync::atomic::Ordering::Release);
-    }
-    let log = log.filter(|_| entry == 0);
+    // Only the entry that will collect the stack may publish a run header.
+    let log = crash_log().filter(|log| {
+        entry == 0
+            && log.native(
+                moon_core::util::now_unix_ms_i64(),
+                this_thread,
+                context::is_main(this_thread),
+                record.map(|r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize)),
+            )
+    });
     let ctx = info_ref.and_then(|i| unsafe { i.ContextRecord.as_ref() });
 
     let mut body = String::new();

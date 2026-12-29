@@ -1,7 +1,7 @@
 //! Exercise startup and acknowledgement against the real alternating slots and crash records.
 
 use super::*;
-use crate::problem_report::runs::{CrashLog, DAY, HOUR, OpenFreeze, RunRecord};
+use crate::problem_report::runs::{CrashLog, DAY, HOUR, OpenFreeze, RunRecord, previous_runs};
 use std::fs::{self, File};
 
 /// A quick restart can append older-looking rows. Only the pre-restart bytes may
@@ -417,6 +417,32 @@ fn failed_guard_is_not_an_opening() -> io::Result<()> {
     Ok(())
 }
 
+/// A lost header must not replay the same offer. A clean pre-paint quit permits a retry.
+#[test]
+fn guarded_exit_without_a_verdict() -> io::Result<()> {
+    for (clean, fatal) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir()?;
+        let dir = dir.path();
+        let (_, log) = launch(dir, 1)?;
+        assert!(log.native(2, 1, None, None));
+        let (mut owner, current) = launch(dir, 10)?;
+        let pending = owner.review_in(dir, 10)?.unwrap();
+        owner.begin_report(&pending)?;
+        if clean {
+            owner.shutdown(11, true, 0)?;
+        }
+        if fatal {
+            assert!(current.native(12, 1, None, None));
+        }
+        for start in [20, 30, 40] {
+            let (mut next, _) = launch(dir, start)?;
+            assert_eq!(next.review_in(dir, start)?.is_some(), clean && !fatal);
+        }
+        assert!(!read(dir, 1).seen);
+    }
+    Ok(())
+}
+
 /// A fault before paint must suppress the original trigger as well as the new fault.
 #[test]
 fn interrupted_opening_cannot_replay_its_trigger() -> io::Result<()> {
@@ -545,6 +571,66 @@ fn paint_receipt_survives_a_failed_historical_write() -> io::Result<()> {
     assert!(log.native(23 * HOUR + 1, 1, None, None));
     let (mut later, _) = launch(dir, 23 * HOUR + 2)?;
     assert!(later.review_in(dir, 23 * HOUR + 2)?.is_some());
+    Ok(())
+}
+
+/// Only five extra seen crashes survive retention. The sixth must qualify later counts
+/// even after the carrier itself drops out of the newest twenty launches.
+#[test]
+fn retention_loss_survives_restart_until_the_removed_crash_expires() -> io::Result<()> {
+    use crate::problem_report::runs::scan_history;
+    let dir = tempfile::tempdir()?;
+    let dir = dir.path();
+    for start in 1..=26 {
+        let (mut owner, log) = launch(dir, start)?;
+        if start <= 6 {
+            assert!(log.native(start + 1, 1, None, None));
+            owner.writer.run().seen = true;
+            owner.writer.save(None, true)?;
+        }
+    }
+    let (mut next, _) = launch(dir, 2 * HOUR)?;
+    assert!(next.review_in(dir, 2 * HOUR)?.is_none());
+    next.checkpoint(2 * HOUR + 1, None, None, true, 0)?;
+    let history = scan_history(dir)?;
+    assert!(!history.unreadable);
+    assert_eq!(
+        history.entries.iter().filter(|p| p.crash.is_some()).count(),
+        5
+    );
+    assert!(history.pruned_in_day(2 * HOUR));
+    for start in 1..=20 {
+        launch(dir, 2 * HOUR + start)?;
+    }
+    let (mut later, _) = launch(dir, 4 * HOUR)?;
+    assert!(later.review_in(dir, 4 * HOUR)?.is_none());
+    let history = scan_history(dir)?;
+    assert!(history.pruned_in_day(DAY + 1));
+    assert!(!history.pruned_in_day(DAY + 2));
+    Ok(())
+}
+
+/// A preallocated empty file is valid. An invalid crash or run file spoils the count.
+#[test]
+fn incomplete_run_pairs_do_not_establish_zero_crashes() -> io::Result<()> {
+    use crate::problem_report::runs::scan_history;
+    for ext in ["run", "crash"] {
+        let dir = tempfile::tempdir()?;
+        let (mut owner, log) = launch(dir.path(), 1)?;
+        assert!(!scan_history(dir.path())?.unreadable);
+        let path = dir.path().join(&owner.writer.run().id).with_extension(ext);
+        drop((owner, log));
+        fs::write(path, "torn")?;
+        assert!(scan_history(dir.path())?.unreadable);
+        for start in 2..=21 {
+            launch(dir.path(), start)?;
+        }
+        let (mut next, _) = launch(dir.path(), 2 * HOUR)?;
+        assert!(next.review_in(dir.path(), 2 * HOUR)?.is_none());
+        assert!(scan_history(dir.path())?.unreadable);
+        assert!(next.review_in(dir.path(), DAY + 1)?.is_none());
+        assert!(!scan_history(dir.path())?.unreadable);
+    }
     Ok(())
 }
 

@@ -190,7 +190,8 @@ pub(super) fn case(name: &str) -> ReportInput {
         language: Some(Language::Ru),
         font_percent: Some(100),
         diagnostics: Some(false),
-        crashes_in_day: Some(0),
+        crashes_in_day: CrashCount::Exact(0),
+        omitted_freezes: 0,
     };
     let mut c = core(match name {
         "silent" | "fault" => 4,
@@ -271,7 +272,7 @@ pub(super) fn case(name: &str) -> ReportInput {
         }
         "windows" | "linux" | "panic" => {
             let at = at(11, 19, 40);
-            i.system.crashes_in_day = Some(1);
+            i.system.crashes_in_day = CrashCount::Exact(1);
             i.system.uptime_ms = Some(120_000);
             i.words = "открывал отчёт за год".into();
             i.origin = Origin::Crash { at };

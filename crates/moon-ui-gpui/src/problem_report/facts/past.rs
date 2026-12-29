@@ -52,9 +52,12 @@ pub(super) fn runs(i: &mut ReportInput, seen: &mut HashSet<u64>) {
         Origin::Crash { .. } | Origin::AttachedCrash { .. } | Origin::Frozen { .. }
     );
     if !old {
-        i.freezes = freezes::snapshot(now).recent.into_iter().collect();
+        let history = freezes::snapshot(now);
+        i.system.omitted_freezes = history.omitted();
+        i.freezes = history.recent.into_iter().collect();
     }
-    let Ok(entries) = runs::previous_runs(&paths::runs_dir()) else {
+    let Ok(entries) = runs::scan_history(&paths::runs_dir()) else {
+        i.system.crashes_in_day = CrashCount::Unknown;
         return;
     };
     apply_runs(i, seen, entries, id, live.as_ref(), old);
@@ -64,7 +67,7 @@ pub(super) fn runs(i: &mut ReportInput, seen: &mut HashSet<u64>) {
 fn apply_runs(
     i: &mut ReportInput,
     seen: &mut HashSet<u64>,
-    entries: Vec<runs::PreviousRun>,
+    history: runs::RunHistory,
     id: Option<&str>,
     live: Option<&runs::Facts>,
     old: bool,
@@ -72,8 +75,9 @@ fn apply_runs(
     let now = i.pressed_at;
     let recent = |at| (0..86_400_000).contains(&now.saturating_sub(at));
     let mut latest = None;
-    let mut count = Some(0);
-    for pair in entries {
+    let pruned = history.pruned_in_day(now);
+    let mut count = (!history.unreadable).then_some(0);
+    for pair in history.entries {
         let result = pair.assessment();
         if pair.run.is_none()
             && result.verdict == Verdict::None
@@ -127,7 +131,11 @@ fn apply_runs(
             }
         }
     }
-    i.system.crashes_in_day = count;
+    i.system.crashes_in_day = match count {
+        None => CrashCount::Unknown,
+        Some(n) if pruned => CrashCount::AtLeast(n),
+        Some(n) => CrashCount::Exact(n),
+    };
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ thread_local! {
     static LAST: RefCell<Option<(u64, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
-/// Only an error returned across this boundary proves that its guarded panic was survived.
+/// Record the return independently of the watchdog, falling back to its next recovery check.
 pub fn catch_unwind<T>(
     work: impl FnOnce() -> T + std::panic::UnwindSafe,
 ) -> std::thread::Result<T> {
@@ -39,7 +39,9 @@ pub fn catch_unwind<T>(
     if let (Ok(Some(pending)), Err(_)) = (pending, &result) {
         // The private writer lock is never held across the guarded work or unwinding.
         let mut writer = pending.writer.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = writer.returned(pending.sequence);
+        if writer.returned(pending.sequence).is_err() {
+            writer.unmarked = writer.unmarked.max(pending.sequence);
+        }
     }
     result
 }
@@ -91,6 +93,7 @@ pub struct CrashLog {
 struct PanicWriter {
     file: File,
     count: u64,
+    unmarked: u64,
     slots: [(u64, usize); SLOTS],
     aborted: bool,
 }
@@ -114,6 +117,7 @@ impl CrashLog {
             panics: Arc::new(Mutex::new(PanicWriter {
                 file,
                 count: 0,
+                unmarked: 0,
                 slots: [(0, 0); SLOTS],
                 aborted: false,
             })),
@@ -123,6 +127,13 @@ impl CrashLog {
     /// The POSIX handler borrows this append descriptor for the lifetime of the process.
     pub fn native_file(&self) -> (&str, &File) {
         (&self.id, &self.native)
+    }
+
+    /// Hand a failed return receipt to the watchdog without waiting for another hook.
+    pub fn take_unmarked_return(&self) -> Option<u64> {
+        let mut writer = self.panics.try_lock().ok()?;
+        let sequence = std::mem::take(&mut writer.unmarked);
+        (sequence != 0).then_some(sequence)
     }
 
     /// Flush after recovery only. No panic lock is needed to flush an inode.
@@ -342,11 +353,10 @@ pub(super) fn mark_seen(mut file: File, id: &str) -> io::Result<()> {
 }
 
 /// Read complete lines only. A torn last field cannot consume the earlier evidence.
-pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
+pub(super) fn read(file: File, id: &str) -> io::Result<CrashRecord> {
     let mut bytes = Vec::new();
     file.take((SLOTS * PANIC_BYTES + 128 * 1024) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
+        .read_to_end(&mut bytes)?;
     let mut record = CrashRecord {
         id: id.to_owned(),
         ..Default::default()
@@ -432,5 +442,15 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
         }
     }
     record.panics.sort_by_key(|event| event.sequence);
-    (record.native.is_some() || !record.panics.is_empty()).then_some(record)
+    // A fresh file is preallocated with zeroes. A torn header is not a clean launch.
+    if record.native.is_none()
+        && record.panics.is_empty()
+        && (bytes.len() != SLOTS * PANIC_BYTES || bytes.iter().any(|&b| b != 0))
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(record)
 }
+
+#[cfg(test)]
+mod tests;

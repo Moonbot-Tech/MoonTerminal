@@ -1,9 +1,9 @@
 //! The ring and time horizon independently bound retained detail.
 use super::*;
 
-/// A burst retains the newest 256 intervals in order.
+/// A burst of shorter gaps cannot displace the longest stall or reduce the total.
 #[test]
-fn newest_details_survive_ring_pressure() {
+fn longest_details_survive_ring_pressure() {
     let mut history = History::default();
     for index in 0..300 {
         let end = 10_000 + index * 1000;
@@ -14,10 +14,16 @@ fn newest_details_survive_ring_pressure() {
         });
     }
     assert_eq!(history.recent.len(), 256);
-    assert_eq!(history.recent.front().unwrap().end, 54_000);
+    assert_eq!(history.recent.front().unwrap().end, 10_000);
+    assert_eq!(history.recent[1].end, 55_000);
     assert_eq!(history.recent.back().unwrap().end, 309_000);
+    assert_eq!(history.omitted(), 44);
+    assert_eq!(history.through(12_000).omitted(), 2);
+    history.expire(1_811_000);
+    assert_eq!(history.omitted(), 43);
     history.expire(2_200_000);
     assert!(history.recent.is_empty());
+    assert_eq!(history.omitted(), 0);
 }
 
 /// A partial minute survives while its last end is inside the rolling window.

@@ -357,7 +357,7 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
     Ok(())
 }
 
-/// A process killed mid-draw leaves no recovery proof, even after a later UI tick.
+/// A killed draw stays fatal until an independent checkpoint covers that exact sequence.
 #[test]
 fn interrupted_guarded_draw_is_fatal() -> io::Result<()> {
     if let Some(path) = std::env::var_os("RUN_DRAW_FIXTURE") {
@@ -381,11 +381,18 @@ fn interrupted_guarded_draw_is_fatal() -> io::Result<()> {
     let record = crash::read(File::open(path)?, "10-3").unwrap();
     assert!(record.panics[0].caught);
     let mut run = RunRecord::new(1, "test");
-    run.recovered = Some(2);
+    run.ui = Some(20);
+    run.recovered = Some(0);
     let result = verdict(Some(&run), Some(&record));
     assert_eq!(result.verdict, Verdict::Crash { at: 10 });
     assert!(result.survived.is_empty());
     assert_eq!(result.unresolved, record.panics);
+    for sequence in [1, 2] {
+        run.recovered = Some(sequence);
+        let result = verdict(Some(&run), Some(&record));
+        assert_eq!(result.verdict, Verdict::None);
+        assert_eq!(result.survived, record.panics);
+    }
     Ok(())
 }
 

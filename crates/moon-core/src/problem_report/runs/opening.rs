@@ -1,8 +1,8 @@
 //! The instance owner separates first paint from completion of the automatic draft.
 
 use super::{
-    Assessment, PreviousRun, RunOwner, State, Verdict, crash, newest_unseen, previous_runs, record,
-    remove_pair, verdict,
+    Assessment, PreviousRun, RunOwner, State, Verdict, crash, newest_unseen, record, remove_pair,
+    scan, verdict,
 };
 use crate::config::paths;
 use crate::problem_report::{
@@ -80,26 +80,49 @@ impl RunOwner {
     /// A retry of anything preceding that failed opening would restart the same loop.
     fn review_in(&mut self, dir: &Path, now: i64) -> io::Result<Option<PendingReport>> {
         let current = &self.writer.run().id;
-        let mut runs = previous_runs(dir)?;
+        let mut incomplete = std::collections::HashSet::new();
+        let mut runs = scan(dir, |pair| {
+            let last = pair
+                .run
+                .as_ref()
+                .map(|r| r.last_alive)
+                .or_else(|| pair.start());
+            if last.is_some_and(|at| verdict::recent(at, now, super::DAY)) {
+                incomplete.insert(pair.id.clone());
+            }
+        })?
+        .entries;
         runs.retain(|pair| &pair.id != current);
         let expired = verdict::expired(&runs, now)
             .into_iter()
+            .filter(|id| !incomplete.contains(*id))
             .map(str::to_owned)
             .collect::<std::collections::HashSet<_>>();
+        // Sync the loss before deletion. Carry the watermark forward if its owner ages out.
+        let pruned = runs
+            .iter()
+            .filter(|pair| expired.contains(&pair.id))
+            .filter_map(|pair| {
+                let previous = pair.run.as_ref().and_then(|r| r.facts.pruned_through);
+                let removed = match pair.assessment().verdict {
+                    Verdict::Crash { at } => Some(at),
+                    _ => None,
+                };
+                previous
+                    .max(removed)
+                    .filter(|&at| verdict::recent(at, now, super::DAY))
+            })
+            .max();
+        if let Some(at) = pruned {
+            let facts = &mut self.writer.run().facts;
+            facts.pruned_through = facts.pruned_through.max(Some(at));
+            self.writer.save(None, true)?;
+        }
         for id in &expired {
             remove_pair(dir, id);
         }
         runs.retain(|pair| !expired.contains(&pair.id));
-        let interrupted =
-            runs.iter()
-                .filter_map(|pair| {
-                    let run = pair.run.as_ref().filter(|r| {
-                        r.opening_report && verdict::recent(r.start, now, super::DAY)
-                    })?;
-                    let at = pair.assessment().verdict.end()?;
-                    verdict::recent(at, now, super::DAY).then_some(run.start)
-                })
-                .max();
+        let interrupted = verdict::interrupted(&runs, now).map(|run| run.start);
         if let Some(start) = interrupted {
             runs.retain(|pair| pair.start().is_some_and(|s| s >= start));
         }

@@ -90,6 +90,9 @@ pub struct Facts {
     /// Read from the heartbeat header so rotating or trimming a facts page cannot erase it.
     #[serde(skip)]
     pub(super) acknowledged_through: Option<i64>,
+    /// Latest crash removed by retention, carried in the same header as the receipt.
+    #[serde(skip)]
+    pub(super) pruned_through: Option<i64>,
     pub omitted: bool,
     /// Old pages with only an omission flag cannot prove which facts were discarded.
     #[serde(default)]
@@ -317,6 +320,8 @@ struct Slot {
     /// The newest incident painted by this launch covers earlier unseen incidents too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acknowledged_through: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pruned_through: Option<i64>,
     sequence: u64,
     page: u8,
     length: u32,
@@ -347,6 +352,7 @@ impl Writer {
             file,
             slot: Slot {
                 acknowledged_through: None,
+                pruned_through: None,
                 sequence: 0,
                 page: 1,
                 length: 0,
@@ -379,6 +385,7 @@ impl Writer {
     ) -> io::Result<()> {
         let mut next = Slot {
             acknowledged_through: self.slot.run.facts.acknowledged_through,
+            pruned_through: self.slot.run.facts.pruned_through,
             sequence: self
                 .slot
                 .sequence
@@ -458,6 +465,7 @@ fn read_slot(file: &mut File, index: u64, id: &str) -> Option<Slot> {
     }
     slot.run.facts = serde_json::from_slice(&bytes).ok()?;
     slot.run.facts.acknowledged_through = slot.acknowledged_through;
+    slot.run.facts.pruned_through = slot.pruned_through;
     if slot.stale {
         slot.run.facts.omitted = true;
         slot.run.facts.writers = Some(WriterHistory::OpenLost);

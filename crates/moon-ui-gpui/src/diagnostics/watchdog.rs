@@ -299,10 +299,10 @@ impl<R> Offer<R> {
                 }
             },
             ReportAction::Painted => {
-                log::info!(target: "moon_core", "run report painted");
                 if let Err(e) = owner.paint(&self.report) {
                     log::warn!("report acknowledgement failed: {}", e.kind());
                 }
+                log::info!(target: "moon_core", "run report painted");
                 true
             }
             ReportAction::Timeout => {
@@ -373,6 +373,11 @@ fn watch(mut owner: RunOwner, rx: Receiver<Request>, reports: Sender<Report>, ui
                     }
                 }
             }
+        }
+        // A guarded hook bypasses panic_started. Only the catch knows it returned.
+        if let Some(sequence) = runs::crash_log().and_then(runs::CrashLog::take_unmarked_return) {
+            RECOVERY.begin();
+            RECOVERY.end(sequence, elapsed());
         }
         let recovered = RECOVERY.recovered.load(Ordering::Acquire);
         let pending = if recovered > synced { recovered } else { 0 };
