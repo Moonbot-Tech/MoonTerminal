@@ -60,6 +60,7 @@ hotkeys.panic_sell_hint: "Bu çiftteki tüm etkin çıkış emirleri için Panic
 hotkeys.panic_sell_one: "Panic Sell One"
 hotkeys.panic_sell_one_hint: "Bu coindeki pozisyonu kapatmak için piyasa emri gönderir. Moonbot Classic varsayılanı Alt+5."
 hotkeys.cancel_all_buys: "Cancel All Buys"
+hotkeys.cancel_all_buys_no_core: "“Tam özet” görünümünde çekirdek seçilmediği için hiçbir emir iptal edilmedi. Bir çekirdek seçin."
 hotkeys.cancel_all_buys_hint: "Etkin botun tüm işlem çiftlerindeki bekleyenler dahil tüm Long ve Short giriş emirlerini iptal eder. Diğer botların emirleri korunur. Moonbot Classic varsayılanı Alt+A."
 hotkeys.cancel_all_buys_all_cores: "Cancel buys in all bots"
 hotkeys.cancel_all_buys_all_cores_hint: "Bağlı tüm botlardaki bekleyenler dahil tüm Long ve Short giriş emirlerini onay istemeden iptal eder. Çevrimdışı botları atlar ve çıkış emirlerini korur. İşlem ayrıntıları penceresi hariç, işlem kısayollarını destekleyen pencerelerde çalışır. Varsayılan olarak atanmamıştır."

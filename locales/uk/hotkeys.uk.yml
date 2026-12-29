@@ -60,6 +60,7 @@ hotkeys.panic_sell_hint: "Перемикає Panic Sell для всіх акти
 hotkeys.panic_sell_one: "Panic Sell One"
 hotkeys.panic_sell_one_hint: "Надсилає команду закрити позицію за вибраною монетою ринковим ордером. У Moonbot Classic типова комбінація Alt+5."
 hotkeys.cancel_all_buys: "Cancel All Buys"
+hotkeys.cancel_all_buys_no_core: "У режимі «Повний підсумок» ядро не вибрано. Ордери не скасовано. Виберіть ядро."
 hotkeys.cancel_all_buys_hint: "Скасовує всі ордери на вхід у Long і Short за всіма парами активного бота, зокрема відкладені. Ордери інших ботів залишаються. У Moonbot Classic типова комбінація Alt+A."
 hotkeys.cancel_all_buys_all_cores: "Cancel buys in all bots"
 hotkeys.cancel_all_buys_all_cores_hint: "Без підтвердження скасовує всі ордери на вхід у Long і Short, зокрема відкладені, в усіх підключених ботах. Пропускає відключених ботів і зберігає ордери на вихід. Працює у вікнах із торговими клавішами, крім вікна угоди. Типово клавішу не призначено."

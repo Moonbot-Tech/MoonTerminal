@@ -60,6 +60,7 @@ hotkeys.panic_sell_hint: "为该交易对的所有有效出场单开启紧急卖
 hotkeys.panic_sell_one: "Panic Sell One"
 hotkeys.panic_sell_one_hint: "发送市价单以平掉该币种的仓位。Moonbot Classic 默认快捷键为 Alt+5。"
 hotkeys.cancel_all_buys: "Cancel All Buys"
+hotkeys.cancel_all_buys_no_core: "“完整汇总”中未选择内核，未撤销任何订单。请选择一个内核。"
 hotkeys.cancel_all_buys_hint: "撤销当前机器人所有交易对的 Long 和 Short 入场单，包括条件入场单。其他机器人的订单保持不变。Moonbot Classic 默认快捷键为 Alt+A。"
 hotkeys.cancel_all_buys_all_cores: "Cancel buys in all bots"
 hotkeys.cancel_all_buys_all_cores_hint: "无需确认即可撤销所有已连接机器人的全部 Long 和 Short 入场单，包括条件入场单。跳过离线机器人，保留出场单。适用于支持交易快捷键的窗口，交易详情窗口除外。默认未绑定。"
