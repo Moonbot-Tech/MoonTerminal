@@ -17,6 +17,15 @@ use moon_core::config::auto_figures::CaptionPlace;
 
 use super::caption::order_rows::OrderCaption;
 use super::*;
+use crate::chartdx::auto_figures_sync::RowTitle;
+use crate::problem_report::covers::Kind;
+
+/// One private name anywhere in the joined run requires covering its entire shaped box.
+fn name_cover<'a>(mut printed: impl Iterator<Item = &'a RowTitle>) -> Option<Kind> {
+    printed
+        .any(|title| matches!(title, RowTitle::Named(_)))
+        .then_some(Kind::Whole)
+}
 
 #[cfg(test)]
 mod tests;
@@ -479,7 +488,7 @@ impl RenderState {
                     let (w, h) = (m.width.as_f32(), m.line_height.as_f32());
                     sc.boxes
                         .push(ClearBox::drawn(x, spot.ax, w, dy - ay * line_h, line_h));
-                    placed.push(PlacedLabel {
+                    let label = PlacedLabel {
                         x,
                         y: dy,
                         ax: spot.ax,
@@ -487,7 +496,21 @@ impl RenderState {
                         w,
                         h,
                         solid: false,
-                    });
+                    };
+                    if self.report_text.recording() {
+                        let lines = &self.panes[idx].auto.lines;
+                        let titles =
+                            sc.cands[ci..]
+                                .iter()
+                                .filter(|m| m.lead == ci)
+                                .filter_map(|m| {
+                                    let line = &lines[m.li];
+                                    line.name.as_ref().map(|_| &line.title)
+                                });
+                        self.report_text
+                            .label(ctx, text, &label, name_cover(titles));
+                    }
+                    placed.push(label);
                 }
                 Err(e) => {
                     result = Err(e);

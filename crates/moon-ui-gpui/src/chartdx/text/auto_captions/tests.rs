@@ -14,6 +14,21 @@ use super::{
 use crate::chartdx::text::OrderCaption;
 use crate::chartdx::text::{READOUT_PAD_X, READOUT_PAD_Y};
 
+/// A shipped lead must not expose a user-named follower on the same price line.
+#[test]
+fn joined_caption_protects_every_printed_name() {
+    use crate::chartdx::auto_figures_sync::RowTitle;
+    use crate::problem_report::covers::Kind;
+    let shipped = RowTitle::Key("level");
+    let own = RowTitle::Named("UNIT_01".into());
+    assert_eq!(super::name_cover([&shipped].into_iter()), None);
+    assert_eq!(super::name_cover([&own].into_iter()), Some(Kind::Whole));
+    assert_eq!(
+        super::name_cover([&shipped, &own].into_iter()),
+        Some(Kind::Whole)
+    );
+}
+
 /// A 1000 × 500 plot at the origin, one physical pixel per logical one: 0.1 px per ms from the
 /// epoch (the plot shows 0..10 s), 20 px per unit of price from `price0` at the bottom edge.
 fn map(price0: f32) -> CaptionMap {
