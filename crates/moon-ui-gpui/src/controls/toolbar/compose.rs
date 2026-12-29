@@ -6,7 +6,7 @@ use crate::controls::MetricTarget;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::size_rejection;
+pub(crate) use tests::{ToolbarDraw, ToolbarProbe, size_rejection};
 
 /// All live trading facts used by the row, including the two independently
 /// addressed configuration rejection tooltips and the scope of Live.
@@ -133,6 +133,10 @@ pub fn toolbar(
         };
         (overview, focus_core)
     };
+    #[cfg(test)]
+    if let Some(probe) = cx.try_global::<ToolbarProbe>() {
+        probe.record(focus_core, &inputs.state, max_order);
+    }
     let ToolbarInputs {
         state,
         sell_rejection,

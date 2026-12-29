@@ -236,6 +236,16 @@ impl Render for Shell {
         // popup, and the command.
         let row_target = controls::TradeMetric::Lev.target(self.backend.read(cx), &self.group);
         let (row_limits, toolbar_quote) = self.limits_for(row_target.as_ref(), cx);
+        #[cfg(test)]
+        let row_limits = row_limits.or_else(|| {
+            let target = row_target.as_ref()?;
+            let (core, market, limits) = cx
+                .try_global::<controls::toolbar::ToolbarProbe>()?
+                .limits
+                .get()?;
+            (target.core == Some(core) && target.market.as_deref() == Some(market))
+                .then_some(limits)
+        });
         let toolbar_max_order = controls::MaxCeiling::of(row_limits);
 
         // Auto Overview draws NO per-core header cluster at all — no gear, no manual-strategy

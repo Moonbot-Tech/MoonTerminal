@@ -840,6 +840,7 @@ impl Shell {
         });
         // Keep the entire virtual rail lazy, including its summary and settings.
         let build = move |shell: &mut Self, cx: &mut Context<Self>| {
+            let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
             let items = roster.items.clone();
             let run = RailRun {
                 slots: prefs.slots(density),

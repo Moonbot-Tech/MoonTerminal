@@ -7,9 +7,11 @@ use gpui::{
     px, size,
 };
 use moon_core::config::WorkspaceMode;
-use moon_core::feed::{ConnStatus, FeedMsg};
+use moon_core::feed::{ClientSettingsEdit as Edit, ConnStatus, FeedMsg};
+use moon_core::market::{MarketLimits, MaxOrder, MaxOrderSource};
 use moon_ui::{DockItem, Root};
 
+use crate::controls::toolbar::{ToolbarDraw, ToolbarProbe};
 use crate::panels::OrdersPanel;
 use crate::shell::Shell;
 use crate::test_support::fixtures;
@@ -43,6 +45,21 @@ fn wheel(v: &mut VisualTestContext, position: Point<Pixels>, second: i64) -> [bo
     ]
 }
 
+/// A silent toolbar change must miss on the first wheel, may record again on the second, and replay on the third.
+#[track_caller]
+fn toolbar_change(v: &mut VisualTestContext, at: Point<Pixels>, input: &str) -> ToolbarDraw {
+    let take_draw =
+        |v: &mut VisualTestContext| v.update(|_, cx| cx.global::<ToolbarProbe>().drawn.take());
+    take_draw(v);
+    assert!(wheel(v, at, 1)[1], "stale toolbar after {input}");
+    let drawn = take_draw(v).expect("the toolbar must receive the new row on the first wheel");
+    wheel(v, at, 1);
+    take_draw(v);
+    assert_eq!(wheel(v, at, 1), [false; 3], "no replay after {input}");
+    assert!(take_draw(v).is_none(), "rebuilt the row after {input}");
+    drawn
+}
+
 /// A shell-wide repaint on a wheel wastes a frame. Checking only notifications
 /// instead would leave a stale price, command button or connection dot on it.
 #[test]
@@ -62,11 +79,12 @@ fn wheel_reuses_only_unchanged_shell_regions() {
 fn check_regions() {
     let mut app = fixtures::visual_app();
     app.update(moon_ui::init);
+    app.update(|cx| cx.set_global(ToolbarProbe::default()));
     let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
     let group = "UNIT_01";
     backend.update(&mut app, |b, _| {
         b.opening_group_windows.insert(group.into());
-        *b.session.store_mut() = fixtures::core_store(2, 0, 240, 0, 0);
+        *b.session.store_mut() = fixtures::core_store(2, 0, 480, 0, 0);
         let core = b.session.store_mut().core_mut(1).expect("first core");
         let mut assets = core.assets.clone();
         assets.global.usd_rate_known = true;
@@ -99,6 +117,12 @@ fn check_regions() {
         let tab = DockItem::tabs(vec![Rc::new(orders)], &dock.downgrade(), w, cx);
         dock.update(cx, |area, cx| area.set_center(tab, w, cx));
         Root::new(shell, w, cx)
+    });
+    const MARKET: &str = "XALPHAUSDT";
+    backend.update(&mut app, |b, _| {
+        b.initialize_main_chart_target(group, Some((1, MARKET.into())));
+        b.set_core_own_trade(1, true);
+        b.set_core_own_trade(2, true);
     });
     let mut v = VisualTestContext::from_window(window.into(), &app);
     let handle = table
@@ -151,15 +175,19 @@ fn check_regions() {
     backend.update(&mut app, |b, _| b.set_header_ticker(1, "XBRAVOUSDT".into()));
     assert_eq!(wheel(&mut v, at, 1), [true, false, false]);
     backend.update(&mut app, |b, _| {
+        // A later leverage change must not also change the unavailable tooltip.
+        for id in [1, 2] {
+            let core = b.session.store_mut().core_mut(id).expect("fixture core");
+            core.assets.leverage.insert(MARKET.into(), 3);
+        }
         b.layout
             .auto_workspace_core_by_group
             .insert(group.into(), 1);
         assert_eq!(b.scoped_trade_core(group), Some(1));
     });
-    for _ in 0..3 {
-        wheel(&mut v, at, 1);
-    }
-    assert_eq!(wheel(&mut v, at, 1), [false; 3]);
+    let first = toolbar_change(&mut v, at, "leaving Overview");
+    assert_eq!(first.core, Some(1));
+    assert_eq!((first.sl_core, first.tp_core), (Some(1), Some(1)));
     backend.update(&mut app, |b, _| {
         let core = b.session.store_mut().core_mut(1).expect("first core");
         let mut assets = core.assets.clone();
@@ -167,5 +195,66 @@ fn check_regions() {
         core.apply(FeedMsg::Assets(assets));
     });
     assert_eq!(wheel(&mut v, at, 1), [true, false, false]);
+    wheel(&mut v, at, 1);
+    assert_eq!(wheel(&mut v, at, 1), [false; 3]);
+
+    // Both cores start with the same numbers. A new destination alone must
+    // replace the handlers, even when the captions have not changed.
+    backend.update(&mut app, |b, _| {
+        b.layout
+            .auto_workspace_core_by_group
+            .insert(group.into(), 2);
+        b.initialize_main_chart_target(group, Some((2, MARKET.into())));
+        assert_eq!(b.size_owner(group), Some(2));
+    });
+    let second = toolbar_change(&mut v, at, "switching the write core");
+    assert_eq!(second.core, Some(2));
+    assert_eq!((second.sl_core, second.tp_core), (Some(2), Some(2)));
+    assert_eq!(second.sizes, first.sizes);
+    assert_eq!(second.sell, first.sell);
+    assert_eq!(second.leverage.as_deref(), Some("×3"));
+    assert_eq!(second.leverage, first.leverage);
+
+    backend.update(&mut app, |b, _| b.set_order_size_value(group, 0, 321.));
+    assert_eq!(toolbar_change(&mut v, at, "order size").sizes[0], 321.);
+    backend.update(&mut app, |b, _| {
+        assert!(b.edit_group_exit(group, Edit::SetFixedSellPct { slot: 1, pct: 17. }));
+    });
+    assert_eq!(toolbar_change(&mut v, at, "sell step").sell[0], 17.);
+    backend.update(&mut app, |b, _| {
+        let core = b.session.store_mut().core_mut(2).expect("second core");
+        core.assets.leverage.insert(MARKET.into(), 7);
+    });
+    assert_eq!(
+        toolbar_change(&mut v, at, "leverage").leverage.as_deref(),
+        Some("×7")
+    );
+    backend.update(&mut app, |b, _| {
+        assert!(b.edit_group_exit(group, Edit::StopLossPct(-7.)));
+    });
+    assert_eq!(toolbar_change(&mut v, at, "stop loss").sl, "-7.00%");
+    backend.update(&mut app, |b, _| {
+        assert!(b.edit_group_exit(
+            group,
+            Edit::TakeProfit {
+                pct: 13.,
+                extended: false
+            }
+        ));
+    });
+    assert_eq!(toolbar_change(&mut v, at, "take profit").tp, "13.00%");
+    app.update(|cx| {
+        let limits = MarketLimits {
+            max_order: MaxOrder {
+                value: 875.,
+                source: MaxOrderSource::Stated,
+            },
+            ..Default::default()
+        };
+        cx.global::<ToolbarProbe>()
+            .limits
+            .set(Some((2, MARKET, limits)));
+    });
+    assert_eq!(toolbar_change(&mut v, at, "maximum order").max, Some(875.));
     v.update(|w, _| w.remove_window());
 }
