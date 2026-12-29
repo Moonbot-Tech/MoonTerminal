@@ -307,6 +307,14 @@ impl Report {
             });
         let stack = width < 40. + 410. + 12. + 158.;
         let hero_width = (width - 40.).clamp(1., 410.);
+        let refusal = d
+            .current
+            .and_then(|id| d.offers.iter().find(|o| o.shot == id))
+            .and_then(|o| o.retake.as_ref());
+        // A retake happens after the window is sized. Keep the notice within
+        // the attachment's height so the last disclosure stays above the footer.
+        let notice_height = 19.;
+        let notice_gap = 6.;
         let hero_height = if frame {
             240. * hero_width / 410.
         } else if width < 420. {
@@ -314,7 +322,12 @@ impl Report {
         } else {
             40.
         };
-        let mut area = row().h(px(hero_height)).gap(px(12.));
+        let available = if refusal.is_some() {
+            (hero_height - notice_height - notice_gap).max(1.)
+        } else {
+            hero_height
+        };
+        let mut area = row().h(px(available)).gap(px(12.));
         let mut hero = div()
             .id("report-frame")
             .h_full()
@@ -414,10 +427,6 @@ impl Report {
         if frame && !stack && !d.offers.is_empty() {
             area = area.child(self.chips(d, cx));
         }
-        let refusal = d
-            .current
-            .and_then(|id| d.offers.iter().find(|o| o.shot == id))
-            .and_then(|o| o.retake.as_ref());
         div()
             .flex_none()
             .child(heading)
@@ -426,7 +435,8 @@ impl Report {
                 r.child(
                     row()
                         .gap(px(6.))
-                        .mt(px(6.))
+                        .h(px(notice_height))
+                        .mt(px(notice_gap))
                         .text_color(moon(p.text))
                         .debug_selector(|| "report-retake-refusal".into())
                         .child(icon("icons/triangle-alert.svg", p.amber))

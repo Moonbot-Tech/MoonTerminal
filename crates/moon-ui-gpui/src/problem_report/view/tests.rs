@@ -691,8 +691,20 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         assert_eq!(action.size.height, px(36.), "{context}");
                     }
                     if case == "retake_failed" {
-                        assert!(visual.debug_bounds("report-retake-refusal").is_some());
-                        assert!(visual.debug_bounds("report-frame").is_some());
+                        let notice = visual
+                            .debug_bounds("report-retake-refusal")
+                            .expect("reason");
+                        let frame = visual.debug_bounds("report-frame").expect("kept picture");
+                        let facts = visual
+                            .debug_bounds("report-disclosure")
+                            .expect("core names");
+                        assert!(notice.top() >= frame.bottom() && notice.bottom() <= facts.top());
+                        if zoom == 1. {
+                            assert!(
+                                facts.bottom() <= footer.top(),
+                                "{context}: {facts:?} {footer:?}"
+                            );
+                        }
                     }
                     if case == "wins" {
                         let chip = visual.debug_bounds("report-chip").expect("chip");

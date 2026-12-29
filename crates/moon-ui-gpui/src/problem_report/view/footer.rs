@@ -276,8 +276,9 @@ impl Report {
                     .child(div().min_w_0().child(text).when(
                         d.outcome == Outcome::Shown,
                         |message| {
-                            message.child(
+                            message.flex().flex_col().items_start().child(
                                 link("report-new", t!("problem_report.new").to_string(), cx)
+                                    .padding_x(0.)
                                     .on_click(
                                         cx.listener(|this, _, w, cx| this.restart(w, cx, false)),
                                     )

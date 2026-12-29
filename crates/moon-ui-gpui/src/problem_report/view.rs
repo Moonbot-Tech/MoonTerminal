@@ -486,6 +486,7 @@ impl Report {
     fn facts(&self, d: &Draft, width: f32, height: f32, cx: &Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let mut col = div()
+            .debug_selector(|| "report-disclosure".into())
             .flex()
             .flex_col()
             .gap(px(6.))
