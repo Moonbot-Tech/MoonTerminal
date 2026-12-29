@@ -161,7 +161,7 @@ fn card_name_span(value: &str, hashtag: bool) -> crate::preview::Span {
 /// An entry or exit price with up to eight decimals. Below 0.0001 those leave fewer than five
 /// significant digits, and none at all for a coin quoted at 0.000000002, so such a price
 /// takes [`fmt::adaptive`]'s places, as the terminal's trade history shows it.
-fn price_text(price: f64) -> String {
+pub(crate) fn price_text(price: f64) -> String {
     if price.abs() < 0.0001 {
         fmt::adaptive(price)
     } else {
