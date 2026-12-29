@@ -25,6 +25,7 @@ pub(super) fn item(
         store.core(core).map(|d| d.orders.as_slice()),
     );
     let mut order = Order {
+        chart_market: (ctx.origin == super::CoinMenuOrigin::ChartLine).then(|| ctx.market.clone()),
         copy,
         uid: core,
         coin: coin.clone(),
@@ -52,6 +53,8 @@ pub(super) fn item(
             .and_then(|uid| i64::try_from(uid).ok());
         order_subject(order, ctx.side, ctx.short, row)
     };
+    #[cfg(test)]
+    crate::problem_report::work::tests::observe_menu(&origin);
     MoonMenuItem::with_key(
         "coin-report-problem",
         t!("problem_report.title").to_string(),

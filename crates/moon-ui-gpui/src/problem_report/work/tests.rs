@@ -2,7 +2,7 @@
 use super::*;
 
 #[cfg(windows)]
-mod four;
+pub(super) mod four;
 #[cfg(any(windows, target_os = "macos"))]
 mod joined;
 
@@ -17,6 +17,43 @@ use moon_core::{
     },
 };
 use std::time::{Duration, Instant};
+
+thread_local! {
+    static MENU: std::cell::RefCell<Option<Origin>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Observe the real menu's frozen object without executing trading commands or opening a report.
+pub(crate) fn observe_menu(origin: &Origin) {
+    MENU.with(|pending| pending.replace(Some(origin.clone())));
+}
+
+/// Collect the clicked menu through the same inventory and snapshot as the worker launch.
+pub(crate) fn menu_snapshot(
+    backend: &gpui::Entity<crate::Backend>,
+    front: gpui::AnyWindowHandle,
+    cx: &mut App,
+) -> ReportInput {
+    let origin = MENU
+        .with(|pending| pending.take())
+        .expect("report menu item");
+    let press = Press {
+        origin,
+        from: Some(front),
+        at: 0,
+        pressed: Instant::now(),
+        core: None,
+        coin: None,
+    };
+    let (windows, snapshot) = collect_press(press, backend, None, cx);
+    let mut input = snapshot.input;
+    if let Some(window) = windows.iter().find(|candidate| candidate.handle == front)
+        && let Some(chart) = &window.chart
+    {
+        assert_eq!(window.strip.core, Some(chart.core));
+        input.charts.push(chart.as_fact());
+    }
+    input
+}
 
 /// Minimal input for independent caption and phase checks.
 pub(crate) fn input(words: String) -> ReportInput {
@@ -66,6 +103,7 @@ fn terminal_order_lifetime_is_independent_of_table_visibility() {
 #[test]
 fn caption_follows_the_pictured_window_on_retake() {
     let mut chart = facts::ChartAtPress {
+        in_press_window: None,
         copy: None,
         core: 5,
         coin: "XALPHA".into(),
@@ -554,9 +592,25 @@ fn assert_safe(text: &str, private: &[&str]) {
 #[test]
 #[ignore = "3 MB synthetic disk and cleaner timing, run alone"]
 fn three_mb() {
-    let root = std::env::temp_dir().join(format!("report-timing-{}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
-    assert!(paths::set_data_dir_override(root.clone()));
+    // RunOwner keeps the crash file open until process exit. Only its parent may remove it.
+    const DIR: &str = "MOON_REPORT_TIMING_DIR";
+    let Some(root) = std::env::var_os(DIR) else {
+        let path = std::env::temp_dir().join(format!("report-timing-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        let name = concat!(module_path!(), "::three_mb")
+            .split_once("::")
+            .unwrap()
+            .1;
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env(DIR, &path)
+            .status()
+            .unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+        assert!(status.success());
+        return;
+    };
+    assert!(paths::set_data_dir_override(root.into()));
     fixtures::on_visual_stack(|| {
         let app = fixtures::visual_app();
         app.update(moon_ui::init);
@@ -576,7 +630,6 @@ fn three_mb() {
         app.run_until_parked();
         app.quit();
     });
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// Exercise actual commands, receipt order and retention across successful and failed retakes.

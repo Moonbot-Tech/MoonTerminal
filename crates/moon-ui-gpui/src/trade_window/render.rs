@@ -385,7 +385,13 @@ impl TradeWindowView {
             return None;
         }
         let axis = super::display_axis(self.backend.read(cx));
-        let trade = super::report::trade(&self.record, self.report_details, &axis);
+        let mut details = self.report_details;
+        if let Some(detail) = &mut details {
+            detail.copy = self.report_source.as_ref().and_then(|block| {
+                crate::panels::instance::twin_label::copy_number(&block.group, &block.name, cx)
+            });
+        }
+        let trade = super::report::trade(&self.record, details, &axis);
         let mut display = super::report::display(&self.state);
         display.local_screen = self
             .overlays_chart()

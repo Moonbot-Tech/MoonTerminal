@@ -48,6 +48,29 @@ fn tiny_partial_entries_remain_partial() {
     );
 }
 
+/// Repeated ordinals are local to the group window that published the panel.
+#[test]
+fn another_group_cannot_claim_the_press() {
+    let mut i = case("hidden");
+    let table = i.table.as_mut().unwrap();
+    table.copy = Some(2);
+    table.in_press_window = Some(false);
+    i.charts.push(Chart {
+        in_press_window: Some(true),
+        copy: Some(2),
+        core: 3,
+        coin: Some("XALPHA".into()),
+        retaken_ms: None,
+        updated_ms: None,
+        absent: vec![82],
+    });
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let text = compose(&i, &mut cleaner, &[]).text;
+    assert!(!text.contains("Таблица при нажатии"));
+    assert!(text.contains("Таблица «Ордера, 2-я копия» в другом окне"));
+    assert!(text.contains("График, 2-я копия в окне нажатия, Ядро 3"));
+}
+
 /// The object, warnings and per-table counts must not silently revert to registration order.
 #[test]
 fn panel_ordinals_survive_composition() {
@@ -63,6 +86,7 @@ fn panel_ordinals_survive_composition() {
         state: None,
     };
     i.charts.push(Chart {
+        in_press_window: None,
         copy: Some(3),
         core: 3,
         coin: Some("XALPHA".into()),
@@ -129,6 +153,7 @@ fn pictured_markets_and_published_tables_stay_separate() {
         main: None,
     });
     i.charts.push(Chart {
+        in_press_window: None,
         copy: None,
         core: 8,
         coin: Some("SOL".into()),

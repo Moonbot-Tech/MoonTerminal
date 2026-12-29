@@ -750,6 +750,7 @@ fn token_cell(
 
     div()
         .id(SharedString::from(format!("ord-tok-{core}-{uid}")))
+        .debug_selector(move || format!("ord-tok-{core}-{uid}"))
         // Make the full cell clickable because a one-letter ticker is otherwise a narrow target.
         // The column is right-aligned, so align its content to the end as well.
         .w_full()

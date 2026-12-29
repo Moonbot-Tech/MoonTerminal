@@ -192,6 +192,8 @@ pub enum PanelCopy {
 /// Only public identifiers and prices are admitted. Order sizes have no representation.
 #[derive(Clone, Default)]
 pub struct Order {
+    /// Exact pane market for a chart-line press, never the active sibling.
+    pub chart_market: Option<String>,
     pub copy: Option<PanelCopy>,
     pub uid: u64,
     pub coin: Option<String>,
@@ -274,6 +276,8 @@ pub struct CoreFacts {
 /// Filter predicates, with only the presence of user-entered masks.
 #[derive(Default)]
 pub struct TableFacts {
+    /// Set only when several group windows can contain the same public ordinal.
+    pub in_press_window: Option<bool>,
     pub copy: Option<usize>,
     pub detached: Option<bool>,
     pub rows: Vec<TableRow>,
@@ -301,6 +305,8 @@ pub struct TableRow {
 
 /// Only charts included in the exported picture.
 pub struct Chart {
+    /// Set only when several group windows can contain the same public ordinal.
+    pub in_press_window: Option<bool>,
     pub copy: Option<usize>,
     pub core: u64,
     /// A later photograph must not be read as evidence from the original press.

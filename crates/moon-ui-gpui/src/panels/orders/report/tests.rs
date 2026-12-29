@@ -30,6 +30,25 @@ impl Filters<'_> {
     }
 }
 
+/// Mount both table bodies so the normal capture handler sees the pointer.
+struct Split([gpui::Entity<super::OrdersPanel>; 2]);
+
+impl gpui::Render for Split {
+    /// Put both panels in one registered group window, independent of dock placement.
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        moon_ui::h_flex().size_full().children(
+            self.0
+                .iter()
+                .map(|panel| gpui::div().flex_1().min_w_0().h_full().child(panel.clone())),
+        )
+    }
+}
+
 /// Registration order must not override a pressed row or the last active split.
 #[test]
 fn row_and_bar_choose_independent_table_counts() {
@@ -52,7 +71,8 @@ fn row_and_bar_choose_independent_table_counts() {
                     *b.session.store_mut() = fixtures::core_store(1, 0, 3, 0, 0);
                     b.opening_group_windows.insert(GROUP.into());
                 });
-                let _window = app.open_window(size(px(1000.), px(480.)), |window, cx| {
+                let mut first = None;
+                let window = app.open_window(size(px(1800.), px(520.)), |window, cx| {
                     let dock = DockTopologyByName::tab_preset(["Orders", "Orders~copy"]);
                     twin_label::sync(GROUP, &dock, &backend, cx);
                     let [a, b] = [("Orders", 1), ("Orders~copy", 2)].map(|(name, kind)| {
@@ -73,7 +93,7 @@ fn row_and_bar_choose_independent_table_counts() {
                         (Some((id, pressed)), [(1, 1, 2), (2, 2, 1)]),
                     ] {
                         let panels =
-                            OrdersPanel::report(backend.read(cx), &[id], source, cx).unwrap();
+                            OrdersPanel::report(backend.read(cx), &[id], source, None, cx).unwrap();
                         let observed: Vec<_> = panels
                             .iter()
                             .map(|p| {
@@ -87,8 +107,60 @@ fn row_and_bar_choose_independent_table_counts() {
                             .collect();
                         assert_eq!(observed, expected);
                     }
-                    gpui::EmptyView
+                    first = Some(a.clone());
+                    let split = cx.new(|_| Split([a, b]));
+                    moon_ui::Root::new(split, window, cx)
                 });
+                app.update(|cx| {
+                    backend.update(cx, |b, _| {
+                        b.group_windows.insert(GROUP.into(), window);
+                    })
+                });
+                let mut visual = gpui::VisualTestContext::from_window(window.into(), &mut app);
+                for _ in 0..3 {
+                    visual.update(|w, cx| {
+                        w.refresh();
+                        let _ = w.draw(cx);
+                    });
+                }
+                let cell = visual.debug_bounds("ord-tok-1-1").expect("emulated row");
+                visual.update(|w, cx| {
+                    first
+                        .as_ref()
+                        .unwrap()
+                        .update(cx, |_, cx| super::select(w, cx))
+                });
+                visual.simulate_mouse_down(
+                    cell.center(),
+                    gpui::MouseButton::Right,
+                    gpui::Modifiers::none(),
+                );
+                visual.update(|w, cx| {
+                    let tables = OrdersPanel::report(
+                        backend.read(cx),
+                        &[window.window_id()],
+                        None,
+                        None,
+                        cx,
+                    )
+                    .unwrap();
+                    assert_eq!(tables[0].table.copy, Some(2));
+                    first
+                        .as_ref()
+                        .unwrap()
+                        .update(cx, |_, cx| super::select(w, cx));
+                });
+                let report = app.update(|cx| {
+                    crate::problem_report::work::tests::menu_snapshot(&backend, window.into(), cx)
+                });
+                assert_eq!(
+                    report.origin.panel_copy(),
+                    Some(input::PanelCopy::Orders(2))
+                );
+                let table = report.table.expect("pressed table");
+                assert_eq!(table.copy, Some(2));
+                assert_eq!(table.rows[0].shown, Some(2));
+                visual.update(|w, _| w.remove_window());
             });
         },
     );
@@ -259,6 +331,9 @@ fn report_uses_only_the_published_scope() {
                         let mut done = fixtures::order_row(0, &[]);
                         done.job_is_done = true;
                         let store = b.session.store_mut();
+                        for id in [1, 2] {
+                            store.core_mut(id).unwrap().apply(FeedMsg::OrdersConfirmed);
+                        }
                         store
                             .core_mut(1)
                             .unwrap()
@@ -268,9 +343,14 @@ fn report_uses_only_the_published_scope() {
                             .unwrap()
                             .apply(FeedMsg::Orders(vec![fixtures::order_row(1, &[])].into()));
                     });
-                    let reports =
-                        super::OrdersPanel::report(backend.read(cx), &[window.window_id()], cx)
-                            .unwrap();
+                    let reports = super::OrdersPanel::report(
+                        backend.read(cx),
+                        &[window.window_id()],
+                        None,
+                        None,
+                        cx,
+                    )
+                    .unwrap();
                     let panel = &reports[0];
                     assert_eq!(panel.table.rows.len(), 2);
                     for row in &panel.table.rows {

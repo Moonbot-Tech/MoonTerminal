@@ -40,6 +40,21 @@ fn entry(origin: &moon_core::problem_report::input::Origin) -> &'static str {
     }
 }
 
+/// Bind the visible surfaces to the exact menu source before handing work to the worker.
+fn collect_press(
+    press: Press,
+    backend: &gpui::Entity<crate::Backend>,
+    fps: Option<u32>,
+    cx: &mut App,
+) -> (Vec<ui::Candidate>, Snapshot) {
+    let (windows, mut visible) = ui::inventory_at(backend, press.from, Some(&press.origin), cx);
+    visible.system.fps = fps;
+    (
+        windows,
+        facts::snapshot(press, backend.read(cx), visible, cx),
+    )
+}
+
 /// Defer to the end of the event so the initiating panel and its root are readable.
 pub fn begin(press: Press, _window: &mut Window, cx: &mut App) -> Work {
     log::info!(target:"moonterminal::problem_report","opened from {}",entry(&press.origin));
@@ -52,13 +67,7 @@ pub fn begin(press: Press, _window: &mut Window, cx: &mut App) -> Work {
         };
         let front = press.from;
         let pressed = press.pressed;
-        let chart = match press.origin.panel_copy() {
-            Some(moon_core::problem_report::input::PanelCopy::Chart(n)) => Some(n),
-            _ => None,
-        };
-        let (windows, mut visible) = ui::inventory_at(&backend, front, chart, cx);
-        visible.system.fps = fps;
-        let snapshot = facts::snapshot(press, backend.read(cx), visible, cx);
+        let (windows, snapshot) = collect_press(press, &backend, fps, cx);
         let ui = ui::Ui::new(backend, cx);
         let failed = send.clone();
         let launch = std::thread::Builder::new()

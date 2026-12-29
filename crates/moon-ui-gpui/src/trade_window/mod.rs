@@ -425,6 +425,8 @@ fn strategy_name(backend: &Backend, core: CoreId, id: i64) -> Option<&str> {
 
 /// One trade-detail window.
 pub(crate) struct TradeWindowView {
+    /// Resolve the source copy at report time, even after the trader rearranges the dock.
+    report_source: Option<crate::panels::instance::BlockCx>,
     /// Identity from the published row, absent for chart-only and ticker opens.
     report_details: Option<crate::controls::coin_menu::ReportDetails>,
     backend: Entity<Backend>,

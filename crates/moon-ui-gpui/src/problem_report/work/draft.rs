@@ -5,7 +5,6 @@ pub(super) mod tests;
 use moon_core::problem_report::{
     clean::Cleaner,
     compose::{self, CleanWords},
-    input::Chart,
     logs::{CoverageState, LogBlock},
     store,
 };
@@ -353,14 +352,7 @@ impl Draft<'_> {
                 && shot.body.is_some()
                 && let Some(chart) = &shot.chart
             {
-                i.charts.push(Chart {
-                    copy: chart.copy,
-                    core: chart.core,
-                    retaken_ms: chart.retaken_ms,
-                    absent: chart.absent.clone(),
-                    coin: Some(chart.coin.clone()),
-                    updated_ms: chart.updated,
-                });
+                i.charts.push(chart.as_fact());
             }
         }
         Some(())

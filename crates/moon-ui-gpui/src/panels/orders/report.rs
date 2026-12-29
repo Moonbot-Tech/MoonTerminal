@@ -256,6 +256,7 @@ impl OrdersPanel {
         backend: &Backend,
         windows: &[WindowId],
         pressed: Option<(WindowId, usize)>,
+        press_window: Option<WindowId>,
         cx: &App,
     ) -> Option<Vec<PanelFacts>> {
         let index = cx.try_global::<Visible>()?;
@@ -279,6 +280,7 @@ impl OrdersPanel {
 
                 let mut facts = PanelFacts {
                     table: TableFacts {
+                        in_press_window: press_window.map(|window| window == *id),
                         copy: panel.report_copy(cx),
                         detached: Some(detached),
                         all_cores: Some(

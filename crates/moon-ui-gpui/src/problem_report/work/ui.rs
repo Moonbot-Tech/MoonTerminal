@@ -138,7 +138,7 @@ pub(super) fn inventory(
 pub(super) fn inventory_at(
     backend: &Entity<Backend>,
     front: Option<AnyWindowHandle>,
-    pressed: Option<usize>,
+    origin: Option<&input::Origin>,
     cx: &mut App,
 ) -> (Vec<Candidate>, Visible) {
     let mut system = SystemFacts::default();
@@ -201,17 +201,28 @@ pub(super) fn inventory_at(
             .find(|(_, w)| w.window_id() == id)
             .map(|((uid, _), _)| *uid);
         let mut chart = None;
+        let pressed = match origin {
+            Some(input::Origin::OrderRow { order, .. }) if Some(handle) == front => {
+                order.chart_market.as_ref().map(|market| {
+                    let copy = match order.copy {
+                        Some(input::PanelCopy::Chart(n)) => Some(n),
+                        _ => None,
+                    };
+                    ((order.uid, market.clone()), copy)
+                })
+            }
+            _ => None,
+        };
         let public =
             if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
                 if main.is_none() {
                     main = display;
                 }
                 if !b.is_auto_overview_scope(group) {
-                    let source = pressed.filter(|_| Some(handle) == front);
                     chart = b
                         .preset_charts
                         .get(group)
-                        .and_then(|hosts| hosts.report_target(b, id, source, cx))
+                        .and_then(|hosts| hosts.report_target(b, id, pressed, cx))
                         .and_then(|(market, copy)| facts::chart(b, market, copy));
                 }
                 if Some(handle) == front {
@@ -224,16 +235,19 @@ pub(super) fn inventory_at(
                 .find(|(_, w)| w.window_id() == id)
             {
                 if !b.is_auto_overview_scope(group) {
-                    chart = w
-                        .read(cx)
-                        .ok()
-                        .and_then(|root| {
-                            root.view()
-                                .clone()
-                                .downcast::<crate::chart_tabs::DetachedChartHost>()
+                    chart = pressed
+                        .map(|(market, _)| market)
+                        .or_else(|| {
+                            w.read(cx)
                                 .ok()
+                                .and_then(|root| {
+                                    root.view()
+                                        .clone()
+                                        .downcast::<crate::chart_tabs::DetachedChartHost>()
+                                        .ok()
+                                })
+                                .and_then(|view| view.read(cx).report_market(cx))
                         })
-                        .and_then(|view| view.read(cx).report_market(cx))
                         .and_then(|market| facts::chart(b, market, None));
                     if Some(handle) == front {
                         picked = b.scoped_trade_core(group);
@@ -276,6 +290,13 @@ pub(super) fn inventory_at(
             chart,
             refusal,
         });
+    }
+    if facts::several_groups(backend.read(cx), &visible) {
+        for candidate in &mut candidates {
+            if let Some(chart) = &mut candidate.chart {
+                chart.in_press_window = Some(Some(candidate.handle) == front);
+            }
+        }
     }
     for display in cx.displays() {
         let scale = scales.get(&display.id()).copied();

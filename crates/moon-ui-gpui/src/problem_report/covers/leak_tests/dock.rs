@@ -44,6 +44,13 @@ fn copy_titles_disappear_from_the_armed_dock() {
                                     ..Default::default()
                                 },
                             );
+                            b.presets.live_auto.blocks.entries.insert(
+                                "Orders~auto".into(),
+                                BlockEntry {
+                                    label: Some("HIDDEN_AUTO_LABEL".into()),
+                                    ..Default::default()
+                                },
+                            );
                             b.chart_specs
                                 .push(crate::persistence::chart_persist::ChartTabSpec {
                                     custom_label: Some("PRIVATE_SET".into()),
@@ -54,6 +61,11 @@ fn copy_titles_disappear_from_the_armed_dock() {
                         let mut cleaner = Cleaner::new(known).unwrap();
                         let words = cleaner.words("See PRIVATE_LABEL and PRIVATE_SET");
                         assert!(words.contains("See") && !words.contains("PRIVATE"));
+                        assert!(
+                            !cleaner
+                                .words("HIDDEN_AUTO_LABEL")
+                                .contains("HIDDEN_AUTO_LABEL")
+                        );
                         let dock = cx.new(|cx| DockArea::new("copies", None, window, cx));
                         let items = ["Orders", "Orders~core", "Orders~user"].map(|name| {
                             InstancePanel::wrap(
@@ -79,7 +91,7 @@ fn copy_titles_disappear_from_the_armed_dock() {
                         });
                         twin_label::sync(GROUP, &dock.read(cx).topology_by_name(cx), &backend, cx);
                         let group = cx.new(|_| Group { backend, dock });
-                        cx.new(|cx| Root::new(group, window, cx))
+                        cx.new(|cx| crate::window::windowing::frame(Root::new(group, window, cx)))
                     })
                     .unwrap();
                 app.update_window(handle.into(), |_, window, cx| {
@@ -173,7 +185,9 @@ fn unlisted_active_tab_refuses_by_public_name() {
                                 )
                             });
                             let group = cx.new(|_| Group { backend, dock });
-                            cx.new(|cx| Root::new(group, window, cx))
+                            cx.new(|cx| {
+                                crate::window::windowing::frame(Root::new(group, window, cx))
+                            })
                         })
                         .expect("group");
                     app.update_window(handle.into(), |_, window, cx| {

@@ -179,6 +179,7 @@ fn populated(text: &str) -> ReportInput {
     i.system.moon_ui = Some("Hidden Desk".into());
     i.system.build = Some(text.into());
     i.charts.push(Chart {
+        in_press_window: None,
         copy: None,
         core: 1,
         retaken_ms: None,
@@ -231,6 +232,7 @@ fn populated(text: &str) -> ReportInput {
 /// Every route has distinct fields and therefore a distinct opportunity to leak.
 fn origins(text: &str) -> Vec<Origin> {
     let order = || Order {
+        chart_market: None,
         copy: None,
         uid: 1,
         coin: Some(text.into()),

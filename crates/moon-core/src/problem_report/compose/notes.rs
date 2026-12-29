@@ -92,9 +92,13 @@ fn connections(out: &mut Notes, input: &ReportInput) {
 
 /// A warning can be separated from its table by the severity sort.
 fn table_subject(input: &ReportInput, uid: u64) -> String {
+    let place = orders::location(input.table.as_ref().and_then(|t| t.in_press_window));
     match input.table.as_ref().and_then(|t| t.copy) {
-        Some(n) => format!("Ядро {uid}, {}: ", orders::caption(PanelCopy::Orders(n))),
-        None => format!("Ядро {uid}"),
+        Some(n) => format!(
+            "Ядро {uid}, {}{place}: ",
+            orders::caption(PanelCopy::Orders(n))
+        ),
+        None => format!("Ядро {uid}{place}"),
     }
 }
 
@@ -405,7 +409,10 @@ pub(super) fn render(
                             || format!("таблица {}", index + 2),
                             |n| orders::caption(PanelCopy::Orders(n)),
                         );
-                        format!("{label}: скрыто {n} ({by})")
+                        format!(
+                            "{label}{}: скрыто {n} ({by})",
+                            orders::location(panel.table.in_press_window)
+                        )
                     });
                 }
             }

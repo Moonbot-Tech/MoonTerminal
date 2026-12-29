@@ -34,13 +34,11 @@ impl super::hosts::ChartHosts {
         &self,
         backend: &crate::Backend,
         window: WindowId,
-        pressed: Option<usize>,
+        pressed: Option<((CoreId, String), Option<usize>)>,
         cx: &App,
     ) -> Option<((CoreId, String), Option<usize>)> {
-        if let Some(n) = pressed {
-            let name = self.order.get(n.checked_sub(1)?)?;
-            let market = self.named(name)?.read(cx).report_market(cx)?;
-            return Some((market, Some(n)));
+        if pressed.is_some() {
+            return pressed;
         }
         if self.live().nth(1).is_some() {
             let active = super::active::active_chart(backend, window, cx)?;

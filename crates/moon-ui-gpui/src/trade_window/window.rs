@@ -73,6 +73,7 @@ pub(crate) fn open_trade_window(backend: &Entity<Backend>, seed: TradeSeed, cx: 
                     && view.record.report_uid == seed.record.report_uid
                 {
                     view.report_details = seed.report_details;
+                    view.report_source = seed.report_source;
                 }
                 view.replace_history(seed.history, seed.prepared, cx)
             });
@@ -181,6 +182,7 @@ fn native_title(record: &ChartTradeRecord, stamps: &(String, String)) -> String 
 /// Everything a trade view is built from, resolved from the replica
 /// (`open_record::resolve_trade_record`).
 pub(crate) struct TradeSeed {
+    pub(crate) report_source: Option<crate::panels::instance::BlockCx>,
     pub(crate) report_details: Option<crate::controls::coin_menu::ReportDetails>,
     /// The trade being shown.
     pub(crate) record: ChartTradeRecord,
@@ -232,6 +234,7 @@ pub(super) fn build_view(
     vcx: &mut Context<TradeWindowView>,
 ) -> (TradeWindowView, i64) {
     let TradeSeed {
+        report_source,
         report_details,
         record,
         meta,
@@ -332,6 +335,7 @@ pub(super) fn build_view(
         )
     };
     let this = TradeWindowView {
+        report_source,
         report_details,
         backend: owner.clone(),
         panel,

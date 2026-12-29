@@ -33,6 +33,7 @@ impl TradeWindowView {
             ground: crate::design::FacetGround::new(moon_ui::MoonPalette::active(cx).chart_bg),
         };
         let seed = TradeSeed {
+            report_source: None,
             report_details: None,
             prepared: crate::chartdx::trade_history_sync::PreparedTradeHistory::new(
                 &[],

@@ -57,6 +57,8 @@ impl RecordOpenGeneration {
 /// would then act on whichever trade now occupies that position.
 #[derive(Clone)]
 pub(crate) struct RecordTarget {
+    /// Private dock identity stays on the UI side of the replica read.
+    pub(crate) report_source: Option<crate::panels::instance::BlockCx>,
     /// Stable uid of the core that produced the row.
     pub(crate) core: u64,
     /// The coin as the replica spells it.
@@ -188,6 +190,7 @@ pub(crate) fn resolve_trade_record(
     done: impl FnOnce(Option<super::TradeSeed>, &mut App) + 'static,
 ) {
     let RecordTarget {
+        report_source,
         core,
         coin,
         record,
@@ -201,7 +204,13 @@ pub(crate) fn resolve_trade_record(
         let seed = executor
             .spawn(async move { load_trade(core, coin, record, filter, market, axis, source) })
             .await;
-        cx.update(|cx| done(seed, cx));
+        cx.update(|cx| {
+            let mut seed = seed;
+            if let Some(trade) = &mut seed {
+                trade.report_source = report_source;
+            }
+            done(seed, cx)
+        });
     })
     .detach();
 }
@@ -247,6 +256,7 @@ fn load_trade(
     let exits = TradeExits::load(&history, &axis, &source, &market, &TradeExits::default());
     let (neighbours, prepared) = prepare_history(&history, &record, axis, exits);
     Some(super::TradeSeed {
+        report_source: None,
         report_details,
         record,
         meta,

@@ -17,6 +17,15 @@ fn chart_label(copy: Option<usize>) -> String {
     copy.map_or_else(|| "График".into(), |n| caption(PanelCopy::Chart(n)))
 }
 
+/// Two groups can both have a second copy, so an ordinal alone is ambiguous.
+pub(super) fn location(pressed: Option<bool>) -> &'static str {
+    match pressed {
+        Some(true) => " в окне нажатия",
+        Some(false) => " в другом окне",
+        None => "",
+    }
+}
+
 /// Missing per-core counts differ from a closed table.
 pub(super) fn row(input: &ReportInput, uid: u64) -> Option<&TableRow> {
     input.table.as_ref()?.rows.iter().find(|r| r.uid == uid)
@@ -95,15 +104,20 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
         ]);
     }
     let mut lines = vec![
-        input.table.as_ref().and_then(|t| t.copy).map_or_else(
-            || "ОРДЕРА".into(),
-            |n| {
-                format!(
-                    "ОРДЕРА\n  Таблица при нажатии: {}",
-                    caption(PanelCopy::Orders(n))
-                )
-            },
-        ),
+        input
+            .table
+            .as_ref()
+            .filter(|t| t.in_press_window != Some(false))
+            .and_then(|t| t.copy)
+            .map_or_else(
+                || "ОРДЕРА".into(),
+                |n| {
+                    format!(
+                        "ОРДЕРА\n  Таблица при нажатии: {}",
+                        caption(PanelCopy::Orders(n))
+                    )
+                },
+            ),
         grid([2, 7, 9, 20, 10, 9, 14], &[2, 3, 4, 5, 6], rows),
     ];
     if let Some(t) = &input.table {
@@ -113,7 +127,11 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
         lines.push("  Таблица «Ордера» не открыта, считать нечего".into());
     }
     for chart in &input.charts {
-        let label = chart_label(chart.copy);
+        let label = format!(
+            "{}{}",
+            chart_label(chart.copy),
+            location(chart.in_press_window)
+        );
         let when = chart.retaken_ms.map_or_else(
             || "при нажатии".into(),
             |at| format!("повторный снимок {}", moment(at, input.pressed_at)),
@@ -127,9 +145,11 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
                 .map_or_else(|| UNKNOWN.into(), |at| moment(at, input.pressed_at))
         ));
         for task in &chart.absent {
-            let prefix = chart
-                .copy
-                .map_or_else(String::new, |_| format!("{label}, "));
+            let prefix = if chart.copy.is_some() || chart.in_press_window.is_some() {
+                format!("{label}, ")
+            } else {
+                String::new()
+            };
             lines.push(format!("  {prefix}Ядро {}, {when}: линия ({task}) есть, в списке ордеров терминала такого ордера нет", chart.core));
         }
     }
@@ -138,12 +158,17 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
 
 /// All panels use identical public names for their filters.
 fn describe(lines: &mut Vec<String>, t: &TableFacts) {
-    let place = flag(t.detached, "в отдельном окне", "в главном окне");
+    let place = if t.in_press_window.is_some() {
+        location(t.in_press_window).trim_start().to_owned()
+    } else {
+        flag(t.detached, "в отдельном окне", "в главном окне")
+    };
     let label = t
         .copy
         .map_or_else(|| "Ордера".into(), |n| caption(PanelCopy::Orders(n)));
+    let table = ["  Таблица «", &label, "»"].concat();
     lines.push(format!(
-        "  Таблица «{label}» {place}, с учётом фильтров, а не то, что влезло на экран"
+        "{table} {place}, с учётом фильтров, а не то, что влезло на экран"
     ));
     lines.push(format!(
         "  Фильтры: ядра {}, группа {}, вид {}, монета {}, стратегия {},",
@@ -161,7 +186,7 @@ fn describe(lines: &mut Vec<String>, t: &TableFacts) {
 }
 
 /// Keep the union count separate from overlapping reasons and from every other panel.
-pub(super) fn display(facts: &DisplayFacts, primary: Option<usize>) -> Option<String> {
+pub(super) fn display(facts: &DisplayFacts, primary: Option<&TableFacts>) -> Option<String> {
     let mut lines = Vec::new();
     if let Some(uid) = facts.target {
         lines.push(format!("  Объект отчёта: Ядро {uid}"));
@@ -194,8 +219,15 @@ pub(super) fn display(facts: &DisplayFacts, primary: Option<usize>) -> Option<St
             lines.push(format!("  Ядро {uid}, фильтр {description} скрыл {count}"));
         }
     };
-    if let Some(n) = primary.filter(|_| !facts.filters.is_empty()) {
-        lines.push(format!("  {}:", caption(PanelCopy::Orders(n))));
+    if let Some((table, n)) = primary
+        .filter(|_| !facts.filters.is_empty())
+        .and_then(|table| table.copy.map(|n| (table, n)))
+    {
+        lines.push(format!(
+            "  {}{}:",
+            caption(PanelCopy::Orders(n)),
+            location(table.in_press_window)
+        ));
     }
     explain(&mut lines, &facts.filters);
     for panel in &facts.other_panels {

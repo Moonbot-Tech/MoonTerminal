@@ -618,6 +618,7 @@ fn record_target(
     // upper bound, which admits the first second beyond the query's exclusive end.
     let (from, to) = ticks.loaded_period.unwrap_or((query.from, query.to));
     Some(RecordTarget {
+        report_source: None,
         core,
         coin: row.deal.coin.clone(),
         record: match id {

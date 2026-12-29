@@ -32,12 +32,28 @@ pub(super) struct Snapshot {
 
 /// Remember the association so an excluded picture does not claim a chart in the file.
 pub(super) struct ChartAtPress {
+    pub in_press_window: Option<bool>,
     pub copy: Option<usize>,
     pub retaken_ms: Option<i64>,
     pub coin: String,
     pub updated: Option<i64>,
     pub core: u64,
     pub absent: Vec<u64>,
+}
+
+impl ChartAtPress {
+    /// Project only public chart evidence into the selected report.
+    pub(super) fn as_fact(&self) -> Chart {
+        Chart {
+            in_press_window: self.in_press_window,
+            copy: self.copy,
+            core: self.core,
+            retaken_ms: self.retaken_ms,
+            absent: self.absent.clone(),
+            coin: Some(self.coin.clone()),
+            updated_ms: self.updated,
+        }
+    }
 }
 
 /// The protocol has no market-waiting queue or repair boundaries yet. Plug its
@@ -181,6 +197,7 @@ pub(super) fn chart(
         .map(|line| line.uid)
         .collect();
     Some(ChartAtPress {
+        in_press_window: None,
         copy,
         retaken_ms: None,
         coin,
@@ -188,6 +205,15 @@ pub(super) fn chart(
         updated: (data.order_lines_rev_ms > 0).then_some(data.order_lines_rev_ms),
         absent,
     })
+}
+
+/// Only visible group windows can repeat the same dock ordinal.
+pub(super) fn several_groups(b: &Backend, visible: &[WindowId]) -> bool {
+    b.group_windows
+        .values()
+        .filter(|w| visible.contains(&w.window_id()))
+        .nth(1)
+        .is_some()
 }
 
 /// Facts tied to the exact visible windows are supplied by the UI before it arms a frame.
@@ -234,9 +260,18 @@ pub(super) fn snapshot(press: Press, b: &Backend, mut visible: Visible, cx: &App
         (Some(PanelCopy::Orders(n)), Some(handle)) => Some((handle.window_id(), n)),
         _ => None,
     };
-    let mut panels = OrdersPanel::report(b, &visible.windows, pressed, cx)
-        .unwrap_or_default()
-        .into_iter();
+    let mut panels = OrdersPanel::report(
+        b,
+        &visible.windows,
+        pressed,
+        press
+            .from
+            .map(|w| w.window_id())
+            .filter(|_| several_groups(b, &visible.windows)),
+        cx,
+    )
+    .unwrap_or_default()
+    .into_iter();
     let first = panels.next();
     let mut display = DisplayFacts {
         target: attached,

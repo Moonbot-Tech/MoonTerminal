@@ -50,6 +50,7 @@ pub(super) fn trade(
             .or(record.report_uid)
             .filter(|id| *id != 0),
         order: Order {
+            chart_market: None,
             copy: details.copy.map(PanelCopy::Report),
             uid: record.core_uid,
             coin: Some(record.coin.clone()),

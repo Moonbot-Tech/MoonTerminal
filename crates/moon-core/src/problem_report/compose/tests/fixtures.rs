@@ -53,6 +53,7 @@ fn deal(bad_time: bool) -> Origin {
         newrecid: Some(67291),
         report_uid: (!bad_time).then_some(72345189067234),
         order: Order {
+            chart_market: None,
             copy: None,
             uid: 3,
             coin: Some("SOL".into()),
@@ -221,6 +222,7 @@ pub(super) fn case(name: &str) -> ReportInput {
         "order" => {
             i.origin = Origin::OrderRow {
                 order: Order {
+                    chart_market: None,
                     copy: None,
                     uid: 3,
                     coin: Some("SUI".into()),
@@ -233,6 +235,7 @@ pub(super) fn case(name: &str) -> ReportInput {
             };
             c.loss_percent = Some(7);
             i.table = Some(TableFacts {
+                in_press_window: None,
                 copy: None,
                 detached: Some(false),
                 rows: vec![TableRow {
@@ -371,6 +374,7 @@ pub(super) fn case(name: &str) -> ReportInput {
         "hidden" | "second" => {
             let detached = name == "second";
             i.table = Some(TableFacts {
+                in_press_window: None,
                 copy: None,
                 detached: Some(detached),
                 rows: vec![TableRow {
@@ -396,6 +400,7 @@ pub(super) fn case(name: &str) -> ReportInput {
                 i.system.windows.push(Window::Orders { grouped: true });
             } else {
                 i.charts.push(Chart {
+                    in_press_window: None,
                     copy: None,
                     core: 3,
                     retaken_ms: None,

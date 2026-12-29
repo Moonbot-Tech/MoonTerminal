@@ -547,3 +547,19 @@ fn drag_uses_release_travel_instead_of_an_absolute_price_floor() {
     }
     assert_eq!(drag_price(LineKind::Stop, false, 1.0, 95.0, 96.0), 96.0);
 }
+
+impl ChartPanel {
+    /// Place one synthetic sell line across the middle of the real chart's order zone.
+    pub(crate) fn report_line_position(&mut self, price: f32) -> gpui::Point<gpui::Pixels> {
+        self.show_zone = true;
+        self.chart.set_locked_y(price, 2.);
+        let zone = self.control_zone_rect(0).expect("order zone");
+        let plot = self.local_plot_rect(0).expect("plot");
+        let bounds = self.chart.slot_geometry().expect("canvas").0;
+        let scale = self.chart.slot_scale_factor();
+        gpui::point(
+            bounds.origin.x + gpui::px((zone.x + zone.w * 0.5) / scale),
+            bounds.origin.y + gpui::px((plot.y + plot.h * 0.5) / scale),
+        )
+    }
+}
