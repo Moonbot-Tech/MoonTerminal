@@ -21,10 +21,11 @@ pub enum ReportWindow {
 /// Require an explicit privacy decision for each new tool.
 fn tool(kind: ToolWindow) -> ReportWindow {
     match kind {
-        ToolWindow::Analytics | ToolWindow::Strategies | ToolWindow::ProfitMonitor => {
-            ReportWindow::NotYet
-        }
-        ToolWindow::Screener | ToolWindow::Assets | ToolWindow::Report => ReportWindow::Panel,
+        ToolWindow::Analytics | ToolWindow::Strategies => ReportWindow::NotYet,
+        ToolWindow::ProfitMonitor
+        | ToolWindow::Screener
+        | ToolWindow::Assets
+        | ToolWindow::Report => ReportWindow::Panel,
         ToolWindow::Settings
         | ToolWindow::CoreExpert
         | ToolWindow::CoreCommands
@@ -142,6 +143,7 @@ pub(crate) enum Host<'a> {
     Group(&'a Entity<DockArea>),
     Panel(&'a str),
     Screener,
+    ProfitMonitor,
     Chart,
     Trade,
 }
@@ -167,6 +169,14 @@ pub(crate) fn host_stamp(
             if backend
                 .read(cx)
                 .screener_window
+                .is_some_and(|w| w.window_id() == handle.window_id()) =>
+        {
+            None
+        }
+        (ReportWindow::Panel, Host::ProfitMonitor)
+            if backend
+                .read(cx)
+                .profit_monitor_window
                 .is_some_and(|w| w.window_id() == handle.window_id()) =>
         {
             None

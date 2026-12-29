@@ -23,6 +23,8 @@ mod days;
 /// Render-free civil month and day aggregation helpers.
 mod days_model;
 mod format;
+#[cfg(test)]
+pub(crate) mod leak_fixture;
 mod line;
 mod model;
 mod rows;

@@ -8,6 +8,7 @@ mod dock;
 mod layers;
 mod log;
 mod news;
+mod profit_monitor;
 mod renderer;
 mod report;
 mod screener;
