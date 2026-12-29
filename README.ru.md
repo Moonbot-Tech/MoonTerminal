@@ -89,6 +89,7 @@ MoonTerminal — виртуальный workspace на Rust: UI-независи
 | [`moon-tg`](crates/moon-tg) | Telegram-бот и Mini App — общие для десктопного терминала и станции. |
 | [`moon-ai`](crates/moon-ai) | Доступ ИИ к ядрам — инструменты, права, HTTPS, туннель OpenAI и локальный stdio-сервер; его запускают станция и терминал. |
 | [`moon-ui-gpui`](crates/moon-ui-gpui) | Бинарь `moonterminal` — GPUI shell, панели, debug-инструменты, интеграция графика. |
+| [`moon-ui-contract`](crates/moon-ui-contract) | Проверяет исходный код интерфейса и шейдеры WGSL без сборки терминала. |
 | [`moon-station`](crates/moon-station) | Серверный бинарь без окна — реплика отчётов, трассы ордеров и лента сделок. |
 | [`moon-remote`](crates/moon-remote) | Готовит Linux-сервер для `moon-station`, ставит и переносит ядра Moonbot на Linux-серверы — по SSH с машины терминала. |
 | [`Moonbot-Tech/MoonUI`](https://github.com/Moonbot-Tech/MoonUI) | Внешняя Git-зависимость — standalone GPUI runtime + компоненты Moon UI. |

@@ -89,6 +89,7 @@ MoonTerminal is a Rust virtual workspace built around a UI-agnostic core with th
 | [`moon-tg`](crates/moon-tg) | Telegram bot and Mini App — shared by the desktop terminal and the station. |
 | [`moon-ai`](crates/moon-ai) | AI access to the cores — tools, permissions, HTTPS, the OpenAI tunnel, and the local stdio server; hosted by the station and by the terminal. |
 | [`moon-ui-gpui`](crates/moon-ui-gpui) | The `moonterminal` binary — GPUI shell, panels, debug tooling, chart integration. |
+| [`moon-ui-contract`](crates/moon-ui-contract) | Checks UI sources and WGSL shaders without building the terminal. |
 | [`moon-station`](crates/moon-station) | Headless server binary — report replica, order traces, and the trade tape, with no window. |
 | [`moon-remote`](crates/moon-remote) | Prepares a Linux server for `moon-station` and installs or moves Moonbot cores onto Linux servers, over SSH from the terminal's machine. |
 | [`Moonbot-Tech/MoonUI`](https://github.com/Moonbot-Tech/MoonUI) | External Git dependency — standalone GPUI runtime + Moon UI components. |

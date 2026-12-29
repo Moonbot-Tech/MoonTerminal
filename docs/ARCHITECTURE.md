@@ -41,6 +41,8 @@ Use the [decision map](DECISIONS.md#start-from-a-change) to trace a change acros
   host starts it, ticks it from the thread that owns the sessions, and lends the local user's rights
   as `LocalAccess` (the station's are the `[local_agent]` binding of `local_agent.rs`).
 - `moon-ui-gpui` — the `moonterminal` binary: GPUI shell, panels, debug-tools, chart integration.
+- `moon-ui-contract` — runs `theme_contract` and `wgsl_validation` from `moon-ui-gpui/tests/`
+  without building the terminal executable.
 - `moon-station` — the headless `moon-station` binary for a Linux server: report replica, order
   traces, the trade tape and the market-list prices around every trade, without a window; it hosts
   `moon-tg` and `moon-ai` too.
