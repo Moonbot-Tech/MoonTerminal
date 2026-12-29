@@ -34,9 +34,27 @@ codegen-units = 16
 # with optimizations so runtime performance is close to release while incremental builds of our code remain fast.
 [profile.dev]
 debug-assertions = false
+# Line tables alone cut median Windows test rebuilds from 177 s to 115 s (150 to 87 CPU s).
+# Omitting third-party lines also shrinks the PDB, at the cost of file:line in those frames.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
+
+# Keep file:line in MoonUI rendering and input paths and in MoonProto.
+[profile.dev.package]
+moon-gpui = { debug = "line-tables-only" }
+moon-gpui-linux = { debug = "line-tables-only" }
+moon-gpui-macos = { debug = "line-tables-only" }
+moon-gpui-platform = { debug = "line-tables-only" }
+moon-gpui-web = { debug = "line-tables-only" }
+moon-gpui-wgpu = { debug = "line-tables-only" }
+moon-gpui-windows = { debug = "line-tables-only" }
+moon-ui = { debug = "line-tables-only" }
+moon-ui-components = { debug = "line-tables-only" }
+moon-ui-components-assets = { debug = "line-tables-only" }
+moonproto = { debug = "line-tables-only" }
 
 # The tuner's threshold search is a tight numeric loop over every trade in the report, run
 # thousands of times per click. Unoptimized it is several times slower than it needs to be, and
