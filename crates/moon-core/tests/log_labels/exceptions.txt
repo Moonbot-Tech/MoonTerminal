@@ -263,6 +263,7 @@ moon-ui-gpui/src/persistence/chart_persist.rs | "{label} serialization failed: {
 moon-ui-gpui/src/persistence/chart_persist.rs | "{label} write failed: {error}" | Fixed chart document label.
 moon-ui-gpui/src/persistence/table_persist.rs | "report-table-v2:{group}:dock" | Table persistence key.
 moon-ui-gpui/src/presets/builtin.rs | "invalid built-in preset {:?}",file.path() | Bundled preset asset name.
+moon-ui-gpui/src/problem_report/view.rs | "«{message}»" | Localized deal overlay from TradeWindowView::overlay_message, with only a public brand or retry delay, displayed in the editor.
 moon-ui-gpui/src/settings/import_preview/wording.rs | "{group}: {tp}" | Import preview text.
 moon-ui-gpui/src/settings/nav.rs | "{} · {}",item.group.title(),item.title | Settings captions, journal and selectors.
 moon-ui-gpui/src/settings/station_mcp/journal.rs | "{action} «{subject}»" | Settings captions, journal and selectors.

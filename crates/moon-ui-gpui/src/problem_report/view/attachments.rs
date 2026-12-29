@@ -66,6 +66,32 @@ pub(super) fn chip_label(name: &str, offers: &[super::super::model::Offer], cx: 
     design::fit_text(name, 116., measure).0
 }
 
+/// Resolve collisions after shortening and after retakes have merged old and new offers.
+pub(super) fn chip_names(offers: &[super::super::model::Offer], cx: &App) -> Vec<(String, String)> {
+    let mut names: Vec<_> = offers
+        .iter()
+        .map(|offer| {
+            let name = crate::display_text::flatten_lines(&offer.title);
+            (chip_label(&name, offers, cx), name)
+        })
+        .collect();
+    let mut counts = std::collections::HashMap::new();
+    for (label, _) in &names {
+        *counts.entry(label.clone()).or_insert(0) += 1;
+    }
+    for (i, (label, name)) in names.iter_mut().enumerate() {
+        if counts[label.as_str()] > 1 {
+            let prefix = format!("{} · ", i + 1);
+            *name = format!("{prefix}{name}");
+            *label = design::fit_text(&format!("{prefix}{label}"), 116., |s| {
+                design::ui_text_width_zoomed(cx, s, 13., 500., false)
+            })
+            .0;
+        }
+    }
+    names
+}
+
 /// The opening measurement and the rendered attachment must reserve the same space.
 pub(super) fn has_frame(d: &Draft, platform: Platform) -> bool {
     let waiting = (!d.offered && !d.failed) || d.current.is_some_and(|s| picture(d, s).is_none());
@@ -130,81 +156,89 @@ impl Report {
             .flex_col()
             .gap(px(6.))
             .overflow_y_scroll()
-            .children(d.offers.iter().enumerate().map(|(i, o)| {
-                let shot = o.shot;
-                let included = d.included.contains(&shot);
-                let name = crate::display_text::flatten_lines(&o.title);
-                let label = chip_label(&name, &d.offers, cx);
-                let tip = match &o.picture {
-                    Ok(_) => name,
-                    Err(error) => format!("{name} · {}", reason(error)),
-                };
-                let glyph = if o.picture.is_err() {
-                    "icons/minus.svg"
-                } else if included {
-                    "icons/check.svg"
-                } else {
-                    "icons/plus.svg"
-                };
-                let available = o.picture.is_ok();
-                let active = d.included.len() > 1 && d.current == Some(shot);
-                div()
-                    .id(("report-chip-host", i))
-                    .flex_none()
-                    .h(px(28.))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .rounded(px(6.))
-                    .when(i == 0, |r| r.debug_selector(|| "report-chip".into()))
-                    .tooltip(crate::panels::common::tooltip_face(tip, false, Some(420.)))
-                    .when(available, |r| {
-                        r.tab_index(0)
-                            .cursor_pointer()
-                            .focus_visible(|r| r.border_1().border_color(moon(p.accent)))
-                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                                if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                    && !event.is_held
-                                {
-                                    this.session.borrow_mut().draft.select(shot);
-                                    cx.notify();
-                                    cx.stop_propagation();
-                                }
-                            }))
-                    })
-                    .child(
-                        moon_ui::MoonListItem::new(("report-shot", i))
-                            .w_full()
-                            .h_full()
-                            .py_0()
-                            .px(px(9.))
+            .children(
+                d.offers
+                    .iter()
+                    .zip(chip_names(&d.offers, cx))
+                    .enumerate()
+                    .map(|(i, (o, (label, name)))| {
+                        let shot = o.shot;
+                        let included = d.included.contains(&shot);
+                        let tip = match &o.picture {
+                            Ok(_) => name,
+                            Err(error) => format!("{name} · {}", reason(error)),
+                        };
+                        let glyph = if o.picture.is_err() {
+                            "icons/minus.svg"
+                        } else if included {
+                            "icons/check.svg"
+                        } else {
+                            "icons/plus.svg"
+                        };
+                        let available = o.picture.is_ok();
+                        let active = d.included.len() > 1 && d.current == Some(shot);
+                        div()
+                            .id(("report-chip-host", i))
+                            .flex_none()
+                            .h(px(28.))
+                            .whitespace_nowrap()
+                            .overflow_hidden()
                             .rounded(px(6.))
-                            .disabled(!available)
-                            .bg(moon(p.card))
-                            .border_1()
-                            .border_color(moon(if active { p.accent } else { p.border }))
-                            .child(
-                                row()
-                                    .w_full()
-                                    .gap(px(6.))
-                                    .text_size(design::t_body_step_px(cx, -1.))
-                                    .text_color(moon(if included {
-                                        p.text
-                                    } else {
-                                        readable(p.text_muted, p.card)
-                                    }))
-                                    .when(included, |r| r.font_weight(FontWeight::MEDIUM))
-                                    .child(icon(
-                                        glyph,
-                                        if included { p.green_text } else { p.text_muted },
+                            .when(i == 0, |r| r.debug_selector(|| "report-chip".into()))
+                            .tooltip(crate::panels::common::tooltip_face(tip, false, Some(420.)))
+                            .when(available, |r| {
+                                r.tab_index(0)
+                                    .cursor_pointer()
+                                    .focus_visible(|r| r.border_1().border_color(moon(p.accent)))
+                                    .on_key_down(cx.listener(
+                                        move |this, event: &KeyDownEvent, _, cx| {
+                                            if matches!(
+                                                event.keystroke.key.as_str(),
+                                                "enter" | "space"
+                                            ) && !event.is_held
+                                            {
+                                                this.session.borrow_mut().draft.select(shot);
+                                                cx.notify();
+                                                cx.stop_propagation();
+                                            }
+                                        },
                                     ))
-                                    .child(div().min_w_0().truncate().child(label)),
+                            })
+                            .child(
+                                moon_ui::MoonListItem::new(("report-shot", i))
+                                    .w_full()
+                                    .h_full()
+                                    .py_0()
+                                    .px(px(9.))
+                                    .rounded(px(6.))
+                                    .disabled(!available)
+                                    .bg(moon(p.card))
+                                    .border_1()
+                                    .border_color(moon(if active { p.accent } else { p.border }))
+                                    .child(
+                                        row()
+                                            .w_full()
+                                            .gap(px(6.))
+                                            .text_size(design::t_body_step_px(cx, -1.))
+                                            .text_color(moon(if included {
+                                                p.text
+                                            } else {
+                                                readable(p.text_muted, p.card)
+                                            }))
+                                            .when(included, |r| r.font_weight(FontWeight::MEDIUM))
+                                            .child(icon(
+                                                glyph,
+                                                if included { p.green_text } else { p.text_muted },
+                                            ))
+                                            .child(div().min_w_0().truncate().child(label)),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.session.borrow_mut().draft.select(shot);
+                                        cx.notify();
+                                    })),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.session.borrow_mut().draft.select(shot);
-                                cx.notify();
-                            })),
-                    )
-            }))
+                    }),
+            )
     }
 
     /// Keep the frame while another window is available, even after removing the last shot.

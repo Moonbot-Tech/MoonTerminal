@@ -666,6 +666,39 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                         assert!(
                             list.size.height <= px(260.) && f32::from(list.size.height) % 26. == 0.
                         );
+                        edit(handle, cx, |report, _, app| {
+                            let mut state = report.session.borrow_mut();
+                            let height =
+                                |s: &State| super::opening_height(s, 620., report.platform, app);
+                            let normal = height(&state);
+                            let preview = state.draft.preview.as_mut().expect("logs");
+                            preview.incomplete = std::iter::once(Source::Terminal)
+                                .chain((1..=60).map(Source::Core))
+                                .map(|source| (source, CoverageState::DiskOff))
+                                .collect();
+                            // Only the third core, not the first listed source, has retained rows.
+                            preview.sections = vec![Section {
+                                title: "Лог ядра 3".into(),
+                                range: 15..21,
+                            }]
+                            .into();
+                            assert_eq!(
+                                super::log_notices(preview).collect::<Vec<_>>(),
+                                [format!(
+                                    "{}, {}",
+                                    t!("problem_report.disk_off"),
+                                    t!("problem_report.tail")
+                                )]
+                            );
+                            assert_eq!(height(&state), normal + 24.);
+                            let preview = state.draft.preview.as_mut().unwrap();
+                            preview.sections = Arc::from([]);
+                            assert_eq!(
+                                super::log_notices(preview).collect::<Vec<_>>(),
+                                [t!("problem_report.disk_off").to_string()]
+                            );
+                        })
+                        .expect("60-core draft");
                     }
                 }
                 visual.update(|w, _| w.remove_window());
@@ -745,6 +778,14 @@ fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
                 assert!(crate::contrast::contrast_ratio(ink, design::u32_to_rgb(p.window)) >= 4.5);
             }
             let (fill, ink, muted) = preview::section_colors(p);
+            assert_eq!(
+                footer::section_size(4096),
+                t!("common.size_kb", value = 4).to_string()
+            );
+            assert_eq!(
+                footer::section_size(7),
+                t!("problem_report.bytes", count = 7).to_string()
+            );
             for foreground in [ink, muted] {
                 assert!(
                     crate::contrast::contrast_ratio(
@@ -754,6 +795,15 @@ fn disclosure_contrast_and_trade_labels(cx: &mut TestAppContext) {
                 );
             }
             let mut offers = [offer(1), offer(2)];
+            for title in ["Orders", "UNIT_01 · Orders", "Main"] {
+                for o in &mut offers {
+                    o.title = title.into();
+                }
+                let names = attachments::chip_names(&offers, app);
+                assert_ne!(names[0].0, names[1].0);
+                assert_ne!(names[0].1, names[1].1);
+                assert_eq!(names[0].1, format!("1 · {title}"));
+            }
             offers[0].title = "MoonTerminal - SOL - 2026-12-27 10:41:09".into();
             offers[1].title = "MoonTerminal - SOL - 2026-12-27 11:06:27".into();
             assert_eq!(

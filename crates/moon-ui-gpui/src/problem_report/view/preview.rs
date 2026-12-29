@@ -117,14 +117,15 @@ impl Report {
         let p = MoonPalette::active(cx);
         let count = d.cores.len().div_ceil(2);
         let scroll = self.names_scroll.clone();
+        // MoonPopover already contributes six pixels around its content.
         div()
             .id("report-names-content")
-            .py(px(10.))
-            .px(px(14.))
             .font_family(design::ui_font())
             .text_color(moon(p.text))
             .child(
                 row()
+                    .mx(px(8.))
+                    .mt(px(4.))
                     .justify_between()
                     .child(
                         div()
@@ -144,6 +145,8 @@ impl Report {
             .child(
                 div()
                     .id("report-core-list")
+                    .mx(px(8.))
+                    .mb(px(4.))
                     .debug_selector(|| "report-core-list".into())
                     .h(px(26. * count.min(rows) as f32))
                     .track_scroll(&scroll)
@@ -279,7 +282,7 @@ impl Report {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(preview.file_name.to_string()),
                 )
-                .child(footer::size_text(preview.text.len()))
+                .child(footer::section_size(preview.text.len()))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
                     cx.notify();
@@ -411,11 +414,20 @@ impl Report {
                     ),
             );
         }
-        for source in &preview.pending {
+        for (i, source) in preview.pending.iter().enumerate() {
+            let label = t!("problem_report.pending", source = source_name(*source)).to_string();
             nav = nav.child(
                 div()
-                    .text_color(moon(readable(p.text_muted, p.shell_high)))
-                    .child(t!("problem_report.pending", source = source_name(*source)).to_string()),
+                    .id(("report-pending", i))
+                    .text_size(design::t_body_step_px(cx, -2.))
+                    .text_color(moon(readable(p.text_muted, p.panel_head)))
+                    .truncate()
+                    .tooltip(crate::panels::common::tooltip_face(
+                        label.clone(),
+                        false,
+                        Some(420.),
+                    ))
+                    .child(label),
             );
         }
         row()

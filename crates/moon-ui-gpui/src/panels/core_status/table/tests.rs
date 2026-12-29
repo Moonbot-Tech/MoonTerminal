@@ -28,6 +28,45 @@ use crate::backend::core_warn::LatencySeverity;
 use crate::design;
 use crate::panels::core_status::model::{ApiKeyState, CoreStatusRow, ServerKey};
 
+/// A timeout after a partial answer and a long sync are not silent sockets.
+#[test]
+fn report_silence_requires_no_incoming_packets_or_payload() {
+    use super::{FailureClass, silence_ms};
+    let response = |packets_received, bytes| FailureClass::NoResponse {
+        packets_sent: 5,
+        packets_received,
+        bytes,
+        elapsed_ms: 30_000,
+    };
+    assert_eq!(silence_ms(&response(0, 0)), Some(30_000));
+    for class in [
+        response(1, 0),
+        response(0, 1),
+        response(1, 2),
+        FailureClass::Syncing {
+            step: None,
+            done: 1,
+            total: 3,
+            elapsed_ms: 30_000,
+            stalled: false,
+        },
+        FailureClass::KeyUnparsable { empty: true },
+        FailureClass::Endpoint { unresolved: true },
+        FailureClass::LocalPort { attempts: 1 },
+        FailureClass::Access {
+            refused: true,
+            message: None,
+        },
+        FailureClass::CoreUnidentified { message: None },
+        FailureClass::Aborted,
+        FailureClass::Undetermined {
+            raw_stage: String::new(),
+        },
+    ] {
+        assert_eq!(silence_ms(&class), None, "{class:?}");
+    }
+}
+
 /// Dropping a uniform column, and putting it back when nothing is uniform, is the whole
 /// job of the extra argument. A later edit that ignores the list leaves a repeated value
 /// in the table; one that drops columns when the list is empty hides a column the user

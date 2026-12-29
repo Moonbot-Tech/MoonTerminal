@@ -24,7 +24,7 @@ pub(super) fn section_size(bytes: usize) -> String {
     if bytes < 1024 {
         t!("problem_report.bytes", count = bytes).to_string()
     } else if bytes < 1024 * 1024 {
-        t!("problem_report.kb", size = bytes.div_ceil(1024)).to_string()
+        t!("common.size_kb", value = bytes.div_ceil(1024)).to_string()
     } else {
         size_text(bytes)
     }
@@ -56,7 +56,7 @@ pub(super) fn contents(d: &Draft) -> String {
             .filter_map(|o| o.picture.as_ref().ok()?.as_ref())
             .map(|p| p.png.len())
             .sum::<usize>();
-    format!("{label}, {}", size_text(bytes))
+    format!("{label}, {}", section_size(bytes))
 }
 
 /// Every outcome is described separately so a failed copy never reads as a busy clipboard.

@@ -77,6 +77,48 @@ fn has_log(preview: &super::model::Preview, source: Source) -> bool {
     }
 }
 
+/// Disk recording is a report-wide setting. Keep its first position and mention any retained tail.
+fn log_notices(preview: &super::model::Preview) -> impl Iterator<Item = String> {
+    let mut disk_off = false;
+    preview
+        .incomplete
+        .iter()
+        .filter_map(move |&(source, reason)| {
+            let log = match source {
+                Source::Terminal => t!("problem_report.terminal").to_string(),
+                Source::Core(uid) => t!("problem_report.core_log", uid = uid).to_string(),
+            };
+            let mut label = match reason {
+                CoverageState::Whole => return None,
+                CoverageState::DiskOff => {
+                    if disk_off {
+                        return None;
+                    }
+                    disk_off = true;
+                    t!("problem_report.disk_off").to_string()
+                }
+                CoverageState::Busy => t!("problem_report.log_busy", source = log).to_string(),
+                CoverageState::StreamOff => {
+                    format!("{log}. {}", t!("problem_report.stream_off"))
+                }
+                CoverageState::Cut => format!("{log}. {}", t!("problem_report.cut")),
+                CoverageState::NoLines | CoverageState::NotTaken(_) => {
+                    format!("{log}. {}", t!("problem_report.missing"))
+                }
+            };
+            if (reason == CoverageState::Busy && has_log(preview, source))
+                || (reason == CoverageState::DiskOff
+                    && preview
+                        .sections
+                        .iter()
+                        .any(|s| s.title == "Лог терминала" || s.title.starts_with("Лог ядра ")))
+            {
+                label.push_str(&format!(", {}", t!("problem_report.tail")));
+            }
+            Some(label)
+        })
+}
+
 /// A missing or partial source must not promise a full log.
 fn inside(d: &Draft) -> String {
     let Some(preview) = &d.preview else {
@@ -309,12 +351,7 @@ pub(super) fn opening_height(
     } else {
         0.
     };
-    let notices = d.preview.as_ref().map_or(0, |p| {
-        p.incomplete
-            .iter()
-            .filter(|(_, r)| !matches!(r, CoverageState::Whole))
-            .count()
-    });
+    let notices = d.preview.as_ref().map_or(0, |p| log_notices(p).count());
     // Header, footer, body insets and gaps, two labels, input, picture, and disclosure lines.
     let chrome = 38. + 62. + 32. + 2. * 16. + 2. * 26.;
     let facts = 44.
@@ -441,28 +478,7 @@ impl Report {
             .line_height(px(18.))
             .text_color(moon(readable(p.text_muted, p.window)));
         if let Some(preview) = &d.preview {
-            for &(source, reason) in &preview.incomplete {
-                let log = match source {
-                    Source::Terminal => t!("problem_report.terminal").to_string(),
-                    Source::Core(uid) => t!("problem_report.core_log", uid = uid).to_string(),
-                };
-                let mut label = match reason {
-                    CoverageState::Whole => continue,
-                    CoverageState::DiskOff => t!("problem_report.disk_off").to_string(),
-                    CoverageState::Busy => t!("problem_report.log_busy", source = log).to_string(),
-                    CoverageState::StreamOff => {
-                        format!("{log}. {}", t!("problem_report.stream_off"))
-                    }
-                    CoverageState::Cut => format!("{log}. {}", t!("problem_report.cut")),
-                    CoverageState::NoLines | CoverageState::NotTaken(_) => {
-                        format!("{log}. {}", t!("problem_report.missing"))
-                    }
-                };
-                if matches!(reason, CoverageState::DiskOff | CoverageState::Busy)
-                    && has_log(preview, source)
-                {
-                    label.push_str(&format!(", {}", t!("problem_report.tail")));
-                }
+            for label in log_notices(preview) {
                 col = col.child(
                     row()
                         .gap(px(8.))

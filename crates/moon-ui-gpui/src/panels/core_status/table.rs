@@ -1384,11 +1384,7 @@ fn name_cell(
                     crate::problem_report::front::LocalFault {
                         name,
                         retrying: verdict.is_some_and(|d| d.retrying),
-                        elapsed_ms: verdict.and_then(|d| match &d.class {
-                            FailureClass::NoResponse { elapsed_ms, .. }
-                            | FailureClass::Syncing { elapsed_ms, .. } => Some(*elapsed_ms),
-                            _ => None,
-                        }),
+                        elapsed_ms: verdict.and_then(|d| silence_ms(&d.class)),
                     },
                     key,
                     level_color(level, p),
@@ -1399,6 +1395,19 @@ fn name_cell(
         );
     }
     cell.tooltip(crate::panels::common::text_tooltip(tip))
+}
+
+/// Only an unanswered socket can truthfully be described as silent in a report.
+fn silence_ms(class: &FailureClass) -> Option<u64> {
+    match class {
+        FailureClass::NoResponse {
+            elapsed_ms,
+            packets_received: 0,
+            bytes: 0,
+            ..
+        } => Some(*elapsed_ms),
+        _ => None,
+    }
 }
 
 /// Keep the same public cause for the card and the file across locale changes.
