@@ -15,7 +15,6 @@ use draft::Draft;
 use gpui::{App, Window};
 use moon_core::problem_report::{
     clean::{Cleaner, KnownValues},
-    compose,
     logs::{self, CoverageState, LogBlock, Reason, Source},
 };
 use std::sync::mpsc;
@@ -68,10 +67,13 @@ pub fn begin(press: Press, _window: &mut Window, cx: &mut App) -> Work {
                     recv,
                     send,
                     || {
-                        let (mut values, keys) =
-                            ui.read(|local, cx| known::collect(local.backend.read(cx)))?;
+                        let Some((mut values, keys)) =
+                            ui.read(|local, cx| local.vocabulary.refresh(local.backend.read(cx)))?
+                        else {
+                            return Some(None);
+                        };
                         known::include_keys(&mut values, keys)?;
-                        Some(values)
+                        Some(Some(values))
                     },
                     |at| shots::capture_all(&ui, windows, pressed, at),
                     |known, shot| shots::retake(&ui, front, known, shot),
@@ -94,7 +96,7 @@ fn serve(
     ui: &ui::Ui,
     recv: mpsc::Receiver<Command>,
     send: Publisher,
-    current: impl Fn() -> Option<KnownValues>,
+    current: impl Fn() -> Option<Option<KnownValues>>,
     first: impl FnOnce(i64) -> Vec<shots::ShotBody>,
     mut retake: impl FnMut(
         &[shots::ShotBody],

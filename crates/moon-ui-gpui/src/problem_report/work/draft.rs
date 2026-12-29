@@ -38,7 +38,7 @@ impl Edits {
             | Command::Include(r, _)
             | Command::Retake(r, _)
             | Command::Save(r) => *r,
-            Command::Pinned(_) => self.rev,
+            Command::Pinned(_) | Command::Recheck => self.rev,
         };
         if rev < self.rev {
             return;
@@ -58,6 +58,10 @@ impl Edits {
                 }
                 return;
             }
+            Command::Recheck => {
+                self.check_words = true;
+                return;
+            }
             Command::Pinned(number) => {
                 self.pinned = number;
                 let _ = store::prune(number);
@@ -65,7 +69,6 @@ impl Edits {
             }
         }
         self.rev = rev;
-        self.check_words = true;
         self.dirty = true;
         self.save = false;
     }
@@ -73,7 +76,7 @@ impl Edits {
 
 /// Only complete previews may enter the save cache. The press and current editor share one cleaner.
 pub(super) struct Draft<'a> {
-    pub current: Option<&'a dyn Fn() -> Option<KnownValues>>,
+    pub current: Option<&'a dyn Fn() -> Option<Option<KnownValues>>>,
     recv: Receiver<Command>,
     pub send: Publisher,
     cores_total: usize,
@@ -274,15 +277,14 @@ impl Draft<'_> {
                     Err(RecvTimeoutError::Timeout) => {}
                 }
             }
+            if self.edits.check_words {
+                self.check_words(cleaner)?;
+            }
             if self.edits.dirty {
                 self.compose(cleaner, &[])?;
                 continue;
             }
             if self.edits.save {
-                self.check_words(cleaner)?;
-                if self.edits.dirty {
-                    continue;
-                }
                 self.save()?;
                 continue;
             }
@@ -371,8 +373,11 @@ impl Draft<'_> {
         }
         let snap = self.snapshot.as_mut()?;
         if let Some(current) = self.current {
+            let Some(changed) = current()? else {
+                return Some(());
+            };
             let mut values = snap.known.clone();
-            values.include(current()?);
+            values.include(changed);
             cleaner.refresh(values).ok()?;
         }
         snap.input.words.clone_from(&self.edits.words);

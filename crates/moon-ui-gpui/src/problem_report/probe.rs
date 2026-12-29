@@ -1,4 +1,4 @@
-//! Run this test alone with --exact and MOON_REPORT_PROBE naming a fresh PNG.
+//! Run this test alone with --exact and MOON_REPORT_PNG naming a fresh PNG.
 //! MOON_REPORT_CASE selects covered, offscreen, minimized, or a zero-based display index.
 //! MOON_REPORT_SIZE selects a large physical client for timing the complete worker read.
 
@@ -263,7 +263,7 @@ fn measure(handle: isize, scale: f32, minimized: bool, path: PathBuf) -> anyhow:
 #[ignore = "requires an interactive Windows desktop and a fresh output path"]
 fn synthetic_window() {
     assert!(std::env::args().any(|arg| arg == "--exact"));
-    let path = PathBuf::from(std::env::var_os("MOON_REPORT_PROBE").expect("output PNG"));
+    let path = PathBuf::from(std::env::var_os("MOON_REPORT_PNG").expect("output PNG"));
     assert!(!path.exists());
     let case = std::env::var("MOON_REPORT_CASE").unwrap_or_else(|_| "covered".into());
     let minimized = case == "minimized";

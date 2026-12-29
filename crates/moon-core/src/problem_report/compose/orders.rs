@@ -157,10 +157,8 @@ pub(super) fn display(facts: &DisplayFacts) -> Option<String> {
     }
     let explain = |lines: &mut Vec<String>, counts: &[(u64, Filter, usize)]| {
         for &(uid, filter, count) in counts {
-            lines.push(format!(
-                "  Ядро {uid}, фильтр «{}» скрыл {count}",
-                hidden_by(filter)
-            ));
+            let description = ["«", &hidden_by(filter), "»"].concat();
+            lines.push(format!("  Ядро {uid}, фильтр {description} скрыл {count}"));
         }
     };
     explain(&mut lines, &facts.filters);

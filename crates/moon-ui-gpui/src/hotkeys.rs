@@ -564,7 +564,9 @@ pub fn resolve_modifiers(
     typing: bool,
 ) -> Option<HotkeyAction> {
     match watch.modifiers_changed(ev.modifiers, ev.capslock, !typing) {
-        MoonHotkeyCapture::Commit(keystroke) => resolve_binding(&keystroke, hk),
+        MoonHotkeyCapture::Commit(keystroke) => {
+            resolve_binding(&keystroke, hk).filter(|action| *action != HotkeyAction::ReportProblem)
+        }
         _ => None,
     }
 }

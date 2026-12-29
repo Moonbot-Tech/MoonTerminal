@@ -6,6 +6,7 @@ fn reason(reason: &NoPicture) -> String {
     match reason {
         NoPicture::Unsupported => t!("problem_report.unsupported"),
         NoPicture::OldSystem => t!("problem_report.old"),
+        NoPicture::SmallScale => t!("problem_report.small_scale"),
         NoPicture::NotReadable => t!("problem_report.covered"),
         NoPicture::OpenLayer => t!("problem_report.layer"),
         NoPicture::Unproven(_) => t!("problem_report.unproven"),

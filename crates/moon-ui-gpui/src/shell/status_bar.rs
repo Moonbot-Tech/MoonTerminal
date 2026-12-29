@@ -642,7 +642,7 @@ fn report_entry(
         .when(active, |s| s.bg(design::moon(p.table_selected)))
         .hover(move |s| s.bg(design::moon(p.table_hover)))
         .focus_visible(move |s| s.border_1().border_color(design::moon(p.accent)))
-        .tooltip(crate::panels::common::tooltip_face(tip.into(), false, None))
+        .tooltip(crate::panels::common::tooltip_face(tip, false, None))
         .child(
             img(image)
                 .size(px(15.))

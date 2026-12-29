@@ -9,7 +9,7 @@ use super::record::Record;
 use super::vocabulary::{CRATES, Kind, diagnostic_word, kind};
 
 /// Plain data collected for one report. Never serialize or log the contents.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct KnownValues {
     pub cores: Vec<(u64, String)>,
     /// Strategy ids are scoped to their core uid.

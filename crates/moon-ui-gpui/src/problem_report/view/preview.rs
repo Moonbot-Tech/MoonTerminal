@@ -172,7 +172,7 @@ impl Report {
                                             .truncate()
                                             .child(name.clone())
                                             .tooltip(crate::panels::common::tooltip_face(
-                                                name.into(),
+                                                name,
                                                 false,
                                                 Some(420.),
                                             )),

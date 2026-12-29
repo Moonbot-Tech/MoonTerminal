@@ -867,21 +867,11 @@ impl OrdersPanel {
         hidden: &mut report::Hidden,
     ) -> (Vec<OrderEntry>, usize, usize, u64) {
         let store = b.session.store();
-        for session in b
-            .session
-            .sessions()
-            .iter()
-            .filter(|s| s.group != self.group)
-        {
-            if let Some(data) = store.core(session.id) {
-                hidden.other_group(session.id, &data.orders, view.kind);
-            }
-        }
         let cores = b
             .session
             .sessions()
             .iter()
-            .filter(|session| session.group == self.group)
+            .filter(|session| session.group == self.group && scope.ids().contains(&session.id))
             .filter_map(|session| {
                 let data = store.core(session.id)?;
                 Some((session.id, session.name.as_str(), data.orders.as_slice()))

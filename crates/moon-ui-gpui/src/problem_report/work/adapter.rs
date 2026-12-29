@@ -33,8 +33,9 @@ mod supported {
     pub(crate) type Native = Box<dyn Fn(capture::StillSender) + Send>;
 
     /// Preserve a coverage refusal even when no native stamp could be read.
-    fn reason(r: Refusal) -> NoPicture {
+    pub(in crate::problem_report::work) fn reason(r: Refusal) -> NoPicture {
         match r {
+            Refusal::UnreadableStamp => NoPicture::SmallScale,
             Refusal::UnwrappedLayer => NoPicture::OpenLayer,
             Refusal::UnverifiedSurface(name) => NoPicture::Unproven(Some(name)),
             Refusal::WrongWindow => NoPicture::Unproven(None),

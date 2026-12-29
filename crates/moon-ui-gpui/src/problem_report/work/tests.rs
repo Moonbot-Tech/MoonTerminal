@@ -10,6 +10,7 @@ use crate::test_support::fixtures;
 use moon_core::{
     config::{Secret, paths},
     problem_report::{
+        compose,
         input::{CoreFacts, Order, OrderState, Origin, ReportInput},
         logs::LogRequest,
         runs::{RunOwner, Verdict},
@@ -131,6 +132,16 @@ fn entry_phase_is_not_a_fill_percentage() {
     assert!(
         compose::budget_with_display(&i, &mut cleaner, &display)
             < compose::budget_with_display(&i, &mut cleaner, &Default::default())
+    );
+}
+
+/// An unreadable stamp is a zoom limit even on a visible window.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn small_stamp_keeps_its_own_reason() {
+    assert_eq!(
+        adapter::reason(crate::problem_report::covers::Refusal::UnreadableStamp),
+        NoPicture::SmallScale
     );
 }
 
@@ -463,10 +474,14 @@ fn drive(
     });
     let _ = std::fs::create_dir_all(paths::runs_dir());
     if !timing {
+        let mut cache = known::vocabulary(backend.read(cx));
+        assert!(cache.refresh(backend.read(cx)).is_none());
         backend.update(cx, |b, _| {
             b.config.servers[0].name = "AfterRename".into();
             b.config.servers[0].key = Secret::new("AfterSecret");
         });
+        assert!(cache.refresh(backend.read(cx)).is_some());
+        assert!(cache.refresh(backend.read(cx)).is_none());
         let mut union = snap.known.clone();
         union.include(known::collect(backend.read(cx)).0);
         let mut cleaner = Cleaner::new(union).unwrap();
@@ -475,7 +490,7 @@ fn drive(
         assert_safe(caption.text(), private);
         snap.input.words.clear();
     }
-    let current = || Some(known::collect(backend.read(cx)).0);
+    let current = || Some(Some(known::collect(backend.read(cx)).0));
     draft.current = Some(&current);
     let mut cleaner = prepare(snap, &mut draft, &ui, &mut |_, _| {
         panic!("unexpected retake")

@@ -33,7 +33,7 @@ fn several_pictures_precede_the_text() {
         .filter(|s| !s.is_empty())
         .map(|s| String::from_utf16(s).expect("path"))
         .collect();
-    assert_eq!(listed, files.map(|p| p.to_string_lossy().into_owned()));
+    assert_eq!(listed, refs.map(|p| p.to_string_lossy().into_owned()));
     assert_eq!(drop_files(&[refs[3], refs[0]]), Err(CopyError::Failed));
 }
 

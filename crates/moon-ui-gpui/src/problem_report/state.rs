@@ -290,6 +290,21 @@ impl Draft {
             Update::Pictures(r, pictures)
                 if r == self.revision && self.deferred_words.is_none() && !self.retaking =>
             {
+                // This revision's complete image list is authoritative even when an older
+                // Offers carrying a caption failure was skipped during a keystroke.
+                for offer in &mut self.offers {
+                    if self.included.contains(&offer.shot)
+                        && !pictures.iter().any(|(id, _)| *id == offer.shot)
+                    {
+                        offer.picture = Err(NoPicture::NotReadable);
+                    }
+                }
+                self.included
+                    .retain(|id| pictures.iter().any(|(shot, _)| shot == id));
+                self.current = self
+                    .current
+                    .filter(|id| self.included.contains(id))
+                    .or_else(|| self.included.first().copied());
                 for (shot, pic) in pictures {
                     if self.included.contains(&shot)
                         && let Some(item) = self.offers.iter_mut().find(|o| o.shot == shot)
@@ -299,6 +314,15 @@ impl Draft {
                 }
             }
             Update::Preview(r, preview) if r == self.revision && self.deferred_words.is_none() => {
+                if self.saved.is_some()
+                    && self
+                        .preview
+                        .as_ref()
+                        .is_some_and(|p| p.text != preview.text)
+                {
+                    self.saved = None;
+                    self.outcome = Outcome::Editing;
+                }
                 self.preview = Some(preview)
             }
             Update::Saved(r, saved, paths)
@@ -425,8 +449,11 @@ impl State {
         self.layer = Layer::Editor;
         self.draft.suspend();
         draft.cancel();
-        if !self.words.is_empty() || draft.words != self.words || draft.deferred_words.is_some() {
+        if draft.words != self.words || draft.deferred_words.is_some() {
             draft.edit(&self.words);
+        }
+        if draft.offered && !self.words.is_empty() {
+            draft.send(Command::Recheck);
         }
         let old = std::mem::replace(&mut self.draft, draft);
         if !old.failed {
@@ -444,7 +471,7 @@ impl State {
     /// Revalidate retained text against settings changed while the window was closed.
     pub fn resume_words(&mut self) {
         if !self.words.is_empty() {
-            self.draft.edit(&self.words);
+            self.draft.send(Command::Recheck);
         }
     }
 

@@ -31,6 +31,7 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "panels::orders::report::tests::report_uses_only_the_published_scope",
     "settings::hotkeys::clash::tests::the_import_preview_names_only_the_rows_the_import_kills",
     "problem_report::covers::leak_tests::dock::unlisted_active_tab_refuses_by_public_name",
     "problem_report::covers::leak_tests::layers::suppresses_both_visible_tooltips_only_for_the_picture",

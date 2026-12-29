@@ -23,7 +23,8 @@ impl Filters<'_> {
                 }
             }
         } else {
-            hidden.other_group(id, rows, kind);
+            Hidden::outside(id, Some(rows), Filter::Group, facts);
+            return;
         }
         hidden.compare(id, &shown, Some(rows), facts);
     }
@@ -55,6 +56,17 @@ fn two_panels_keep_their_own_published_ids() {
     let filtered = &second.table.rows[0];
     assert_eq!((filtered.shown, filtered.hidden), (Some(0), Some(1)));
     assert!(filtered.only_store.is_empty() && filtered.only_panel.is_empty());
+    let mut done = rows;
+    done[0].job_is_done = true;
+    let mut finished = PanelFacts {
+        table: Default::default(),
+        filters: vec![],
+    };
+    hidden.compare(7, &[], Some(&done), &mut finished);
+    assert!(finished.filters.is_empty());
+    let row = &finished.table.rows[0];
+    assert_eq!(row.hidden, Some(0));
+    assert!(row.hidden_by.is_none() && row.only_panel.is_empty() && row.only_store.is_empty());
 }
 
 /// A second reason must not double-count the order or disclose a private mask.
@@ -64,6 +76,7 @@ fn filters_overlap_without_merging_cores() {
     row.coin = "XALPHA".into();
     row.market = "XALPHAUSD".into();
     let mut closed = row.clone();
+    closed.uid = 2;
     closed.job_is_done = true;
     let rows = [row, closed];
     let blank = StrategyQuery::default();
@@ -142,4 +155,69 @@ fn filters_overlap_without_merging_cores() {
     assert_eq!(facts.table.rows[1].hidden, Some(1));
     assert_eq!(facts.table.rows[1].uid, 2);
     assert!(facts.table.rows[1].hidden_by.is_none());
+}
+
+/// Change a hidden core and finish a visible order without publishing another panel frame.
+#[test]
+fn report_uses_only_the_published_scope() {
+    use crate::test_support::fixtures;
+    use gpui::{px, size};
+    use moon_core::feed::FeedMsg;
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::report_uses_only_the_published_scope"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                app.update(|cx| {
+                    backend.update(cx, |b, _| {
+                        b.opening_group_windows.insert("UNIT_01".into());
+                        *b.session.store_mut() = fixtures::core_store(2, 0, 0, 0, 0);
+                        b.session
+                            .store_mut()
+                            .core_mut(1)
+                            .unwrap()
+                            .apply(FeedMsg::Orders(vec![fixtures::order_row(0, &[])].into()));
+                    })
+                });
+                let window = app.open_window(size(px(820.), px(400.)), |window, cx| {
+                    let mut panel =
+                        super::OrdersPanel::new(backend.clone(), "UNIT_01".into(), window, cx);
+                    panel.sel_cores.insert(1);
+                    panel.view.kind = OrderKind::All;
+                    panel.rebuild_cache(backend.read(cx));
+                    assert_eq!(panel.cached_entries.len(), 1);
+                    panel
+                });
+                app.update(|cx| {
+                    backend.update(cx, |b, _| {
+                        let mut done = fixtures::order_row(0, &[]);
+                        done.job_is_done = true;
+                        let store = b.session.store_mut();
+                        store
+                            .core_mut(1)
+                            .unwrap()
+                            .apply(FeedMsg::Orders(vec![done].into()));
+                        store
+                            .core_mut(2)
+                            .unwrap()
+                            .apply(FeedMsg::Orders(vec![fixtures::order_row(1, &[])].into()));
+                    });
+                    let reports =
+                        super::OrdersPanel::report(backend.read(cx), &[window.window_id()], cx)
+                            .unwrap();
+                    let panel = &reports[0];
+                    assert_eq!(panel.table.rows.len(), 2);
+                    for row in &panel.table.rows {
+                        assert!(row.only_panel.is_empty() && row.only_store.is_empty());
+                        assert_eq!(row.shown, Some(0));
+                        assert_eq!(row.hidden, Some(usize::from(row.uid == 2)));
+                    }
+                    assert!(panel.filters == [(2, Filter::Cores, 1)]);
+                });
+                app.quit();
+            });
+        },
+    );
 }

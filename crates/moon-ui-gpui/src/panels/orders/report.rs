@@ -1,5 +1,5 @@
-//! The table and the report share predicates. A report evaluates every reason,
-//! while the live table stops at the first rejection.
+//! The table publishes matching rows and all rejection reasons together.
+//! A later report can discard finished tasks without evaluating the masks again.
 use super::*;
 use moon_core::problem_report::input::{self, Filter, PanelFacts, TableFacts, TableRow};
 
@@ -102,15 +102,24 @@ pub(super) struct Hidden(HashMap<CoreId, Rejected>);
 #[derive(Default)]
 struct Rejected {
     tasks: Vec<u64>,
-    filters: Vec<(Filter, usize)>,
+    filters: Vec<(Filter, Vec<u64>)>,
 }
 
 impl Hidden {
-    /// Group selection precedes all predicates except kind.
-    pub(super) fn other_group(&mut self, id: CoreId, rows: &[OrderRow], kind: OrderKind) {
-        for row in rows {
-            self.record(id, row, kind, [Filter::Group].into_iter());
+    /// Only in-scope cores participate in cache invalidation. An excluded core has no
+    /// comparable publication, so report its live rejection count without retaining ids.
+    fn outside(id: CoreId, rows: Option<&[OrderRow]>, reason: Filter, facts: &mut PanelFacts) {
+        let hidden = rows.map(|rows| rows.iter().filter(|row| !row.job_is_done).count());
+        if let Some(n) = hidden.filter(|n| *n != 0) {
+            facts.filters.push((id, reason, n));
         }
+        facts.table.rows.push(TableRow {
+            uid: id,
+            shown: Some(0),
+            hidden,
+            hidden_by: hidden.filter(|n| *n != 0).map(|_| reason),
+            ..Default::default()
+        });
     }
 
     /// Return the original pre-kind decision and count each hidden task exactly once.
@@ -128,10 +137,10 @@ impl Hidden {
             let item = self.0.entry(id).or_default();
             item.tasks.push(row.uid);
             for reason in reasons.chain(mode) {
-                if let Some((_, n)) = item.filters.iter_mut().find(|(f, _)| *f == reason) {
-                    *n += 1;
+                if let Some((_, ids)) = item.filters.iter_mut().find(|(f, _)| *f == reason) {
+                    ids.push(row.uid);
                 } else {
-                    item.filters.push((reason, 1));
+                    item.filters.push((reason, vec![row.uid]));
                 }
             }
         }
@@ -146,20 +155,35 @@ impl Hidden {
         store: Option<&[OrderRow]>,
         facts: &mut PanelFacts,
     ) {
+        let finished: HashSet<_> = store
+            .into_iter()
+            .flatten()
+            .filter(|r| r.job_is_done)
+            .map(|r| r.uid)
+            .collect();
         let rejected = self.0.get(&id);
         let mut row = TableRow {
             uid: id,
-            shown: Some(shown.len()),
-            hidden: Some(rejected.map_or(0, |h| h.tasks.len())),
+            shown: Some(shown.iter().filter(|uid| !finished.contains(*uid)).count()),
+            hidden: Some(rejected.map_or(0, |h| {
+                h.tasks
+                    .iter()
+                    .filter(|uid| !finished.contains(*uid))
+                    .count()
+            })),
             ..Default::default()
         };
         if let Some(hidden) = rejected {
-            if let [(reason, _)] = hidden.filters.as_slice() {
+            let start = facts.filters.len();
+            for (reason, ids) in &hidden.filters {
+                let count = ids.iter().filter(|uid| !finished.contains(*uid)).count();
+                if count != 0 {
+                    facts.filters.push((id, *reason, count));
+                }
+            }
+            if let [(_, reason, _)] = &facts.filters[start..] {
                 row.hidden_by = Some(*reason);
             }
-            facts
-                .filters
-                .extend(hidden.filters.iter().map(|&(f, n)| (id, f, n)));
         }
         if let Some(store) = store {
             let mut cached: HashSet<_> = shown
@@ -167,6 +191,7 @@ impl Hidden {
                 .copied()
                 .chain(rejected.into_iter().flat_map(|h| h.tasks.iter().copied()))
                 .collect();
+            cached.retain(|uid| !finished.contains(uid));
             for live in store.iter().filter(|r| !r.job_is_done) {
                 if !cached.remove(&live.uid) {
                     row.only_store.push(live.uid);
@@ -252,6 +277,15 @@ impl OrdersPanel {
                         .core(s.id)
                         .filter(|d| d.orders_confirmed)
                         .map(|d| d.orders.as_slice());
+                    if !scope.ids().contains(&s.id) {
+                        let reason = if s.group == panel.group {
+                            Filter::Cores
+                        } else {
+                            Filter::Group
+                        };
+                        Hidden::outside(s.id, rows, reason, &mut facts);
+                        continue;
+                    }
                     panel.cached_hidden.compare(
                         s.id,
                         shown.get(&s.id).map_or(&[], Vec::as_slice),

@@ -132,20 +132,19 @@ pub(super) fn render(
     status_window: Option<&Window>,
 ) -> String {
     let mut lines = vec!["ОТКРЫТО ИЗ".into()];
+    let mut detached =
+        |window: &Window| ["отдельное окно «", &system::window(window, cleaner), "»"].concat();
     match &input.origin {
         Origin::Ticker => lines.push("  окно графика, без сделки".into()),
         Origin::StatusBar => match status_window {
             Some(Window::Main { .. }) | None => lines.push("  главное окно, без объекта".into()),
-            Some(window) => lines.push(format!(
-                "  отдельное окно «{}», без объекта",
-                system::window(window, cleaner)
-            )),
+            Some(window) => lines.push(format!("  {}, без объекта", detached(window))),
         },
         Origin::Hotkey { window } => lines.push(format!(
             "  {}, горячая клавиша",
             match window {
                 Some(Window::Main { .. }) => "главное окно".into(),
-                Some(w) => ["отдельное окно «", &system::window(w, cleaner), "»"].concat(),
+                Some(w) => detached(w),
                 None => UNKNOWN.into(),
             }
         )),

@@ -135,10 +135,12 @@ fn resume_and_swap_recheck_unchanged_words() {
     let (b, _rx_b) = draft(2);
     state.replace(b);
     state.swap();
-    assert!(matches!(rx.try_recv(), Ok(Command::Words(2, text)) if text == "newly private"));
+    assert!(matches!(rx.try_recv(), Ok(Command::Recheck)));
+    assert_eq!(state.draft.revision, 1);
     state.close();
     state.resume_words();
-    assert!(matches!(rx.try_recv(), Ok(Command::Words(3, text)) if text == "newly private"));
+    assert!(matches!(rx.try_recv(), Ok(Command::Recheck)));
+    assert_eq!(state.draft.revision, 1);
 }
 
 /// Reopening must resume collection without replaying the cancelled action.
@@ -373,14 +375,18 @@ fn revealing_preserves_copy_and_shown_until_an_edit() {
         let (d, _rx) = draft(1);
         let mut s = State::new(d);
         s.draft.update(Update::Offers(0, vec![], vec![]));
-        s.draft.update(preview(0, false));
+        s.edit("retained text");
+        s.draft.update(preview(1, false));
         s.draft.request();
-        let delivery = s.draft.update(saved(0, true)).expect("delivery");
+        let delivery = s.draft.update(saved(1, true)).expect("delivery");
         s.draft.delivered(&delivery.valid, outcome);
         s.draft.revealed(7, false);
         assert!(s.draft.folder_failed);
         if outcome == Outcome::Shown {
             assert!(s.close());
+            s.resume_words();
+            assert_eq!(s.draft.revision, 1);
+            assert!(s.draft.saved.is_some());
         }
         assert_eq!(s.draft.outcome, outcome);
         s.edit("changed");
@@ -433,4 +439,33 @@ fn pictures_wait_through_edits_retake_and_swap() {
     s.edit("third");
     s.swap();
     waiting(&s);
+}
+
+/// A failed caption can be discovered one revision before the editor polls the mailbox.
+#[test]
+fn skipped_offer_cannot_block_a_new_save() {
+    let (d, rx) = draft(1);
+    let mut s = State::new(d);
+    let id = Shot(7);
+    s.draft.update(Update::Offers(
+        0,
+        vec![Offer {
+            shot: id,
+            title: "A".into(),
+            picture: Ok(None),
+        }],
+        vec![id],
+    ));
+    s.edit("changed");
+    s.draft.update(Update::Offers(0, vec![], vec![]));
+    s.draft.update(Update::Pictures(1, vec![]));
+    s.draft.update(preview(1, false));
+    s.draft.request();
+    assert!(s.draft.included.is_empty() && s.draft.current.is_none());
+    assert!(matches!(
+        s.draft.offers[0].picture,
+        Err(NoPicture::NotReadable)
+    ));
+    assert!(matches!(rx.try_recv(), Ok(Command::Words(1, _))));
+    assert!(matches!(rx.try_recv(), Ok(Command::Save(1))));
 }

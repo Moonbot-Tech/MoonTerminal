@@ -52,6 +52,8 @@ pub enum Command {
     Include(Revision, Vec<Shot>),
     /// Photograph one window again, or the window of the press when None. The facts and logs of the press stay.
     Retake(Revision, Option<Shot>),
+    /// Refresh private vocabulary for a resumed or swapped draft without changing its words.
+    Recheck,
     /// Write this revision to disk, as soon as it is complete.
     Save(Revision),
     /// Files of this saved report are on the clipboard, or None when another owner took it.
@@ -65,6 +67,8 @@ pub enum NoPicture {
     Unsupported,
     /// macOS before 14.4.
     OldSystem,
+    /// Device pixels cannot carry a verifiable stamp at this zoom.
+    SmallScale,
     /// Hidden, minimised, or its frame did not come in time.
     NotReadable,
     /// An open menu, list, dialog or notification could not be covered.

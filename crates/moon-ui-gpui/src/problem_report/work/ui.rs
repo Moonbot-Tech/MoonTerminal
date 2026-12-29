@@ -18,6 +18,7 @@ use std::{
 /// All native guards remain on their owning thread.
 pub(super) struct Local {
     pub backend: Entity<Backend>,
+    pub vocabulary: super::known::Vocabulary,
     #[cfg(any(windows, target_os = "macos"))]
     pub armed: Option<covers::Armed>,
 }
@@ -35,9 +36,11 @@ impl Ui {
         let (send, recv) = mpsc::channel::<Request>();
         let wake = Arc::new(Mutex::new(None));
         let shared = wake.clone();
+        let vocabulary = super::known::vocabulary(backend.read(cx));
         cx.spawn(async move |cx| {
             let mut local = Local {
                 backend,
+                vocabulary,
                 #[cfg(any(windows, target_os = "macos"))]
                 armed: None,
             };

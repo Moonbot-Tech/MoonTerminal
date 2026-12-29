@@ -93,6 +93,21 @@ fn core(uid: u64, label: &str) -> CoreSource {
 /// At the clean boundary the first source is readable and the next source is still pending.
 #[test]
 fn partial_progress_contains_only_finished_clean_records() -> io::Result<()> {
+    let mut last = None;
+    let start = std::time::Instant::now();
+    for (ms, expect) in [
+        (0, true),
+        (1, false),
+        (499, false),
+        (500, true),
+        (680, false),
+        (1_000, true),
+    ] {
+        assert_eq!(
+            source::prefix_due(&mut last, start + std::time::Duration::from_millis(ms)),
+            expect
+        );
+    }
     let dir = tempfile::tempdir()?;
     let end = MIDNIGHT + WINDOW_MS;
     let mut run = launch(MIDNIGHT, end);

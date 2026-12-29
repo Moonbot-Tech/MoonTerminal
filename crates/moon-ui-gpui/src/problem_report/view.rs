@@ -221,9 +221,14 @@ fn warning(d: &Draft) -> bool {
     d.automatic
         || d.source.as_ref().is_some_and(|press| match &press.origin {
             Origin::CoreFault { .. } => true,
-            Origin::Deal { display, .. } => display.failure.is_some() || display.screen.is_some(),
+            Origin::Deal { display, .. } => display.failure.is_some(),
             _ => false,
         })
+}
+
+/// Do not re-enter fullscreen after the user already left it via native controls.
+fn restore_fullscreen(expanded: bool, fullscreen: bool) -> bool {
+    expanded && fullscreen
 }
 
 /// The platform editor owns selection, composition and native copy/cut bindings.
@@ -618,8 +623,10 @@ impl Render for Report {
             other => other,
         };
         if self.expanded && layer != Layer::Preview {
+            if restore_fullscreen(self.expanded, window.is_fullscreen()) {
+                window.toggle_fullscreen();
+            }
             self.expanded = false;
-            window.toggle_fullscreen();
         }
         if let Some(handle) = self.enlargement {
             let visible = matches!(state.layer, Layer::Picture(_) | Layer::PreviewPicture(_));

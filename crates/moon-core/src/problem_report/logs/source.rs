@@ -690,6 +690,7 @@ pub(in crate::problem_report) fn collect_in(
         progress(raw.len(), 2 * total, None);
     }
     let mut blocks = Vec::new();
+    let mut last_preview = None;
     for (mut block, rows) in raw {
         let rows = rows.clean(&mut block, budget, &mut clean);
         if block.state == CoverageState::Whole && block.notes.cleaner_drops != 0 {
@@ -698,8 +699,19 @@ pub(in crate::problem_report) fn collect_in(
         blocks.push((block, rows));
         limit::fit(&mut blocks, budget);
         // Later sources can change earlier cuts. Never publish the pre-fit records.
-        let partial = (blocks.len() < total).then(|| limit::finish(blocks.clone()));
+        let partial = (blocks.len() < total
+            && prefix_due(&mut last_preview, std::time::Instant::now()))
+        .then(|| limit::finish(blocks.clone()));
         progress(total + blocks.len(), 2 * total, partial);
     }
     limit::finish(blocks)
+}
+
+/// Keep polling commands at every boundary but copy large cleaned prefixes at most twice a second.
+pub(super) fn prefix_due(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    if last.is_some_and(|then| now.duration_since(then) < std::time::Duration::from_millis(500)) {
+        return false;
+    }
+    *last = Some(now);
+    true
 }

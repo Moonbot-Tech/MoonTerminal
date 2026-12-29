@@ -14,8 +14,70 @@ use moon_core::{
 };
 use moon_remote::setup::FirstAccess;
 
+/// Compare the relatively small settings snapshot and feed counters before copying the
+/// strategy and order catalogues. UI settings signatures omit credential-only edits.
+pub(super) struct Vocabulary {
+    values: KnownValues,
+    keys: Vec<FirstAccess>,
+    revisions: Vec<(u64, u64, u64)>,
+}
+
+impl Vocabulary {
+    /// Compare parsed keys without serializing them on the foreground thread.
+    pub(super) fn refresh(&mut self, b: &Backend) -> Option<(KnownValues, Vec<FirstAccess>)> {
+        let next = vocabulary(b);
+        let same_keys = self.keys.len() == next.keys.len()
+            && self.keys.iter().zip(&next.keys).all(|pair| {
+                matches!(
+                    pair,
+                    (FirstAccess::Key { key: a, .. }, FirstAccess::Key { key: b, .. }) if a == b
+                )
+            });
+        if self.values == next.values && self.revisions == next.revisions && same_keys {
+            return None;
+        }
+        *self = next;
+        let mut values = self.values.clone();
+        catalogue(b, &mut values);
+        Some((values, self.keys.clone()))
+    }
+}
+
 /// Copy the private strings while their owning settings and sessions are still current.
 pub(super) fn collect(b: &Backend) -> (KnownValues, Vec<FirstAccess>) {
+    let Vocabulary {
+        mut values, keys, ..
+    } = vocabulary(b);
+    catalogue(b, &mut values);
+    (values, keys)
+}
+
+/// Clone the large per-core lists only for a new vocabulary.
+fn catalogue(b: &Backend, out: &mut KnownValues) {
+    let store = b.session.store();
+    for s in &b.config.servers {
+        let Some(data) = store.core(s.id) else {
+            continue;
+        };
+        for strategy in &data.strategies {
+            out.strategies
+                .push((s.uid, strategy.id, strategy.name.clone()));
+            out.strategy_kinds.push(strategy.kind.clone());
+        }
+        for order in &data.orders {
+            if order.strat_id != 0 && !order.strat_name.is_empty() {
+                out.strategies
+                    .push((s.uid, order.strat_id, order.strat_name.clone()));
+            }
+            out.coins.extend([order.coin.clone(), order.quote.clone()]);
+            out.strategy_kinds.push(order.strat.clone());
+        }
+    }
+}
+
+/// Per-core counters change independently of the settings editor.
+pub(super) fn vocabulary(b: &Backend) -> Vocabulary {
+    let mut revisions = Vec::new();
     let mut out = KnownValues::default();
     let mut keys = Vec::new();
     settings(&b.config, &mut out);
@@ -71,19 +133,7 @@ pub(super) fn collect(b: &Backend) -> (KnownValues, Vec<FirstAccess>) {
         if let Some(endpoint) = &data.endpoint {
             out.hosts.push(endpoint.address.to_string());
         }
-        for strategy in &data.strategies {
-            out.strategies
-                .push((s.uid, strategy.id, strategy.name.clone()));
-            out.strategy_kinds.push(strategy.kind.clone());
-        }
-        for order in &data.orders {
-            if order.strat_id != 0 && !order.strat_name.is_empty() {
-                out.strategies
-                    .push((s.uid, order.strat_id, order.strat_name.clone()));
-            }
-            out.coins.extend([order.coin.clone(), order.quote.clone()]);
-            out.strategy_kinds.push(order.strat.clone());
-        }
+        revisions.push((s.id, data.strategies_rev, data.orders_table_rev));
     }
     for moon_remote::hosts::Host {
         addr,
@@ -113,7 +163,11 @@ pub(super) fn collect(b: &Backend) -> (KnownValues, Vec<FirstAccess>) {
             out.secrets.extend([key.to_string(), secret.to_string()]);
         }
     }
-    (out, keys)
+    Vocabulary {
+        values: out,
+        keys,
+        revisions,
+    }
 }
 
 /// Encode parsed keys on the worker. The original pasted container is not retained.

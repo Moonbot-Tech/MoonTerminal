@@ -198,7 +198,8 @@ impl Body {
             + info_h
             + size(13.);
         let mut composed = RgbImage::from_pixel(width, height, Rgb(colors.paper));
-        composed.as_mut()[..self.image.as_raw().len()].copy_from_slice(self.image.as_raw());
+        let pixels: &mut [u8] = composed.as_mut();
+        pixels[..self.image.as_raw().len()].copy_from_slice(self.image.as_raw());
         for y in self.image.height()..self.image.height() + rule {
             for x in 0..width {
                 composed.put_pixel(x, y, Rgb(colors.line));

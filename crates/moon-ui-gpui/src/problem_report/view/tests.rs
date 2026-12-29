@@ -3,12 +3,21 @@ use super::super::{
     model::{CoreName, Offer, Picture, Press, Preview, Update, Work},
     state::State,
 };
-use super::*;
+use super::{
+    CoverageState, Draft, Layer, MoonPalette, NoPicture, OrderState, Origin, Outcome, Platform,
+    Report, Shot, Side, Source, attachments, design, fault, footer, inside, object, preview,
+    readable, restore_fullscreen, warning,
+};
+use gpui::{
+    AnyWindowHandle, ClipboardItem, Context, Modifiers, TestAppContext, TextRun, VisualTestContext,
+    Window, WindowTextSystem, font, px, size,
+};
 use moon_core::{
     config::{Language, UiThemeMode},
     problem_report::compose::Section,
 };
 use moon_ui::MoonTheme;
+use rust_i18n::t;
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -156,6 +165,7 @@ fn press(name: &str) -> Press {
                 Origin::Deal {
                     trade,
                     display: DealDisplay {
+                        failure: Some(message.to_string()),
                         screen: Some(message.to_string()),
                         ..Default::default()
                     },
@@ -379,6 +389,9 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
 fn assert_text(name: &str, report: &Report) {
     let state = report.session.borrow();
     let d = &state.draft;
+    assert!(!restore_fullscreen(true, false));
+    assert!(!restore_fullscreen(false, true));
+    assert!(restore_fullscreen(true, true));
     match name {
         "core" => {
             let (title, detail) = object(d).expect("fault");
@@ -403,6 +416,17 @@ fn assert_text(name: &str, report: &Report) {
             let (_, detail) = object(d).expect("trade");
             assert!(detail.contains("SHORT") && detail.contains("01.01 00:01:00"));
             assert_eq!(warning(d), name != "trade");
+            if name == "deal" {
+                let mut ready = draft();
+                let mut source = press("deal");
+                let Origin::Deal { display, .. } = &mut source.origin else {
+                    unreachable!()
+                };
+                display.screen = Some("Ready".into());
+                display.failure = None;
+                ready.source = Some(source);
+                assert!(!warning(&ready));
+            }
         }
         _ => {}
     }

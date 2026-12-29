@@ -1,5 +1,13 @@
 //! Opt-in D3D readback of a single hidden fixture, with no terminal or account.
-use super::*;
+use super::{Report, STATES, fixture};
+use gpui::{
+    AppContext as _, Bounds, Context, Entity, GpuCanvasDrawContext, GpuCanvasDriver,
+    GpuFrameDecision, GpuFrameInfo, IntoElement, ParentElement as _, Render, Styled as _, Window,
+    WindowBounds, div, gpu_canvas, px, size,
+};
+use moon_core::config::UiThemeMode;
+use moon_ui::MoonTheme;
+use rust_i18n::t;
 use std::path::PathBuf;
 
 /// The over-scene pass sees the same text and pictures as the user.
