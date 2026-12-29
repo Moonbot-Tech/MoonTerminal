@@ -12,6 +12,18 @@ use gpui::{AnyView, AppContext as _, Bounds, Entity, Window, WindowBounds, px, s
 use moon_core::config::UiThemeMode;
 use moon_ui::{MoonTheme, Root};
 use std::path::PathBuf;
+use windows::Win32::Foundation::HWND;
+
+/// Compare the title ink under the old stamp with an ordinary draw of the same client.
+/// Only the finished report is written. The unarmed body never leaves this worker.
+fn title(native: isize, scale: f32) -> image::RgbImage {
+    let (_, client) =
+        crate::panels::chart::shot::win::own::capture_own_window(HWND(native as *mut _))
+            .expect("unarmed client");
+    image::RgbImage::from_fn((178. * scale) as u32, (28. * scale) as u32, |x, y| {
+        image::Rgb(client.pixel(x, y).expect("title pixel"))
+    })
+}
 
 /// Mount the same registered content as the paired glyph tests.
 fn tool(name: &str, window: &mut Window, cx: &mut App) -> (AnyView, Entity<crate::Backend>) {
@@ -92,6 +104,19 @@ fn covered_tool() {
                 cx.background_executor()
                     .timer(Duration::from_millis(300))
                     .await;
+                let (native, scale) = cx.update(|app| {
+                    handle
+                        .update(app, |_, window, _| {
+                            (
+                                four::native_handle(window).expect("tool handle"),
+                                window.scale_factor(),
+                            )
+                        })
+                        .expect("tool window")
+                });
+                let ordinary = cx
+                    .background_spawn(async move { title(native, scale) })
+                    .await;
                 let start = Instant::now();
                 let windows = cx.update(|app| ui::inventory(&backend, Some(handle.into()), app).0);
                 assert_eq!(windows.len(), 1);
@@ -104,6 +129,16 @@ fn covered_tool() {
                         std::process::exit(1);
                     };
                     let png = body.caption(None).expect("caption").png;
+                    let report = image::load_from_memory(&png)
+                        .expect("decode PNG")
+                        .into_rgb8();
+                    let top = (8. * scale) as u32;
+                    let differs = ordinary
+                        .enumerate_pixels()
+                        .filter(|(x, y, pixel)| *y >= top && **pixel != *report.get_pixel(*x, *y))
+                        .count();
+                    assert_eq!(differs, 0, "title ink changed on capture");
+                    eprintln!("matched unarmed title at scale {scale}");
                     std::fs::write(output, &png).expect("save covered picture");
                     eprintln!("captured {name} {} bytes", png.len());
                 })
