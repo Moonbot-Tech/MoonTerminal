@@ -9,8 +9,8 @@ use windows::{
         UI::{
             Shell::{DragQueryFileW, HDROP},
             WindowsAndMessaging::{
-                CWF_CREATE_ONLY, CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE,
-                PeekMessageW, WS_POPUP, WSF_VISIBLE,
+                CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+                WS_POPUP, WSF_VISIBLE,
             },
         },
     },
@@ -57,17 +57,40 @@ fn join_desktop(station: isize, desktop: isize) {
     }
 }
 
-/// Fail closed even if Windows permits opening a pre-existing window station.
+/// Validate the actual station name before permitting a clipboard operation.
+fn station_name(station: isize) -> String {
+    const UOI_NAME: i32 = 2;
+    let mut name = [0u16; 256];
+    let mut needed = 0;
+    // SAFETY: the buffer size is supplied in bytes, and the handle belongs to this process.
+    unsafe {
+        assert_ne!(
+            GetUserObjectInformationW(
+                station,
+                UOI_NAME,
+                name.as_mut_ptr().cast(),
+                size_of_val(&name) as u32,
+                &mut needed
+            ),
+            0,
+            "cannot identify the window station"
+        );
+    }
+    let end = name
+        .iter()
+        .position(|&v| v == 0)
+        .expect("unterminated station name");
+    assert_ne!(end, 0, "empty station name");
+    String::from_utf16(&name[..end]).expect("invalid station name")
+}
+
+/// A null name selects the logon session's noninteractive station without administrator rights.
 fn private_desktop() -> (isize, isize) {
     const UOI_FLAGS: i32 = 1;
-    const UOI_NAME: i32 = 2;
-    let name: Vec<_> = format!("report-test-{}\0", std::process::id())
-        .encode_utf16()
-        .collect();
-    // SAFETY: names are NUL-terminated, output sizes are in bytes and the process owns the
-    // new station until exit. No existing desktop is made visible or switched on screen.
+    // SAFETY: the process owns these handles until exit. No existing desktop is shown.
     unsafe {
-        let station = CreateWindowStationW(name.as_ptr(), CWF_CREATE_ONLY, GENERIC_ALL.0, null());
+        let initial = station_name(GetProcessWindowStation());
+        let station = CreateWindowStationW(null(), 0, GENERIC_ALL.0, null());
         assert_ne!(station, 0, "{}", std::io::Error::last_os_error());
         assert_ne!(SetProcessWindowStation(station), 0);
         let mut flags = [0i32; 3];
@@ -82,21 +105,21 @@ fn private_desktop() -> (isize, isize) {
             ),
             0
         );
-        assert_eq!(flags[2] & WSF_VISIBLE, 0);
-        let mut actual = vec![0u16; name.len()];
-        assert_ne!(
-            GetUserObjectInformationW(
-                station,
-                UOI_NAME,
-                actual.as_mut_ptr().cast(),
-                size_of_val(actual.as_slice()) as u32,
-                &mut needed
-            ),
-            0
+        assert_eq!(flags[2] & WSF_VISIBLE, 0, "station is interactive");
+        let actual = station_name(station);
+        assert!(
+            !actual.eq_ignore_ascii_case("WinSta0"),
+            "interactive station name"
         );
-        assert_eq!(actual, name);
+        assert!(
+            !actual.eq_ignore_ascii_case(&initial),
+            "still on the original station"
+        );
+        let desktop_name: Vec<_> = format!("report-only-{}\0", std::process::id())
+            .encode_utf16()
+            .collect();
         let desktop = CreateDesktopW(
-            w!("report-only").as_ptr(),
+            desktop_name.as_ptr(),
             null(),
             null(),
             0,
