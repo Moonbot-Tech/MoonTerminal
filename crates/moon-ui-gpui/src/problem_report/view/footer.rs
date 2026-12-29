@@ -18,7 +18,10 @@ pub(super) fn portable_path(
 ) -> String {
     if let Some(tail) = home.and_then(|home| path.strip_prefix(home).ok()) {
         if platform == Platform::Windows {
-            return format!(r"%USERPROFILE%\{}", tail.to_string_lossy().replace('/', "\\"));
+            return format!(
+                r"%USERPROFILE%\{}",
+                tail.to_string_lossy().replace('/', "\\")
+            );
         }
         return format!(
             "~/{}",
