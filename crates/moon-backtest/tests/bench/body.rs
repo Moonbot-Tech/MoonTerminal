@@ -205,6 +205,7 @@ impl Body {
                 events: flags & 1 == 0,
                 delay_prints: flags & 2 != 0,
                 exit_reasons: flags & 128 != 0,
+                entry_snapshots: flags & 64 != 0,
                 fixed_phase: flags & 4 != 0,
                 timezone_minutes,
                 balance,

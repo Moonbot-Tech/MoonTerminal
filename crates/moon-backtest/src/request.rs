@@ -49,6 +49,8 @@ mod flag {
     pub(super) const BATCH: u32 = 16;
     /// Five-minute candles before the tape.
     pub(super) const CANDLES: u32 = 32;
+    /// The market as the entry saw it after each deal.
+    pub(super) const ENTRY_SNAPSHOTS: u32 = 64;
     /// What closed it after each deal.
     pub(super) const EXIT_REASONS: u32 = 128;
 }
@@ -318,6 +320,9 @@ pub struct Setup {
     /// Answer with what closed each deal ([`crate::reply::RunDeal::exit_code`]). The library knows
     /// how from build 20261224191211 on.
     pub exit_reasons: bool,
+    /// Answer with the market at each deal's entry ([`crate::reply::RunDeal::snapshot`]). A library
+    /// that does not know how refuses the run by its flags.
+    pub entry_snapshots: bool,
     /// Apply [`Delays::market`] to prints instead of the delay the library picks by exchange:
     /// for tape stamped when it was received.
     pub delay_prints: bool,
@@ -475,7 +480,8 @@ fn head(out: &mut Vec<u8>, setup: &Setup, variant: &Variant, batch: u32) -> Resu
             flag::TEXT,
         )
         | when(has_candles(setup), flag::CANDLES)
-        | when(setup.exit_reasons, flag::EXIT_REASONS);
+        | when(setup.exit_reasons, flag::EXIT_REASONS)
+        | when(setup.entry_snapshots, flag::ENTRY_SNAPSHOTS);
     out.extend(flags.to_le_bytes());
     out.extend(setup.timezone_minutes.to_le_bytes());
     for value in [setup.balance, setup.maker_fee, setup.taker_fee] {

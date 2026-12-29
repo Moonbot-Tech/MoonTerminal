@@ -1,8 +1,12 @@
 //! Time-window parsing, profiling, and automatic schedule suggestions.
 
 mod evaluation;
+mod parse;
 mod search;
+pub(crate) use evaluation::{Money, suggest_time_usdt_on};
 pub use evaluation::{TimeEvaluation, suggest_time_checked};
+pub use parse::{parse_minute_of_hour, parse_time_of_day, parse_week_endpoint};
+pub(crate) use parse::{parse_week_span, parse_working_time};
 
 use rusqlite::Connection;
 
@@ -34,7 +38,20 @@ pub fn format_week_span((f, t): (u16, u16)) -> String {
     )
 }
 
+/// Whether a week span leaves nothing out, which a strategy spells by an empty field.
+pub fn is_full_week(span: (u16, u16)) -> bool {
+    span == (0, WEEK_MINUTES - 1)
+}
+
+/// Minutes in a week.
+const WEEK_MINUTES: u16 = 7 * 1440;
+
 impl TimeWindow {
+    /// Whether the window leaves nothing out, which a strategy spells by an empty field.
+    pub fn is_full(self) -> bool {
+        matches!(self, Self::Day(0, 1439) | Self::Hour(0, 59))
+    }
+
     /// The model includes the last minute. The core stops at the start of the next one.
     pub fn field_bounds(self) -> (String, String) {
         use crate::util::time::format_hhmm;

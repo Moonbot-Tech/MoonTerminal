@@ -82,6 +82,7 @@ fn setup() -> Setup {
         events: true,
         delay_prints: false,
         exit_reasons: false,
+        entry_snapshots: false,
         fixed_phase: false,
         timezone_minutes: 0,
         balance: 1.0,

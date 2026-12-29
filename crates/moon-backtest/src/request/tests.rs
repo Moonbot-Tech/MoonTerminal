@@ -14,6 +14,7 @@ fn setup() -> Setup {
         events: true,
         delay_prints: false,
         exit_reasons: false,
+        entry_snapshots: false,
         fixed_phase: false,
         timezone_minutes: 180,
         balance: 1000.0,
@@ -92,6 +93,8 @@ fn every_choice_sets_its_own_flag() {
     assert_eq!(one(&|_| {}, &text()), 8);
     let candles = |s: &mut Setup| s.markets[0].candles = vec![candle(1_800_000_000_000)];
     assert_eq!(one(&candles, &binary), 32);
+    assert_eq!(one(&|s| s.entry_snapshots = true, &binary), 64);
+    assert_eq!(one(&|s| s.exit_reasons = true, &binary), 128);
     assert_eq!(flags(&encode_batch(&setup(), &[&binary]).unwrap()), 16);
 }
 

@@ -417,6 +417,7 @@ const REPORT_TOOLS: &[&str] = &[
     "reports_query",
     "reports_whatif",
     "blacklist_candidates",
+    "working_time_candidates",
     "strategy_effect",
 ];
 
@@ -448,7 +449,8 @@ impl Server {
         let cores: Vec<u64> = if name == "strategy_versions" {
             vec![single("core")?]
         } else {
-            let scope_args = if name == "strategy_effect" {
+            let one_strategy = ["strategy_effect", "working_time_candidates"];
+            let scope_args = if one_strategy.contains(&name.as_str()) {
                 json!({"filter":{"cores":[single("core")?.to_string()]}})
             } else {
                 let include_market_catalog = name == "reports_query"
@@ -1364,9 +1366,20 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "blacklist_candidates",
-            "Suggest coins to blacklist per strategy with the tuner's own coin pick, checked on a later held-out part of the window. Coins already in the strategy's saved blacklist are not proposed again. A plain list of losing coins is mostly noise; read verdict and holdout. Boundary times use report close timestamps, in milliseconds where available and whole seconds otherwise; cores_on_own_clock identifies cores without a measured offset.",
-            json!({"filter":filter.clone(),"min_trades":{"type":"integer","minimum":1,"maximum":100},"holdout_pct":{"type":"integer","minimum":0,"maximum":90}}),
+            "Suggest coins for a strategy's own coin list with the tuner's coin pick, per strategy, checked on a later held-out part of the window. list=black (default) searches coins to stop trading, for CoinsBlackList; list=white searches the coins to trade alone, for CoinsWhiteList, which stops every other coin. One list per call, and nothing is written. Coins already in the saved blacklist are not proposed again. White candidates are a whole list, not additions: where the strategy has a saved whitelist, they are the part of it to keep. A plain list of losing or winning coins is mostly noise; read verdict and holdout. Boundary times use report close timestamps, in milliseconds where available and whole seconds otherwise; cores_on_own_clock identifies cores without a measured offset.",
+            json!({"filter":filter.clone(),"min_trades":{"type":"integer","minimum":1,"maximum":100},"holdout_pct":{"type":"integer","minimum":0,"maximum":90},"list":{"enum":["black","white"]}}),
             &["filter"],
+            true,
+        ),
+        tool(
+            "working_time_candidates",
+            "Search working hours for one strategy with the time tuner's own search over its closed trades, and return them spelled as the strategy fields WorkingWeekTime and WorkingTime. The search fits on the oldest part of the half-open UTC close window and checks the result on the later part. axes says what may change: week is WorkingWeekTime; day (hh:mm-hh:mm) and hour (minutes of every hour, N-M) are two formats of WorkingTime, and with both the better one is returned. Default is all three. To keep the schedule of a field you do not search, pass it as working_week_time or working_time as strategy_read gives it; otherwise the search assumes that field is free. min_trades is how many trades of the fitting part a schedule must keep, by default a tenth. Nothing is written. A schedule fitted to few trades rarely holds: compare holdout with fact_holdout.",
+            json!({"core":core,"strategy_id":core,"from_ms":{"type":"integer"},"to_ms":{"type":"integer"},
+                "axes":{"type":"array","minItems":1,"maxItems":3,"uniqueItems":true,"items":{"enum":["week","day","hour"]}},
+                "working_week_time":{"type":"string","maxLength":64},"working_time":{"type":"string","maxLength":64},
+                "min_trades":{"type":"integer","minimum":1,"maximum":100_000},"holdout_pct":{"type":"integer","minimum":0,"maximum":90},
+                "include_emulator":{"type":"boolean"}}),
+            &["core", "strategy_id", "from_ms", "to_ms"],
             true,
         ),
         archive_selector(tool(

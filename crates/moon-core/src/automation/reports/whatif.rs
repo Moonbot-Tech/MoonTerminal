@@ -27,7 +27,7 @@ pub struct WhatIfArgs {
 }
 
 /// Thirty percent of the window held out unless asked otherwise.
-fn default_holdout() -> u32 {
+pub(super) fn default_holdout() -> u32 {
     30
 }
 
@@ -156,6 +156,17 @@ pub struct BlacklistArgs {
     pub min_trades: u32,
     #[serde(default = "default_holdout")]
     pub holdout_pct: u32,
+    #[serde(default)]
+    pub list: CoinList,
+}
+
+/// The strategy's list the candidates are for, searched one at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoinList {
+    #[default]
+    Black,
+    White,
 }
 
 /// Five trades of a coin before it is a candidate, as in the tuner.
@@ -203,8 +214,8 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
     let settings = crate::db::tuner::coin_pick::PickSettings {
         min_trades: args.min_trades,
         holdout_pct: args.holdout_pct,
-        black: true,
-        white: false,
+        black: args.list == CoinList::Black,
+        white: args.list == CoinList::White,
     };
     let progress = crate::db::tuner::coin_pick::BatchProgress::default();
     let picks =
@@ -214,12 +225,16 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
         .into_iter()
         .map(|(k, pick)| {
             let (strategy, times) = &groups[&k];
+            let candidates = match args.list {
+                CoinList::Black => &pick.black,
+                CoinList::White => &pick.white,
+            };
             let useful = matches!(pick.verdict, crate::db::tuner::coin_pick::PickVerdict::Useful);
             let tally = |t: &crate::db::metrics::Tally| json!({"trades":t.n,"profit_usdt":stats::round(t.profit,2),"winrate_pct":stats::round(t.winrate(),2)});
             (useful, json!({
                 "core": strategy.core.to_string(), "strategy_id": strategy.sid.to_string(), "strategy_name": strategy.name.as_ref(),
                 "verdict": format!("{:?}", pick.verdict),
-                "candidates": pick.black.iter().map(|c| json!({"coin":c.token,"trades":c.n,"profit_usdt":stats::round(c.profit,2)})).collect::<Vec<_>>(),
+                "candidates": candidates.iter().map(|c| json!({"coin":c.token,"trades":c.n,"profit_usdt":stats::round(c.profit,2)})).collect::<Vec<_>>(),
                 "last_train_close_ms": pick.train_n.checked_sub(1).and_then(|i| times.get(i)),
                 "first_holdout_close_ms": times.get(pick.train_n),
                 "train_trades": pick.train_n, "holdout_trades": pick.holdout_n,
@@ -231,7 +246,19 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
     out.sort_by_key(|(useful, _)| std::cmp::Reverse(*useful));
     let total = out.len();
     let strategies: Vec<Value> = out.into_iter().take(100).map(|(_, v)| v).collect();
+    let (list, lists) = match args.list {
+        CoinList::Black => (
+            "black",
+            "coins already in the strategy's saved blacklist are not proposed again; lists come from the strategy archive the Station keeps in step with the core",
+        ),
+        // The fit sees only the trades the saved lists admit.
+        CoinList::White => (
+            "white",
+            "candidates are a whole CoinsWhiteList to trade alone, not coins to add: a strategy with a saved whitelist gets the part of it to keep, and coins of its saved blacklist are left out; lists come from the strategy archive the Station keeps in step with the core",
+        ),
+    };
     Ok(json!({
+        "list": list,
         "strategies": strategies,
         "total_strategies": total,
         "unvalued_trades_left_out": unvalued, "funding_rows_left_out":funding,
@@ -239,7 +266,7 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
         "split":{"requested_holdout_pct":args.holdout_pct,"effective_holdout_pct":args.holdout_pct.clamp(*crate::db::tuner::coin_pick::HOLDOUT_PCT_RANGE.start(), *crate::db::tuner::coin_pick::HOLDOUT_PCT_RANGE.end()),
             "boundary_clock":"Report close times use the available millisecond column, falling back to whole seconds. The report axis applies the measured core offset when available; cores_on_own_clock retain their producer-local clock.",
             "rule":"Per core/strategy, valued non-funding trades ordered by close, then profit and normalized coin. Round the target training count; advance to a change in close time if possible, otherwise back up. All-equal timestamps stay in training."},
-        "lists": "coins already in the strategy's saved blacklist are not proposed again; lists come from the strategy archive the Station keeps in step with the core",
+        "lists": lists,
     }))
 }
 

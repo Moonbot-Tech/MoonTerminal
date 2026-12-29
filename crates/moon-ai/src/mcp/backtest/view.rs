@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use moon_backtest::reply::Reason;
+use moon_backtest::reply::{EntrySnapshot, Reason, SNAPSHOT_FIELDS};
 use moon_core::db::metrics::Tally;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +15,10 @@ use super::run::{Cell, Deal, Engine, Picture, Run, Stage};
 
 /// Rows of one page.
 pub(super) const MAX_ROWS: usize = 200;
+
+/// Rows of a page of deals with the market at their entries: 24 more figures each, and a client
+/// refuses an answer that is too long.
+const MAX_SNAPSHOT_ROWS: usize = 100;
 
 /// Notes and reasons told of one run, the commonest first.
 const MAX_NOTES: usize = 40;
@@ -46,6 +50,9 @@ pub(super) struct Ask {
     #[serde(default)]
     offset: usize,
     limit: Option<usize>,
+    /// Whether `view=deals` tells the market at each entry.
+    #[serde(default)]
+    entry_snapshot: bool,
 }
 
 impl Ask {
@@ -214,7 +221,12 @@ fn commonest(said: &BTreeMap<String, usize>, of: &str) -> Value {
 fn page(asked: &Ask, columns: &[&str], rows: impl Iterator<Item = Value>) -> Value {
     let rows: Vec<_> = rows.collect();
     let total = rows.len();
-    let limit = asked.limit.unwrap_or(MAX_ROWS);
+    let most = if asked.entry_snapshot && matches!(asked.view, View::Deals) {
+        MAX_SNAPSHOT_ROWS
+    } else {
+        MAX_ROWS
+    };
+    let limit = asked.limit.unwrap_or(most).min(most);
     let rows: Vec<_> = rows.into_iter().skip(asked.offset).take(limit).collect();
     let next = asked.offset + rows.len();
     json!({"columns":columns,"rows":rows,"total":total,"next_offset":(next < total).then_some(next)})
@@ -241,13 +253,34 @@ fn tapes(run: &Run, asked: &Ask) -> Value {
     page(asked, &columns, rows)
 }
 
+/// The market at an entry as the cells after a deal's own, in the order of [`SNAPSHOT_FIELDS`] with
+/// the delay of the take last.
+fn snapshot_cells(snapshot: Option<&EntrySnapshot>) -> Vec<Value> {
+    let Some(snapshot) = snapshot else {
+        return vec![Value::Null; SNAPSHOT_FIELDS.len() + 1];
+    };
+    // By its shortest spelling: widened, a figure of four bytes shows digits it does not have.
+    let short = |value: &f32| {
+        json!(
+            value
+                .to_string()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+        )
+    };
+    (snapshot.values.iter().map(short))
+        .chain([json!(snapshot.lag_tp_ms)])
+        .collect()
+}
+
 fn deals(run: &Run, asked: &Ask) -> Value {
     let found = run.found();
     let rows = all_deals(&found.tapes, asked.variant)
         .filter(|(at, _)| asked.tape.is_none_or(|tape| tape == *at))
         .map(|(at, deal)| {
             let strategy = run.plan.strategies.get(deal.strategy);
-            json!([
+            let mut row = json!([
                 at,
                 run.plan.pieces[at].tape.market,
                 strategy.map(|tested| tested.id.to_string()),
@@ -262,9 +295,13 @@ fn deals(run: &Run, asked: &Ask) -> Value {
                 rounded(deal.net),
                 rounded(deal.percent),
                 rounded(deal.fees)
-            ])
+            ]);
+            if let (true, Value::Array(row)) = (asked.entry_snapshot, &mut row) {
+                row.extend(snapshot_cells(deal.snapshot.as_ref()));
+            }
+            row
         });
-    let columns = [
+    let mut columns = vec![
         "tape",
         "market",
         "strategy_id",
@@ -280,6 +317,10 @@ fn deals(run: &Run, asked: &Ask) -> Value {
         "percent",
         "fees",
     ];
+    if asked.entry_snapshot {
+        columns.extend(SNAPSHOT_FIELDS);
+        columns.push("lag_tp_ms");
+    }
     let mut answer = page(asked, &columns, rows);
     answer["variant"] = json!(run.plan.names[asked.variant]);
     answer
