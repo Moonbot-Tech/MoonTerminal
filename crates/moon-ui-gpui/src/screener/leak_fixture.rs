@@ -11,9 +11,23 @@ pub(crate) enum Scene {
     Grouped,
     Filtered,
     DifferentFloors,
+    NoSessions,
+    NoPublication,
+    Hidden,
+    Away,
+    Preparing,
+    Collecting,
+    LowVolume,
+    LowVenueVolume,
     Levels,
     Scanning,
     NoExchanges,
+    NoMatches,
+    NoHistory,
+    NoEvent,
+    NoPickingRows,
+    NoSqueeze,
+    NoBreakout,
 }
 
 /// Register the actual singleton handle before asking the production root to stamp a frame.
@@ -24,7 +38,18 @@ pub(crate) fn window(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let levels = matches!(scene, Scene::Levels | Scene::Scanning | Scene::NoExchanges);
+    let levels = matches!(
+        scene,
+        Scene::Levels
+            | Scene::Scanning
+            | Scene::NoExchanges
+            | Scene::NoMatches
+            | Scene::NoHistory
+            | Scene::NoEvent
+            | Scene::NoPickingRows
+            | Scene::NoSqueeze
+            | Scene::NoBreakout
+    );
     backend.update(cx, |b, _| {
         b.screener_window = Some(window.window_handle().downcast().unwrap());
         b.layout.tour.get_or_insert_default().screener_seen = true;

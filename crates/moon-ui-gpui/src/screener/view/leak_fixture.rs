@@ -32,11 +32,27 @@ impl ScreenerView {
         .map(String::from)
         .into();
         self.companion.fits = true;
-        if matches!(scene, Scene::Filtered | Scene::DifferentFloors) {
-            self.floors = if scene == Scene::Filtered {
-                Spread::Same(500.)
-            } else {
+        if !matches!(scene, Scene::Single | Scene::Grouped | Scene::PerCore) {
+            self.sessions_total = if scene == Scene::NoSessions { 0 } else { 2 };
+            self.has_displayed_rows = scene != Scene::NoPublication;
+            self.picked_cores_away = scene == Scene::Away;
+            self.listed_waiting = scene == Scene::Collecting;
+            if scene == Scene::Hidden {
+                self.scope_marker = Some(ScopeMarker::new(
+                    Some(moon_core::config::WorkspaceMode::Classic),
+                    0,
+                    2,
+                ));
+            }
+            if scene == Scene::Preparing {
+                self.scope_prime = Some((Vec::new(), Task::ready(())));
+            }
+            self.filter_matches.without_volume =
+                matches!(scene, Scene::LowVolume | Scene::LowVenueVolume);
+            self.floors = if matches!(scene, Scene::DifferentFloors | Scene::LowVenueVolume) {
                 Spread::Differ(500.)
+            } else {
+                Spread::Same(500.)
             };
             self.coin_input
                 .update(cx, |input, cx| input.sync_value(format!("QZ{suffix}"), cx));
@@ -50,7 +66,7 @@ impl ScreenerView {
         };
         let market = Arc::new(ScreenerRow {
             provider: 1,
-            market: "XALPHA".into(),
+            market: "XALPHAUSDT".into(),
             coin: "XALPHA".into(),
             identity: "XALPHA".into(),
             ask: 54.25,

@@ -33,6 +33,13 @@ impl LevelView {
             self.progress = Some((1, 2));
             return;
         }
+        self.ranked = true;
+        if matches!(scene, Scene::NoMatches | Scene::NoPickingRows) {
+            if scene == Scene::NoPickingRows {
+                self.rows.clear();
+            }
+            return;
+        }
         self.prefs.tf = prefs::CellTf::One(TfId::M5);
         let offer = Offer {
             id: MarketId::new(venue.id, "XALPHA".into()),
@@ -44,6 +51,28 @@ impl LevelView {
             range_1h: 2.,
             price: Some(106.),
         };
+        if scene != Scene::Levels {
+            use moon_chart::auto_figures::scan::Sought;
+            self.prefs.event = Some(if scene == Scene::NoSqueeze {
+                Sought::Squeeze
+            } else {
+                Sought::Breakout
+            });
+            if matches!(scene, Scene::NoSqueeze | Scene::NoBreakout) {
+                self.rows.clear();
+            }
+            let near = select::Near {
+                judged: scene == Scene::NoEvent,
+                ..Default::default()
+            };
+            self.ranking = Ranking::new(
+                vec![offer.clone()],
+                [(offer.id, near)].into(),
+                self.prefs.sort,
+                true,
+            );
+            return;
+        }
         self.ranking = Ranking::new(vec![offer], Default::default(), self.prefs.sort, false);
         self.fill(true, cx);
         self.cells[0].update(cx, |cell, cx| cell.named_levels(suffix, cx));
