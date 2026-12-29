@@ -3,6 +3,8 @@
 use super::*;
 use std::cell::Cell;
 
+mod isolated;
+
 /// A wrong header offset or missing final NUL silently truncates the Telegram paste.
 #[test]
 fn wide_pair_preserves_spaces_cyrillic_and_both_terminators() {
