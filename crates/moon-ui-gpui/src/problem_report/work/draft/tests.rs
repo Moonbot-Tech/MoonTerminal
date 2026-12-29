@@ -27,9 +27,9 @@ fn session_names_survive_rechecks_and_replacement() {
                 };
                 let (_, visible) = ui::inventory(&backend, None, cx);
                 let snap = facts::snapshot(press, backend.read(cx), visible, cx);
-                let reader = history::attach(&backend, cx);
+                let reader = history::attach(&backend, snap.history_seed(), cx);
                 let cleaner =
-                    Cleaner::with_history(snap.known.clone(), reader.masks.clone()).unwrap();
+                    Cleaner::with_history((*snap.known).clone(), reader.masks.clone()).unwrap();
                 let (commands, recv) = std::sync::mpsc::channel();
                 let (send, updates) = updates();
                 let mut worker = Draft::new(recv, send, vec![]);
@@ -218,10 +218,11 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
         notes: Default::default(),
         records: vec![CleanRecord {
             at_ms: at,
-            text: "11:00:00.000\tINFO\tapp\tfinished section".into(),
+            text: "11:00:00.000\tINFO\tapp\tfinished section SilverFinch size=<сумма>".into(),
             dropped_bytes: 0,
         }],
     };
+    let retained = partial.clone();
     draft
         .prefix(&mut cleaner, &sources, Some(vec![partial]), &mut camera)
         .unwrap();
@@ -234,4 +235,20 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     assert_eq!(file.pending, [core]);
     assert_eq!((file.cores_done, file.cores_total), (0, 1));
     assert!(updates.try_recv().is_err());
+    assert!(file.text.contains("SilverFinch"));
+    let changed = || {
+        Some(Some(KnownValues {
+            strategies: vec![(1, 7, "SilverFinch".into())],
+            ..Default::default()
+        }))
+    };
+    draft.current = Some(&changed);
+    draft.edits.apply(Command::Save(0));
+    draft.compose(&mut cleaner, &[]).unwrap();
+    let updated = &draft.preview.as_ref().unwrap().text;
+    assert!(!updated.contains("SilverFinch"));
+    assert!(updated.contains("finished section Стратегия 7 size=<сумма>"));
+    draft.accept_logs(vec![retained], &mut cleaner).unwrap();
+    draft.compose(&mut cleaner, &[]).unwrap();
+    assert!(!draft.preview.as_ref().unwrap().text.contains("SilverFinch"));
 }

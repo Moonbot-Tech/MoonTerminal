@@ -32,11 +32,11 @@ pub(super) struct Ui {
 
 impl Ui {
     /// Wake only for an actual request, even when a draft stays open for hours.
-    pub fn new(backend: Entity<Backend>, cx: &mut App) -> Self {
+    pub fn new(backend: Entity<Backend>, seed: super::history::Capture, cx: &mut App) -> Self {
         let (send, recv) = mpsc::channel::<Request>();
         let wake = Arc::new(Mutex::new(None));
         let shared = wake.clone();
-        let history = super::history::attach(&backend, cx);
+        let history = super::history::attach(&backend, seed, cx);
         cx.spawn(async move |cx| {
             let mut local = Local {
                 backend,
@@ -162,7 +162,8 @@ impl Identity {
             if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
                 b.preset_charts
                     .get(group)
-                    .filter(|_| !b.is_auto_overview_scope(group))
+                    // Overview has no default core, but its displayed panes own order lines.
+                    .filter(|_| pressed.is_some() || !b.is_auto_overview_scope(group))
                     .and_then(|hosts| {
                         if let Some((market, copy)) = &pressed {
                             pane = hosts.visible_panes().find_map(|p| {
@@ -173,13 +174,13 @@ impl Identity {
                                 .then_some(id)
                             });
                         }
-                        hosts.report_target(b, id, None, cx)
+                        hosts.report_target(b, id, cx)
                     })
             } else if let Some((group, w)) = b
                 .detached_chart_windows
                 .iter()
                 .find(|(_, w)| w.window_id() == id)
-                && !b.is_auto_overview_scope(group)
+                && (pressed.is_some() || !b.is_auto_overview_scope(group))
             {
                 w.read(cx)
                     .ok()

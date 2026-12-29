@@ -1060,7 +1060,10 @@ impl AssetsView {
                                     .rounded(design::ui_px(cx, 2.0)),
                             )
                         })
-                        .child(div().min_w_0().truncate().child(label)),
+                        .child(crate::problem_report::covers::covered_if(
+                            venue.is_some_and(crate::problem_report::covers::private_venue),
+                            div().min_w_0().truncate().child(label),
+                        )),
                 );
                 for index in members {
                     list = list.child(self.wallet_core_row(&aggs[index], selected, p, cx));

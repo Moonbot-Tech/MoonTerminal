@@ -1108,7 +1108,15 @@ impl Backend {
                 let mut finished = false;
                 let alive = this.update(cx, |b, cx| {
                     for event in events {
+                        let hosts =
+                            matches!(&event, job::Event::Done(_)) && b.station.kind == Kind::User;
+                        if hosts {
+                            crate::problem_report::work::remember_settings(b, cx);
+                        }
                         finished |= b.station_event(event);
+                        if hosts {
+                            crate::problem_report::work::remember_settings(b, cx);
+                        }
                     }
                     b.station.revision = b.station.revision.wrapping_add(1);
                     if finished {

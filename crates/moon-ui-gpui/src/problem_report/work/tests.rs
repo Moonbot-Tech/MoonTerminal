@@ -442,7 +442,7 @@ fn drive(
         assert!(attached.input.logs.cores.iter().any(|c| c.uid == uid));
         draft::tests::partial_file(attached);
     }
-    let ui = ui::Ui::new(backend.clone(), cx);
+    let ui = ui::Ui::new(backend.clone(), snap.history_seed(), cx);
     let shots = if timing {
         shots::capture_all(&ui, windows, started, at)
     } else {
@@ -521,7 +521,7 @@ fn drive(
         });
         assert!(cache.refresh(backend.read(cx)).is_some());
         assert!(cache.refresh(backend.read(cx)).is_none());
-        let mut union = snap.known.clone();
+        let mut union = (*snap.known).clone();
         history::include(&mut union, known::collect(backend.read(cx)).0);
         let mut cleaner = Cleaner::new(union).unwrap();
         snap.input.words = words_for_caption;
@@ -658,7 +658,7 @@ fn retake_preserves_closed_and_included_windows() {
             };
             let (_, visible) = ui::inventory(&backend, None, cx);
             let snap = facts::snapshot(press, backend.read(cx), visible, cx);
-            let ui = ui::Ui::new(backend, cx);
+            let ui = ui::Ui::new(backend, snap.history_seed(), cx);
             let (commands, recv) = mpsc::channel();
             let (send, updates) = updates();
             let mut bodies = synthetic_shots(100);

@@ -385,10 +385,18 @@ impl Known {
         };
         if let Some(units) = &self.glued_units {
             record.edit(|text, out| {
+                let mut names = pattern.find_iter(text).peekable();
                 for parts in units.captures_iter(text) {
                     let Some(unit) = parts.get(1).or_else(|| parts.get(2)) else {
                         continue;
                     };
+                    // A newly learned unit must not split an existing longer private name.
+                    while names.next_if(|m| m.end() <= unit.start()).is_some() {}
+                    if names.peek().is_some_and(|m| {
+                        m.start() <= unit.start() && m.end() >= unit.end() && m.len() > unit.len()
+                    }) {
+                        continue;
+                    }
                     let key = normalized(unit.as_str());
                     if let Some(name) = self.names.get(&key).filter(|name| !name.weak) {
                         out.unit(unit.range(), &self.alias(name));

@@ -411,6 +411,8 @@ impl Entry {
 pub(crate) struct EntryVenue {
     /// Market-data identity, independent of its caption or whether it can be named.
     pub(super) id: Option<moon_core::feed::ExchangeId>,
+    /// Retain the caption provenance with the cached text across provider changes.
+    pub(super) private: bool,
     /// The venue caption, such as `Binance Futures`; empty until the core is identified.
     pub(super) label: SharedString,
     /// The brand whose logo stands beside the caption; `None` for a platform this build cannot
@@ -767,7 +769,10 @@ fn exchange_cell(venue: &EntryVenue, style: &RowStyle) -> MoonDataCell {
                     .h_full()
                     .flex()
                     .items_center()
-                    .child(div().min_w_0().truncate().child(venue.label.clone())),
+                    .child(crate::problem_report::covers::covered_if(
+                        venue.private,
+                        div().min_w_0().truncate().child(venue.label.clone()),
+                    )),
             )
             .when_some(logo, |cell, logo| {
                 cell.child(

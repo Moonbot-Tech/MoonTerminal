@@ -8,12 +8,6 @@ impl AssetsView {
     pub(crate) fn dust_fixture(core: u64, name: String, cx: &gpui::App) -> gpui::Div {
         let venue = CoreVenue::identify(3, "", None);
         let token = dust_target(Some(&venue)).expect("spot conversion");
-        core_header(
-            core,
-            name,
-            crate::controls::venue_section_label(Some(&venue)),
-            dust_button(core, token),
-            cx,
-        )
+        core_header(core, name, Some(&venue), dust_button(core, token), cx)
     }
 }

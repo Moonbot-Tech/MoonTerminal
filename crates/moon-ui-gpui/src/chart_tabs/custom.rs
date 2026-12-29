@@ -689,7 +689,9 @@ impl ChartTabs {
             return;
         }
         if let Tab::Custom(n, b) = self.active.clone() {
+            crate::problem_report::work::remember_settings(self.backend.read(cx), cx);
             self.upsert_spec(cx, n, &b, move |s| s.custom_label = Some(name));
+            crate::problem_report::work::remember_settings(self.backend.read(cx), cx);
             cx.notify();
         }
     }
@@ -703,6 +705,7 @@ impl ChartTabs {
         coins: Vec<(CoreId, String)>,
         label: String,
     ) {
+        crate::problem_report::work::remember_settings(self.backend.read(cx), cx);
         self.upsert_spec(cx, num, bucket, move |s| {
             s.custom_coins = Some(coins);
             s.custom_label = Some(label);
@@ -710,6 +713,7 @@ impl ChartTabs {
                 s.layout_orientation = Some(StackOrientation::Horizontal);
             }
         });
+        crate::problem_report::work::remember_settings(self.backend.read(cx), cx);
     }
 
     /// Only a lent set changes the address of a docked tab. A held window has
@@ -731,11 +735,13 @@ impl ChartTabs {
             return;
         };
         let origin = stack.read(cx).origin_host.clone();
-        self.backend.update(cx, |b, _| {
+        self.backend.update(cx, |b, bcx| {
+            crate::problem_report::work::remember_settings(b, bcx);
             let before = b.chart_specs.len();
             b.chart_specs.retain(|s| {
                 !(s.matches(&self.group, &origin, n, bucket) && s.custom_coins.is_some())
             });
+            crate::problem_report::work::remember_settings(b, bcx);
             if b.chart_specs.len() != before {
                 b.chart_specs_dirty = true;
             }

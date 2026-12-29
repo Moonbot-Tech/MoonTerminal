@@ -64,10 +64,12 @@ fn dust_button(core: CoreId, token: &str) -> MoonButton {
 fn core_header(
     core: CoreId,
     name: String,
-    venue: String,
+    venue: Option<&CoreVenue>,
     button: MoonButton,
     cx: &App,
 ) -> gpui::Div {
+    let private = venue.is_some_and(crate::problem_report::covers::private_venue);
+    let venue = crate::controls::venue_section_label(venue);
     let p = MoonPalette::active(cx);
     h_flex()
         .w_full()
@@ -85,10 +87,13 @@ fn core_header(
                 .overflow_hidden()
                 .text_size(design::t_caption(cx))
                 .text_color(rgb(p.text_muted))
-                .child(covered_span(
-                    Kind::Name(Alias::Core(core)),
-                    format!("{name} · {venue}"),
-                    0..name.len(),
+                .child(crate::problem_report::covers::covered_if(
+                    private,
+                    covered_span(
+                        Kind::Name(Alias::Core(core)),
+                        format!("{name} · {venue}"),
+                        0..name.len(),
+                    ),
                 )),
         )
         .child(div().flex_none().child(button.render()))
@@ -106,7 +111,6 @@ impl AssetsView {
             let Some(token) = dust_target(venue) else {
                 continue;
             };
-            let venue_label = crate::controls::venue_section_label(venue);
             let ready = b
                 .session
                 .store()
@@ -117,7 +121,7 @@ impl AssetsView {
                 .disabled(!ready)
                 .tooltip(t!("assets.dust.hint", token = token).to_string())
                 .on_click(move |_, window, app| open_confirmation(view.clone(), core, window, app));
-            rows = rows.child(core_header(core, name, venue_label, button, cx));
+            rows = rows.child(core_header(core, name, venue, button, cx));
             count += 1;
         }
         div()

@@ -161,7 +161,7 @@ fn four_windows() {
                         .insert((format!("UNIT_{i}"), "Orders".into()), handle);
                 });
             }
-            let ui = ui::Ui::new(backend.clone(), app);
+            let ui = ui::Ui::new(backend.clone(), Default::default(), app);
             app.spawn(async move |cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(500))

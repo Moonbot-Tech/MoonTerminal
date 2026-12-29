@@ -111,15 +111,8 @@ fn report_chart_follows_the_press() {
                     .visible_panes()
                     .find(|p| p.market == key(SECOND))
                     .unwrap();
-                let pressed = hosts.report_copy(pane.pane.entity_id());
-                assert_eq!(
-                    hosts.report_target(b, id, Some((pane.market.clone(), pressed)), cx),
-                    Some((key(SECOND), Some(2)))
-                );
-                assert_eq!(
-                    hosts.report_target(b, id, None, cx),
-                    Some((key(FIRST), Some(1)))
-                );
+                assert_eq!(hosts.report_copy(pane.pane.entity_id()), Some(2));
+                assert_eq!(hosts.report_target(b, id, cx), Some((key(FIRST), Some(1))));
             });
             // The second strip has no unique fallback market. The order line must win.
             let front = stand.visual.update(|window, cx| {
@@ -173,6 +166,21 @@ fn report_chart_follows_the_press() {
             let chart = report.charts.first().expect("pressed chart");
             assert_eq!((chart.core, chart.copy), (THIRD.0, Some(2)));
             assert_eq!(chart.absent, [1]);
+            // Re-read the same visible line with no selected core. The production
+            // inventory must still find its pane and pass the live identity check.
+            let overview = app.update(|cx| {
+                backend.update(cx, |b, _| {
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(GROUP.into(), moon_core::config::WorkspaceMode::AutoTrading);
+                    b.layout.auto_workspace_core_by_group.remove(GROUP);
+                    assert!(b.is_auto_overview_scope(GROUP));
+                });
+                crate::problem_report::work::tests::observe_menu(&report.origin);
+                crate::problem_report::work::tests::menu_snapshot(&backend, front, cx)
+            });
+            let chart = overview.charts.first().expect("pressed overview chart");
+            assert_eq!((chart.core, chart.copy), (THIRD.0, Some(2)));
             stand.close();
         },
     );

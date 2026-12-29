@@ -1762,6 +1762,7 @@ fn kind_of(venue: Option<&CoreVenue>) -> Option<MarketKind> {
 pub(crate) fn entry_venue(venue: &CoreVenue) -> EntryVenue {
     EntryVenue {
         id: Some(venue.id),
+        private: crate::problem_report::covers::private_venue(venue),
         label: if venue.is_nameable() {
             crate::controls::venue_label(venue).into()
         } else {

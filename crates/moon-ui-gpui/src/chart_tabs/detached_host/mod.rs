@@ -660,7 +660,8 @@ impl DetachedChartHost {
             return;
         }
         let (group, num, bucket) = (self.group.clone(), self.num, self.bucket.clone());
-        self.backend.update(cx, |b, _| {
+        self.backend.update(cx, |b, bcx| {
+            crate::problem_report::work::remember_settings(b, bcx);
             if let Some(s) = b
                 .chart_specs
                 .iter_mut()
@@ -669,6 +670,7 @@ impl DetachedChartHost {
                 s.custom_label = Some(name);
                 b.chart_specs_dirty = true;
             }
+            crate::problem_report::work::remember_settings(b, bcx);
         });
         cx.notify();
     }

@@ -520,7 +520,7 @@ impl Backend {
         }
         match event {
             Event::Probed(key) => job.phase = MovePhase::Review(key),
-            Event::LoginUpdated => self.core_cmds.refresh_hosts(),
+            Event::LoginUpdated => self.refresh_command_hosts(cx),
             Event::ReportStamp { reply, before } => {
                 if before {
                     let note = self.move_order_note(uid);

@@ -121,7 +121,7 @@ pub(super) fn render_rail_item(
                 HeadingLevel::Server,
                 controls,
                 None,
-                Some(compact_label),
+                Some(crate::problem_report::covers::covered_whole(compact_label)),
                 label.to_string(),
                 HeadingToggle {
                     fold,
@@ -163,7 +163,14 @@ pub(super) fn render_rail_item(
                 level,
                 controls,
                 logo,
-                compact_label,
+                compact_label.map(|text| {
+                    crate::problem_report::covers::covered_if(
+                        venue
+                            .as_ref()
+                            .is_some_and(crate::problem_report::covers::private_venue),
+                        text,
+                    )
+                }),
                 tooltip,
                 HeadingToggle {
                     fold,
@@ -401,7 +408,7 @@ fn render_heading(
     level: HeadingLevel,
     controls: Option<AnyElement>,
     logo: Option<Arc<RenderImage>>,
-    label: Option<String>,
+    label: Option<AnyElement>,
     tooltip: String,
     toggle: HeadingToggle,
     density: WorkspaceRailDensity,
@@ -526,11 +533,6 @@ fn render_heading(
                     )
                 })
                 .when_some(label, |row, label| {
-                    let label = if level == HeadingLevel::Server {
-                        crate::problem_report::covers::covered_whole(label)
-                    } else {
-                        label.into_any_element()
-                    };
                     row.child(div().min_w_0().truncate().child(label))
                 })
                 .children(problem_dot),

@@ -22,6 +22,21 @@ pub fn covered_whole(child: impl IntoElement) -> AnyElement {
     covered(Kind::Whole, child)
 }
 
+/// Only directory names and the terminal's own unknown-venue placeholder are public.
+/// Test the actual caption inputs: the exchange id alone cannot recover wire text.
+pub(crate) fn private_venue(venue: &moon_core::venue::CoreVenue) -> bool {
+    !venue.dex.is_empty() || (venue.resolved().is_none() && venue.is_nameable())
+}
+
+/// Keep directory captions and numeric builds readable while guarding their wire variants.
+pub(crate) fn covered_if(private: bool, child: impl IntoElement) -> AnyElement {
+    if private {
+        covered_whole(child)
+    } else {
+        child.into_any_element()
+    }
+}
+
 /// Observe the same state that supplies the field. Empty placeholders remain useful in a picture.
 pub(crate) fn covered_input(
     state: &gpui::Entity<moon_ui::MoonInputState>,

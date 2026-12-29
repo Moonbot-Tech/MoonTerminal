@@ -322,6 +322,7 @@ impl RenderState {
                     report::caption(
                         caption_field(&self.chart_labels.rows[item.row], item.part),
                         self.panes[idx].core,
+                        self.panes[idx].private_venue,
                     )
                 });
                 let value_color = match entry.color {

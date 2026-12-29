@@ -984,7 +984,8 @@ fn section_row(
                             h_flex()
                                 .min_w_0()
                                 .items_center()
-                                .child(
+                                .child(crate::problem_report::covers::covered_if(
+                                    section.private_venue,
                                     div()
                                         .min_w_0()
                                         .truncate()
@@ -992,7 +993,7 @@ fn section_row(
                                         .text_color(rgb(p.text))
                                         .debug_selector(|| format!("cs-section-{key}-label"))
                                         .child(section.label.clone()),
-                                )
+                                ))
                                 .child(
                                     section_aggregate_line(
                                         &summary,

@@ -424,14 +424,9 @@ impl Render for CoinsPanel {
                 .find(|s| s.id == c)
                 .map_or_else(|| c.to_string(), |s| s.name.clone())
         });
-        let exchange = core
-            .and_then(|c| {
-                b.session
-                    .core_venues()
-                    .get(&c)
-                    .map(crate::controls::venue_label)
-            })
-            .unwrap_or_default();
+        let venue = core.and_then(|c| b.session.core_venues().get(&c));
+        let private_exchange = venue.is_some_and(crate::problem_report::covers::private_venue);
+        let exchange = venue.map(crate::controls::venue_label).unwrap_or_default();
         let state = facts::state(core_name.as_deref(), connected, self.loaded_for == core);
         let backend = self.backend.clone();
         let group = self.group.clone();
@@ -574,7 +569,10 @@ impl Render for CoinsPanel {
                                     .tooltip(crate::panels::common::text_tooltip_value(
                                         exchange_text.clone(),
                                     ))
-                                    .child(exchange_text),
+                                    .child(crate::problem_report::covers::covered_if(
+                                        private_exchange,
+                                        exchange_text,
+                                    )),
                             )
                         },
                     ),

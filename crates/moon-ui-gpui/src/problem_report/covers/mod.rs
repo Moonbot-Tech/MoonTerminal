@@ -6,7 +6,8 @@ mod map;
 mod windows;
 
 pub(crate) use element::{
-    covered, covered_input, covered_span, guarded_layer, pinned_core, preset, private_cell,
+    covered, covered_if, covered_input, covered_span, guarded_layer, pinned_core, preset,
+    private_cell, private_venue,
 };
 pub use element::{covered_name, covered_sum, covered_whole};
 pub(crate) use layers::observe_layers;

@@ -628,9 +628,10 @@ fn chip(
             // Captioned through the same directory as every other core list, from the venue frozen
             // with the card. A detection has no chip when its provider reported no nameable venue.
             let venue = it.snapshot.venue.as_ref()?;
-            soft(crate::controls::venue_label(venue), p, cx)
-                .render()
-                .into_any_element()
+            crate::problem_report::covers::covered_if(
+                crate::problem_report::covers::private_venue(venue),
+                soft(crate::controls::venue_label(venue), p, cx).render(),
+            )
         }
         DetectField::ExchangeKind => {
             if it.snapshot.exchange_kind.is_empty() {

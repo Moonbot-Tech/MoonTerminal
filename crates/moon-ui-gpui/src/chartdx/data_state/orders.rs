@@ -152,9 +152,12 @@ impl ChartDataState {
             // picture with no attribution at all. A configured venue caption keeps `venue_label`,
             // which resolves to nothing when the venue cannot be named, because a caption the user
             // asked for should stay absent rather than print a placeholder on every frame.
+            pr.private_venue = false;
             let venue = wants_venue_cfg
                 .then(|| {
                     let venue = session.core_venues().get(&pane.core);
+                    pr.private_venue =
+                        venue.is_some_and(crate::problem_report::covers::private_venue);
                     match shot {
                         true => Some(crate::controls::venue_section_label(venue)),
                         false => venue.map(crate::controls::venue_label),

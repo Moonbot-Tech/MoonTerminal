@@ -114,6 +114,13 @@ pub(super) fn vocabulary(b: &Backend) -> Vocabulary {
             .iter()
             .filter_map(|tab| tab.custom_label.clone()),
     );
+    out.panel_labels.extend(
+        moon_core::config::ChartTabKind::ALL
+            .into_iter()
+            .flat_map(|kind| &b.layout.auto_figures_for(kind).rows)
+            .filter(|row| !row.name.is_empty())
+            .map(|row| row.name.clone()),
+    );
     for (host, name) in &b.layout.core_server_names {
         out.servers.push(name.clone());
         out.hosts.push(host.clone());

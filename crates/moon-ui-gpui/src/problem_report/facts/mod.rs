@@ -23,7 +23,7 @@ use std::collections::HashSet;
 pub(super) struct Snapshot {
     pub input: ReportInput,
     pub display: DisplayFacts,
-    pub known: KnownValues,
+    pub known: std::sync::Arc<KnownValues>,
     pub keys: Vec<moon_remote::setup::FirstAccess>,
     pub markets: MarketDataSource,
     seen: HashSet<u64>,
@@ -346,7 +346,7 @@ pub(super) fn snapshot(press: Press, b: &Backend, mut visible: Visible, cx: &App
     Snapshot {
         core: target,
         keys,
-        known,
+        known: std::sync::Arc::new(known),
         display,
         seen: visible.seen,
         markets: b.session.market_source(),

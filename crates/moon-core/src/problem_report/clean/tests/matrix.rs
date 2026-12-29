@@ -224,7 +224,7 @@ fn padded_blocks_before_diagnostics() {
     let mut cleaner = Cleaner::new(values()).unwrap();
     for sep in ['=', '＝'] {
         for punctuation in ".,!?)];:'\"»。…—¡¿_+/$#= ".chars() {
-            for first in ["Zm9v", "\"Zm9v\""] {
+            for first in ["Zm9v", "\"Zm9v\"", "\"Zm9v\")"] {
                 let input = format!("api_key: {first} YmFyYmE{sep}{punctuation} code=401");
                 for mode in 0..4 {
                     assert_eq!(
@@ -242,10 +242,13 @@ fn padded_blocks_before_diagnostics() {
 #[test]
 fn amounts_at_unit_boundaries() {
     let mut cleaner = Cleaner::new(KnownValues {
-        panel_labels: ["EUR", "USD Wallet", "Wallet GBP"].map(String::from).into(),
+        panel_labels: ["EUR", "USD Wallet", "Wallet GBP", "EUR250Private"]
+            .map(String::from)
+            .into(),
         ..values()
     })
     .unwrap();
+    assert_eq!(cleaner.words("EUR250Private"), "<имя>");
     let mut mode = 0;
     for number in [
         "250",

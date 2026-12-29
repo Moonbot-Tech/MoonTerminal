@@ -2,7 +2,7 @@
 use super::{KnownValues, known};
 use crate::Backend;
 use gpui::{App, Entity, Global};
-use moon_core::{config::ChartTabKind, problem_report::clean::MaskHistory};
+use moon_core::problem_report::clean::MaskHistory;
 use moon_remote::setup::FirstAccess;
 use std::{
     cell::{Cell, RefCell},
@@ -13,7 +13,7 @@ use std::{
 mod tests;
 
 /// Unmerged settings and the parsed keys that must be encoded off the UI thread.
-type Capture = (KnownValues, Vec<FirstAccess>);
+pub(super) type Capture = (Arc<KnownValues>, Vec<FirstAccess>);
 
 /// Keep only configured spellings. Public catalogue additions must never weaken an old mask.
 struct History {
@@ -27,7 +27,6 @@ struct History {
 /// for a catalogue sort, including when a second report starts during the first one.
 struct Session {
     last: RefCell<known::Vocabulary>,
-    rows: RefCell<Vec<String>>,
     send: mpsc::Sender<Capture>,
     shared: Arc<Mutex<History>>,
     masks: MaskHistory,
@@ -92,37 +91,29 @@ impl History {
     /// Either worker can collect the queue, but both must see all prior settings commits.
     fn drain(&mut self) {
         while let Ok((values, keys)) = self.pending.try_recv() {
-            self.remember(values, keys);
+            self.remember(Arc::unwrap_or_clone(values), keys);
         }
     }
 }
 
 impl Session {
-    /// Row names live outside the settings and feed revision counters.
+    /// Rebuild the catalogue only when the foreground snapshot actually changed.
     fn capture(&self, b: &Backend) -> bool {
         #[cfg(test)]
         self.collections.set(self.collections.get() + 1);
-        let next = self.last.borrow_mut().refresh(b);
-        let rows: Vec<_> = ChartTabKind::ALL
-            .into_iter()
-            .flat_map(|kind| &b.layout.auto_figures_for(kind).rows)
-            .filter(|row| !row.name.is_empty())
-            .map(|row| row.name.clone())
-            .collect();
-        if next.is_none() && *self.rows.borrow() == rows {
+        let Some((values, keys)) = self.last.borrow_mut().refresh(b) else {
             return false;
-        }
-        let (mut values, keys) = next.unwrap_or_default();
-        self.rows.replace(rows.clone());
-        values.panel_labels.extend(rows);
-        self.send.send((values, keys)).is_ok()
+        };
+        self.send.send((Arc::new(values), keys)).is_ok()
     }
 }
 
-/// Start once on the first draft. Keep its values even if it is closed before collection.
-pub(super) fn attach(backend: &Entity<Backend>, cx: &mut App) -> Reader {
-    if !cx.has_global::<Session>() {
-        let b = backend.read(cx);
+/// Hand the press catalogue to history without a second order walk or a deep foreground copy.
+pub(super) fn attach(backend: &Entity<Backend>, seed: Capture, cx: &mut App) -> Reader {
+    let last = known::vocabulary(backend.read(cx));
+    if let Some(session) = cx.try_global::<Session>() {
+        session.last.replace(last);
+    } else {
         let (send, pending) = mpsc::channel();
         let history = History {
             pending,
@@ -131,19 +122,17 @@ pub(super) fn attach(backend: &Entity<Backend>, cx: &mut App) -> Reader {
             revision: 1,
         };
         let session = Session {
-            last: RefCell::new(known::vocabulary(b)),
-            rows: RefCell::default(),
+            last: RefCell::new(last),
             send,
             shared: Arc::new(Mutex::new(history)),
             masks: MaskHistory::default(),
             #[cfg(test)]
             collections: Cell::new(0),
         };
-        let _ = session.send.send(known::collect(b));
         cx.set_global(session);
     }
     let session = cx.global::<Session>();
-    session.capture(backend.read(cx));
+    let _ = session.send.send(seed);
     Reader {
         shared: session.shared.clone(),
         seen: Cell::new(0),

@@ -453,7 +453,10 @@ fn book_header(
             selected.venue
         )))
         .tooltip(text_tooltip(tip))
-        .child(heading)
+        .child(crate::problem_report::covers::covered_if(
+            crate::problem_report::covers::private_venue(&column.venue),
+            heading,
+        ))
         .child(core_line(column, size, width, pick, cx))
 }
 

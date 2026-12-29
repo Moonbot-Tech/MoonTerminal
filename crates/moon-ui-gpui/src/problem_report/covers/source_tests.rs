@@ -245,6 +245,37 @@ const REQUIRED: &[(&str, &str, usize)] = &[
     ("panels/assets/balances.rs", "covered_sum(text)", 1),
     ("panels/assets/table.rs", "pinned_core(", 1),
     (
+        "panels/coins/mod.rs",
+        "covered_if(private_exchange,exchange_text",
+        1,
+    ),
+    ("screener/table.rs", "covered_if(venue.private,", 1),
+    (
+        "panels/core_status/table.rs",
+        "covered_if(section.private_venue,",
+        1,
+    ),
+    (
+        "panels/detects/cards.rs",
+        "covered_if(crate::problem_report::covers::private_venue(venue)",
+        1,
+    ),
+    (
+        "panels/exchange_books/view.rs",
+        "covered_if(crate::problem_report::covers::private_venue(&column.venue)",
+        1,
+    ),
+    (
+        "panels/core_status/version_mark.rs",
+        "covered_if(shown,MoonBadge::new(label)",
+        1,
+    ),
+    (
+        "panels/core_status/updates_pane.rs",
+        "covered_if(share.parts.tag.is_some(),text.to_string()",
+        1,
+    ),
+    (
         "screener/table.rs",
         "private_cell(Kind::Name(Alias::Core(r.core)),e.core_name.clone()",
         1,

@@ -536,6 +536,22 @@ impl TradeWindowView {
                 | TradeWindowState::Empty(_)
                 | TradeWindowState::Failed(_) => String::new(),
             };
+            let private_venue = self.ticker.is_none()
+                && matches!(
+                    &self.state,
+                    TradeWindowState::Ready {
+                        tick_status: TickStatus::NoRoute,
+                        brand: None,
+                        ..
+                    }
+                )
+                && self
+                    .backend
+                    .read(cx)
+                    .session
+                    .core_venues()
+                    .get(&self.core)
+                    .is_some_and(crate::problem_report::covers::private_venue);
             let caption = match &self.ticker {
                 Some(ticker) => ticker.caption(),
                 None => caption,
@@ -567,7 +583,10 @@ impl TradeWindowView {
                         .bottom(px(moon_chart::TIME_AXIS_H) + design::ui_px(cx, 6.0))
                         .text_size(design::t_body(cx))
                         .text_color(moon(p.text_muted))
-                        .child(caption),
+                        .child(crate::problem_report::covers::covered_if(
+                            private_venue,
+                            caption,
+                        )),
                 )
                 .into_any_element();
         }

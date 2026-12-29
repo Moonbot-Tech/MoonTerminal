@@ -59,6 +59,11 @@ impl gpui::GpuCanvasDriver for Probe {
                 .iter()
                 .any(|r| r.cover == Some(Kind::Name(Alias::Core(7))))
         );
+        assert!(
+            first
+                .iter()
+                .any(|r| r.text == "EX_A" && r.cover == Some(Kind::Whole))
+        );
         assert!(first.iter().any(|r| r.text == "10%" && r.cover.is_none()));
         for setup in ["3x", "cross"] {
             assert!(
@@ -108,8 +113,10 @@ fn collect(ctx: &mut GpuCanvasTextContext<'_>, second: bool) -> anyhow::Result<V
     let mut cfg = ChartLabelsCfg::empty();
     let mut pane = PaneRender::new();
     pane.core = Some(7);
+    pane.private_venue = true;
     let values = [
         (Field::Core, "CORE_A", "CORE_B"),
+        (Field::Venue, "EX_A", "EX_B"),
         (Field::OrderStrategy, "UNIT_11", "UNIT_12"),
         (Field::OpenPnlMoney, "12.11", "12.12"),
         (Field::CoinBalance, "44.71", "44.72"),

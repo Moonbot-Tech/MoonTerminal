@@ -58,6 +58,13 @@ fn collect_press(
     )
 }
 
+impl Snapshot {
+    /// Keep a shared catalogue until both worker-side consumers have received the press.
+    fn history_seed(&self) -> history::Capture {
+        (self.known.clone(), self.keys.clone())
+    }
+}
+
 /// Defer to the end of the event so the initiating panel and its root are readable.
 pub fn begin(press: Press, cx: &mut App) -> Work {
     let (commands, recv) = mpsc::channel();
@@ -70,7 +77,7 @@ pub fn begin(press: Press, cx: &mut App) -> Work {
         let front = press.from;
         let pressed = press.pressed;
         let (windows, snapshot) = collect_press(press, &backend, fps, cx);
-        let ui = ui::Ui::new(backend, cx);
+        let ui = ui::Ui::new(backend, snapshot.history_seed(), cx);
         let failed = send.clone();
         let launch = std::thread::Builder::new()
             .name("problem-report".into())
@@ -186,15 +193,15 @@ fn prepare(
             src.memory = tail;
         }
     }
-    known::include_keys(&mut snapshot.known, std::mem::take(&mut snapshot.keys))?;
-    let _ = attempt(|| known::complete(&mut snapshot.known, &snapshot.markets));
+    let values = std::sync::Arc::make_mut(&mut snapshot.known);
+    known::include_keys(values, std::mem::take(&mut snapshot.keys))?;
+    let _ = attempt(|| known::complete(values, &snapshot.markets));
     if let Some(current) = draft.current
-        && let Some(values) = current()?
+        && let Some(changed) = current()?
     {
-        history::include(&mut snapshot.known, values);
+        history::include(values, changed);
     }
-    let mut cleaner =
-        Cleaner::with_history(snapshot.known.clone(), ui.history.masks.clone()).ok()?;
+    let mut cleaner = Cleaner::with_history(values.clone(), ui.history.masks.clone()).ok()?;
     draft.collect(snapshot, &mut cleaner, retake)?;
     Some(cleaner)
 }

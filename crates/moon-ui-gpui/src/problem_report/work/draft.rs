@@ -87,6 +87,8 @@ pub(super) struct Draft<'a> {
     shots: Vec<ShotBody>,
     snapshot: Option<Snapshot>,
     logs: Vec<LogBlock>,
+    // The collector can return its old prefix again after a mid-collection refresh.
+    refreshed: bool,
     preview: Option<Preview>,
     clean: Option<CleanWords>,
 }
@@ -113,6 +115,7 @@ impl Draft<'_> {
             shots,
             snapshot: None,
             logs: Vec::new(),
+            refreshed: false,
             preview: None,
             clean: None,
         }
@@ -203,11 +206,33 @@ impl Draft<'_> {
         });
         alive?;
         self.snapshot.as_mut()?.input.logs = request;
-        self.logs = collected
+        let blocks = collected
             .and_then(Result::ok)
             .unwrap_or_else(|| unavailable(&sources));
-        self.edits.dirty = true;
+        self.accept_logs(blocks, *cleaner.borrow_mut())?;
         self.drain()
+    }
+
+    /// Recheck returning prefixes as well as the final collection, including rows
+    /// that the collector cleaned before the latest vocabulary change.
+    fn accept_logs(&mut self, blocks: Vec<LogBlock>, cleaner: &mut Cleaner) -> Option<()> {
+        self.logs = blocks;
+        self.edits.dirty = true;
+        if self.refreshed {
+            self.clean_logs(cleaner)?;
+        }
+        Some(())
+    }
+
+    /// Keep timestamps and omission metadata intact. If a cleaned row no longer
+    /// passes inspection, fail the draft instead of publishing inaccurate coverage.
+    fn clean_logs(&mut self, cleaner: &mut Cleaner) -> Option<()> {
+        for block in &mut self.logs {
+            for row in &mut block.records {
+                row.text = compose::clean_record(cleaner, block.source, &row.text)?;
+            }
+        }
+        Some(())
     }
 
     /// A source leaves pending only when its cleaned records have entered this composition.
@@ -219,8 +244,7 @@ impl Draft<'_> {
         capture: &mut Camera<'_>,
     ) -> Option<()> {
         if let Some(blocks) = partial {
-            self.logs = blocks;
-            self.edits.dirty = true;
+            self.accept_logs(blocks, cleaner)?;
         }
         self.progress(cleaner, &sources[self.logs.len()..], capture)
     }
@@ -391,14 +415,17 @@ impl Draft<'_> {
         if !std::mem::take(&mut self.edits.check_words) {
             return Some(());
         }
-        let snap = self.snapshot.as_mut()?;
         if let Some(current) = self.current
             && let Some(changed) = current()?
         {
-            history::include(&mut snap.known, changed);
-            cleaner.refresh(snap.known.clone()).ok()?;
+            let known = std::sync::Arc::make_mut(&mut self.snapshot.as_mut()?.known);
+            history::include(known, changed);
+            cleaner.refresh(known.clone()).ok()?;
+            self.refreshed = true;
+            self.clean_logs(cleaner)?;
             self.edits.dirty = true;
         }
+        let snap = self.snapshot.as_mut()?;
         snap.input.words.clone_from(&self.edits.words);
         let next = compose::clean_words(&snap.input, cleaner);
         if self

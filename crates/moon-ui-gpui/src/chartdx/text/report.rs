@@ -131,9 +131,14 @@ pub(super) fn cursor(label: CursorLabel) -> Option<Kind> {
 }
 
 /// Expanded filter columns, module names and prose can also contain user-supplied names.
-pub(super) fn caption(field: Option<Field>, core: Option<u64>) -> Option<Kind> {
+pub(super) fn caption(
+    field: Option<Field>,
+    core: Option<u64>,
+    private_venue: bool,
+) -> Option<Kind> {
     match field {
         None => Some(Kind::Whole),
+        Some(Field::Venue) => private_venue.then_some(Kind::Whole),
         Some(Field::Core) => Some(core.map_or(Kind::Whole, |id| Kind::Name(Alias::Core(id)))),
         Some(
             Field::OpenPnlMoney
@@ -157,7 +162,6 @@ pub(super) fn caption(field: Option<Field>, core: Option<u64>) -> Option<Kind> {
         Some(
             Field::None
             | Field::Coin
-            | Field::Venue
             | Field::Quote
             | Field::ScaleBadge
             | Field::TimeScaleBadge

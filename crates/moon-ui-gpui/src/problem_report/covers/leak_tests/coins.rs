@@ -5,6 +5,20 @@ use gpui::{AnyElement, App, AppContext, IntoElement, ParentElement, Styled};
 use moon_core::market::SharedScreenerRow;
 use moon_ui::{MoonDataTable, MoonDataTableColumn, MoonDataTableState, MoonPalette};
 
+/// One known ordinal can carry a private DEX suffix. Unknown names can imitate a directory caption.
+#[test]
+fn venue_privacy_follows_the_caption_source() {
+    use crate::problem_report::covers::private_venue;
+    use moon_core::venue::CoreVenue;
+    let known = CoreVenue::identify(3, "", Some("EX_A"));
+    assert!(!private_venue(&known));
+    let dex = CoreVenue::identify(3, "EX_A", None);
+    assert!(private_venue(&dex));
+    let unknown = CoreVenue::identify(255, "", Some("Binance Spot"));
+    assert!(private_venue(&unknown));
+    assert!(!private_venue(&CoreVenue::identify(255, "", None)));
+}
+
 /// Render all account columns even when the user's table has them hidden.
 pub(super) fn row(suffix: char, cx: &mut App) -> AnyElement {
     let cents = if suffix == 'A' { 0.21 } else { 0.22 };
@@ -17,11 +31,20 @@ pub(super) fn row(suffix: char, cx: &mut App) -> AnyElement {
             ..Default::default()
         },
         format!("CORE_{suffix}").into(),
-        Default::default(),
+        crate::screener::entry_venue(&moon_core::venue::CoreVenue::identify(
+            255,
+            "",
+            Some(&format!("EX_{suffix}")),
+        )),
     );
     let cols: Vec<_> = COLS
         .iter()
-        .filter(|col| matches!(col.0, "core" | "pnl" | "session_profit" | "pos"))
+        .filter(|col| {
+            matches!(
+                col.0,
+                "core" | "exchange" | "pnl" | "session_profit" | "pos"
+            )
+        })
         .collect();
     let columns: Vec<_> = cols
         .iter()

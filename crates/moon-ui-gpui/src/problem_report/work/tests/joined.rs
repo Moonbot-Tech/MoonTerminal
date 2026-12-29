@@ -23,7 +23,7 @@ fn start(
     };
     let (_, visible) = ui::inventory(&backend, None, cx);
     let snap = facts::snapshot(press, backend.read(cx), visible, cx);
-    let ui = ui::Ui::new(backend, cx);
+    let ui = ui::Ui::new(backend, snap.history_seed(), cx);
     let (commands, recv) = mpsc::channel();
     let (send, updates) = updates();
     let worker = std::thread::Builder::new()
@@ -171,7 +171,7 @@ fn broken_caption_still_saves_text() {
             };
             let (_, visible) = ui::inventory(&backend, None, cx);
             let snap = facts::snapshot(press, backend.read(cx), visible, cx);
-            let ui = ui::Ui::new(backend, cx);
+            let ui = ui::Ui::new(backend, snap.history_seed(), cx);
             let (commands, recv) = mpsc::channel();
             let (send, updates) = updates();
             let worker = std::thread::Builder::new()

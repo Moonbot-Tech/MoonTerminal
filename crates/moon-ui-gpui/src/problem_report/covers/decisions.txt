@@ -390,7 +390,7 @@ panels/assets/settings.rs wallet_settings_popover popover public-settings
 panels/assets/spot_order.rs dialog_body input root-dialog
 panels/assets/spot_order.rs dialog_body input root-dialog
 panels/assets/spot_order.rs field_row .child(label root-dialog
-panels/assets/table.rs bottom .child(label public-control-label
+panels/assets/table.rs bottom .child(label covered-wire-venue
 panels/assets/table.rs compact_note tip covered-tip
 panels/assets/table.rs core_bar tip covered-tip
 panels/assets/wallets.rs open_transfer_dialog .child(title root-dialog
@@ -450,7 +450,7 @@ panels/core_status/linux.rs open_linux_journal .child(title root-dialog
 panels/core_status/problems.rs action_button .label(label public-control-label
 panels/core_status/servers_view.rs server_name .child(name covered-server-card
 panels/core_status/servers_view.rs server_name input covered-server-card
-panels/core_status/table.rs section_row .child(label public-control-label
+panels/core_status/table.rs section_row .child(label covered-wire-venue
 panels/core_status/update_menu.rs open_update_row_menu keyed-item tracked-popover
 panels/core_status/update_menu.rs open_update_row_menu keyed-item tracked-popover
 panels/core_status/update_menu.rs open_update_row_menu keyed-item tracked-popover
@@ -458,7 +458,7 @@ panels/core_status/update_menu.rs open_update_row_menu menu root-menu
 panels/core_status/update_menu.rs restart_item keyed-item tracked-popover
 panels/core_status/updates_list.rs outcome_cell .child(label public-control-label
 panels/core_status/updates_pane/latest.rs latest_row .child(label public-control-label
-panels/core_status/version_mark.rs version_mark MoonBadge::new(label public-control-label
+panels/core_status/version_mark.rs version_mark MoonBadge::new(label covered-build-tag
 panels/detects/cards.rs core_badge MoonBadge::new(name covered-chip
 panels/detects/cards.rs delta_chip MoonText::new(label public-control-label
 panels/detects/popup.rs slot_dropdown .label(label public-control-label
@@ -545,7 +545,7 @@ screener/settings.rs tick .label(label other-window
 screener/table.rs core_cell .child(label other-window
 screener/table.rs core_cell MoonDataCell::text(label other-window
 screener/table.rs core_cell tip other-window
-screener/table.rs exchange_cell .child(label other-window
+screener/table.rs exchange_cell .child(label covered-wire-venue
 screener/table.rs market_cell .child(label other-window
 screener/table.rs market_cell .child(name other-window
 screener/view.rs choice_rows keyed-item other-window
@@ -718,7 +718,7 @@ shell/quiet_popup.rs quiet_checkbox .label(label tracked-popover
 shell/quiet_popup.rs quiet_schedule_group input tracked-popover
 shell/quiet_popup.rs quiet_schedule_group input tracked-popover
 shell/ticker.rs ticker_popup_layers input covered-search
-shell/workspace/rail_item.rs render_heading .child(label covered-server-heading
+shell/workspace/rail_item.rs render_heading .child(label covered-server-or-wire-venue
 shell/workspace/rail_item.rs render_heading tip covered-tip
 shell/workspace/rail_item.rs render_rail_item .child(name covered-row
 shell/workspace/rail_settings.rs rail_settings_popover popover public-settings

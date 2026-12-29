@@ -225,7 +225,7 @@ fn spans<'a>(
                         && fields.peek().is_some_and(|next| {
                             next.start == text.len() - after.len() && (!keys || next.assignment)
                         });
-                let closed = separated || text[end..].starts_with([')', ']', '}', '»']);
+                let closed = separated || !keys && text[end..].starts_with([')', ']', '}', '»']);
                 if closed && !separated && width > 0 && len > width * 2 {
                     from += width;
                     end -= width;

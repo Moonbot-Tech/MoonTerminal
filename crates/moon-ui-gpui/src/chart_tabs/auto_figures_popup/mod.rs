@@ -293,11 +293,13 @@ fn copy_row<T: FigureSetHost>(
                 let backend = entity.read(app).figure_backend().clone();
                 backend.update(app, |b, bcx| {
                     let mut moved = false;
+                    crate::problem_report::work::remember_settings(b, bcx);
                     for kind in ChartTabKind::ALL {
                         if targets.has(kind) && source != kind.into() {
                             moved |= b.layout.copy_auto_figures(kind, cfg.clone());
                         }
                     }
+                    crate::problem_report::work::remember_settings(b, bcx);
                     if moved {
                         b.layout_dirty = true;
                         bcx.notify();
@@ -323,11 +325,13 @@ fn copy_row<T: FigureSetHost>(
                 backend.update(app, |b, bcx| {
                     let mut moved = false;
                     // Main first: see `ChartTabKind::RESET_ORDER`.
+                    crate::problem_report::work::remember_settings(b, bcx);
                     for kind in ChartTabKind::RESET_ORDER {
                         if targets.has(kind) {
                             moved |= b.layout.reset_auto_figures_default(kind);
                         }
                     }
+                    crate::problem_report::work::remember_settings(b, bcx);
                     if moved {
                         b.layout_dirty = true;
                         bcx.notify();
@@ -481,10 +485,12 @@ fn render_popup<T: FigureSetHost>(
                     (host.figure_backend().clone(), host.figure_set(app))
                 };
                 backend.update(app, |b, bcx| {
+                    crate::problem_report::work::remember_settings(b, bcx);
                     if b.layout.reset_auto_figures_of(set) {
                         b.layout_dirty = true;
                         bcx.notify();
                     }
+                    crate::problem_report::work::remember_settings(b, bcx);
                 });
                 entity.update(app, |host, cx| {
                     host.figure_set_written(cx);

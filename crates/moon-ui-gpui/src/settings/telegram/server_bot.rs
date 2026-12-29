@@ -571,7 +571,9 @@ impl SettingsView {
         ed.chats.close();
         ed.station_access.clear();
         self.backend.update(cx, |b, bcx| {
+            crate::problem_report::work::remember_settings(b, bcx);
             b.station_forgotten(outcome);
+            crate::problem_report::work::remember_settings(b, bcx);
             bcx.notify();
         });
         self.telegram.server.known = self.backend.read(cx).station.known.clone();

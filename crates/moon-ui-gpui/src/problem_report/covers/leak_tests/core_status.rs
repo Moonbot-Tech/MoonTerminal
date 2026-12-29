@@ -24,6 +24,10 @@ pub(super) fn seed(b: &mut crate::Backend, mode: &str, suffix: char) {
         .insert(endpoint.address.to_string(), format!("HOST_{suffix}"));
     let core = b.session.store_mut().core_mut(1).expect("fixture");
     core.endpoint = Some(endpoint);
+    if mode == "updates" {
+        core.server_version = Some(773);
+        core.server_version_suffix = Some(format!("X{suffix}"));
+    }
     if mode == "by-ip" {
         use moon_core::feed::{FeedMsg, LinuxUpdatePhase, LinuxUpdateSeverity, LinuxUpdateState};
         core.apply(FeedMsg::LinuxUpdate(Some(std::sync::Arc::new(

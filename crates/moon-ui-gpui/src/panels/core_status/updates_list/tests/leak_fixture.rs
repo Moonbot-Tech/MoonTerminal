@@ -18,8 +18,29 @@ impl CoreStatusView {
         view.update(cx, |panel, cx| {
             let model = panel.frame_updates(panel.backend.read(cx));
             assert_eq!(model.history.len(), 2);
+            let palette = MoonPalette::active(cx);
+            let tagged = model
+                .shares
+                .iter()
+                .find(|s| s.parts.tag.is_some())
+                .expect("named version");
+            let plain = crate::panels::core_status::presentation::build_parts(Some(774), None);
             moon_ui::v_flex()
                 .size_full()
+                .child(crate::panels::core_status::updates_pane::legend(
+                    &model.shares,
+                    palette,
+                    cx,
+                ))
+                .child(crate::panels::core_status::version_mark::version_mark(
+                    tagged.parts.clone(),
+                    palette,
+                    cx,
+                    true,
+                ))
+                .child(crate::panels::core_status::version_mark::version_mark(
+                    plain, palette, cx, true,
+                ))
                 .child(updates_table(
                     "core-status-updates",
                     model.live_rows.clone(),

@@ -98,7 +98,7 @@ impl Render for HeaderHarness {
             core_header(
                 7,
                 "CORE_A".into(),
-                "Binance Spot".into(),
+                Some(&CoreVenue::identify(3, "", None)),
                 dust_button(7, "BNB"),
                 cx,
             )

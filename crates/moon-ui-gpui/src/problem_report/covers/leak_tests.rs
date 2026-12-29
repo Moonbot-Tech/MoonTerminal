@@ -632,6 +632,11 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>
     }
     if name == "CoinCells" {
         assert!(
+            private.iter().any(|g| g.text.starts_with("EX_")),
+            "missing exchange: {:?}",
+            runs()
+        );
+        assert!(
             here.plates
                 .iter()
                 .any(|p| p.kind == Kind::Name(Alias::Core(7)))
@@ -647,6 +652,24 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>
         );
     }
     if name == "updates" {
+        assert!(
+            private
+                .iter()
+                .any(|g| g.text.contains("7.73") && g.text.contains('X')),
+            "missing named legend: {:?}",
+            runs()
+        );
+        assert!(
+            private.iter().any(|g| matches!(&*g.text, "XA" | "XB")),
+            "missing named badge: {:?}",
+            runs()
+        );
+        assert!(
+            here.glyphs
+                .iter()
+                .any(|g| &*g.text == "7.74" && !here.covers(g)),
+            "plain version hidden"
+        );
         assert!(
             private
                 .iter()

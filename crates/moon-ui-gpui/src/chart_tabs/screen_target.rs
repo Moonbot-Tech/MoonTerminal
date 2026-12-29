@@ -28,18 +28,14 @@ impl super::hosts::ChartHosts {
             .map(|i| i + 1)
     }
 
-    /// A menu identifies its own strip. Otherwise use the visible pointer selection,
-    /// retaining the existing Main/comparison rule for a single strip.
+    /// Resolve the active strip independently of any pressed order line. A single
+    /// strip retains its Main or comparison target without a pointer selection.
     pub(crate) fn report_target(
         &self,
         backend: &crate::Backend,
         window: WindowId,
-        pressed: Option<((CoreId, String), Option<usize>)>,
         cx: &App,
     ) -> Option<((CoreId, String), Option<usize>)> {
-        if pressed.is_some() {
-            return pressed;
-        }
         if self.live().nth(1).is_some() {
             let active = super::active::active_chart(backend, window, cx)?;
             return Some((active.market, self.ordinal(&active.host)));
