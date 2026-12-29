@@ -1,8 +1,10 @@
 //! Marks one run of the terminal leaves for the next one: alive, frozen, crashed, closed.
 
 mod crash;
+mod opening;
 mod record;
 mod verdict;
+pub use opening::PendingReport;
 pub use verdict::{Assessment, Kind, Verdict, newest_unseen, verdict};
 
 use std::collections::BTreeSet;
@@ -59,7 +61,7 @@ pub(super) fn capture_logging(run: &mut RunRecord) {
 }
 
 /// An independent crash header can survive damage to both run slots.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct PreviousRun {
     pub id: String,
     pub run: Option<RunRecord>,
@@ -104,16 +106,6 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
             PreviousRun { id, run, crash }
         })
         .collect())
-}
-
-/// Read under the instance lock. Judge before pruning so a run lost to retention still counts today.
-pub fn review_previous(now: i64) -> io::Result<Vec<PreviousRun>> {
-    let dir = paths::runs_dir();
-    let runs = previous_runs(&dir)?;
-    for id in verdict::expired(&runs, now) {
-        remove_pair(&dir, id);
-    }
-    Ok(runs)
 }
 
 /// Never strand a survived panic without the run that proves recovery.
@@ -272,15 +264,52 @@ pub struct LogInterval {
     from: i64,
 }
 
-/// Store the sanitized filename label. The daily prefix is chosen by the rotating writer.
+/// The feed has constructed its lazy writer but has not written a single row yet.
+/// A core's calendar can be one date either side of the terminal's UTC date.
+fn log_prefixes(dir: &Path, file: &str, now: i64) -> Vec<(String, u64)> {
+    [-DAY, 0, DAY]
+        .into_iter()
+        .filter_map(|delta| {
+            let date = crate::applog::split_unix_ms(now.saturating_add(delta)).0;
+            let name = crate::applog::file_name(&date, file);
+            let bytes = match dir.join(&name).symlink_metadata() {
+                Ok(meta) if meta.is_file() => meta.len(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+                _ => return None,
+            };
+            Some((prefix_key(&name), bytes))
+        })
+        .collect()
+}
+
+/// Match the case folding used by writer ownership on the host filesystem.
+pub(crate) fn prefix_key(name: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        name.to_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// A writer may have started between reading the run index and opening the log snapshot.
+pub(crate) fn live_prefix(id: &str, name: &str) -> Option<u64> {
+    let current = CURRENT.get().filter(|c| c.crash.native_file().0 == id)?;
+    current.facts.lock().ok()?.prefixes.get(name).copied()
+}
+
+/// Keep the first boundary across reconnects. Never hold the facts lock over disk I/O.
 pub fn note_log_file(uid: u64, label: &str) -> Option<LogInterval> {
     let current = CURRENT.get()?;
     let file = crate::applog::sanitize_label(label);
-    let from = current
-        .facts
-        .lock()
-        .ok()?
-        .open_log(uid, file, now_unix_ms_i64());
+    let now = now_unix_ms_i64();
+    let prefixes = log_prefixes(&paths::logs_dir_no_create(), &file, now);
+    let mut facts = current.facts.lock().ok()?;
+    for (name, bytes) in prefixes {
+        if facts.prefixes.len() < 3 * 1024 {
+            facts.prefixes.entry(name).or_insert(bytes);
+        }
+    }
+    let from = facts.open_log(uid, file, now);
     LOG_REVISION.fetch_add(1, Ordering::Release);
     Some(LogInterval { uid, from })
 }

@@ -2,9 +2,11 @@
 
 use super::{
     model::Press,
+    startup::Guard,
     state::{Draft, Outcome, State},
     view::Report,
 };
+use crate::diagnostics::watchdog;
 use crate::window::windowing;
 use gpui::*;
 use moon_core::problem_report::input::Origin;
@@ -20,6 +22,7 @@ struct Slot {
     session: Option<Session>,
     handle: Option<AnyWindowHandle>,
     opening: bool,
+    guard: Option<Rc<Guard>>,
     deadline: Option<std::time::Instant>,
     owner: Option<AnyWindowHandle>,
     receipt: Option<(i64, u64)>,
@@ -69,6 +72,7 @@ impl Slot {
 
     /// Drop copied drafts on close. A native close and Escape have identical semantics.
     fn closed(&mut self) {
+        Guard::unmount(&mut self.guard);
         self.handle = None;
         self.opening = false;
         self.deadline = None;
@@ -186,15 +190,50 @@ fn open_local(
             cx.global_mut::<Slot>().session = Some(Rc::new(RefCell::new(State::new(draft))));
         }
     }
+    show(
+        automatic,
+        (!resume).then(|| start + Duration::from_millis(250)),
+        window,
+        cx,
+        watchdog::send_report,
+        open_native,
+    );
+}
+
+/// Keep the same guard lifecycle for a reused editor and a new native window.
+fn show(
+    automatic: bool,
+    deadline: Option<std::time::Instant>,
+    window: &mut Window,
+    cx: &mut App,
+    send: impl Fn(watchdog::ReportAction) + 'static,
+    create: impl FnOnce(
+        Session,
+        Bounds<Pixels>,
+        AnyWindowHandle,
+        Option<DisplayId>,
+        &mut App,
+    ) -> Option<AnyWindowHandle>
+    + 'static,
+) {
     let slot = cx.global_mut::<Slot>();
+    if automatic {
+        slot.guard = Some(Guard::new(send));
+    }
     if let Some(handle) = slot.handle {
-        let _ = handle.update(cx, |_, window, _| {
+        let refreshed = handle.update(cx, |_, window, cx| {
             window.activate_window();
             window.refresh();
+            if automatic && let Some(guard) = cx.global::<Slot>().guard.clone() {
+                guard.opened(window, cx);
+            }
         });
+        if automatic && refreshed.is_err() {
+            Guard::unmount(&mut cx.global_mut::<Slot>().guard);
+        }
         return;
     }
-    slot.deadline = (!resume).then(|| start + Duration::from_millis(250));
+    slot.deadline = deadline;
     slot.owner = Some(window.window_handle());
     if slot.opening {
         return;
@@ -232,37 +271,57 @@ fn open_local(
                 .await;
         }
         cx.update(|cx| {
-            let mut opts = windowing::tool_window_options(
-                t!("problem_report.title").to_string(),
-                WindowBounds::Windowed(bounds),
-                None,
-                Some(owner),
-            );
-            opts.display_id = display;
-            opts.is_resizable = false;
-            let opened = cx.open_window(opts, move |window, cx| {
-                #[cfg(windows)]
-                windowing::configure_dwm_window(window);
-                windowing::configure_shell_clear_color(window, cx);
-                let view = cx.new(|cx| Report::new(session, window, cx));
-                cx.new(|cx| {
-                    windowing::frame(
-                        Root::new(view, window, cx).background_policy(MoonBackgroundPolicy::Opaque),
-                    )
-                })
-            });
+            let opened = create(session, bounds, owner, display, cx);
             let slot = cx.global_mut::<Slot>();
             slot.opening = false;
-            match opened {
-                Ok(handle) => slot.handle = Some(handle.into()),
-                Err(_) => {
-                    log::warn!("problem_report window unavailable");
-                    cx.refresh_windows();
+            slot.handle = opened;
+            if let Some(handle) = opened {
+                if let Some(guard) = slot.guard.clone()
+                    && handle
+                        .update(cx, |_, window, cx| guard.opened(window, cx))
+                        .is_err()
+                {
+                    Guard::unmount(&mut cx.global_mut::<Slot>().guard);
                 }
+            } else {
+                Guard::unmount(&mut slot.guard);
+                log::warn!("problem_report window unavailable");
+                cx.refresh_windows();
             }
         });
     })
     .detach();
+}
+
+/// Only the native editor needs shell styling and a localized title.
+fn open_native(
+    session: Session,
+    bounds: Bounds<Pixels>,
+    owner: AnyWindowHandle,
+    display: Option<DisplayId>,
+    cx: &mut App,
+) -> Option<AnyWindowHandle> {
+    let mut opts = windowing::tool_window_options(
+        t!("problem_report.title").to_string(),
+        WindowBounds::Windowed(bounds),
+        None,
+        Some(owner),
+    );
+    opts.display_id = display;
+    opts.is_resizable = false;
+    cx.open_window(opts, move |window, cx| {
+        #[cfg(windows)]
+        windowing::configure_dwm_window(window);
+        windowing::configure_shell_clear_color(window, cx);
+        let view = cx.new(|cx| Report::new(session, window, cx));
+        cx.new(|cx| {
+            windowing::frame(
+                Root::new(view, window, cx).background_policy(MoonBackgroundPolicy::Opaque),
+            )
+        })
+    })
+    .ok()
+    .map(Into::into)
 }
 
 /// Coalesce slow ownership probes and only apply the answer to the receipt that was queried.
@@ -339,6 +398,26 @@ fn restart(
     draft
 }
 
+/// A draft may already have completed while waiting for the native window.
+fn poll_draft(
+    session: &Session,
+    guard: Option<Rc<Guard>>,
+    mut changed: impl FnMut(Option<super::state::Delivery>, &Draft),
+) {
+    let mut state = session.borrow_mut();
+    let d = &mut state.draft;
+    while let Some(update) = d.receive() {
+        let delivery = d.update(update);
+        changed(delivery, d);
+    }
+    if d.automatic
+        && let Some(guard) = guard
+        && d.ready()
+    {
+        guard.complete();
+    }
+}
+
 /// Publish a whole saved revision off the UI thread, then attach the receipt to that revision.
 impl Report {
     /// A failed collector is never resumed. Retry through a surviving owner or another shell.
@@ -391,14 +470,16 @@ impl Report {
                             last = std::time::Instant::now();
                             check(cx);
                         }
-                        let mut state = this.session.borrow_mut();
-                        let d = &mut state.draft;
-                        while let Some(update) = d.receive() {
-                            if let Some(delivery) = d.update(update) {
-                                Self::publish(delivery, d.work.commands.clone(), window, cx);
-                            }
-                            cx.notify();
-                        }
+                        poll_draft(
+                            &this.session,
+                            cx.global::<Slot>().guard.clone(),
+                            |delivery, d| {
+                                if let Some(delivery) = delivery {
+                                    Self::publish(delivery, d.work.commands.clone(), window, cx);
+                                }
+                                cx.notify();
+                            },
+                        );
                     })
                     .is_err()
                 {

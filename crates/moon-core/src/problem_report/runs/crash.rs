@@ -53,6 +53,8 @@ pub fn catching() -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Incident {
     pub at: i64,
+    /// Acknowledgement in the independent crash file when both run slots were lost.
+    pub seen: bool,
     pub caught: bool,
     pub returned: bool,
     pub aborted: bool,
@@ -307,6 +309,12 @@ impl PanicWriter {
     }
 }
 
+/// Append a complete, run-bound receipt without inventing heartbeat or logging facts.
+pub(super) fn mark_seen(mut file: File, id: &str) -> io::Result<()> {
+    writeln!(file, "\nseen={id}")?;
+    file.sync_data()
+}
+
 /// Read complete lines only. A torn last field cannot consume the earlier evidence.
 pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
     let mut bytes = Vec::new();
@@ -383,6 +391,11 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
                 "frame" if event.frames.len() < 64 => event.frames.push(value.into()),
                 _ => {}
             }
+        }
+    }
+    if bytes.ends_with(format!("\nseen={id}\n").as_bytes()) {
+        for event in record.native.iter_mut().chain(&mut record.panics) {
+            event.seen = true;
         }
     }
     record.panics.sort_by_key(|event| event.sequence);

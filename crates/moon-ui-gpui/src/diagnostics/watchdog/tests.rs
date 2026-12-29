@@ -1,6 +1,78 @@
 //! Synthetic UI and service clocks avoid wall-clock timing assumptions.
 
 use super::state::{Changes, Monitor, Ticks, Time, Update};
+use super::{Offer, Origin, Report, ReportAction, ReportOwner};
+
+/// Reject preparing twice without disarming the previous attempt.
+#[derive(Default)]
+struct Owner {
+    armed: bool,
+    painted: Option<i64>,
+}
+
+impl ReportOwner<i64> for Owner {
+    /// The timestamp identifies the original offer through every retry.
+    fn prepare(&mut self, at: &i64) -> std::io::Result<Origin> {
+        assert!(!self.armed);
+        self.armed = true;
+        Ok(Origin::Crash { at: *at })
+    }
+
+    /// Late presentation must still reach the owner after release.
+    fn paint(&mut self, at: &i64) -> std::io::Result<()> {
+        assert!(self.painted.replace(*at).is_none());
+        Ok(())
+    }
+
+    /// Disarming alone never paints.
+    fn release(&mut self) -> std::io::Result<()> {
+        self.armed = false;
+        Ok(())
+    }
+}
+
+/// Losing a host must reissue Pending on the same channel and retain a late receipt.
+#[test]
+fn deferred_offer_replies_again_and_accepts_a_late_paint() {
+    let (reply, responses) = std::sync::mpsc::channel();
+    let offer = Offer { report: 17, reply };
+    let mut owner = Owner::default();
+    for attempt in 0..3 {
+        assert!(offer.handle(&mut owner, ReportAction::Prepare));
+        assert!(owner.armed);
+        assert!(
+            matches!(responses.try_recv(), Ok(Report::Ready(origin)) if matches!(*origin, Origin::Crash { at: 17 }))
+        );
+        if attempt < 2 {
+            assert!(offer.handle(&mut owner, ReportAction::Defer));
+            assert!(!owner.armed && owner.painted.is_none());
+            assert!(matches!(responses.try_recv(), Ok(Report::Pending)));
+        }
+    }
+    assert!(offer.handle(&mut owner, ReportAction::Timeout));
+    assert!(!owner.armed && owner.painted.is_none());
+    assert!(responses.try_recv().is_err());
+    assert!(offer.handle(&mut owner, ReportAction::Painted));
+    assert_eq!(owner.painted, Some(17));
+    assert!(!offer.handle(&mut owner, ReportAction::Release));
+    assert!(responses.try_recv().is_err());
+}
+
+/// A secondary launch and repeated group restores cannot claim the primary's report.
+#[test]
+fn only_the_lock_owner_can_take_the_review_once() {
+    let (send, reports) = std::sync::mpsc::channel();
+    let service = super::Service {
+        thread: std::thread::current(),
+        requests: std::sync::mpsc::channel().0,
+        reports: std::sync::Mutex::new(Some(reports)),
+    };
+    assert!(send.send(super::Report::Pending).is_ok());
+    assert!(service.take_reports(false).is_none());
+    let owner = service.take_reports(true).unwrap();
+    assert!(matches!(owner.try_recv(), Ok(super::Report::Pending)));
+    assert!(service.take_reports(true).is_none());
+}
 
 /// Poll independently of the stamp producer.
 fn tick(m: &mut Monitor, ticks: &Ticks, now: i64, writing: i64, hung: bool) -> Update {

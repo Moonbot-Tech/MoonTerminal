@@ -139,6 +139,14 @@ feature — a row in the map, a new user word — a row in the dictionary.
 
 ## Feature map by area
 
+**Report a problem** opens a separate window from the status bar, the report hotkey,
+a trade, an order's menu or a core fault. Add a description, choose the covered pictures
+and preview the Russian text file with its recent logs. Copy the files and paste them
+into chat yourself. On Linux, show the file and drag it into chat. Nothing is sent automatically.
+After a crash or a freeze that lasted until the process stopped, the next launch offers
+the report once, without a picture. A picture taken now shows the new session.
+Manual reports include the last crash for 24 hours, even after the window was closed.
+
 **Workspaces**: Classic and Auto (AUTO mode — an overview of Auto cores:
 core rail grouped by exchange and, when switched on, by server above that, their own panels,
 problem cores highlighted); a core can be shown in both modes or in one (Settings → Connections →

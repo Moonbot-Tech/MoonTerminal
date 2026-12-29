@@ -1,6 +1,137 @@
-//! Placement checks for short and offset displays.
+//! Window lifecycle and placement checks for short and offset displays.
 use super::{Draft, Origin, Press, Slot, front, place, restart};
+use crate::diagnostics::watchdog::ReportAction;
+use crate::problem_report::model::{self, Preview, Update, Work};
 use gpui::{Bounds, TestAppContext, point, px, size};
+use std::sync::mpsc;
+
+/// Only the native window factory and the two ends of the worker are synthetic.
+fn automatic_window(
+    cx: &mut TestAppContext,
+    fail: bool,
+    reuse: bool,
+) -> (
+    gpui::VisualTestContext,
+    model::Publisher,
+    mpsc::Receiver<ReportAction>,
+) {
+    let host = cx.add_window(|_, _| gpui::Empty);
+    let editor = cx.add_window(|_, _| gpui::Empty);
+    let (send, messages) = mpsc::channel();
+    let (worker, updates) = model::updates();
+    let draft = Draft::new(
+        1,
+        None,
+        true,
+        Work {
+            commands: mpsc::channel().0,
+            updates,
+        },
+    );
+    let mut caller = gpui::VisualTestContext::from_window(host.into(), cx);
+    caller.update(|window, app| {
+        app.set_global(Slot {
+            session: Some(std::rc::Rc::new(std::cell::RefCell::new(
+                super::State::new(draft),
+            ))),
+            handle: reuse.then_some(editor.into()),
+            ..Default::default()
+        });
+        super::show(
+            true,
+            None,
+            window,
+            app,
+            move |action| send.send(action).unwrap(),
+            move |_, _, _, _, _| {
+                assert!(!reuse);
+                (!fail).then_some(editor.into())
+            },
+        );
+    });
+    caller.run_until_parked();
+    (
+        gpui::VisualTestContext::from_window(editor.into(), cx),
+        worker,
+        messages,
+    )
+}
+
+/// A failed native open must retire its offer even though no view exists to close.
+#[gpui::test]
+fn failed_open_releases_without_paint(cx: &mut TestAppContext) {
+    let (_, _worker, messages) = automatic_window(cx, true, false);
+    assert_eq!(
+        messages.try_iter().collect::<Vec<_>>(),
+        [ReportAction::Release]
+    );
+}
+
+/// Closing between frames cancels a queued acknowledgement even after a timeout.
+#[gpui::test]
+fn slot_close_cancels_the_second_frame(cx: &mut TestAppContext) {
+    for late in [false, true] {
+        let (mut editor, _worker, messages) = automatic_window(cx, false, false);
+        editor.simulate_frame();
+        if late {
+            editor
+                .executor()
+                .advance_clock(std::time::Duration::from_secs(30));
+            editor.run_until_parked();
+            assert_eq!(messages.try_recv().unwrap(), ReportAction::Timeout);
+        }
+        assert!(messages.try_recv().is_err());
+        cx.update(|app| app.global_mut::<Slot>().closed());
+        editor.simulate_frame();
+        assert_eq!(
+            messages.try_iter().collect::<Vec<_>>(),
+            [ReportAction::Release]
+        );
+    }
+}
+
+/// Removing either attachment or the completion hook strands a real automatic draft.
+#[gpui::test]
+fn automatic_window_waits_for_a_complete_draft(cx: &mut TestAppContext) {
+    for reuse in [false, true] {
+        let (mut editor, worker, messages) = automatic_window(cx, false, reuse);
+        editor.simulate_frame();
+        assert!(messages.try_recv().is_err());
+        editor.simulate_frame();
+        assert_eq!(messages.try_recv().unwrap(), ReportAction::Painted);
+        let poll = || {
+            cx.update(|app| {
+                let slot = app.global::<Slot>();
+                super::poll_draft(
+                    slot.session.as_ref().unwrap(),
+                    slot.guard.clone(),
+                    |_, _| {},
+                );
+            })
+        };
+        worker.send(Update::Offers(0, vec![], vec![])).unwrap();
+        poll();
+        assert!(messages.try_recv().is_err());
+        worker
+            .send(Update::Preview(
+                0,
+                Preview {
+                    file_name: "report.txt".into(),
+                    cores_total: 0,
+                    cores_done: 0,
+                    text: "complete".into(),
+                    sections: std::sync::Arc::from([]),
+                    pending: vec![],
+                    incomplete: vec![],
+                },
+            ))
+            .unwrap();
+        poll();
+        assert_eq!(messages.try_recv().unwrap(), ReportAction::Release);
+        cx.update(|app| app.global_mut::<Slot>().closed());
+        assert!(messages.try_recv().is_err());
+    }
+}
 
 /// A high zoom must not put the bottom action below the status bar on a secondary display.
 #[test]

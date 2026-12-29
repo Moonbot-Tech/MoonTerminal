@@ -3,7 +3,6 @@ use moon_core::{
     config::paths,
     db::{self, ReportAxis, ReportAxisLoad},
     problem_report::{
-        crash_text::Platform,
         freezes,
         input::*,
         logs::LogRequest,
@@ -58,26 +57,52 @@ pub(super) fn runs(i: &mut ReportInput, seen: &mut HashSet<u64>) {
     let Ok(entries) = runs::previous_runs(&paths::runs_dir()) else {
         return;
     };
+    apply_runs(i, seen, entries, id, live.as_ref(), old);
+}
+
+/// Acknowledgements affect opening alone. A running process cannot yet have died from a panic.
+fn apply_runs(
+    i: &mut ReportInput,
+    seen: &mut HashSet<u64>,
+    entries: Vec<runs::PreviousRun>,
+    id: Option<&str>,
+    live: Option<&runs::Facts>,
+    old: bool,
+) {
+    let now = i.pressed_at;
+    let recent = |at| (0..86_400_000).contains(&now.saturating_sub(at));
     let mut latest = None;
-    let mut count = 0;
+    let mut count = Some(0);
     for pair in entries {
-        let result = runs::verdict(pair.run.as_ref(), pair.crash.as_ref());
+        let result = pair.assessment();
+        if pair.run.is_none()
+            && result.verdict == Verdict::None
+            && let Some(event) = result.unresolved.iter().rev().find(|p| recent(p.at))
+        {
+            count = None;
+            if !old {
+                i.unknown_panics.push(event.clone());
+            }
+        }
         let attached = match &i.origin {
             Origin::Frozen { run, .. } => run.id == pair.id,
             Origin::AttachedCrash { facts, .. } => facts.crash.id == pair.id,
             Origin::Crash { at } => result.verdict == Verdict::Crash { at: *at },
             _ => id == Some(pair.id.as_str()),
         };
+        if attached || !old {
+            i.survived_panics.extend(
+                result
+                    .survived
+                    .into_iter()
+                    .filter(|p| p.at <= i.logs.until_utc_ms && (attached || recent(p.at))),
+            );
+        }
         if attached {
-            i.survived_panics = result
-                .survived
-                .into_iter()
-                .filter(|p| p.at <= i.logs.until_utc_ms)
-                .collect();
             let facts = if old {
                 pair.run.as_ref().map(|r| &r.facts)
             } else {
-                live.as_ref()
+                live
             };
             for fact in facts.into_iter().flat_map(|f| &f.entries) {
                 match *fact {
@@ -91,34 +116,18 @@ pub(super) fn runs(i: &mut ReportInput, seen: &mut HashSet<u64>) {
                 }
             }
         }
-        if let Verdict::Crash { at } = result.verdict
-            && (0..86_400_000).contains(&now.saturating_sub(at))
-            && let Some(crash) = pair.crash
+        if id != Some(pair.id.as_str())
+            && let Verdict::Crash { at } = result.verdict
+            && recent(at)
         {
-            count += 1;
+            count = count.map(|n| n + 1);
             if latest.is_none_or(|t| t < at) {
                 latest = Some(at);
-                i.last_crash = Some(CrashFacts {
-                    crash,
-                    run: pair.run,
-                    platform: if cfg!(windows) {
-                        Platform::Windows
-                    } else {
-                        Platform::Posix
-                    },
-                    posix_system: if cfg!(target_os = "macos") {
-                        Some(PosixSystem::MacOs)
-                    } else if cfg!(target_os = "linux") {
-                        Some(PosixSystem::Linux)
-                    } else {
-                        None
-                    },
-                    main_thread: None,
-                });
+                i.last_crash = pair.into_crash_facts();
             }
         }
     }
-    i.system.crashes_in_day = Some(count);
+    i.system.crashes_in_day = count;
 }
 
 #[cfg(test)]

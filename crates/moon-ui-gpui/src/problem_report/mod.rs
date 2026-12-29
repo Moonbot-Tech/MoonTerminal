@@ -9,6 +9,7 @@ pub mod frame;
 mod known;
 pub mod model;
 mod picture;
+pub(crate) mod startup;
 mod state;
 mod view;
 mod window;

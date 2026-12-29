@@ -226,7 +226,7 @@ impl Draft {
     }
 
     /// Wait for both halves of the draft, regardless of arrival order.
-    fn ready(&self) -> bool {
+    pub(super) fn ready(&self) -> bool {
         self.offered
             && !self.retaking
             && self.deferred_words.is_none()

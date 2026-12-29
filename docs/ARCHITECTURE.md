@@ -2449,6 +2449,36 @@ The terminal uses its own header and borderless/CSD behaviour. Check separately:
 - Linux X11/Wayland: no second system header, Secret Service for encrypted config,
   surface/present stability.
 
+## Problem reports
+
+`moon-ui-gpui::problem_report` routes the status bar, hotkey, trade, order and core fault
+entries to one non-modal window. The press fixes the subject and collection time. The
+draft worker gathers evidence and prepares the preview and clipboard files. Only eligible
+terminal windows can supply pictures. Opaque covers replace private regions before a
+picture is offered. A retake changes the picture's time and leaves the incident intact.
+
+`moon_core::problem_report` cleans and composes one Russian text file (up to 3 MB)
+and stores it with the selected PNGs in `paths::reports_dir()`. In terminal log messages
+put private names inside their typed labels, such as `core 19 «name»`, `strat 55 «name»`,
+`group «name»` and `preset «name»`. The cleaner replaces a whole label, preserving numeric
+references. Unlabelled builds and the command log are excluded.
+
+The primary instance's watchdog owns `<start>-<pid>.run` in `paths::runs_dir()`. Two checksummed
+slots reference rotating pages of observations. Panic and native handlers write independent
+`.crash` evidence. Startup reviews those pairs off the UI thread. The first visible group
+hosts a centred offer for the newest unseen incident within 24 hours. Historical logs end
+at the fatal record or the frozen run's last watchdog tick. A restarting feed records
+the dated file's byte length before appending, so a slow core clock cannot move new rows
+into the earlier run. In-memory tails belong to the live run only.
+
+The watchdog syncs `opening_report` before opening. Losing the host returns the offer
+to the tray without a guard. First paint records the acknowledged incident time in
+the current run and sets `seen` on the old incidents, appending a receipt to `.crash`
+when the run slots are lost. The guard covers first paint and the first complete draft,
+with release on close, failed open or a 30-second limit even on a hidden display.
+Release alone acknowledges nothing. An orphan panic without a native fault or abort
+appears as an unknown outcome in manual reports.
+
 ## Local development
 
 Public `Cargo.toml` files keep git dependencies on `Moonbot-Tech/MoonUI` `branch = "master"`.

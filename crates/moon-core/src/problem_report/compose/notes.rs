@@ -449,6 +449,15 @@ pub(super) fn render(
             format!("ещё {}", freezes.len() - 3)
         });
     }
+    for event in &input.unknown_panics {
+        out.push("!", "Терминал", || {
+            format!(
+                "паника {}, исход неизвестен, {}",
+                moment(event.at, click),
+                quote(cleaner, event.text.as_deref())
+            )
+        });
+    }
     for event in &input.survived_panics {
         out.push("!", "Терминал", || {
             format!(

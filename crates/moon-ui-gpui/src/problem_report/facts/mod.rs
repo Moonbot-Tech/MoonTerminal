@@ -305,6 +305,7 @@ pub(super) fn snapshot(press: Press, b: &Backend, mut visible: Visible, cx: &App
             freezes: Vec::new(),
             memory: Vec::new(),
             survived_panics: Vec::new(),
+            unknown_panics: Vec::new(),
             last_crash: None,
         },
     }

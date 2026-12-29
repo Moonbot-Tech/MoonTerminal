@@ -31,6 +31,7 @@ pub(crate) fn input(words: String) -> ReportInput {
         freezes: vec![],
         memory: vec![],
         survived_panics: vec![],
+        unknown_panics: vec![],
         last_crash: None,
         logs: LogRequest::ending_at(0, &Verdict::None),
     }

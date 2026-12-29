@@ -81,65 +81,136 @@ pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessme
 }
 
 /// Ignore future timestamps as well as expired evidence.
-fn recent(when: i64, now: i64, window: i64) -> bool {
+pub(super) fn recent(when: i64, now: i64, window: i64) -> bool {
     (0..window).contains(&now.saturating_sub(when))
+}
+
+impl PreviousRun {
+    /// A panic alone cannot establish death when the recovery checkpoints are lost.
+    pub fn assessment(&self) -> Assessment {
+        let mut result = verdict(self.run.as_ref(), self.crash.as_ref());
+        if self.run.is_none()
+            && result.kind == Some(Kind::Panic)
+            && !result.fatal.as_ref().is_some_and(|p| p.aborted)
+        {
+            result.verdict = Verdict::None;
+            result.kind = None;
+            result.fatal = None;
+        }
+        result
+    }
+
+    /// Orphans carry their launch time in the validated basename.
+    pub(super) fn start(&self) -> Option<i64> {
+        self.run
+            .as_ref()
+            .map(|r| r.start)
+            .or_else(|| self.id.split_once('-')?.0.parse().ok())
+    }
+}
+
+impl Verdict {
+    /// A freeze is dated by the final watchdog tick, even across a long weekend.
+    pub(super) fn end(&self) -> Option<i64> {
+        match *self {
+            Self::None => None,
+            Self::Crash { at } => Some(at),
+            Self::Frozen { last_alive, .. } => Some(last_alive),
+        }
+    }
+}
+
+/// Keep one fallback receipt alive even when old run files were read-only.
+fn receipt(runs: &[PreviousRun], now: i64) -> Option<(i64, &RunRecord)> {
+    runs.iter()
+        .filter_map(|pair| {
+            let run = pair.run.as_ref()?;
+            let at = run.facts.acknowledged_through?;
+            (run.start <= now && recent(at, now, DAY)).then_some((at, run))
+        })
+        .max_by_key(|(at, run)| (*at, run.start))
+}
+
+/// The same eligibility rule selects both the window and the earlier incidents it covers.
+pub(super) fn unseen(
+    runs: &[PreviousRun],
+    now: i64,
+) -> impl Iterator<Item = (i64, &PreviousRun, Assessment)> {
+    let acknowledged = receipt(runs, now);
+    runs.iter()
+        .filter(|r| !r.run.as_ref().is_some_and(|r| r.seen))
+        .filter_map(move |pair| {
+            let result = pair.assessment();
+            let at = result.verdict.end()?;
+            if acknowledged.is_some_and(|(through, owner)| {
+                at <= through && pair.start().is_some_and(|start| start < owner.start)
+            }) {
+                return None;
+            }
+            (!result.opening_report
+                && !result.fatal.as_ref().is_some_and(|p| p.seen)
+                && recent(at, now, DAY))
+            .then_some((at, pair, result))
+        })
 }
 
 /// Search all launches, skipping incidents that would re-open a crashing report.
 pub fn newest_unseen(runs: &[PreviousRun], now: i64) -> Option<(&PreviousRun, Assessment)> {
-    runs.iter()
-        .filter(|r| !r.run.as_ref().is_some_and(|r| r.seen))
-        .filter_map(|pair| {
-            let result = verdict(pair.run.as_ref(), pair.crash.as_ref());
-            let at = match result.verdict {
-                Verdict::None => return None,
-                Verdict::Crash { at } => at,
-                Verdict::Frozen { last_alive, .. } => last_alive,
-            };
-            (!result.opening_report && recent(at, now, DAY)).then_some((at, pair, result))
-        })
+    unseen(runs, now)
         .max_by_key(|(at, _, _)| *at)
         .map(|(_, pair, result)| (pair, result))
 }
 
-/// Keep all activity in the last hour, plus up to five extra recent crashes beyond the newest twenty.
+/// Keep the usual twenty launches and recent hour, then at most twenty extra
+/// pending incidents, five acknowledged crashes and the latest fallback receipt.
 pub(super) fn expired(runs: &[PreviousRun], now: i64) -> Vec<&str> {
-    let mut by_start = runs.iter().collect::<Vec<_>>();
-    by_start.sort_by_key(|r| {
-        std::cmp::Reverse(
-            r.run
-                .as_ref()
-                .map(|r| r.start)
-                .or_else(|| r.id.split_once('-')?.0.parse().ok()),
-        )
-    });
+    let mut removed = Vec::new();
+    let mut by_start = Vec::new();
+    for pair in runs {
+        if pair.start().is_some_and(|s| s.saturating_sub(now) > DAY) {
+            removed.push(pair.id.as_str());
+        } else {
+            by_start.push(pair);
+        }
+    }
+    by_start.sort_by_key(|r| std::cmp::Reverse(r.start()));
+    let acknowledged = receipt(runs, now);
+    let mut pending = Vec::new();
     let mut extra = 0;
-    by_start
-        .into_iter()
-        .skip(20)
-        .filter_map(|pair| {
-            let result = verdict(pair.run.as_ref(), pair.crash.as_ref());
-            if pair
+    for pair in by_start.into_iter().skip(20) {
+        let result = pair.assessment();
+        let end = result.verdict.end();
+        if acknowledged.is_some_and(|(_, owner)| owner.id == pair.id)
+            || pair
                 .run
                 .as_ref()
                 .map(|r| r.last_alive)
-                .or_else(|| pair.id.split_once('-')?.0.parse().ok())
+                .or_else(|| pair.start())
                 .is_some_and(|at| recent(at, now, HOUR))
-            {
-                return None;
+            || end.is_some_and(|at| recent(at, now, HOUR))
+        {
+            continue;
+        }
+        if let Some(at) = end.filter(|at| recent(*at, now, DAY)) {
+            let seen = pair.run.as_ref().is_some_and(|r| r.seen)
+                || result.fatal.as_ref().is_some_and(|p| p.seen)
+                || acknowledged.is_some_and(|(through, owner)| {
+                    at <= through && pair.start().is_some_and(|s| s < owner.start)
+                });
+            if !seen {
+                pending.push((at, pair.id.as_str()));
+                continue;
             }
-            if let Verdict::Crash { at } = result.verdict {
-                if recent(at, now, HOUR) {
-                    return None;
-                }
-                if recent(at, now, DAY) && extra < 5 {
-                    extra += 1;
-                    return None;
-                }
+            if matches!(result.verdict, Verdict::Crash { .. }) && extra < 5 {
+                extra += 1;
+                continue;
             }
-            Some(pair.id.as_str())
-        })
-        .collect()
+        }
+        removed.push(pair.id.as_str());
+    }
+    pending.sort_unstable_by_key(|(at, _)| std::cmp::Reverse(*at));
+    removed.extend(pending.into_iter().skip(20).map(|(_, id)| id));
+    removed
 }
 
 #[cfg(test)]

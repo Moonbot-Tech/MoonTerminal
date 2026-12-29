@@ -26,6 +26,8 @@ pub struct ReportInput {
     pub freezes: Vec<Freeze>,
     pub memory: Vec<MemorySample>,
     pub survived_panics: Vec<Incident>,
+    /// The crash hook ran, but no readable heartbeat proves what happened afterwards.
+    pub unknown_panics: Vec<Incident>,
     /// Most recent crash, independent of which incident opened the report.
     pub last_crash: Option<CrashFacts>,
     pub logs: LogRequest,

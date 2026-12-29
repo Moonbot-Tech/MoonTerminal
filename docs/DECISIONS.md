@@ -15,6 +15,7 @@
 | Strategy edits, copying, Start, detects or alerts | [Strategy identity and permission](decisions/strategies.md) → [delivery on screen](decisions/market.md) and [by chat](decisions/channels.md) |
 | Report, totals, clock or missing trade | [Recording and valuation](decisions/reports.md) → [replay inputs](decisions/research.md) and [when a change becomes visible](decisions/runtime.md) |
 | Tuner, Backtest, recording cost or deletion | [Who still needs the data](decisions/research.md) → [report history](decisions/reports.md) → [desktop and Station lifetimes](decisions/cores.md) |
+| [Automatic problem reports](ARCHITECTURE.md#problem-reports) | The watchdog sets `opening_report` on the new run to prevent a crash loop during collection. Only the first paint acknowledges earlier incidents. Closing an unseen window releases the guard without acknowledging them. |
 | Queue, retry, redraw, disk or shutdown | [What waits on the same path](decisions/runtime.md) → [unconfirmed writes](decisions/cores.md) and [in-flight trades](decisions/orders.md) |
 | Reconnect, rename, move, update or restore | [Which account and process survived](decisions/cores.md) → [window state](decisions/workspace.md#what-gets-restored) and [who answers the phone](decisions/channels.md) |
 | Telegram, Mini App, agent or remote control | [Whose view and authority](decisions/channels.md) → [which machine acts](decisions/cores.md) → [which exit survives](decisions/exits.md) |
