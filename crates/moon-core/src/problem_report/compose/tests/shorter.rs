@@ -238,8 +238,13 @@ fn interrupted_waits_keep_their_own_starts_and_bound_the_findings() {
     });
     let text = findings(&i);
     assert!(text.contains("один ждёт рынок: XALPHA (502)"));
-    assert!(text.contains("ждал рынок с 11:14:02, наблюдение прервано в 11:17:10"));
+    assert!(text.contains("ждал рынок с 11:14:02, наблюдение прервано в 11:17:10, после переподключения снова ждёт: XALPHA (502)"));
+    assert!(!text.contains("чем кончилось, неизвестно"));
     assert!(!text.contains("больше не жд"));
+    i.cores[0].history.waiting.as_mut().unwrap().orders[0].uid = 503;
+    let text = findings(&i);
+    assert!(text.contains("чем кончилось, неизвестно: XALPHA (502)"));
+    assert!(!text.contains("после переподключения снова ждёт"));
 }
 
 /// Queue details are bounded only in findings. Gap times, missing rows and filters stay independent.
@@ -328,4 +333,39 @@ fn queued_and_incomplete_orders_fit_a_large_inventory() {
             .join("\n\n\n"),
         report.text
     );
+}
+
+/// Repeated reconnects do not manufacture extra orders, even outside the five detailed findings.
+#[test]
+fn eight_interruptions_count_once_per_core_and_order() {
+    let mut i = fleet();
+    i.cores.truncate(7);
+    for c in &mut i.cores {
+        for minute in 0..8 {
+            c.history.events.push(HistoryEvent {
+                at_ms: at(11, 10 + minute, 45),
+                kind: EventKind::WaitInterrupted {
+                    uid: 700,
+                    coin: "XALPHA".into(),
+                    since_ms: at(11, 10 + minute, 1),
+                },
+            });
+        }
+    }
+    let text = findings(&i);
+    assert_eq!(
+        text.matches("наблюдение прервано 8 раз, последний раз в 11:17:45")
+            .count(),
+        5
+    );
+    assert!(text.contains("ещё за 2 ордерами, номера ядер: 12, 14"));
+    i.cores.truncate(1);
+    let text = findings(&i);
+    assert_eq!(text.lines().count(), 2);
+    assert!(
+        text.contains("ждал рынок с 11:17:01, наблюдение прервано 8 раз, последний раз в 11:17:45")
+    );
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let timelines = history::render(&i, &mut cleaner);
+    assert_eq!(timelines[0].matches("наблюдение прервано в").count(), 8);
 }

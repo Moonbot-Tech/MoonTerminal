@@ -60,11 +60,13 @@ pub(super) fn receipt(event: &HistoryEvent, click: i64, cleaner: &mut Cleaner) -
     Some(text)
 }
 
-/// Losing the observer cannot establish either a market arrival or a finished order.
+/// History preserves each interruption. Only a finding can also cite the current queue.
 pub(super) fn interruption(
     event: &HistoryEvent,
     click: i64,
     cleaner: &mut Cleaner,
+    times: u64,
+    queue: Option<&Waiting>,
 ) -> Option<String> {
     let EventKind::WaitInterrupted {
         uid,
@@ -74,8 +76,19 @@ pub(super) fn interruption(
     else {
         return None;
     };
+    let repeat = if times > 1 {
+        let noun = plural(times, ["раз", "раза", "раз"]);
+        format!(" {times} {noun}, последний раз")
+    } else {
+        String::new()
+    };
+    let outcome = if queue.is_some_and(|q| q.orders.iter().any(|order| order.uid == *uid)) {
+        "после переподключения снова ждёт"
+    } else {
+        "чем кончилось, неизвестно"
+    };
     Some(format!(
-        "ордер ждал рынок с {}, наблюдение прервано в {}, чем кончилось, неизвестно: {} ({uid})",
+        "ордер ждал рынок с {}, наблюдение прервано{repeat} в {}, {outcome}: {} ({uid})",
         moment(*since_ms, click),
         moment(event.at_ms, click),
         quote(cleaner, Some(coin))
@@ -229,7 +242,8 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
                     queue_line(&rest[..size], cleaner)
                 }
                 EventKind::WaitInterrupted { .. } => {
-                    interruption(event, input.pressed_at, cleaner).unwrap_or_else(|| UNKNOWN.into())
+                    interruption(event, input.pressed_at, cleaner, 1, None)
+                        .unwrap_or_else(|| UNKNOWN.into())
                 }
                 EventKind::FirstSeen { .. } => {
                     receipt(event, input.pressed_at, cleaner).unwrap_or_else(|| UNKNOWN.into())

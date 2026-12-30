@@ -239,16 +239,33 @@ fn interrupted_waits(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner
     let mut skipped = 0;
     let mut cores = Vec::new();
     for core in &input.cores {
-        for event in core.history.events.iter().rev() {
-            if !matches!(event.kind, EventKind::WaitInterrupted { .. }) {
-                continue;
+        // Order ids are scoped to a core. Count its retained interruptions first, then consume
+        // it once at the newest interruption, preserving the original order of findings.
+        let mut counts = HashMap::<u64, u64>::new();
+        for event in &core.history.events {
+            if let EventKind::WaitInterrupted { uid, .. } = event.kind {
+                *counts.entry(uid).or_default() += 1;
             }
+        }
+        for event in core.history.events.iter().rev() {
+            let EventKind::WaitInterrupted { uid, .. } = event.kind else {
+                continue;
+            };
+            let Some(times) = counts.remove(&uid) else {
+                continue;
+            };
             if shown == HISTORY_PER_CORE {
                 skipped += 1;
                 if cores.last() != Some(&core.uid) {
                     cores.push(core.uid);
                 }
-            } else if let Some(text) = history::interruption(event, input.pressed_at, cleaner) {
+            } else if let Some(text) = history::interruption(
+                event,
+                input.pressed_at,
+                cleaner,
+                times,
+                core.history.waiting.as_ref(),
+            ) {
                 shown += 1;
                 out.push("!", &format!("Ядро {}", core.uid), || text);
             }
