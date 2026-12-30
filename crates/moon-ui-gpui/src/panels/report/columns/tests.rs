@@ -144,13 +144,16 @@ fn dates_follow_drawn_width_and_stop_redrawing() {
                         measure.text_width(short[0], FontWeight::NORMAL).ceil() + 24.
                     });
                     let wide = narrow + 80.;
+                    // The table builds only the cells in sight, so a column scrolled away has none.
                     for (width, saved, offset, expected) in [
-                        (800., Some([narrow, narrow]), 0., full),
-                        (2. * narrow, Some([narrow, narrow]), 0., short),
-                        (narrow, Some([wide, narrow]), 0., [full[0], short[1]]),
-                        (narrow, Some([wide, narrow]), wide, [full[0], short[1]]),
-                        (narrow, Some([narrow, wide]), 0., [short[0], full[1]]),
-                        (narrow, None, 0., full),
+                        (800., Some([narrow, narrow]), 0., full.map(Some)),
+                        (2. * narrow, Some([narrow, narrow]), 0., short.map(Some)),
+                        (narrow, Some([wide, narrow]), 0., [Some(full[0]), None]),
+                        (narrow, Some([wide, narrow]), wide, [None, Some(short[1])]),
+                        (narrow, Some([narrow, wide]), 0., [Some(short[0]), None]),
+                        (narrow, Some([narrow, wide]), narrow, [None, Some(full[1])]),
+                        (narrow, None, 0., [Some(full[0]), None]),
+                        (narrow, None, narrow, full.map(Some)),
                     ] {
                         host.update(&mut view, |host, cx| {
                             host.width = width;
@@ -178,19 +181,20 @@ fn dates_follow_drawn_width_and_stop_redrawing() {
                         }
                         assert_eq!(view.frame_request_count(handle.into()), requests);
                         assert_eq!(host.read_with(&view, |host, _| host.draws), draws);
-                        let layouts = STAMPS.take().map(|layout| layout.expect("drawn date"));
+                        let layouts = STAMPS.take();
                         for (ix, selector) in
                             ["moon-table-cell-0-0-content", "moon-table-cell-0-1-content"]
                                 .into_iter()
                                 .enumerate()
                         {
+                            let Some(expected) = expected[ix] else {
+                                assert!(view.debug_bounds(selector).is_none(), "{selector}");
+                                continue;
+                            };
                             let cell = view.debug_bounds(selector).expect("date content");
-                            let text = layouts[ix].bounds();
-                            assert_eq!(
-                                layouts[ix].text(),
-                                expected[ix],
-                                "{locale} {width} {cell:?}"
-                            );
+                            let layout = layouts[ix].as_ref().expect("drawn date");
+                            let text = layout.bounds();
+                            assert_eq!(layout.text(), expected, "{locale} {width} {cell:?}");
                             assert!(
                                 cell.left() <= text.left() && text.right() <= cell.right(),
                                 "{text:?} in {cell:?}"
