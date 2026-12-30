@@ -376,6 +376,12 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "shell/lite_popup.rs",
             r#".id("lite-settings-popup")"#,
         ),
+        // The layout fixture mounts the same header popover without a live workspace.
+        (
+            "shell/lite_popup/presets/catalogue/tests.rs",
+            "shell/lite_popup/presets/catalogue/tests.rs",
+            r#".id("lite-settings-popup")"#,
+        ),
         (
             "panels/news/mod.rs",
             "panels/news/mod.rs",

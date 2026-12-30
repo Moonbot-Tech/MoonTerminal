@@ -243,8 +243,8 @@ pub(super) fn entry_with_actions(
                                 .child(row.description),
                         )
                         .when_some(actions, |el, actions| {
-                            // The automatic minimum counts each action on a separate line.
-                            // Let the column take its height from wrapping at its actual width.
+                            // Without an explicit minimum, intrinsic sizing can reserve a line
+                            // per action even when they fit together at the final column width.
                             el.min_h_0().gap(design::ui_px(cx, 6.)).child(actions)
                         }),
                 ),
