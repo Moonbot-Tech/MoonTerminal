@@ -457,6 +457,22 @@ impl Shell {
         if crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle()) {
             return;
         }
+        // MoonInput propagates the Enter that submitted a single-line field. Do not
+        // also run a trading binding for that press. The next press uses normal routing.
+        if ev.keystroke.key == "enter"
+            && [
+                Modifiers::none(),
+                Modifiers::shift(),
+                Modifiers::secondary_key(),
+            ]
+            .contains(&ev.keystroke.modifiers)
+            && [&self.size_input, &self.sell_input]
+                .iter()
+                .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+        {
+            cx.stop_propagation();
+            return;
+        }
         // Before the bindings are even consulted: Escape leaves the Sells-to-zone mode, whatever
         // modifier the drawing hand still holds down.
         if crate::hotkeys::escape_leaves_sells_zone(ev, &self.backend, cx) {
