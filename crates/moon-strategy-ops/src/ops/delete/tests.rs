@@ -1,7 +1,10 @@
 use super::DeleteTarget;
 use crate::{
     placement::PlacementGuard,
-    recording::{RecordingCore, WireCall, golden::row},
+    recording::{
+        RecordingCore, WireCall,
+        golden::{edit_time, row},
+    },
     view::{OpenEdit, StrategyState},
 };
 use moonproto::StrategyEditStatus;
@@ -172,7 +175,7 @@ fn a_queued_move_blocks_delete_on_the_old_placement() {
     );
     let edits = [(20, vec![("Comment".into(), "updated".into())])];
     assert!(
-        edit_fields(&core, &mut guard, 101, &edits, false)
+        edit_fields(&core, &mut guard, &edit_time(101), &edits, false)
             .sync
             .queued()
     );
@@ -188,7 +191,7 @@ fn a_queued_move_blocks_delete_on_the_old_placement() {
     let rejected = RecordingCore::new(state).rejecting_sync();
     let mut guard = PlacementGuard::new();
     assert!(
-        !edit_fields(&rejected, &mut guard, 101, &edits, false)
+        !edit_fields(&rejected, &mut guard, &edit_time(101), &edits, false)
             .sync
             .queued()
     );

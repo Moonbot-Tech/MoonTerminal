@@ -5,6 +5,7 @@ use moonproto::{StrategyKind, StrategySnapshot};
 use crate::{
     fields::{fv_from_str, signaltype_to_kind_ordinal, storable_edits},
     placement::PlacementGuard,
+    stamp::{EditTime, date_edit},
     wire::StrategyWire,
 };
 
@@ -46,7 +47,7 @@ pub struct EditOutcome {
 pub fn edit_fields(
     wire: &impl StrategyWire,
     strategy_placements: &mut PlacementGuard,
-    now: u64,
+    at: &EditTime,
     edits: &StrategyFieldEdits,
     apply_to_orders: bool,
 ) -> EditOutcome {
@@ -78,6 +79,7 @@ pub fn edit_fields(
                     continue;
                 };
                 let mut applied = 0usize;
+                let before = sc.fields.clone();
                 // Visibility follows the kind the strategy has once this edit lands.
                 let kind = changes
                     .iter()
@@ -145,7 +147,8 @@ pub fn edit_fields(
                 // successful edit would sit `Pending` until it reported `TimedOut` at
                 // 45 s. The Delphi rollback guard is `>=` on both fields, so bumping
                 // `last_date` alone already wins it.
-                sc.last_date = now.max(sc.last_date + 1);
+                sc.last_date = at.ms.max(sc.last_date + 1);
+                date_edit(schema, &before, sc, &at.minute);
                 edited += 1;
             }
             edited

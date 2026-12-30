@@ -504,7 +504,9 @@ pub(super) fn field_value(row: &StrategyRow, f: &SchemaField) -> String {
 /// kind's `SignalType` displays the unknown-kind fallback without rewriting the stored field.
 fn displayed_field(row: &StrategyRow, fields: &[(String, String)], f: &SchemaField) -> String {
     let value = resolved_field(fields, f);
-    if value.is_empty() && f.name == super::tree::ops::LAST_EDIT_DATE_FIELD && row.last_edit_ms > 0
+    if value.is_empty()
+        && f.name == moon_strategy_ops::stamp::LAST_EDIT_DATE_FIELD
+        && row.last_edit_ms > 0
     {
         let minute = moon_core::util::display_time::format_minute(
             row.last_edit_ms / 1000,

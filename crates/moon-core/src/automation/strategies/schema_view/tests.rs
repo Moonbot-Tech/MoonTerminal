@@ -1,6 +1,7 @@
 use super::super::{apply, transform};
 use super::*;
 use crate::automation::{Action, StrategyFieldEdit};
+use moon_strategy_ops::recording::golden::edit_time;
 use moonproto::{FieldValue, StrategyFields, StrategySnapshot};
 
 fn str8(buffer: &mut Vec<u8>, value: &str) {
@@ -95,9 +96,39 @@ fn offered_detail_and_admission_use_the_same_live_picklist() {
         kind_list(&a, "defined", false)[0]["availability"],
         "unknown"
     );
-    assert!(apply(&mut vec![], Some(&a), &action, &preview, 100, false).is_err());
-    assert!(apply(&mut vec![], Some(&b), &action, &preview, 100, true).is_err());
-    assert!(apply(&mut vec![], Some(&unknown), &action, &preview, 100, true).is_err());
+    assert!(
+        apply(
+            &mut vec![],
+            Some(&a),
+            &action,
+            &preview,
+            &edit_time(100),
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        apply(
+            &mut vec![],
+            Some(&b),
+            &action,
+            &preview,
+            &edit_time(100),
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        apply(
+            &mut vec![],
+            Some(&unknown),
+            &action,
+            &preview,
+            &edit_time(100),
+            true
+        )
+        .is_err()
+    );
     assert!(
         transform(
             &mut vec![],
@@ -277,7 +308,17 @@ fn actual_choice_validation_preserves_a_legacy_value_and_same_kind_restatement()
     let preview = transform(&mut full.clone(), &a, &action, None, false).unwrap();
     assert!(crate::automation::require_strategy_edit_base(&action, false).is_err());
     assert!(crate::automation::require_strategy_edit_base(&action, true).is_ok());
-    assert!(apply(&mut full.clone(), Some(&a), &action, &preview, 100, false).is_ok());
+    assert!(
+        apply(
+            &mut full.clone(),
+            Some(&a),
+            &action,
+            &preview,
+            &edit_time(100),
+            false
+        )
+        .is_ok()
+    );
 
     let change = Action::StrategyEdit {
         edits: vec![StrategyFieldEdit {
@@ -295,9 +336,29 @@ fn actual_choice_validation_preserves_a_legacy_value_and_same_kind_restatement()
             .to_string()
             .contains("availability of strategy kind MoonStrike is unknown")
     );
-    assert!(apply(&mut full.clone(), Some(&a), &change, &preview, 100, false).is_err());
+    assert!(
+        apply(
+            &mut full.clone(),
+            Some(&a),
+            &change,
+            &preview,
+            &edit_time(100),
+            false
+        )
+        .is_err()
+    );
     let mut changed = full;
-    assert!(apply(&mut changed, Some(&b), &change, &preview, 100, true).is_err());
+    assert!(
+        apply(
+            &mut changed,
+            Some(&b),
+            &change,
+            &preview,
+            &edit_time(100),
+            true
+        )
+        .is_err()
+    );
     assert_eq!(changed[0].kind(), watcher);
 }
 

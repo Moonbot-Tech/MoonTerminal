@@ -3,7 +3,7 @@
 use moon_strategy_ops::{
     recording::{
         RecordingCore,
-        golden::{core, fields, golden, row},
+        golden::{core, edit_time, fields, golden, row},
     },
     view::StrategyState,
 };
@@ -339,14 +339,30 @@ fn marks_only_queued_edits_as_local() {
     let mut local = LocalStratEdits::new();
     let mut guard = PlacementGuard::new();
     let rejected = core(vec![alpha.clone(), beta.clone()]).rejecting_sync();
-    handle_edit_fields(&rejected, CORE, &mut guard, NOW, &edits, false, &mut local);
+    handle_edit_fields(
+        &rejected,
+        CORE,
+        &mut guard,
+        &edit_time(NOW),
+        &edits,
+        false,
+        &mut local,
+    );
     assert!(!local.is_local(10));
 
     let accepted = RecordingCore::new(StrategyState {
         confirmed: vec![alpha, beta],
         ..Default::default()
     });
-    handle_edit_fields(&accepted, CORE, &mut guard, NOW, &edits, false, &mut local);
+    handle_edit_fields(
+        &accepted,
+        CORE,
+        &mut guard,
+        &edit_time(NOW),
+        &edits,
+        false,
+        &mut local,
+    );
     assert!(local.is_local(10));
     assert!(!local.is_local(20));
     assert!(!local.is_local(30));

@@ -1,6 +1,66 @@
-//! Strategy format revisions for new and restored strategies.
+//! What a strategy sent to a core is stamped with: its format revision and its edit time.
 
-use moonproto::StrategySnapshot;
+use moonproto::{FieldValue, StrategyFields, StrategySchema, StrategySnapshot};
+
+use crate::fields::zero_for_type;
+
+/// Field name of the read-only «Дата последней правки» string, `yyyy-mm-dd hh:nn`.
+pub const LAST_EDIT_DATE_FIELD: &str = "LastEditDate";
+
+/// Until when a strategy is stopped: written by stop/start, which is state and not an edit.
+const STOPPED_UNTIL_FIELD: &str = "PreventWorkingUntil";
+
+/// One moment, in the two forms a strategy stores its last edit in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditTime {
+    /// UTC Unix milliseconds: the header's `last_date`, which decides whose copy is newer.
+    pub ms: u64,
+    /// The core's wall-clock minute: the text of [`LAST_EDIT_DATE_FIELD`], which people read.
+    pub minute: String,
+}
+
+/// Write the edit minute into an edited strategy, as MoonBot's own editor does.
+///
+/// The core derives this text from the header, then overwrites it with the text in the payload,
+/// so an edit that leaves the old text in place keeps the old date (#1934).
+///
+/// Any field moves the date, order size, name and colours included. Stop/start does not, and
+/// neither does an edit that leaves every value as it was. The core omits a field that holds its
+/// schema default, so an absent field and its restated default are one value.
+///
+/// Args:
+///     schema: The core's live strategy schema, or `None` before it has sent one.
+///     before: The strategy's fields before the edit.
+///     edited: The same strategy with the edit applied.
+///     minute: [`EditTime::minute`] of the edit.
+pub fn date_edit(
+    schema: Option<&StrategySchema>,
+    before: &StrategyFields,
+    edited: &mut StrategySnapshot,
+    minute: &str,
+) {
+    let held = |fields: &StrategyFields, name: &str| {
+        fields.get(name).cloned().or_else(|| {
+            let field = schema?.field(name)?;
+            field
+                .default_value
+                .clone()
+                .or_else(|| zero_for_type(field.type_id))
+        })
+    };
+    let after = &edited.fields;
+    let changed = before
+        .iter()
+        .chain(after.iter())
+        .map(|(name, _)| -> &str { name })
+        .filter(|name| ![LAST_EDIT_DATE_FIELD, STOPPED_UNTIL_FIELD].contains(name))
+        .any(|name| held(before, name) != held(after, name));
+    if changed {
+        edited
+            .fields
+            .insert(LAST_EDIT_DATE_FIELD, FieldValue::String(minute.into()));
+    }
+}
 
 /// The `strategy_ver` a strategy created or restored on this core is sent with: the revision the
 /// core itself stamps, read off the strategies it already holds.

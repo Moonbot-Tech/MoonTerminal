@@ -314,6 +314,26 @@ pub fn format_minute(secs: i64, zone: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
+/// The `LastEditDate` text of a strategy edited or created right now on a core.
+///
+/// The core stores the text it is sent, so whoever edits a strategy writes the current minute
+/// itself (#1256, #1934), on the core's own wall clock — the clock that core writes every other
+/// date of its strategies on, so the «Изменена» column compares like with like. With no measured
+/// offset for the core yet, this PC's zone is the remaining guess.
+///
+/// Args:
+///     now_ms: Current UTC Unix time in milliseconds.
+///     core_offset_secs: The core's measured offset east of UTC, if one was ever adopted.
+///
+/// Returns:
+///     The minute as `yyyy-mm-dd hh:nn`, the form MoonBot stores; empty for an unrepresentable time.
+pub fn edit_date_now(now_ms: i64, core_offset_secs: Option<i32>) -> String {
+    let offset_ms =
+        core_offset_secs.map_or_else(super::time::local_utc_offset_ms, |s| i64::from(s) * 1000);
+    let wall_secs = now_ms.saturating_add(offset_ms).div_euclid(1000);
+    format_minute(wall_secs, &TimeZone::UTC)
+}
+
 /// The one date-and-minute pattern [`format_minute`] prints.
 const MINUTE_FORMAT: &str = "%Y-%m-%d %H:%M";
 

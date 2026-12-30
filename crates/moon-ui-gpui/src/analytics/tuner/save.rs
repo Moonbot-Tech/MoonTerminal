@@ -432,8 +432,9 @@ impl AnalyticsView {
 
     /// Queue a disabled copy beside the selected row in this core's root.
     fn create_strategy_copy(&mut self, dlg: &SaveDialog, cx: &mut Context<Self>) {
-        use crate::strategies::tree::ops::{LAST_EDIT_DATE_FIELD, edit_date_now};
+        use moon_core::util::display_time::edit_date_now;
         use moon_strategy_ops::names::{STRATEGY_NAME_FIELD, set_field, unique_name};
+        use moon_strategy_ops::stamp::LAST_EDIT_DATE_FIELD;
         let item = match self.checked_targets(dlg, cx) {
             Ok(mut checked) => checked.pop().expect("one copy target"),
             Err(error) => return self.set_write_error(error, cx),

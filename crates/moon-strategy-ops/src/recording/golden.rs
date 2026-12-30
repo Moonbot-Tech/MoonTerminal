@@ -5,7 +5,7 @@ use std::path::Path;
 use moonproto::{FieldValue, StrategyFields, StrategyKind, StrategySnapshot};
 
 use super::{RecordingCore, StrategyState};
-use crate::plan::NewStrategySpec;
+use crate::{plan::NewStrategySpec, stamp::EditTime};
 
 /// Record a core with a published list and no versioned folder tree by default.
 pub fn core(rows: Vec<StrategySnapshot>) -> RecordingCore {
@@ -37,6 +37,14 @@ pub fn fields(values: &[(&str, &str)]) -> Vec<(String, String)> {
         .iter()
         .map(|(key, value)| ((*key).into(), (*value).into()))
         .collect()
+}
+
+/// An edit moment whose minute differs from every fixture's text.
+pub fn edit_time(ms: u64) -> EditTime {
+    EditTime {
+        ms,
+        minute: "2026-12-30 11:00".into(),
+    }
 }
 
 /// Build a paste row with its original core-qualified anchor, if any.
