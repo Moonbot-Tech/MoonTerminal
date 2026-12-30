@@ -53,6 +53,11 @@ pub(super) struct MetricCol {
 }
 
 impl MetricCol {
+    /// Whether the column is a figure of trades, rather than one of the strategy's own settings.
+    pub(in crate::analytics::tuner) fn is_of_trades(&self) -> bool {
+        ![COL_BL.key, COL_WL.key].contains(&self.key)
+    }
+
     /// Only trade and list counts are independent of the trader's results.
     fn private_result(&self) -> bool {
         covers::active() && ![COL_TRADES.key, COL_BL.key, COL_WL.key].contains(&self.key)
@@ -361,6 +366,33 @@ pub(super) fn strategy_metric_cell(
         None => palette.text_soft,
     };
     let text = (col.text)(group);
+    strategy_cell(col, group, width)
+        .text_color(moon(color))
+        .tooltip(crate::panels::common::text_tooltip_value(text.clone()))
+        .child(col.display(text))
+}
+
+/// The same cell of a strategy with no trades: a figure of trades is a dash, for a zero would read
+/// as a result among results.
+pub(super) fn untraded_metric_cell(
+    col: &MetricCol,
+    group: &GroupStat,
+    palette: MoonPalette,
+    width: f32,
+) -> Stateful<Div> {
+    if !col.is_of_trades() {
+        return strategy_metric_cell(col, group, palette, width);
+    }
+    strategy_cell(col, group, width)
+        .text_color(moon(palette.text_muted))
+        .tooltip(crate::panels::common::text_tooltip(
+            t!("analytics.strat.no_trades_tip").to_string(),
+        ))
+        .child("\u{2014}")
+}
+
+/// The box both cells are laid in.
+fn strategy_cell(col: &MetricCol, group: &GroupStat, width: f32) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!(
             "an-strategy-metric-{}-{}",
@@ -371,9 +403,6 @@ pub(super) fn strategy_metric_cell(
         .flex_shrink_1()
         .truncate()
         .text_right()
-        .text_color(moon(color))
-        .tooltip(crate::panels::common::text_tooltip_value(text.clone()))
-        .child(col.display(text))
 }
 
 /// Render one right-aligned numeric cell using a caller-hoisted font `scale`.

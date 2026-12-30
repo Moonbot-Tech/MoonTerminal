@@ -8,7 +8,7 @@ fn db() -> Connection {
             core_uid INTEGER NOT NULL, strategy_id INTEGER NOT NULL,
             name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '',
             kind_ordinal INTEGER NOT NULL DEFAULT 0, folder_path TEXT NOT NULL DEFAULT '',
-            is_short INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+            is_short INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (core_uid, strategy_id));
          CREATE TABLE strategy_versions (
             id INTEGER PRIMARY KEY, core_uid INTEGER NOT NULL, strategy_id INTEGER NOT NULL,
@@ -137,4 +137,41 @@ fn a_head_saved_without_a_kind_name_is_named_from_its_ordinal() {
     assert_eq!(kind(1), "MiniSpread");
     assert_eq!(kind(2), "?", "a kind this build does not know either");
     assert_eq!(kind(3), "Spread");
+}
+
+/// What the core holds now is listed whether it traded or not, each under its current version; what
+/// it deleted is not, nor is another core's.
+#[test]
+fn the_live_strategies_come_with_their_current_version() {
+    let conn = db();
+    conn.execute_batch(
+        r#"INSERT INTO strategies (core_uid, strategy_id, name, kind, kind_ordinal, checked, deleted)
+           VALUES (7, 1, 'Shot', 'Head', 6, 1, 0), (7, 2, 'Bare', '?', 18, 0, 0),
+                  (7, 3, 'Gone', '', 6, 1, 1), (8, 4, 'Else', '', 6, 1, 0);
+           INSERT INTO strategy_versions (core_uid, strategy_id, valid_from, valid_to, raw_json)
+           VALUES (7, 1, 10, 20, '{"SignalType":"Old","CoinsWhiteList":"ETH"}'),
+                  (7, 1, 20, NULL, '{"SignalType":"MoonShot","LastEditDate":"2026-12-29 10:00",
+                                     "CoinsBlackList":"BTC, ETH"}');"#,
+    )
+    .unwrap();
+    let mut all = live_strategies_on(&conn, &[7, 9]).unwrap();
+    all.sort_by_key(|of| of.head.strategy_id);
+    let said: Vec<_> = (all.iter())
+        .map(|of| {
+            (
+                of.head.name.as_str(),
+                of.head.kind.as_str(),
+                of.checked,
+                of.last_edit.as_str(),
+                (of.blacklist, of.whitelist),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Shot", "MoonShot", true, "2026-12-29 10:00", (2, 0)),
+            ("Bare", "Spread", false, "", (0, 0)),
+        ]
+    );
 }

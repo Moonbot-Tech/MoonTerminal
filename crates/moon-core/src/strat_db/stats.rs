@@ -276,6 +276,81 @@ pub fn live_heads(core_uid: u64) -> Vec<(HeadRow, bool)> {
     .unwrap_or_default()
 }
 
+/// One strategy a core holds now, with what a list of strategies says of it besides its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveStrategy {
+    /// `kind` is the current version's `SignalType`, as in the report's own groups, and the head's
+    /// where that version does not name one.
+    pub head: HeadRow,
+    pub checked: bool,
+    /// `LastEditDate` of the current version, as the core wrote it.
+    pub last_edit: String,
+    /// Distinct coins its blacklist and its whitelist name.
+    pub blacklist: i64,
+    pub whitelist: i64,
+}
+
+/// The strategies the given cores hold now, whether they have ever traded or not. A store that does
+/// not exist yet holds none.
+///
+/// Args:
+///     cores: The cores asked for, each once.
+///
+/// Errors:
+///     The store could not be opened or read.
+pub fn live_strategies(cores: &[u64]) -> db::ReadResult<Vec<LiveStrategy>> {
+    let path = crate::config::paths::strategies_db_path();
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    super::open_ro(&path)
+        .and_then(|conn| live_strategies_on(&conn, cores))
+        .map_err(|e| db::read_fail::read_fail_at("strategies: live strategies", &path, e))
+}
+
+/// [`live_strategies`] over an already-open connection.
+fn live_strategies_on(conn: &Connection, cores: &[u64]) -> rusqlite::Result<Vec<LiveStrategy>> {
+    // Materialized: flattened, the subquery would fetch the whole version once per field.
+    let mut query = conn.prepare(&format!(
+        "WITH live AS MATERIALIZED (
+             SELECT {HEAD_COLS}, checked,
+                    (SELECT v.raw_json FROM strategy_versions v
+                     WHERE v.core_uid=s.core_uid AND v.strategy_id=s.strategy_id
+                       AND v.valid_to IS NULL
+                     LIMIT 1) AS raw
+             FROM strategies s WHERE core_uid=?1 AND deleted=0)
+         SELECT {HEAD_COLS}, checked,
+                CAST(json_extract(raw, '$.SignalType') AS TEXT),
+                CAST(json_extract(raw, '$.LastEditDate') AS TEXT),
+                CAST(json_extract(raw, '$.CoinsBlackList') AS TEXT),
+                CAST(json_extract(raw, '$.CoinsWhiteList') AS TEXT)
+         FROM live"
+    ))?;
+    let coins = |list: Option<String>| {
+        list.map_or(0, |list| crate::symbol::parse_coin_list(&list).len() as i64)
+    };
+    let mut out = Vec::new();
+    for &core in cores {
+        let rows = query.query_map([core as i64], |r| {
+            let mut head = head_from_row(r)?;
+            if let Some(kind) = (r.get::<_, Option<String>>(8)?).filter(|kind| !kind.is_empty()) {
+                head.kind = kind;
+            }
+            Ok(LiveStrategy {
+                head,
+                checked: r.get::<_, i64>(7)? != 0,
+                last_edit: r.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                blacklist: coins(r.get(10)?),
+                whitelist: coins(r.get(11)?),
+            })
+        })?;
+        for row in rows {
+            out.push(row?);
+        }
+    }
+    Ok(out)
+}
+
 /// Returns display strings for the latest strategy version's fields, used to restore a deleted
 /// strategy with `RestoreStrategy`, or `None` if no version exists or its data is unavailable,
 /// unreadable, or invalid.

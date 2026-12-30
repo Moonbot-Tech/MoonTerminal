@@ -16,6 +16,9 @@ mod table;
 /// The totals row's aggregate over every admitted row (#1455).
 mod totals;
 pub(in crate::analytics) use totals::StratTotals;
+/// The strategies with no trade in the report, listed on "Backtest" alone.
+mod untraded;
+pub(in crate::analytics) use untraded::Untraded;
 
 #[cfg(test)]
 mod tests;
@@ -30,8 +33,9 @@ use moon_ui::{
 use rust_i18n::t;
 use std::cmp::Ordering;
 
+use select::drawn_order;
 pub(in crate::analytics::tuner) use select::{
-    RangeOutcome, RowClick, drawn_order, inclusive_report_bounds, range_extras, row_click_intent,
+    RangeOutcome, RowClick, inclusive_report_bounds, range_extras, row_click_intent,
 };
 
 use super::super::AnalyticsView;
@@ -122,6 +126,8 @@ pub(in crate::analytics) struct VisibleKey {
     /// Address of the current group slice, paired with explicit invalidation whenever
     /// `strategy_data` is replaced so allocator address reuse cannot preserve a stale result.
     base: usize,
+    /// The same of the strategies with no trade; dropping the memo goes with replacing them as well.
+    untraded: usize,
     /// Keep the raw query in the cache key. Only a cache miss needs to parse it.
     search: String,
     kind: Option<String>,
@@ -148,6 +154,9 @@ pub(in crate::analytics) struct VisibleRows {
     /// draw cap too. Folded here, with the order it describes, so hover and scroll redraws reuse
     /// it and the total can never describe a different set than the rows above it.
     pub(in crate::analytics::tuner) totals: StratTotals,
+    /// The strategies with no trade that follow the rows of `idx`, whatever the sort. They are in
+    /// none of the counts and totals above.
+    untraded: untraded::UntradedRows,
 }
 
 /// Counts over the pool left by search, type, list membership and enabled status.
@@ -244,69 +253,80 @@ pub(in crate::analytics) fn filter_sort_indices(
         conditions::keeps(row, &key.conditions)
     });
     if let Some((sort_key, desc)) = &key.sort {
-        let desc = *desc;
-        // A numeric metric column sorts by its `sort` value; the name/kind/core columns
-        // sort case-insensitively by text.
-        // Every comparator below closes with the group key. Without it the order is only
-        // partial, and `partial_sort` resolves a tie with `select_nth_unstable_by`, which is
-        // free both to reorder equal elements AND to choose arbitrarily among them for the
-        // drawn head — so tied rows could change places, or appear and disappear, between two
-        // renders of identical data. `db::analytics::groups` makes its own order total for the
-        // same reason; this is where that guarantee has to be repeated, because sorting here
-        // discards it.
-        if sort_key == SORT_AUTO {
-            // Descending (the first click) puts confirmed findings first, then noise with
-            // candidates, then the rest; a bigger finding leads its own group.
-            partial_sort(&mut out, |a, b| {
-                let (x, y) = (key.auto.class(&all[*a].key), key.auto.class(&all[*b].key));
-                let o = x.rank().cmp(&y.rank()).then(y.size().cmp(&x.size()));
-                let o = if desc { o } else { o.reverse() };
-                o.then_with(|| all[*a].key.cmp(&all[*b].key))
-            });
-        } else if sort_key == SORT_READY {
-            // Descending (the first click) puts the tunable strategies first, the bigger
-            // sample leading, then the ones closest to it.
-            partial_sort(&mut out, |a, b| {
-                let (x, y) = (key.ready.class(&all[*a].key), key.ready.class(&all[*b].key));
-                let o = x.rank().cmp(&y.rank()).then(y.size().cmp(&x.size()));
-                let o = if desc { o } else { o.reverse() };
-                o.then_with(|| all[*a].key.cmp(&all[*b].key))
-            });
-        } else if let Some(col) = METRIC_COLS.iter().find(|c| c.key == sort_key) {
-            let f = col.sort;
-            partial_sort(&mut out, |a, b| {
-                let (left, right) = (f(&all[*a]), f(&all[*b]));
-                // Mixed/unknown quote groups publish NaN for raw-money columns. Keep those
-                // unavailable rows at the bottom in BOTH directions instead of letting the
-                // key tie-break scatter them through valid comparable values.
-                let o = match (left.is_finite(), right.is_finite()) {
-                    (false, false) => Ordering::Equal,
-                    (false, true) => Ordering::Greater,
-                    (true, false) => Ordering::Less,
-                    (true, true) => {
-                        let numeric = left.partial_cmp(&right).unwrap_or(Ordering::Equal);
-                        if desc { numeric.reverse() } else { numeric }
-                    }
-                };
-                o.then_with(|| all[*a].key.cmp(&all[*b].key))
-            });
-        } else {
-            let sel: fn(&GroupStat) -> &str = match sort_key.as_str() {
-                SORT_KIND => |g| g.kind.as_str(),
-                SORT_CORE => |g| g.core.as_str(),
-                SORT_LASTEDIT => |g| g.lastedit.as_str(),
-                _ => |g| g.name.as_str(),
-            };
-            // Compared in ONE direction rather than sorted-then-reversed: reversing also flips
-            // rows whose keys are equal, so descending would not mirror ascending.
-            partial_sort(&mut out, |a, b| {
-                let (x, y) = (sel(&all[*a]).to_lowercase(), sel(&all[*b]).to_lowercase());
-                let o = if desc { y.cmp(&x) } else { x.cmp(&y) };
-                o.then_with(|| all[*a].key.cmp(&all[*b].key))
-            });
-        }
+        sort_rows(all, key, sort_key, *desc, &mut out);
     }
     (out, enabled_filter_available, pool)
+}
+
+/// Order the drawable head of the rows `out` points at.
+///
+/// Args:
+///     all: The set the indices are of.
+///     key: The classes the "Auto" and "Tuning" columns are sorted by.
+///     sort_key: The column, by its sort id.
+///     desc: Whether it goes down.
+///     out: Indices into `all`.
+fn sort_rows(all: &[GroupStat], key: &VisibleKey, sort_key: &str, desc: bool, out: &mut [usize]) {
+    // A numeric metric column sorts by its `sort` value; the name/kind/core columns
+    // sort case-insensitively by text.
+    // Every comparator below closes with the group key. Without it the order is only
+    // partial, and `partial_sort` resolves a tie with `select_nth_unstable_by`, which is
+    // free both to reorder equal elements AND to choose arbitrarily among them for the
+    // drawn head — so tied rows could change places, or appear and disappear, between two
+    // renders of identical data. `db::analytics::groups` makes its own order total for the
+    // same reason; this is where that guarantee has to be repeated, because sorting here
+    // discards it.
+    if sort_key == SORT_AUTO {
+        // Descending (the first click) puts confirmed findings first, then noise with
+        // candidates, then the rest; a bigger finding leads its own group.
+        partial_sort(out, |a, b| {
+            let (x, y) = (key.auto.class(&all[*a].key), key.auto.class(&all[*b].key));
+            let o = x.rank().cmp(&y.rank()).then(y.size().cmp(&x.size()));
+            let o = if desc { o } else { o.reverse() };
+            o.then_with(|| all[*a].key.cmp(&all[*b].key))
+        });
+    } else if sort_key == SORT_READY {
+        // Descending (the first click) puts the tunable strategies first, the bigger
+        // sample leading, then the ones closest to it.
+        partial_sort(out, |a, b| {
+            let (x, y) = (key.ready.class(&all[*a].key), key.ready.class(&all[*b].key));
+            let o = x.rank().cmp(&y.rank()).then(y.size().cmp(&x.size()));
+            let o = if desc { o } else { o.reverse() };
+            o.then_with(|| all[*a].key.cmp(&all[*b].key))
+        });
+    } else if let Some(col) = METRIC_COLS.iter().find(|c| c.key == sort_key) {
+        let f = col.sort;
+        partial_sort(out, |a, b| {
+            let (left, right) = (f(&all[*a]), f(&all[*b]));
+            // Mixed/unknown quote groups publish NaN for raw-money columns. Keep those
+            // unavailable rows at the bottom in BOTH directions instead of letting the
+            // key tie-break scatter them through valid comparable values.
+            let o = match (left.is_finite(), right.is_finite()) {
+                (false, false) => Ordering::Equal,
+                (false, true) => Ordering::Greater,
+                (true, false) => Ordering::Less,
+                (true, true) => {
+                    let numeric = left.partial_cmp(&right).unwrap_or(Ordering::Equal);
+                    if desc { numeric.reverse() } else { numeric }
+                }
+            };
+            o.then_with(|| all[*a].key.cmp(&all[*b].key))
+        });
+    } else {
+        let sel: fn(&GroupStat) -> &str = match sort_key {
+            SORT_KIND => |g| g.kind.as_str(),
+            SORT_CORE => |g| g.core.as_str(),
+            SORT_LASTEDIT => |g| g.lastedit.as_str(),
+            _ => |g| g.name.as_str(),
+        };
+        // Compared in ONE direction rather than sorted-then-reversed: reversing also flips
+        // rows whose keys are equal, so descending would not mirror ascending.
+        partial_sort(out, |a, b| {
+            let (x, y) = (sel(&all[*a]).to_lowercase(), sel(&all[*b]).to_lowercase());
+            let o = if desc { y.cmp(&x) } else { x.cmp(&y) };
+            o.then_with(|| all[*a].key.cmp(&all[*b].key))
+        });
+    }
 }
 
 /// Offer the conditions reset only when it would restore rows under every other active filter.
@@ -429,12 +449,16 @@ impl AnalyticsView {
         if !memo_is_fresh(self.strat_visible.as_ref(), &key) {
             let (idx, enabled_filter_available, pool) = filter_sort_indices(all, &key);
             let totals = StratTotals::of(all, &idx, key.percent);
+            let untraded = untraded::UntradedRows::of(self.untraded_source(), all, &key);
             self.strat_visible = Some(VisibleRows {
                 key,
                 idx,
-                enabled_filter_available,
+                // Of a strategy in the store it is always known.
+                enabled_filter_available: enabled_filter_available
+                    || !self.untraded_source().is_empty(),
                 pool,
                 totals,
+                untraded,
             });
         }
         self.visible_indices()
@@ -444,6 +468,7 @@ impl AnalyticsView {
     pub(super) fn strat_visible_key(&self, all: &[GroupStat]) -> VisibleKey {
         VisibleKey {
             base: all.as_ptr() as usize,
+            untraded: self.untraded_source().as_ptr() as usize,
             search: self.strat_search.trim().to_owned(),
             kind: self.strat_type.clone(),
             lists: self.strat_lists,
@@ -463,6 +488,16 @@ impl AnalyticsView {
         self.strat_visible
             .as_ref()
             .map_or(&[], |c| c.idx.as_slice())
+    }
+
+    /// Every row on screen as `(key, name)`, in the order it is drawn.
+    pub(super) fn drawn_rows(&self) -> Vec<(String, String)> {
+        let (Some(report), Some(visible)) = (self.strategy_data.data(), &self.strat_visible) else {
+            return Vec::new();
+        };
+        let mut out = drawn_order(&report.strategies, &visible.idx);
+        out.extend(drawn_order(self.untraded_source(), &visible.untraded.idx));
+        out
     }
 
     /// The visible-column mask of the axis currently on screen.
@@ -521,6 +556,7 @@ impl AnalyticsView {
                 let mut ks: Vec<String> = d
                     .strategies
                     .iter()
+                    .chain(self.untraded_source())
                     .map(|g| g.kind.clone())
                     .filter(|k| !k.is_empty())
                     .collect();

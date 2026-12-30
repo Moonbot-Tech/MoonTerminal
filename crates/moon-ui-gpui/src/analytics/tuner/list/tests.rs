@@ -96,6 +96,7 @@ fn unpublished_core_names_do_not_invalidate_a_settled_width() {
 fn key_over(base: usize) -> VisibleKey {
     VisibleKey {
         base,
+        untraded: 0,
         search: String::new(),
         kind: None,
         lists: StratListFilter::All,
@@ -140,6 +141,7 @@ fn numeric_conditions_filter_visible_rows_and_invalidate_the_memo() {
         enabled_filter_available: available,
         pool,
         totals: Default::default(),
+        untraded: Default::default(),
     };
     key.conditions[0].number = "-".into();
     assert!(!memo_is_fresh(Some(&cached), &key));
@@ -228,6 +230,7 @@ fn the_memo_is_reused_only_while_nothing_changed() {
             ..Default::default()
         },
         totals: Default::default(),
+        untraded: Default::default(),
     });
     assert!(
         memo_is_fresh(cached.as_ref(), &key()),
@@ -521,6 +524,7 @@ fn a_new_batch_generation_misses_the_memo() {
         enabled_filter_available: false,
         pool: Default::default(),
         totals: Default::default(),
+        untraded: Default::default(),
     };
     let mut k = key();
     assert!(memo_is_fresh(Some(&cached), &k));
@@ -664,6 +668,7 @@ fn the_readiness_pass_counts_the_rows_the_list_would_draw_first() {
 fn key_with(k: &VisibleKey) -> VisibleKey {
     VisibleKey {
         base: k.base,
+        untraded: k.untraded,
         search: k.search.clone(),
         kind: k.kind.clone(),
         lists: k.lists,

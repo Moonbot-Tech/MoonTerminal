@@ -505,6 +505,9 @@ analytics.strat.active_only: "Yalnızca açık olanlar"
 analytics.strat.active_only_tip: "Yalnızca çekirdekte onay kutusu seçili stratejileri gösterir."
 analytics.strat.active_only_unavailable: "Seçili çekirdeklerin strateji kopyası henüz gelmedi: açık stratejiler belirlenemiyor. Süzgeç geçici olarak atlanıyor."
 analytics.strat.no_match: "eşleşme yok — süzgeci/aramayı değiştirin"
+analytics.strat.no_trades_tip: "Raporda, seçilen dönemde ve yukarıdaki süzgeçlerle bu stratejinin işlemi yok. Bantlar üzerinde diğerleri gibi çalıştırılabilir."
+analytics.strat.untraded_disabled: "İşlemi olmayan kapalı stratejileri göster: %{n}"
+analytics.strat.untraded_disabled_tip: "“%{filter}” işaretini kaldırır."
 analytics.strat.scope_all: "tüm stratejiler"
 # Multi-selection aggregates numbers across the ENTIRE set, so the heading shows its count; naming
 # one strategy above a sum covering N strategies would be misleading.

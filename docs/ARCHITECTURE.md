@@ -648,6 +648,12 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
 - The tapes (`tapes::load`) and the selected strategies are two reads that know nothing of each
   other. The rows appear off the store's indexes, their badges when the report has been read. A
   report that moves reloads neither: the page offers a refresh.
+- The strategies' own list has more of them here than on the tuner's other pages: under the ones the
+  report has trades of stand the rest that the cores in scope hold now (`tuner::list::untraded`, off
+  the strategies store), with a dash for every figure of trades, outside the counts and the totals. A
+  strategy that trades moves up under the same key, and stays picked. The other pages have nothing to
+  show for one without trades: it leaves the choice with the page and comes back with it, together
+  with what was counted, unless something else was picked in between.
 - The list is a tree (`tapes::tree`): a coin of an exchange, and in it its stretches inside the
   period of the header. The calculation knows nothing of it. After a count the stretches nobody
   entered on are hidden, and stay checked and played. A highlight is apart from the boxes: a box says

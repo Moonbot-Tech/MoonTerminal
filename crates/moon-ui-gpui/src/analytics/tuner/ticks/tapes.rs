@@ -66,7 +66,7 @@ use crate::analytics::AnalyticsView;
 
 impl AnalyticsView {
     /// Whether an axis' page is the one on screen.
-    pub(super) fn axis_on_screen(&self, axis: TicksAxis) -> bool {
+    pub(in crate::analytics::tuner) fn axis_on_screen(&self, axis: TicksAxis) -> bool {
         self.tab == crate::analytics::Tab::Strategies && self.strat_mode == axis.mode()
     }
 }

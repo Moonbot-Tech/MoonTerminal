@@ -43,6 +43,8 @@ pub(super) enum ReadLane {
     TicksSearch,
     /// The strategy list's tuning readiness (every strategy, replayed one at a time).
     TicksReady,
+    /// The strategies the Backtest page lists besides those of the report.
+    Untraded,
     /// The Backtest axis' tapes of the period and the trades on them.
     Tapes,
     /// The Backtest axis' parameters: the selected strategies' values.
@@ -64,11 +66,12 @@ pub(super) enum ReadLane {
 impl ReadLane {
     /// Whether the lane's work reads the report database, which the refresh gate serializes
     /// (`AnalyticsView::db_ops`). A search and a count over tapes read none of it: a run of many
-    /// minutes counted there held every other page unread.
+    /// minutes counted there held every other page unread. The strategies are a store of their own.
     fn reads_reports(self) -> bool {
         !matches!(
             self,
             Self::TicksSearch
+                | Self::Untraded
                 | Self::TapesFives
                 | Self::TapesCut
                 | Self::TapesRun
