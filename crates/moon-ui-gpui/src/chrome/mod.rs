@@ -5,3 +5,6 @@ pub(crate) mod lite;
 pub(crate) mod market_badge;
 pub(crate) mod quiet;
 pub(crate) mod terminal_chrome;
+
+#[cfg(test)]
+pub(crate) mod tests;

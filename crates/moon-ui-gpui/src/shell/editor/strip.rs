@@ -201,6 +201,9 @@ impl Action {
             return;
         }
         state.cancel_gesture(cx);
+        if matches!(self, Self::Save | Self::Retry | Self::Copy) && !state.finish_window_field(cx) {
+            return;
+        }
         match self {
             Self::Undo => state.editor.update(cx, Editor::undo),
             Self::Redo => state.editor.update(cx, Editor::redo),
@@ -297,6 +300,8 @@ fn trouble(e: &Editor, bad: bool, suggestion: Option<String>) -> Option<(String,
             true,
         ),
         Issue::Refused(why) => (refusal(*why), false),
+        Issue::Window(why) => (super::pane::windows::refusal(*why), false),
+        Issue::Capture => (t!("editor.windows.capture_error").to_string(), false),
     })
 }
 

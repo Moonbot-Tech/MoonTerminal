@@ -533,6 +533,9 @@ impl ChartTabs {
         }
         for (num, bucket, stack) in transfer.custom {
             let origin = &stack.read(cx).origin_host;
+            if super::desktop::parked_copy(self.backend.read(cx), &self.group, origin, num) {
+                continue;
+            }
             if !self
                 .backend
                 .read(cx)

@@ -251,11 +251,28 @@ pub(super) fn start(
     cx: &mut Context<Shell>,
 ) -> Result<KeptDraft, EditError> {
     let empty_start = matches!(entry, Entry::New { empty: true });
-    let captured = if empty_start {
+    let mut captured = if empty_start {
         empty(mode)
     } else {
         live(shell, mode, window, cx)?
     };
+    if matches!(entry, Entry::New { empty: false }) {
+        presets::windows::take_open(
+            shell.backend.read(cx),
+            &shell.group,
+            mode,
+            &mut captured,
+            window,
+            cx,
+        )
+        .map_err(|_| EditError::InvalidSection("windows".into()))?;
+    } else if mode == PresetMode::Auto
+        && let Some(set) = moon_core::config::presets::sections::windows::effective(&captured, mode)
+            .map_err(|_| EditError::InvalidSection("windows".into()))?
+    {
+        presets::windows::project_dock(mode, &mut captured, &set)
+            .map_err(|_| EditError::InvalidSection("auto_dock".into()))?;
+    }
     let state = &shell.backend.read(cx).presets;
     let group = &shell.group;
     let id = state.active(group, mode);

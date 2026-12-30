@@ -53,6 +53,8 @@ pub(crate) mod chart_follow;
 mod chart_refs;
 mod header_coins;
 mod main_targets;
+#[cfg(test)]
+pub(crate) use main_targets::PRIMARY_SCANS;
 pub(crate) use main_targets::TabCharts;
 mod notify;
 mod report_adapters;

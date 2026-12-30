@@ -3,16 +3,20 @@
 mod own;
 
 use super::super::{
-    Preset, PresetId, PresetMode, PresetName, Sections,
+    DockId, Preset, PresetId, PresetMode, PresetName, PresetTopology, SectionCodec, Sections,
     allocate::Slot,
     codec,
     ids::{BlockKind, kind_of},
     library::Library,
-    sections::look::LookSection,
+    sections::{
+        bars,
+        look::LookSection,
+        windows::{AUTO_WINDOWS, WINDOWS},
+    },
 };
 use super::{
     Area, Changes, Divider, EditError, EditOp, EditView, Landing, NodePath, Refusal, Source,
-    changes, fold,
+    WindowOp, WindowRefusal, changes, fold,
     history::{Delta, Frame, HISTORY, Journal, check_detached},
     ops::{self, Layout},
     place, view,
@@ -105,12 +109,19 @@ pub struct Draft {
     gesture: Option<Gesture>,
     #[serde(skip)]
     renaming: bool,
+    /// Opening a window is navigation and must neither dirty the preset nor enter undo.
+    #[serde(skip)]
+    focus: DockId,
+    /// Divider gaps can differ between the live main area and a scaled window preview.
+    #[serde(skip)]
+    main_area: Option<Area>,
 }
 
 impl TryFrom<Journal> for Draft {
     type Error = &'static str;
     /// Rebuild both visible endpoints after checking every intermediate state.
-    fn try_from(j: Journal) -> Result<Self, Self::Error> {
+    fn try_from(mut j: Journal) -> Result<Self, Self::Error> {
+        j.recover_window_lengths();
         j.validate().map_err(|_| "invalid draft history")?;
         let visible = |s| j.visible(s, &j.detached).map_err(|_| "invalid workspace");
         Ok(Self {
@@ -119,6 +130,8 @@ impl TryFrom<Journal> for Draft {
             journal: j,
             gesture: None,
             renaming: false,
+            focus: DockId::Main,
+            main_area: None,
         })
     }
 }
@@ -232,6 +245,8 @@ impl Draft {
             view,
             gesture: None,
             renaming: false,
+            focus: DockId::Main,
+            main_area: None,
         })
     }
 
@@ -240,37 +255,129 @@ impl Draft {
         &self.view
     }
 
+    /// Reading a saved position or capturing the current desktop never issues a native move.
+    pub fn places_main(&self) -> bool {
+        self.journal.current.identity.main_drag.is_some()
+            && self.view.windows.as_ref().is_some_and(|s| s.main.is_some())
+    }
+
+    /// Cancel consumes the whole session, including history, without publishing any changes.
+    pub fn cancel(self) -> Preset {
+        self.journal.start
+    }
+
+    /// A deleted or disabled window loses focus even when it disappeared through undo.
+    pub fn focused_window(&self) -> DockId {
+        self.focus
+    }
+
+    /// The active topology is the destination of dock gestures and their highlights.
+    pub fn active_dock(&self) -> &PresetTopology {
+        self.view.dock_for(self.focus).unwrap_or(&self.view.dock)
+    }
+
+    /// Finish an outstanding drag in its own dock before navigating to another one.
+    pub fn open_window(&mut self, target: DockId) -> Result<(), WindowRefusal> {
+        if let DockId::Window(id) = target {
+            let window = self
+                .view
+                .windows
+                .as_ref()
+                .and_then(|set| set.get(id))
+                .ok_or(WindowRefusal::Missing)?;
+            if !window.enabled {
+                return Err(WindowRefusal::Disabled);
+            }
+        }
+        self.end_resize()?;
+        self.focus = target;
+        Ok(())
+    }
+
+    /// Supply the current measured main dock when a window preview is the drag destination.
+    /// This transient measurement is neither a gesture nor a portable layout choice.
+    pub fn set_main_area(&mut self, area: Area) -> Result<(), Refusal> {
+        if !area.valid() {
+            return Err(Refusal::Invalid);
+        }
+        self.main_area = Some(area);
+        Ok(())
+    }
+
+    /// Add one map gesture to the existing section history, including any removed block settings.
+    pub fn apply_window(&mut self, op: WindowOp, gap: f32, zoom: f32) -> Result<(), WindowRefusal> {
+        self.end_resize()?;
+        let (mut frame, mut view) = super::windows::change(
+            &self.journal,
+            &self.view,
+            self.original.windows.as_ref(),
+            op,
+            gap,
+            zoom,
+        )?;
+        if self.main_area.is_none() {
+            self.main_area = view
+                .windows
+                .as_ref()
+                .and_then(|set| set.main)
+                .map(|rect| Area {
+                    size: [rect.w as f32, rect.h as f32],
+                    gap,
+                });
+        }
+        self.restore_original(&mut frame, &mut view);
+        frame.identity.library.discard_unplaced(&frame.sections);
+        self.accept(frame, view);
+        Ok(())
+    }
+
     /// Visible splits and leaves in dock order, including a compressed release.
     pub fn slots(&self, area: Area) -> Vec<Slot> {
+        self.slots_for(self.focus, area)
+    }
+
+    /// Measuring a background dock must not finish the focused dock's pending gesture.
+    pub fn slots_for(&self, target: DockId, area: Area) -> Vec<Slot> {
+        let Some(dock) = self.view.dock_for(target) else {
+            return Vec::new();
+        };
         Layout {
             area,
-            held: &self.journal.current.drawn,
+            held: self.journal.current.lengths(target),
         }
-        .slots(&self.view.dock.center)
+        .slots(&dock.center)
     }
 
     /// Return every divider, including fixed ones that cannot take a press.
     pub fn dividers(&self, area: Area) -> Vec<Divider> {
-        ops::dividers(&self.view.dock.center, &self.slots(area), area.gap)
+        self.dividers_for(self.focus, area)
+    }
+
+    /// The main and secondary editor surfaces share the same allocator and history cursor.
+    pub fn dividers_for(&self, target: DockId, area: Area) -> Vec<Divider> {
+        let Some(dock) = self.view.dock_for(target) else {
+            return Vec::new();
+        };
+        ops::dividers(&dock.center, &self.slots_for(target, area), area.gap)
     }
 
     /// Decide whether to reuse the live view or create an isolated preview.
     pub fn block_state(&self, name: &str) -> Option<BlockState> {
-        if !fold::contains(&self.view.dock.center, name) {
-            return None;
-        }
+        let owner = self.view.owner_of(name)?;
         if let Some(id) = self.journal.current.identity.added.get(name) {
             return Some(BlockState::New(*id));
         }
-        let changed = view::depends_on_reset(
-            name,
-            &self.view,
-            self.start(),
-            &self.journal.current.sections,
-        ) || self.view.blocks.entries.get(name)
-            != self.original.blocks.entries.get(name)
+        let changed = self.original.owner_of(name) != Some(owner)
+            || view::depends_on_reset(
+                name,
+                &self.view,
+                self.start(),
+                &self.journal.current.sections,
+            )
+            || self.view.blocks.entries.get(name) != self.original.blocks.entries.get(name)
             || (name == BlockKind::Books.panel_name()
-                && self.view.dock.exchange_books != self.original.dock.exchange_books);
+                && self.view.dock_for(owner).and_then(|d| d.exchange_books)
+                    != self.original.dock_for(owner).and_then(|d| d.exchange_books));
         Some(if changed {
             BlockState::Changed
         } else {
@@ -305,6 +412,12 @@ impl Draft {
         self.journal.current.sections.get(key)
     }
 
+    /// Supply the same reserved name to the dock and the panel row in a single draft step.
+    pub fn issue_button_panel(&self) -> String {
+        let names = self.journal.reserved();
+        super::super::ids::issue_name(bars::PANEL, self.journal.seed, &|name| names.contains(name))
+    }
+
     /// The scene can read appearance without materializing any live save patch.
     pub fn look(&self) -> LookSection {
         LookSection::from_sections(self.preset().mode, &self.journal.current.sections)
@@ -336,7 +449,11 @@ impl Draft {
         self.end_resize()?;
         Ok(Save {
             changes: self.saved_changes(),
-            slots: self.slots(area),
+            slots: Layout {
+                area,
+                held: &self.journal.current.drawn,
+            }
+            .slots(&self.view.dock.center),
         })
     }
 
@@ -347,7 +464,23 @@ impl Draft {
 
     /// Previews never claim a profile address or run checks over unrelated sections.
     pub fn preview(&self, op: &EditOp, area: Area) -> Result<Landing, Refusal> {
-        self.simulate(op, area, None, None).map(|s| s.landing)
+        self.preview_block(op, area).map_err(Into::into)
+    }
+
+    /// Expose the chart ownership refusal to the window editor without allocating set numbers.
+    pub fn preview_block(&self, op: &EditOp, area: Area) -> Result<Landing, WindowRefusal> {
+        self.preview_for(self.focus, op, area)
+    }
+
+    /// A hover on another surface has no authority to change selection or end a drag.
+    pub fn preview_for(
+        &self,
+        target: DockId,
+        op: &EditOp,
+        area: Area,
+    ) -> Result<Landing, WindowRefusal> {
+        self.simulate(target, op, area, None, None)
+            .map(|s| s.landing)
     }
 
     /// A chart copy with Custom tabs needs the caller's free-number issuer.
@@ -371,19 +504,46 @@ impl Draft {
         library: &Library,
         op: EditOp,
         area: Area,
-        mut issue: impl FnMut(&BTreeSet<u32>) -> Option<u32>,
+        issue: impl FnMut(&BTreeSet<u32>) -> Option<u32>,
     ) -> Result<Landing, Refusal> {
+        self.apply_block_in(library, op, area, issue)
+            .map_err(Into::into)
+    }
+
+    /// A placement targets the open dock. The unique source name may come from any enabled dock.
+    pub fn apply_block(
+        &mut self,
+        op: EditOp,
+        area: Area,
+        issue: impl FnMut(&BTreeSet<u32>) -> Option<u32>,
+    ) -> Result<Landing, WindowRefusal> {
+        self.apply_block_in(&Library::default(), op, area, issue)
+    }
+
+    /// Resolve a library entry against the current draft while retaining window-specific refusals.
+    pub fn apply_block_in(
+        &mut self,
+        library: &Library,
+        op: EditOp,
+        area: Area,
+        mut issue: impl FnMut(&BTreeSet<u32>) -> Option<u32>,
+    ) -> Result<Landing, WindowRefusal> {
         self.end_resize()?;
         if let EditOp::Resize { path, divider, to } = op {
             self.begin_resize(path.clone(), divider)?;
-            return self.continue_resize(path, divider, to, area);
+            return self
+                .continue_resize(path, divider, to, area)
+                .map_err(Into::into);
         }
-        let step = self.simulate(&op, area, Some(&mut issue), Some(library))?;
+        let step = self.simulate(self.focus, &op, area, Some(&mut issue), Some(library))?;
+        if self.focus == DockId::Main {
+            self.main_area = Some(area);
+        }
         self.accept(step.frame, step.view);
         Ok(step.landing)
     }
 
-    /// A library change and all the placements it affects share one undo boundary.
+    /// Only accepted edits consume a generation or discard the old redo branch.
     fn accept(&mut self, frame: Frame, view: EditView) {
         self.finish_rename();
         let j = &mut self.journal;
@@ -392,6 +552,14 @@ impl Draft {
         j.redo.clear();
         j.generation = j.generation.saturating_add(1);
         j.current = frame;
+        self.install(view);
+    }
+
+    /// A reset, undo or deletion can remove the destination of the next gesture.
+    fn install(&mut self, view: EditView) {
+        if view.dock_for(self.focus).is_none() {
+            self.focus = DockId::Main;
+        }
         self.view = view;
     }
 
@@ -466,7 +634,9 @@ impl Draft {
 
     /// Returning to the original value removes this entire step, even at the history bound.
     fn sample_gesture(&mut self, op: &EditOp, area: Area) -> Result<Landing, Refusal> {
-        let result = self.simulate(op, area, Some(&mut |_| None), None);
+        let result = self
+            .simulate(self.focus, op, area, Some(&mut |_| None), None)
+            .map_err(Refusal::from);
         let g = self.gesture.as_mut().ok_or(Refusal::Invalid)?;
         let j = &mut self.journal;
         if matches!(result, Err(Refusal::SamePlace | Refusal::SmallestSize)) && g.redo.is_some() {
@@ -476,9 +646,12 @@ impl Draft {
                 rect: match &g.split {
                     Some((path, _)) => Layout {
                         area,
-                        held: &g.press.drawn,
+                        held: g.press.lengths(self.focus),
                     }
-                    .rect(&g.view.dock.center, path)?,
+                    .rect(
+                        &g.view.dock_for(self.focus).ok_or(Refusal::Invalid)?.center,
+                        path,
+                    )?,
                     None => [0., 0., area.size[0], area.size[1]],
                 },
                 tab: None,
@@ -500,16 +673,29 @@ impl Draft {
         Ok(step.landing)
     }
 
+    /// Returning to the starting layout must restore its exact wire spelling, including omitted fields.
+    fn restore_original(&self, frame: &mut Frame, saved: &mut EditView) {
+        if *saved == self.original
+            && view::same_other(self.journal.start.mode, &frame.sections, self.start())
+            && frame.identity.added.is_empty()
+        {
+            frame.sections.clone_from(self.start());
+            saved.clone_from(&self.original);
+            frame.identity.copies.clear();
+        }
+    }
+
     /// Resolve targets against the press tree and project the exact accepted result once.
     fn simulate(
         &self,
+        focus: DockId,
         op: &EditOp,
         area: Area,
         issue: Option<Issue<'_>>,
         library: Option<&Library>,
-    ) -> Result<Step, Refusal> {
+    ) -> Result<Step, WindowRefusal> {
         if !area.valid() {
-            return Err(Refusal::Invalid);
+            return Err(Refusal::Invalid.into());
         }
         let j = &self.journal;
         let mode = j.start.mode;
@@ -522,7 +708,9 @@ impl Draft {
         let mut view = before.clone();
         let mut frame = Frame {
             drawn: base.drawn.clone(),
+            window_drawn: base.window_drawn.clone(),
             identity: base.identity.clone(),
+            home: base.home.clone(),
             sections: if commit {
                 base.sections.clone()
             } else {
@@ -536,6 +724,8 @@ impl Draft {
                             "blocks",
                             "chart_tabs",
                             "chart_view",
+                            WINDOWS.key(),
+                            AUTO_WINDOWS.key(),
                             LookSection::key(mode),
                         ]
                         .contains(&k.as_str())
@@ -546,7 +736,7 @@ impl Draft {
         };
         let layout = Layout {
             area,
-            held: &base.drawn,
+            held: base.lengths(focus),
         };
         let mut rect = [0., 0., area.size[0], area.size[1]];
         let mut removed = String::new();
@@ -560,7 +750,7 @@ impl Draft {
                     EditOp::Duplicate(name) => (Source::Copy(name.clone()), None),
                     EditOp::Add(kind) => (Source::New(*kind), None),
                     EditOp::Link(kind, id) => (Source::Library(*kind, *id), None),
-                    _ => return Err(Refusal::Invalid),
+                    _ => return Err(Refusal::Invalid.into()),
                 };
                 placed = true;
                 fresh = !matches!(source, Source::Existing(_));
@@ -570,7 +760,7 @@ impl Draft {
                     seed: j.seed,
                     detached: &j.detached,
                 };
-                let name = view.place(&source, target, layout, &names)?;
+                let name = view.place(focus, &source, target, layout, &names)?;
                 if fresh {
                     if let (Some(kind), Some(live)) =
                         (kind_of(&name).filter(|k| k.is_own()), library)
@@ -586,7 +776,7 @@ impl Draft {
                             )
                             .map_err(Refusal::library)?;
                     } else if matches!(source, Source::Library(k, _) if !k.is_own()) {
-                        return Err(Refusal::Invalid);
+                        return Err(Refusal::Invalid.into());
                     }
                     frame.identity.added.insert(
                         name.clone(),
@@ -604,30 +794,36 @@ impl Draft {
                 Some(name)
             }
             EditOp::SetBlock { name, entry } => {
-                view.set(name, entry)?;
+                view.set(focus, name, entry)?;
                 view.resolve_numbers(&j.numbers);
                 changes::resolve_sets(j, before, &mut view, name, issue)?;
                 Some(name.clone())
             }
             EditOp::Remove(name) => {
-                rect = place::landing(&view.dock.center, name, layout)?.rect;
+                let dock = view.dock_for(focus).ok_or(Refusal::Invalid)?;
+                rect = place::landing(&dock.center, name, layout)?.rect;
                 removed.clone_from(name);
-                view.remove(name)?;
+                view.remove(focus, name)?;
                 frame.identity.added.remove(name);
                 None
             }
             EditOp::RailWidth(width) => {
+                if focus != DockId::Main {
+                    return Err(Refusal::WrongMode.into());
+                }
                 view.rail(*width)?;
                 None
             }
             EditOp::Resize { path, divider, to } => {
+                let root = &mut view.dock_mut(focus)?.center;
+                let original = self.original.dock_for(focus).map(|dock| &dock.center);
                 let (bounds, sizes) = ops::resize(
-                    &mut view.dock.center,
+                    root,
                     path,
                     *divider,
                     *to,
                     layout,
-                    &self.original.dock.center,
+                    original.unwrap_or(&super::super::PresetNode::Empty),
                 )?;
                 rect = bounds;
                 lengths = Some((path.clone(), sizes));
@@ -635,7 +831,7 @@ impl Draft {
             }
             EditOp::Look(look) => {
                 if *look == LookSection::from_sections(mode, &base.sections) {
-                    return Err(Refusal::SamePlace);
+                    return Err(Refusal::SamePlace.into());
                 }
                 let key = LookSection::key(mode);
                 if *look == LookSection::default() && !self.start().contains_key(key) {
@@ -652,17 +848,31 @@ impl Draft {
                     ..Default::default()
                 };
                 frame.identity.library.prune_deleted(&mut frame.sections);
+                frame.home = Default::default();
                 None
             }
         };
         let reset = matches!(op, EditOp::Replace(_));
         let sections_only = reset || matches!(op, EditOp::Look(_));
         if !sections_only {
+            if !resize {
+                view.ensure_mains(block.as_deref(), matches!(op, EditOp::SetBlock { .. }))?;
+            }
             if view.dock != before.dock {
-                fold::encode_sides(&base.sections, before, &mut view.dock.center, layout, op);
+                let main = if focus == DockId::Main {
+                    Some(layout)
+                } else {
+                    self.main_area.map(|area| Layout {
+                        area,
+                        held: &base.drawn,
+                    })
+                };
+                if let Some(main) = main {
+                    fold::encode_sides(&base.sections, before, &mut view.dock.center, main, op);
+                }
             }
             if !view.dock.valid_fractions() {
-                return Err(Refusal::Limit);
+                return Err(Refusal::Limit.into());
             }
             view.store(
                 &mut frame.sections,
@@ -673,8 +883,15 @@ impl Draft {
             )
             .map_err(|_| Refusal::Invalid)?;
             if let Some(name) = block.as_deref().filter(|_| placed) {
-                view::select(&mut frame.sections, &view.dock.center, name);
+                let dock = view.dock_for(focus).ok_or(Refusal::Invalid)?;
+                view::select(&mut frame.sections, &dock.center, name);
             }
+        }
+        if commit
+            && !resize
+            && (reset || view.dock != before.dock || view.windows != before.windows)
+        {
+            bars::reconcile_stored(&mut frame.sections, mode).map_err(|_| Refusal::Invalid)?;
         }
         let validation = if commit && !resize && self.gesture.is_none() {
             j.check(&frame.sections)
@@ -682,6 +899,9 @@ impl Draft {
             view::validate_changes(mode, &base.sections, &frame.sections)
         };
         validation?;
+        if reset {
+            view::preserve_capture(mode, &mut frame.sections, self.start());
+        }
         if commit && (reset || matches!(op, EditOp::Remove(_))) {
             frame.identity.library.discard_unplaced(&frame.sections);
         }
@@ -701,16 +921,17 @@ impl Draft {
         if !resize
             && saved.same_content(before)
             && (!reset || base.identity.name.is_none())
-            && (!sections_only || view::same_other(mode, &base.sections, &frame.sections))
+            && (!sections_only || view::same_other(mode, &frame.sections, &base.sections))
             && (saved == *before || !matches!(op, EditOp::SetBlock { .. } | EditOp::Replace(_)))
         {
-            return Err(Refusal::SamePlace);
+            return Err(Refusal::SamePlace.into());
         }
         if reset {
-            for name in saved.dock.panel_names() {
+            let previous = before.panel_names();
+            for name in saved.panel_names() {
                 if let Some(id) = base.identity.added.get(&name) {
                     frame.identity.added.insert(name, *id);
-                } else if !before.dock.panel_names().contains(&name) {
+                } else if !previous.contains(&name) {
                     frame
                         .identity
                         .added
@@ -718,26 +939,20 @@ impl Draft {
                 }
             }
         }
-        if commit
-            && saved == self.original
-            && view::same_other(mode, &frame.sections, self.start())
-            && frame.identity.added.is_empty()
-        {
-            frame.sections.clone_from(self.start());
-            saved.clone_from(&self.original);
-            frame.identity.copies.clear();
+        if commit {
+            self.restore_original(&mut frame, &mut saved);
         }
-        ops::retain_drawn(&mut frame.drawn, &before.dock.center, &saved.dock.center);
+        frame.retain_drawn(before, &saved);
         if let Some((path, sizes)) = lengths {
-            frame.drawn.insert(path, sizes);
+            frame.lengths_mut(focus).insert(path, sizes);
         }
         let landing = match block {
             Some(name) => place::landing(
-                &saved.dock.center,
+                &saved.dock_for(focus).ok_or(Refusal::Invalid)?.center,
                 &name,
                 Layout {
                     area,
-                    held: &frame.drawn,
+                    held: frame.lengths(focus),
                 },
             )?,
             None => Landing {
@@ -755,8 +970,10 @@ impl Draft {
 
     /// Remember a dock tab outside history. Return whether the visible block changed.
     pub fn show(&mut self, name: &str) -> bool {
+        let target = self.focus;
         self.navigate(name, |sections, view| {
-            view::select(sections, &view.dock.center, name)
+            view.dock_for(target)
+                .is_some_and(|dock| view::select(sections, &dock.center, name))
         })
     }
 
@@ -795,7 +1012,7 @@ impl Draft {
         select: impl FnOnce(&mut Sections, &EditView) -> bool,
     ) -> bool {
         if super::super::ids::kind_of(name).is_none()
-            || !fold::contains(&self.view.dock.center, name)
+            || self.view.owner_of(name) != Some(self.focus)
             || self.end_resize().is_err()
         {
             return false;
@@ -848,7 +1065,7 @@ impl Draft {
             j.undo.push_back(reverse);
         }
         j.current = next;
-        self.view = view;
+        self.install(view);
         true
     }
 
@@ -876,6 +1093,6 @@ impl Draft {
     pub fn is_changed(&self) -> bool {
         let j = &self.journal;
         !self.original.same_content(&self.view)
-            || !view::same_other(j.start.mode, &j.start.sections, &j.current.sections)
+            || !view::same_other(j.start.mode, &j.current.sections, &j.start.sections)
     }
 }

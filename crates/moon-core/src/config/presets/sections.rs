@@ -1,6 +1,7 @@
 //! Typed adapters for the individual settings carried by a preset.
 
 pub mod auto_dock;
+pub mod bars;
 pub mod blocks;
 pub mod chart_tabs;
 pub mod chart_view;
@@ -10,6 +11,7 @@ pub mod lite;
 pub mod look;
 pub mod manual_dock;
 pub mod mode;
+pub mod windows;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -118,6 +120,11 @@ fn dock_format(value: &Value) -> u32 {
 /// Both docks share the same size units and differ only in mode.
 fn validate_dock(codec: &dyn SectionCodec, value: &Value, mode: PresetMode) -> Result<(), String> {
     let topology: PresetTopology = decode(codec, value, mode)?;
+    validate_topology(&topology, mode)
+}
+
+/// Separate docks obey the same instance, fraction and tab rules as the main window.
+fn validate_topology(topology: &PresetTopology, mode: PresetMode) -> Result<(), String> {
     if topology.engine.is_none()
         && topology
             .panel_names()

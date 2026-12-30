@@ -61,6 +61,7 @@ pub(super) fn save_custom_charts(
             s.compare_anchor = anchor;
             s.compare_orderbook_only = broom;
         });
+        super::desktop::mirror_set(backend, group, host, num, bucket, cx);
     }
 }
 
@@ -457,12 +458,14 @@ impl ChartTabs {
         self.reveal_after_click(cx);
     }
 
-    /// Bring this group's charts forward over a Report an Auto workspace shows in their place, as a
-    /// click that opens on Main does ([`Self::handle_open_request`]).
-    fn reveal_after_click(&self, cx: &mut Context<Self>) {
-        let group = self.group.clone();
+    /// Reveal the receiving strip in its own dock without changing another window's active tab.
+    pub(super) fn reveal_after_click(&self, cx: &mut Context<Self>) {
         self.backend.update(cx, |b, bcx| {
-            b.request_chart_tabs_after_main_open(&group);
+            if let Some(host) = b.preset_windows.live.get(&self.window_handle.window_id()) {
+                crate::window::preset_window::reveal(host.handle, self.host.clone(), false, bcx);
+            } else {
+                b.request_chart_tabs_after_main_open(&self.group);
+            }
             bcx.notify();
         });
     }
@@ -691,6 +694,7 @@ impl ChartTabs {
         if let Tab::Custom(n, b) = self.active.clone() {
             crate::problem_report::work::remember_settings(self.backend.read(cx), cx);
             self.upsert_spec(cx, n, &b, move |s| s.custom_label = Some(name));
+            super::desktop::mirror_set(&self.backend, &self.group, &self.host, n, &b, cx);
             crate::problem_report::work::remember_settings(self.backend.read(cx), cx);
             cx.notify();
         }
@@ -855,12 +859,21 @@ impl ChartTabs {
                 .filter(|s| {
                     s.group == self.group
                         && if absent {
-                            s.host != self.host && hosts.is_some_and(|h| !h.owns_strip(&s.host))
+                            s.host != self.host
+                                && hosts.is_some_and(|h| !h.owns_strip(&s.host))
+                                && !super::desktop::parked_copy(b, &self.group, &s.host, s.num)
                         } else {
                             s.host == self.host
                         }
                         && !hosts.is_some_and(|h| h.has_set(&s.host, s.num, &s.bucket()))
                         && s.detached.is_none()
+                        && !crate::shell::presets::windows::held_chart(
+                            b,
+                            &self.group,
+                            &s.host,
+                            s.num,
+                            &s.bucket(),
+                        )
                         && self.add_stack(s.num, &s.bucket()).is_none()
                         && only
                             .as_ref()
@@ -1005,14 +1018,13 @@ impl ChartTabs {
     }
 
     /// Update custom-tab order-book gates from focus. Resume the active tab immediately; suspend
-    /// inactive tabs remaining in the strip after five seconds if focus does not return. Detached
-    /// tabs are absent from `self.custom`, so they are never suspended; their window maintains
-    /// demand.
+    /// inactive tabs remaining in the strip after five seconds if focus does not return.
+    /// A timer must not keep an old window's set alive and block its immediate replacement.
     pub(super) fn refresh_orderbook_gates(&mut self, cx: &mut Context<Self>) {
-        let active = self.active.clone();
-        let customs: Vec<(u32, ChartBucket, Entity<AddChartStack>)> = self.custom.clone();
-        for (n, b, stack) in customs {
-            if Tab::Custom(n, b.clone()) == active {
+        for (num, bucket, stack) in &self.custom {
+            let n = *num;
+            let tab = Tab::Custom(n, bucket.clone());
+            if self.active == tab {
                 // Returning to the tab cancels the pending timer and resubscribes immediately.
                 *self.custom_gate_gen.entry(n).or_insert(0) += 1;
                 stack.update(cx, |s, c| s.set_orderbook_suspended(false, c));
@@ -1024,17 +1036,19 @@ impl ChartTabs {
                     *e += 1;
                     *e
                 };
-                let stack = stack.clone();
+                let id = stack.entity_id();
                 cx.spawn(async move |this, cx| {
                     let executor = cx.update(|cx| cx.background_executor().clone());
                     executor.timer(Duration::from_secs(5)).await;
                     cx.update(|cx| {
                         this.update(cx, |this, cx| {
-                            // Is the timer still current, with the tab still inactive in the strip?
-                            let still = this.custom_gate_gen.get(&n) == Some(&want_gen)
-                                && !matches!(&this.active, Tab::Custom(nn, _) if *nn == n)
-                                && this.custom.iter().any(|(num, _, _)| *num == n);
-                            if still {
+                            if this.custom_gate_gen.get(&n) == Some(&want_gen)
+                                && this.active != tab
+                                && let Some((_, _, stack)) = this
+                                    .custom
+                                    .iter()
+                                    .find(|(_, _, stack)| stack.entity_id() == id)
+                            {
                                 stack.update(cx, |s, c| s.set_orderbook_suspended(true, c));
                             }
                         })

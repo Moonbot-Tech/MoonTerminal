@@ -917,6 +917,14 @@ pub(crate) fn display_identity(display: Option<DisplayId>, cx: &App) -> Option<u
 ///
 /// The persistable rectangle, for every window state.
 pub(crate) fn window_geom_rect(window: &Window, cx: &App) -> moon_core::config::layout::GeomRect {
+    moon_core::config::layout::GeomRect {
+        display_uuid: window_display_uuid(window, cx),
+        ..native_rect(window)
+    }
+}
+
+/// Read no display list here. A moving host resolves the final monitor after the drag.
+pub(super) fn native_rect(window: &Window) -> moon_core::config::layout::GeomRect {
     let (bounds, maximized, fullscreen) = window_persisted_bounds(window);
     let (x, y, w, h) = int_rect(bounds);
     moon_core::config::layout::GeomRect {
@@ -926,7 +934,7 @@ pub(crate) fn window_geom_rect(window: &Window, cx: &App) -> moon_core::config::
         h,
         maximized,
         fullscreen,
-        display_uuid: window_display_uuid(window, cx),
+        display_uuid: None,
     }
 }
 
@@ -1000,8 +1008,9 @@ fn windows_current_bounds(window: &Window) -> Option<Bounds<Pixels>> {
     }
     // GPUI adds half the frame delta on save and subtracts it on open. Keep that convention
     // so invisible resize borders do not shift an ordinary or snapped window on every restart.
-    x += (info.rcWindow.right - info.rcWindow.left - client_width) / 2;
-    y += (info.rcWindow.bottom - info.rcWindow.top - client_height) / 2;
+    let (left, top) = frame_inset(&info);
+    x += left;
+    y += top;
     let scale = dpi as f32 / USER_DEFAULT_SCREEN_DPI as f32;
     Some(Bounds {
         origin: point(px(x as f32 / scale), px(y as f32 / scale)),
@@ -1010,6 +1019,19 @@ fn windows_current_bounds(window: &Window) -> Option<Bounds<Pixels>> {
             px(client_height as f32 / scale),
         ),
     })
+}
+
+/// GPUI splits the measured non-client area between both edges, rounding left and top down.
+#[cfg(target_os = "windows")]
+pub(super) fn frame_inset(
+    info: &windows::Win32::UI::WindowsAndMessaging::WINDOWINFO,
+) -> (i32, i32) {
+    let frame = info.rcWindow;
+    let client = info.rcClient;
+    (
+        (frame.right - frame.left - (client.right - client.left)) / 2,
+        (frame.bottom - frame.top - (client.bottom - client.top)) / 2,
+    )
 }
 
 /// The logical width a window currently OCCUPIES, for responsive chrome.
@@ -1175,7 +1197,6 @@ pub(crate) fn display_rects(cx: &App) -> Vec<(i32, i32, u32, u32)> {
 /// * `window` - Window whose native DWM attributes should be configured.
 #[cfg(target_os = "windows")]
 pub(crate) fn configure_dwm_window(window: &Window) {
-    use raw_window_handle::RawWindowHandle;
     use windows::Win32::{
         Foundation::HWND,
         Graphics::Dwm::{
@@ -1186,14 +1207,11 @@ pub(crate) fn configure_dwm_window(window: &Window) {
 
     window.set_background_appearance(WindowBackgroundAppearance::Opaque);
 
-    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+    let Some(raw) = window_hwnd(window) else {
         return;
     };
 
-    let hwnd = HWND(handle.hwnd.get() as *mut _);
+    let hwnd = HWND(raw as *mut _);
     let corner = DWMWCP_DONOTROUND;
     let colorref_header = 0x001F1C1A_u32;
     unsafe {
@@ -1246,10 +1264,10 @@ pub(crate) fn set_group_window_icon(window: &Window, icon_id: u32) {
     let Some(png) = crate::media::icons::group_icon_png(icon_id) else {
         return;
     };
-    let Some(handle) = window_hwnd(window) else {
+    let Some(raw) = window_hwnd(window) else {
         return;
     };
-    let hwnd = HWND(handle as *mut _);
+    let hwnd = HWND(raw as *mut _);
     unsafe {
         for (size, which) in [(32_i32, ICON_BIG), (16_i32, ICON_SMALL)] {
             if let Ok(hicon) =

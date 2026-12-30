@@ -53,6 +53,7 @@ fn catalogue_undo_reaches_a_manual_peer_that_changed_during_the_write() {
         definition: None,
         expected: None,
         charts: None,
+        desktop: None,
         first_copy: 0,
         completed: None,
     };

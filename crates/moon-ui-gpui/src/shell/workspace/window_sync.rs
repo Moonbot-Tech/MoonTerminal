@@ -10,7 +10,19 @@ impl Shell {
         use moon_core::config::presets::ids::{BlockKind, kind_of};
         let dock = self.dock.read(cx).topology_by_name(cx);
         crate::panels::instance::twin_label::sync(&self.group, &dock, &self.backend, cx);
-        let names = dock.panel_names();
+        let mut names = dock.panel_names();
+        let b = self.backend.read(cx);
+        if let Some(session) = crate::shell::presets::windows::session(
+            &b.presets,
+            &self.group,
+            b.workspace_mode(&self.group).into(),
+        )
+        .filter(|s| s.claim.is_some())
+        {
+            for item in &session.open {
+                names.extend(item.window.dock.panel_names());
+            }
+        }
         let detects: Vec<_> = names
             .iter()
             .cloned()

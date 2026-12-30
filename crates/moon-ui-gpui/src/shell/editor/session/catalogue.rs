@@ -39,6 +39,7 @@ pub(in crate::shell) fn write_catalogue(
         definition,
         expected: None,
         charts: None,
+        desktop: None,
         first_copy: b.chart_specs.len(),
         completed: None,
     });

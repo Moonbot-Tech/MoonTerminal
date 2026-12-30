@@ -1,5 +1,13 @@
 _version: 1
 
+presets.exported: "Se ha exportado «%{name}»"
+presets.export_blocks_one: "%{n} bloque"
+presets.export_blocks_few: "%{n} bloques"
+presets.export_blocks_many: "%{n} bloques"
+presets.export_windows_one: "%{n} ventana"
+presets.export_windows_few: "%{n} ventanas"
+presets.export_windows_many: "%{n} ventanas"
+
 presets.cores_widened: "Ahora se muestran todos los núcleos en %{names}"
 
 presets.skipped: "Se omite lo siguiente por falta de compatibilidad con esta versión: %{names}"
@@ -65,3 +73,7 @@ presets.missing_group: "El grupo de esta ventana no está disponible."
 presets.mode_changed: "El modo de trabajo ha cambiado."
 presets.restored_as: "Se restauró como «%{name}»"
 presets.restored_only: "Se restauró «%{name}». La ventana no cambió."
+presets.window.assets_owner: "Abre Activos en el terminal que gestiona las ventanas de este preajuste."
+presets.window.empty: "Ventana vacía"
+presets.window.more: "%{names} y %{count} más"
+presets.window.buttons: "Botones"

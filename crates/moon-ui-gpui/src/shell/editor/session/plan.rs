@@ -7,7 +7,8 @@ use gpui::{Context, Window};
 use moon_core::config::{
     ChartBucket, WorkspaceMode,
     presets::{
-        Preset, PresetId, PresetMode, PresetName, PresetState, PresetTopology, Sections, codec,
+        DockId, Preset, PresetId, PresetMode, PresetName, PresetState, PresetTopology, Sections,
+        WindowsSection, codec,
         drafts::KeptDraft,
         edit::Changes,
         parse_local_preset,
@@ -26,7 +27,7 @@ use crate::{
     chart_tabs::{blocks::numbered, hosts::SetNumbers},
     persistence::{
         chart_persist::ChartTabSpec,
-        preset_commit::{Commit, ManualPeer},
+        preset_commit::{Commit, Desktop, ManualPeer},
     },
     shell::presets::{factory, other_auto_groups, stored_manual},
 };
@@ -45,6 +46,8 @@ pub(super) struct Plan {
     pub(super) commit: Arc<Commit>,
     pub(super) id: PresetId,
     pub(super) effect: Effect,
+    /// Only Done on a map edit may reposition an existing terminal.
+    pub(super) place_owner: bool,
     /// Compare live window controls against submission, before splitting shared visibility.
     peer_sections: BTreeMap<String, Sections>,
     /// Only a new click may replace the editor's choice in the initiating legacy window.
@@ -117,6 +120,84 @@ fn clear_local(changes: &Changes, sections: &mut Sections, legacy: Vec<String>) 
     Ok(())
 }
 
+/// Only a panel still at its former shared address follows the owner to another window.
+fn moved_sources(
+    start: &Sections,
+    shared: Option<&WindowsSection>,
+) -> Result<BTreeMap<String, DockId>> {
+    /// Disabled windows reserve their addresses just like visible ones.
+    fn addresses(set: &WindowsSection) -> BTreeMap<String, DockId> {
+        moon_core::config::presets::sections::windows::docks(None, Some(set))
+            .flat_map(|d| {
+                d.tree
+                    .panel_names()
+                    .into_iter()
+                    .map(move |name| (name, d.id))
+            })
+            .collect()
+    }
+    let (Some(next), Some(value)) = (shared, start.get("auto_windows").filter(|v| !v.is_null()))
+    else {
+        return Ok(BTreeMap::new());
+    };
+    let destinations = addresses(next);
+    let mut previous = addresses(&serde_json::from_value(value.clone())?);
+    previous.retain(|name, from| destinations.get(name).is_some_and(|to| to != from));
+    Ok(previous)
+}
+
+/// Apply shared moves in both directions. Preserve each peer's window geometry,
+/// disabled state and any local panel not involved in the shared change.
+fn reconcile_peer_windows(
+    local: &mut Sections,
+    main: &[String],
+    shared: Option<&WindowsSection>,
+    moved: &BTreeMap<String, DockId>,
+) -> Result<()> {
+    let Some(value) = local.get_mut("windows").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let mut set: moon_core::config::presets::WindowsSection =
+        serde_json::from_value(value.clone())?;
+    for window in &mut set.windows {
+        let here = DockId::Window(window.id);
+        window.dock.retain_panels(|name| {
+            !main.iter().any(|panel| panel == name) && moved.get(name) != Some(&here)
+        });
+    }
+    let held = set.panel_names().collect::<Vec<_>>();
+    for source in shared.into_iter().flat_map(|s| &s.windows) {
+        let missing = source
+            .dock
+            .panel_names()
+            .into_iter()
+            .filter(|name| !held.contains(name) && !main.contains(name))
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            continue;
+        }
+        if let Some(dest) = set.windows.iter_mut().find(|w| w.id == source.id) {
+            let present = dest.dock.panel_names();
+            let mut merged = source.dock.clone();
+            merged.retain_panels(|name| present.iter().chain(&missing).any(|n| n == name));
+            dest.dock = crate::shell::presets::slots::keep(
+                std::mem::take(&mut dest.dock),
+                merged,
+                &missing,
+                [dest.rect.w as f32, dest.rect.h as f32],
+            );
+        } else {
+            let mut added = source.clone();
+            added
+                .dock
+                .retain_panels(|name| missing.iter().any(|n| n == name));
+            set.windows.push(added);
+        }
+    }
+    *value = serde_json::to_value(set)?;
+    Ok(())
+}
+
 /// A new empty scene has no outgoing panel membership, even before its first accepted drop.
 fn empty(item: &KeptDraft) -> bool {
     let key = match item.preset().mode {
@@ -130,6 +211,49 @@ fn empty(item: &KeptDraft) -> bool {
             .get(key)
             .and_then(|v| serde_json::from_value::<PresetTopology>(v.clone()).ok())
             .is_some_and(|tree| tree.panel_names().is_empty())
+}
+
+/// A provisional capture gave native charts new panel names. They have no matching
+/// entry in the still-live dock. Restore those defaults before applying explicit edits.
+fn preserve_capture(item: &KeptDraft, merged: &mut Sections) -> Result<()> {
+    if item.captured.is_empty() {
+        return Ok(());
+    }
+    let start = item.record.draft.start();
+    let mode = item.preset().mode;
+    let Some(windows) = moon_core::config::presets::sections::windows::effective(start, mode)
+        .map_err(anyhow::Error::msg)?
+    else {
+        return Ok(());
+    };
+    let key = if mode == PresetMode::Auto {
+        "auto_blocks"
+    } else {
+        "blocks"
+    };
+    let Some(saved) = start.get(key) else {
+        return Ok(());
+    };
+    let mut saved: BlocksSection = serde_json::from_value(saved.clone())?;
+    let mut blocks: BlocksSection = merged
+        .get(key)
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    for window in windows
+        .windows
+        .iter()
+        .filter(|w| item.captured.contains_key(&w.id))
+    {
+        for name in window.dock.panel_names() {
+            if let Some(entry) = saved.entries.remove(&name) {
+                blocks.entries.entry(name).or_insert(entry);
+            }
+        }
+    }
+    merged.insert(key.into(), serde_json::to_value(blocks)?);
+    Ok(())
 }
 
 /// A peer can acquire the proposed address during the edit. Reassign only the new
@@ -236,7 +360,7 @@ fn manual_peers(
     let mut follow = Vec::new();
     for group in peers {
         let b = shell.backend.read(cx);
-        if state.drafts.open.contains_key(&group) || state.pending_first_apply.contains(&group) {
+        if state.pending_first_apply.contains(&group) {
             continue;
         }
         let handle = b
@@ -286,6 +410,28 @@ fn pending(state: &mut PresetState, group: &str, mode: PresetMode) {
         PresetMode::Manual => state.group_mut(group).pending_manual_apply = true,
         PresetMode::Auto => state.pending_auto_apply = true,
     }
+}
+
+/// A pending choice restarts from the exact live desktop behind it. The first legacy identities
+/// must reach this journal before the UI can retire a panel or chart window.
+fn snapshot_desktop(
+    b: &Backend,
+    journal: &mut PresetState,
+    group: &str,
+    mode: PresetMode,
+    charts: &mut Option<Vec<ChartTabSpec>>,
+    cx: &gpui::App,
+) -> Result<Option<Desktop>> {
+    use crate::shell::presets::windows;
+    if !b.preset_windows.files_dirty
+        && !Desktop::managed(&b.presets)
+        && windows::effective(journal, group, mode).is_none()
+    {
+        return Ok(None);
+    }
+    windows::retain_desktop(b, journal, cx)?;
+    charts.get_or_insert_with(|| b.chart_specs.clone());
+    Ok(Some(Desktop::capture(b)))
 }
 
 /// Install precisely the representation a fresh catalogue load will admit.
@@ -340,21 +486,34 @@ impl Plan {
     /// The non-editor Save As keeps the original live projection and independent sibling controls.
     pub(super) fn picker(
         shell: &mut Shell,
-        preset: Preset,
+        mut preset: Preset,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Result<Self> {
         let mode = preset.mode;
         let group = shell.group.clone();
+        shell
+            .backend
+            .update(cx, crate::shell::presets::windows::flush_moves);
         let b = shell.backend.read(cx);
         let base = Arc::new(b.presets.clone());
         let mut journal = (*base).clone();
         let id = preset.id.clone();
+        let departing = preset.sections.clone();
+        let takes_windows = crate::shell::presets::windows::take_open(
+            b,
+            &group,
+            mode,
+            &mut preset.sections,
+            window,
+            cx,
+        )?;
         let peer_sections = prepare_choice(shell, &mut journal, mode, Some(&preset), window, cx)?;
-        journal.switch_plan(&group, mode, &id, preset.sections.clone(), |_| {
-            Sections::new()
-        });
+        journal.switch_plan(&group, mode, &id, departing, |_| Sections::new());
         pending(&mut journal, &group, mode);
+        let b = shell.backend.read(cx);
+        let mut charts = None;
+        let desktop = snapshot_desktop(b, &mut journal, &group, mode, &mut charts, cx)?;
         let commit = Arc::new(Commit {
             base,
             group,
@@ -363,16 +522,22 @@ impl Plan {
             journal,
             definition: Some(preset),
             expected: None,
-            charts: None,
-            first_copy: 0,
+            charts,
+            desktop,
+            first_copy: b.chart_specs.len(),
             completed: None,
         });
         Ok(Self {
             commit,
             id,
-            effect: Effect::Adopt,
+            effect: if takes_windows {
+                Effect::Apply
+            } else {
+                Effect::Adopt
+            },
             peer_sections,
             legacy_owner_tabs: None,
+            place_owner: false,
         })
     }
 
@@ -389,6 +554,9 @@ impl Plan {
         let group = shell.group.clone();
         let original = item.preset();
         let mode = original.mode;
+        shell
+            .backend
+            .update(cx, crate::shell::presets::windows::flush_moves);
         let base = Arc::new(shell.backend.read(cx).presets.clone());
         let mut journal = (*base).clone();
         let mut watched = BTreeMap::new();
@@ -438,10 +606,26 @@ impl Plan {
             let mut merged = original.sections.clone();
             if !empty(&item) && item.previous.as_ref().unwrap_or(&original.id) == &leaving {
                 merged.extend(current.clone());
+                if is_new {
+                    preserve_capture(&item, &mut merged)?;
+                }
             }
             changes
                 .merge_into(&mut merged)
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            if (as_copy || (is_new && !empty(&item)))
+                && !changes.removed.contains("windows")
+                && !changes.removed.contains("auto_windows")
+            {
+                crate::shell::presets::windows::take_open(
+                    shell.backend.read(cx),
+                    &group,
+                    mode,
+                    &mut merged,
+                    window,
+                    cx,
+                )?;
+            }
             let mut groups = vec![group.clone()];
             let mut follow = Vec::new();
             if mode == PresetMode::Manual && id.0 != super::MINE_MANUAL && !as_copy && !is_new {
@@ -481,22 +665,32 @@ impl Plan {
                 });
             }
             // A definition rewrite must not turn window-local AUTO choices into defaults.
-            let mut local = None;
+            let mut local = Sections::new();
             if mode == PresetMode::Auto
                 && !as_copy
                 && !is_new
                 && let Some(preset) = &mut definition
             {
-                local = preset.sections.remove("blocks");
-                if let Some(previous) = journal
-                    .users
-                    .iter()
-                    .find(|p| p.id == id)
-                    .and_then(|p| p.sections.get("blocks"))
-                {
-                    preset.sections.insert("blocks".into(), previous.clone());
-                    clear_local(&changes, &mut preset.sections, Vec::new())?;
+                let original = journal.users.iter().find(|p| p.id == id);
+                for key in ["blocks", "windows"] {
+                    if let Some(value) = preset.sections.remove(key) {
+                        local.insert(key.into(), value);
+                    }
+                    // A map edit explicitly replaces the shared desktop. Retaining an old
+                    // local default then would mask the new auto_windows on the next launch.
+                    if key == "windows"
+                        && (changes.changed.contains_key("auto_windows")
+                            || changes.removed.contains("auto_windows")
+                            || changes.removed.contains(key))
+                    {
+                        local.remove(key);
+                        continue;
+                    }
+                    if let Some(previous) = original.and_then(|p| p.sections.get(key)) {
+                        preset.sections.insert(key.into(), previous.clone());
+                    }
                 }
+                clear_local(&changes, &mut preset.sections, Vec::new())?;
             }
             peer_sections =
                 prepare_choice(shell, &mut journal, mode, definition.as_ref(), window, cx)?;
@@ -506,8 +700,8 @@ impl Plan {
                 journal.group_mut(&group).memory.remove(&id);
                 journal.auto_memory.remove(&id);
                 journal.profile_memory.remove(&id);
-                if let Some(blocks) = local {
-                    journal.remember(&group, &id, Sections::from([("blocks".into(), blocks)]));
+                if !local.is_empty() {
+                    journal.remember(&group, &id, local);
                 }
             } else {
                 // A common choice only needs a memory entry when it masks an own default.
@@ -547,9 +741,30 @@ impl Plan {
                 legacy_owner_tabs = migrated
                     .as_ref()
                     .map(|names| legacy_tabs(backend, &group, names, cx, Some(shell)));
+                let shared_main = (changes.changed.contains_key("auto_dock")
+                    || changes.changed.contains_key("auto_windows"))
+                .then(|| item.record.draft.view().dock.panel_names());
+                let shared_windows = item
+                    .record
+                    .draft
+                    .view()
+                    .windows
+                    .as_ref()
+                    .filter(|_| changes.changed.contains_key("auto_windows"));
+                let moved = moved_sources(item.record.draft.start(), shared_windows)?;
                 for (other, entry) in &mut journal.groups {
                     changes.clear_local(&mut entry.live_auto.blocks);
                     if let Some(local) = entry.memory.get_mut(&id) {
+                        if merged
+                            .get("auto_windows")
+                            .is_some_and(serde_json::Value::is_null)
+                        {
+                            local.remove("windows");
+                        } else if other != &group
+                            && let Some(main) = &shared_main
+                        {
+                            reconcile_peer_windows(local, main, shared_windows, &moved)?;
+                        }
                         let tabs = migrated
                             .as_ref()
                             .filter(|_| {
@@ -581,6 +796,15 @@ impl Plan {
             ));
         }
         let first_copy = shell.backend.read(cx).chart_specs.len();
+        let desktop = snapshot_desktop(
+            shell.backend.read(cx),
+            &mut journal,
+            &group,
+            mode,
+            &mut charts,
+            cx,
+        )?;
+        crate::shell::presets::windows::restore_sources(&mut journal, &group, &item);
         let commit = Arc::new(Commit {
             base,
             group,
@@ -590,6 +814,7 @@ impl Plan {
             definition,
             expected,
             charts,
+            desktop,
             first_copy,
             completed: Some(original.id.clone()),
         });
@@ -597,6 +822,7 @@ impl Plan {
             commit,
             id,
             effect,
+            place_owner: item.record.draft.places_main(),
             peer_sections,
             legacy_owner_tabs,
         })
@@ -618,8 +844,9 @@ impl Plan {
         }
     }
 
-    /// Drafts, new groups and open coins can change while the serial writer owns the stage.
-    pub(super) fn publish(&self, b: &mut Backend) -> PresetState {
+    /// Merge against the latest peer positions before any adapter can replace their sessions.
+    pub(super) fn publish(&self, b: &mut Backend, cx: &mut Context<Backend>) -> PresetState {
+        crate::shell::presets::windows::flush_moves(b, cx);
         b.chart_specs_dirty |= self.commit.append_copies(&mut b.chart_specs);
         let (state, independent) =
             self.commit

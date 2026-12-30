@@ -1,5 +1,13 @@
 _version: 1
 
+presets.exported: "Đã xuất “%{name}”"
+presets.export_blocks_one: "%{n} khối"
+presets.export_blocks_few: "%{n} khối"
+presets.export_blocks_many: "%{n} khối"
+presets.export_windows_one: "%{n} cửa sổ"
+presets.export_windows_few: "%{n} cửa sổ"
+presets.export_windows_many: "%{n} cửa sổ"
+
 presets.cores_widened: "%{names} giờ hiển thị mọi core"
 
 presets.skipped: "Đã bỏ qua %{names} vì phiên bản này không hỗ trợ"
@@ -65,3 +73,7 @@ presets.missing_group: "Nhóm cửa sổ này không khả dụng."
 presets.mode_changed: "Chế độ làm việc đã thay đổi."
 presets.restored_as: "Đã khôi phục với tên “%{name}”"
 presets.restored_only: "Đã khôi phục “%{name}”. Cửa sổ hiện tại không thay đổi."
+presets.window.assets_owner: "Mở Tài sản trong terminal quản lý các cửa sổ của cấu hình này."
+presets.window.empty: "Cửa sổ trống"
+presets.window.more: "%{names} và %{count} mục khác"
+presets.window.buttons: "Nút"

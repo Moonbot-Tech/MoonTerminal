@@ -23,12 +23,15 @@ use moon_core::config::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod desktop;
 use super::chart_persist::{self, ChartTabSpec};
 use super::dock_persist::DockMap;
 use crate::shell::presets::{
     fingerprint,
     sections::{columns, lite},
 };
+pub(crate) use desktop::Desktop;
+pub(super) use desktop::save_desktop;
 
 /// A table drag or a header toggle can update only the layout. Neither a dock fingerprint
 /// nor the preset journal alone distinguishes those edits from a quiet manual peer.
@@ -154,6 +157,8 @@ pub(crate) struct Commit {
     pub expected: Option<String>,
     /// Only edits that copied a comparison set have chart files to install.
     pub charts: Option<Vec<ChartTabSpec>>,
+    /// The complete native image that the pending journal installation replays from.
+    pub desktop: Option<Desktop>,
     /// Only this suffix is new. Charts opened after submission must survive publication and quit.
     pub first_copy: usize,
     /// Only this editor closes. A second window can keep changing its draft during the write.
@@ -204,6 +209,16 @@ struct Stage {
     library: Option<Image>,
     charts: Option<Image>,
     hosts: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    docks: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detached: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auto: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detects: Option<Image>,
 }
 
 /// A third state belongs to another writer and is never replaced during recovery.
@@ -258,6 +273,11 @@ enum Step {
     Journal,
     Charts,
     Hosts,
+    Docks,
+    Detached,
+    Auto,
+    Layout,
+    Detects,
     Remove,
 }
 
@@ -418,7 +438,7 @@ impl Commit {
                 if now != original
                     || moved
                     || current.pending_first_apply.contains(group)
-                    || current.drafts.open.contains_key(group)
+                    || (peer.is_none() && current.drafts.open.contains_key(group))
                 {
                     // A catalogue Undo restores links in the peer's current preset.
                     // A late local edit vetoes a rewrite of that preset, not this restore.
@@ -472,6 +492,22 @@ impl Commit {
                 now.deleted_manual.clone_from(&planned.deleted_manual);
             }
             merge_memory(&original.memory, &planned.memory, &mut now.memory);
+            for (base, staged, live) in [
+                (
+                    &original.live_manual.window_session,
+                    &planned.live_manual.window_session,
+                    &mut now.live_manual.window_session,
+                ),
+                (
+                    &original.live_auto.window_session,
+                    &planned.live_auto.window_session,
+                    &mut now.live_auto.window_session,
+                ),
+            ] {
+                if base != staged && live == base {
+                    live.clone_from(staged);
+                }
+            }
             // Only AUTO entries explicitly cleared by this edit are removed. A new local
             // choice made while the worker was writing wins over its old counterpart.
             if self.mode == PresetMode::Auto {
@@ -533,6 +569,9 @@ impl Commit {
 
     /// Validate identities and capture every predecessor before creating a recovery obligation.
     fn prepare(&self) -> Result<Stage> {
+        if self.desktop.is_some() {
+            super::window_state_persist::finish_previous()?;
+        }
         let mut journal = Image::capture(
             &paths::presets_state_path(),
             String::from_utf8(self.journal.journal_bytes()?)?,
@@ -550,7 +589,16 @@ impl Commit {
                 PresetState::parse_journal(text)?;
             }
             let original = self.base.journal_bytes()?;
-            write_file_atomic(&paths::presets_state_path(), &original, "unfinished preset")?;
+            if let Some(desktop) = &self.desktop {
+                let before = self
+                    .charts
+                    .as_deref()
+                    .and_then(|list| list.get(..self.first_copy))
+                    .context("missing predecessor chart specs")?;
+                save_desktop(&self.base, desktop, before)?;
+            } else {
+                write_file_atomic(&paths::presets_state_path(), &original, "unfinished preset")?;
+            }
             journal.before = Some(hash(&original));
             journal.original = Some(String::from_utf8(original)?);
         }
@@ -586,23 +634,13 @@ impl Commit {
         } else {
             None
         };
-        let (charts, hosts) = self
-            .charts
-            .as_deref()
-            .map(chart_persist::commit_files)
-            .transpose()?
-            .unwrap_or_default();
-        Ok(Stage {
+        Stage::capture(
             journal,
             definition,
             library,
-            charts: charts
-                .map(|text| Image::capture(&paths::charts_path(), text))
-                .transpose()?,
-            hosts: hosts
-                .map(|text| Image::capture(&paths::chart_hosts_path(), text))
-                .transpose()?,
-        })
+            self.charts.as_deref(),
+            self.desktop.as_ref(),
+        )
     }
 
     /// Resolve an earlier interrupted attempt before accepting a new preset choice.
@@ -663,6 +701,7 @@ impl Stage {
                 files.push(Target { step, path, image });
             }
         }
+        self.add_desktop_files(&mut files)?;
         for file in &files {
             file.image.validate()?;
         }
@@ -832,6 +871,7 @@ pub(super) fn ready_for_write() -> bool {
 pub(crate) struct ReadOnlyProfile {
     pub presets: Box<PresetState>,
     pub charts: Vec<ChartTabSpec>,
+    pub desktop: Option<Desktop>,
 }
 
 /// Predecessors replace only the definition and stores covered by the transaction.
@@ -898,7 +938,12 @@ fn read_only(stage: Option<&Stage>) -> ReadOnlyProfile {
             .and_then(|s| s.hosts.as_ref())
             .map(|i| i.original.as_deref().unwrap_or_default()),
     );
-    ReadOnlyProfile { presets, charts }
+    let desktop = stage.and_then(Stage::predecessor);
+    ReadOnlyProfile {
+        presets,
+        charts,
+        desktop,
+    }
 }
 
 /// Resolve the marker before the first profile read. A failed cleanup alone cannot turn

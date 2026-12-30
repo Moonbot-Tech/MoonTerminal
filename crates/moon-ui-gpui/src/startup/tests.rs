@@ -7,6 +7,46 @@ use std::time::{Duration, Instant};
 
 use super::{ReportRevisionDecision, ReportRevisionGate, TickEdges, consume_report_commit};
 
+/// A protected journal cannot become writable during this process. Do not retry its desktop.
+#[test]
+fn desktop_retries_a_transient_failure_but_not_a_sealed_journal() {
+    use crate::persistence::coordinator::{PersistenceAck, PersistenceClasses};
+    use crate::test_support::fixtures;
+    use moon_core::config::{paths, preserve_unreadable_config};
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::desktop_retries_a_transient_failure_but_not_a_sealed_journal"
+        ),
+        1,
+        |backend, cx| {
+            backend.update(cx, |b, _| {
+                let fail = PersistenceAck {
+                    retry_install: true,
+                    classes: PersistenceClasses {
+                        desktop: true,
+                        presets: true,
+                        ..Default::default()
+                    },
+                    succeeded: Default::default(),
+                };
+                for sealed in [false, true] {
+                    b.preset_windows.files_dirty = false;
+                    b.presets_dirty = false;
+                    b.preset_switch_pending = false;
+                    if sealed {
+                        preserve_unreadable_config(&paths::presets_state_path());
+                    }
+                    super::apply_persistence_ack(b, fail);
+                    assert_eq!(b.preset_windows.files_dirty, !sealed);
+                    assert_eq!(b.presets_dirty, !sealed);
+                    assert_eq!(b.preset_switch_pending, !sealed);
+                }
+            });
+        },
+    );
+}
+
 /// Catches `startup.rs:moon_theme_config_for_presentation` putting the UI scale back into MoonUI's
 /// token multipliers, or dropping the design's fixed tier and text delta: the scale must travel
 /// as the window content zoom alone, or every window would scale twice.

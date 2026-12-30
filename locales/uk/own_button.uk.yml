@@ -5,6 +5,7 @@ own_button.strategy_sell: "Ціну продажу задає ручна стр�
 own_button.choose: "Вибери дію"
 own_button.group: "група"
 own_button.no_chart: "Немає графіка"
+own_button.no_strip: "У цьому вікні графіка немає вкладок"
 own_button.foreign: "Графік іншого ядра"
 own_button.offline: "Немає зв’язку"
 own_button.changed: "Ціль або налаштування змінилися. Команду не надіслано."

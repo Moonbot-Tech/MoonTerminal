@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "Janelas"
+editor.windows.include: "Janelas na predefinição"
+editor.windows.main: "Janela principal"
+editor.windows.add: "Adicionar janela"
+editor.windows.open: "Abrir para editar"
+editor.windows.close: "Fechar prévia"
+editor.windows.monitor: "Tela %{n}"
+editor.windows.screen: "Tela"
+editor.windows.missing: "Tela ausente. Abre na principal."
+editor.windows.offline: "Desconectada"
+editor.windows.name: "Nome da janela"
+editor.windows.automatic: "Automático"
+editor.windows.position: "Posição"
+editor.windows.size: "Tamanho"
+editor.windows.invalid: "Confira o nome e as dimensões da janela."
+editor.windows.display_error: "Nenhuma tela disponível."
+editor.windows.last_main: "Mantenha uma aba principal em cada janela com gráficos."
+editor.windows.maximum: "Tamanho máximo"
+editor.windows.capture_error: "Não foi possível ler as janelas abertas."
+
 editor.close_tab: "Fechar aba"
 editor.last_column: "Mantenha ao menos uma coluna visível"
 
@@ -96,7 +116,6 @@ editor.green: "Verde"
 editor.blue: "Destaque"
 editor.amber: "Âmbar"
 
-editor.windows: "Janelas"
 editor.arrow_up: "Seta para cima"
 editor.arrow_down: "Seta para baixo"
 editor.bell: "Sino"

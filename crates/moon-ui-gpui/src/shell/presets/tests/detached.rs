@@ -27,6 +27,8 @@ const CLASSIC: &str = "style_moonbot";
 /// Wide enough for every fixed column at its own size.
 const WINDOW: [f32; 2] = [1900., 1000.];
 
+mod windows;
+
 impl Terminal {
     /// Start on whatever the data directory holds, in the order startup reads it.
     fn start() -> Self {

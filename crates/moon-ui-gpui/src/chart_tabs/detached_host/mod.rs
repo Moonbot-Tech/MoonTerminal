@@ -135,7 +135,32 @@ impl DetachedChartHost {
         crate::design::window_look::bind(&backend, &group, window, cx);
         let ground = crate::window::windowing::configure_chart_clear_color(window, cx);
         let host = panel.read(cx).origin_host.clone();
-        let window_id = window.window_handle().window_id();
+        let handle = window.window_handle();
+        let window_id = handle.window_id();
+        // A detached Add has no strip to relay its rest or consume a button's scale step.
+        cx.subscribe(
+            &backend,
+            move |this, backend, event: &crate::panels::ChartRested, cx| {
+                let Some(pane) = backend
+                    .read(cx)
+                    .preset_windows
+                    .charts
+                    .get(&window_id)
+                    .and_then(|s| s.panes.iter().find(|p| p.pane.entity_id() == event.0))
+                    .cloned()
+                else {
+                    return;
+                };
+                backend.update(cx, |b, c| b.note_chart_rest(&this.group, handle, pane, c));
+            },
+        )
+        .detach();
+        cx.subscribe(&backend, move |this, _, step: &super::ScaleStep, cx| {
+            if step.window == handle && step.host == this.host {
+                this.step_scale(step.up, cx);
+            }
+        })
+        .detach();
         // Persist geometry from causal bounds events to charts.json for restoration in the same place.
         cx.observe_window_bounds(window, |this, window, cx| {
             this.persist_geometry(window, cx);
@@ -144,6 +169,18 @@ impl DetachedChartHost {
         // When panel composition changes by closing or adding a market, persist ticker changes if
         // this window holds a detached Custom tab. The helper diffs internally and no-ops otherwise.
         cx.observe(&panel, |this, panel, cx| {
+            let panes = panel.read(cx).visible_panes(cx);
+            this.backend.update(cx, |b, c| {
+                let Some(stack) = b.preset_windows.charts.get_mut(&this.window_id) else {
+                    return;
+                };
+                if stack.panes.len() != panes.len()
+                    || !stack.panes.iter().zip(&panes).all(|(a, b)| a.same(b))
+                {
+                    stack.panes = panes;
+                    b.refresh_chart_mark(&this.group, c);
+                }
+            });
             // Captions edited from this window's own chart menu; this host owns the tab spec they
             // belong to. Same relay as the strip's — see `panels::chart::volume_menu`.
             if let Some(cfg) = panel.update(cx, |stack, _| stack.take_pending_labels()) {
@@ -166,6 +203,11 @@ impl DetachedChartHost {
         cx.on_release(move |this, app| {
             this.taskbar_hide.cancel();
             this.backend.update(app, |b, cx| {
+                b.preset_windows.charts.remove(&this.window_id);
+                if let Some(hosts) = b.preset_charts.get_mut(&this.group) {
+                    hosts.forget_window(this.window_id);
+                }
+                b.refresh_chart_mark(&this.group, cx);
                 let mine = b
                     .detached_chart_windows
                     .iter()
@@ -421,6 +463,12 @@ impl DetachedChartHost {
         }
     }
 
+    /// A step from a button uses exactly this native stack's current scale.
+    fn step_scale(&mut self, up: bool, cx: &mut Context<Self>) {
+        let next = crate::controls::step_scale(self.panel.read(cx).scale(), up);
+        self.pick_scale(next, cx);
+    }
+
     /// Clipping an editor anchor revokes its market fallback. Core-wide commands
     /// still belong to that anchor, including cancellation of all buys.
     pub(super) fn window_target(
@@ -647,9 +695,7 @@ impl DetachedChartHost {
             }
             HotkeyAction::ScalePlus | HotkeyAction::ScaleMinus => {
                 // "+" is the scale NUMBER growing, not the zoom: Moonbot's Scale + widens the band.
-                let scale_up = matches!(action, HotkeyAction::ScalePlus);
-                let next = crate::controls::step_scale(self.panel.read(cx).scale(), scale_up);
-                self.pick_scale(next, cx);
+                self.step_scale(matches!(action, HotkeyAction::ScalePlus), cx);
                 true
             }
             // Application-global, like Shift+Esc: bump the revision every `ChartTabs` consumes.
@@ -755,6 +801,13 @@ impl DetachedChartHost {
         let mut geom = crate::window::windowing::window_geom_rect(window, cx);
         let (group, num, bucket) = (self.group.clone(), self.num, self.bucket.clone());
         let found = self.backend.update(cx, |bk, _| {
+            if !bk
+                .detached_chart_windows
+                .iter()
+                .any(|(_, w)| w.window_id() == self.window_id)
+            {
+                return false;
+            }
             if let Some(s) = bk
                 .chart_specs
                 .iter_mut()

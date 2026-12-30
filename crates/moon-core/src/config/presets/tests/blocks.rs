@@ -10,7 +10,9 @@ fn only_docks_imply_a_reset_target() {
     let dock =
         |_: &PresetId| Sections::from([("manual_dock".into(), json!({"center":{"kind":"empty"}}))]);
     let lite = Sections::from([("lite".into(), json!({}))]);
-    assert_eq!(state.resolved("A", &id, |_| lite.clone()), lite);
+    let mut expected = lite.clone();
+    expected.insert("bars".into(), json!("derive"));
+    assert_eq!(state.resolved("A", &id, |_| lite.clone()), expected);
     state.remember(
         "A",
         &id,

@@ -398,6 +398,7 @@ impl Backend {
             return false;
         }
         if mode_changed {
+            crate::shell::presets::windows::flush_moves(self, cx);
             self.layout
                 .workspace_mode_by_group
                 .insert(group.to_string(), mode);
@@ -542,6 +543,9 @@ impl Backend {
         if !mode_changed && !selection_changed && !focus_changed {
             return true;
         }
+        if mode_changed {
+            crate::shell::presets::windows::flush_moves(self, cx);
+        }
         self.layout
             .workspace_mode_by_group
             .insert(group.to_string(), WorkspaceMode::AutoTrading);
@@ -596,7 +600,15 @@ impl Backend {
             .iter()
             .find(|(_, handle)| handle.window_id() == closed_id)
             .map(|(group, _)| group.clone())?;
+        crate::shell::presets::windows::flush_moves(self, cx);
         self.group_windows.remove(&group)?;
+        if self.preset_windows.reserved.contains_key(&group) {
+            crate::shell::presets::windows::leave(self, &group);
+        }
+        let close = crate::shell::presets::windows::retire_groups(self, |owner| owner == group, cx);
+        if !close.is_empty() {
+            cx.defer(move |app| crate::window::windowing::close_all(close, app));
+        }
         self.manual_fits.remove(&group);
         self.preset_charts.remove(&group);
         self.initialize_main_chart_target(&group, None);
@@ -604,6 +616,7 @@ impl Backend {
         self.set_chart_books(&group, Vec::new());
         self.opening_group_windows.remove(&group);
         crate::workspace::close_workspace_owner(&mut self.workspace_focus, &group);
+        crate::shell::presets::windows::schedule(self, cx);
         self.publish_workspace_revision(cx);
         Some((group, self.group_windows.is_empty()))
     }
@@ -644,6 +657,7 @@ impl Backend {
                     || self.opening_group_windows.contains(focus.group()))
         });
         crate::workspace::reconcile_workspace_focus(&mut self.workspace_focus, focus_valid);
+        crate::shell::presets::windows::schedule(self, cx);
         self.publish_workspace_revision(cx);
     }
 

@@ -6,9 +6,10 @@ mod migration;
 pub(crate) mod sections;
 pub(super) mod slots;
 pub(super) mod topology;
+pub(crate) mod windows;
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;
 
 use std::rc::{Rc, Weak};
 
@@ -91,6 +92,8 @@ pub(crate) struct PresetCx<'a, 'app> {
     /// Capture the final dock synchronously only when a Classic topology was installed.
     manual_applied: bool,
     auto_applied: bool,
+    /// The incoming desktop can reserve a different set of panels from the outgoing one.
+    destination_panels: Option<Vec<String>>,
     /// Only a personal preset may restore its group's original Lite inheritance.
     inherit_lite: bool,
     /// Only a saved preset may level the settings of the chart tabs beside Main.
@@ -133,12 +136,28 @@ pub(super) fn reset_dock(
     };
     let id = state.active(group, mode);
     let value = state.section_default(group, &id, key, |id| factory(mode, id))?;
-    let tree = serde_json::from_value::<PresetTopology>(value.clone()).ok()?;
+    let mut tree = serde_json::from_value::<PresetTopology>(value.clone()).ok()?;
     if tree.engine.is_none() && tree.panel_names().is_empty() {
         return None;
     }
     state.forget_section(group, &id, key);
-    Some(Sections::from([(key.into(), value)]))
+    let mut result = Sections::from([(key.into(), value)]);
+    if let Some(set) = windows::effective(state, group, mode) {
+        let names = set.panel_names().collect::<Vec<_>>();
+        // A Settings reset owns only the primary dock. Preserve window overrides
+        // and keep their panels out of subsequent captures and resize projections.
+        if mode == PresetMode::Manual && tree.panel_names().iter().any(|name| names.contains(name))
+        {
+            tree.retain_panels(|name| !names.iter().any(|held| held == name));
+            if tree.panel_names().is_empty() {
+                tree.engine = Some(moon_core::config::presets::DockEngine::Editor);
+            }
+            result.insert(key.into(), serde_json::json!(tree));
+            state.remember(group, &id, result.clone());
+        }
+        result.insert("windows".into(), serde_json::json!(set));
+    }
+    Some(result)
 }
 
 /// A mode flip already exchanges the two retained dock layouts.
@@ -163,7 +182,9 @@ impl PresetCx<'_, '_> {
 
     /// Use the same ownership projection for capture, installation and the picker.
     fn detached(&self) -> Vec<String> {
-        self.shell.preset_detached(self.app)
+        self.destination_panels
+            .clone()
+            .unwrap_or_else(|| self.shell.preset_detached(self.app))
     }
 
     /// Both workspace modes save the live dock with its active tabs and preset-only options.
@@ -220,11 +241,18 @@ impl PresetCx<'_, '_> {
     /// Capture the departing mode before any layout changes.
     pub(super) fn capture(&mut self, mode: PresetMode, with_dock: bool) -> Sections {
         self.mode = mode;
-        GLUES
+        let mut values: Sections = GLUES
             .iter()
             .filter(|g| included(g.key(), mode, with_dock))
             .filter_map(|g| g.capture(self).map(|value| (g.key().to_owned(), value)))
-            .collect()
+            .collect();
+        windows::active(
+            self.shell.backend.read(self.app),
+            &self.group,
+            mode,
+            &mut values,
+        );
+        values
     }
 
     /// An AUTO sibling contributes its own local controls but never a second shared dock.
@@ -261,6 +289,14 @@ impl PresetCx<'_, '_> {
         with_dock: bool,
     ) {
         self.mode = mode;
+        if with_dock {
+            self.destination_panels = windows::destination(
+                self.shell.backend.read(self.app),
+                &self.group,
+                mode,
+                sections,
+            );
+        }
         self.inherit_lite =
             sections::lite::inherits(&self.shell.backend.read(self.app).presets, &self.group, id);
         let users = &self.shell.backend.read(self.app).presets.users;
@@ -281,9 +317,17 @@ impl PresetCx<'_, '_> {
         // Blocks follow the dock in the adapter order. The new group choices
         // are available only after both sections have been installed.
         if self.manual_applied && mode == PresetMode::Manual {
-            self.shell
-                .manual_editor_applied(id, sections, self.extent(), self.window, self.app);
+            let detached = self.detached();
+            self.shell.manual_editor_applied(
+                id,
+                sections,
+                &detached,
+                self.extent(),
+                self.window,
+                self.app,
+            );
         }
+        self.destination_panels = None;
     }
 
     /// Only explicit topology edits may unlock an unreadable Auto file.
@@ -418,6 +462,19 @@ impl PresetCx<'_, '_> {
         self.group = group;
     }
 
+    /// Validate the old desktop on the private selection before mutating controls,
+    /// deleting a definition or lending any live charts.
+    fn stage_windows(&mut self, state: &mut PresetState) -> bool {
+        if let Err(error) =
+            windows::retain_desktop(self.shell.backend.read(self.app), state, self.app)
+        {
+            log::warn!("cannot capture detached windows: {error:#}");
+            self.shell.editor_problem(None, self.app);
+            return false;
+        }
+        true
+    }
+
     /// Publish the final Classic dump and selection together, ahead of queued dock events.
     pub(super) fn publish(&mut self, state: PresetState) {
         self.publish_with_filters(state, None);
@@ -461,12 +518,17 @@ impl PresetCx<'_, '_> {
             state.live_auto = std::mem::take(&mut b.presets.live_auto);
             for (name, group) in &mut state.groups {
                 if let Some(live) = b.presets.groups.get_mut(name) {
+                    // Definition deletion and undo edit the journal on the selection copy.
+                    // Only the live block adapters write to the outgoing backend during apply.
+                    live.live_manual.window_session = group.live_manual.window_session.take();
+                    live.live_auto.window_session = group.live_auto.window_session.take();
                     group.live_manual = std::mem::take(&mut live.live_manual);
                     group.live_auto = std::mem::take(&mut live.live_auto);
                 }
             }
             state.refresh_removed_blocks();
             b.presets = state;
+            windows::publish(b, &self.group, app);
             if !b.presets.pending_auto_apply {
                 b.preset_guards.deferred = None;
             }
@@ -566,7 +628,15 @@ impl Shell {
     /// Auto hosts temporary instances of detached Classic panels.
     pub(super) fn preset_detached(&self, cx: &gpui::App) -> Vec<String> {
         if self.applied_workspace_mode == WorkspaceMode::AutoTrading {
-            return Vec::new();
+            return windows::session(
+                &self.backend.read(cx).presets,
+                &self.group,
+                PresetMode::Auto,
+            )
+            .into_iter()
+            .flat_map(|s| &s.open)
+            .filter_map(|item| item.slot.as_ref().map(|slot| slot.panel.clone()))
+            .collect();
         }
         let b = self.backend.read(cx);
         detached_names(
@@ -625,6 +695,7 @@ impl Shell {
         window: &'a mut Window,
         cx: &'a mut Context<'app, Self>,
     ) -> PresetCx<'a, 'app> {
+        self.backend.update(cx, windows::flush_moves);
         let host = self.dock_extent.get();
         if host.width > gpui::px(0.) && host.height > gpui::px(0.) {
             self.backend.update(cx, |b, _| {
@@ -654,6 +725,7 @@ impl Shell {
             app: cx,
             manual_applied: false,
             auto_applied: false,
+            destination_panels: None,
             inherit_lite: false,
             keep_tabs: false,
             skipped: Vec::new(),
@@ -703,6 +775,10 @@ impl Shell {
         let id = state.active(&ctx.group, mode);
         ctx.apply_sections(mode, &id, &sections, true);
         ctx.publish(state);
+        ctx.shell.backend.update(ctx.app, |b, _| {
+            b.presets
+                .reconcile_dock_rows(&ctx.group, mode, &sections, |id| factory(mode, id));
+        });
         DockReset::Done
     }
 
@@ -815,6 +891,11 @@ impl Shell {
         let plan = state.switch_plan(&group, mode, id, ctx.capture(mode, true), |id| {
             factory(mode, id)
         });
+        if !ctx.stage_windows(&mut state) {
+            return Err(PresetError::Malformed(
+                "cannot capture current desktop".into(),
+            ));
+        }
         let removed = delete
             .then(|| state.remove_user(&moon_core::config::paths::user_presets_dir(), &leaving))
             .transpose()?;
@@ -851,6 +932,9 @@ impl Shell {
         let captured = ctx.capture(mode, true);
         state.remember(&ctx.group, id, captured);
         let sections = state.reset(&ctx.group, id, |id| factory(mode, id));
+        if !ctx.stage_windows(&mut state) {
+            return false;
+        }
         ctx.apply(mode, id, &sections, true);
         ctx.refresh_shared(mode, id, &state, &sections);
         ctx.publish(state);
@@ -876,6 +960,9 @@ impl Shell {
         if ctx.group != group || state.active(&group, mode) != id {
             return false;
         }
+        if !ctx.stage_windows(&mut state) {
+            return false;
+        }
         let sections = state.resolved(&group, &id, |id| factory(mode, id));
         ctx.apply(mode, &id, &sections, true);
         ctx.refresh_shared(mode, &id, &state, &sections);
@@ -897,6 +984,7 @@ impl Shell {
             || backend.presets.pending_first_apply.contains(&self.group)
         {
             self.apply_workspace_mode(next, window, cx);
+            self.backend.update(cx, windows::schedule);
             self.backend
                 .update(cx, crate::panels::instance::own::slots::republish);
             return;
@@ -912,6 +1000,7 @@ impl Shell {
             app: cx,
             manual_applied: false,
             auto_applied: false,
+            destination_panels: None,
             inherit_lite: false,
             keep_tabs: false,
             skipped: Vec::new(),
@@ -922,6 +1011,7 @@ impl Shell {
         let id = state.active(&group, previous);
         state.remember(&group, &id, ctx.capture(previous, false));
         let mode = next.into();
+        windows::rejoin(&mut state, &group, mode);
         let id = state.active(&group, mode);
         let first = id == moon_core::config::presets::mode_default(mode)
             && !state
@@ -957,6 +1047,17 @@ impl Shell {
 
     /// An ordinary restored Shell must never capture its transient Classic construction state.
     pub(super) fn defer_first_preset(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            return;
+        }
+        let b = self.backend.read(cx);
+        if b.group_window_id(&self.group) == Some(self.window_handle.window_id())
+            && !b.preset_windows.reserved.contains_key(&self.group)
+            && windows::session(&b.presets, &self.group, self.applied_workspace_mode.into())
+                .is_some_and(|s| s.claim.is_some())
+        {
+            self.backend.update(cx, windows::schedule);
+        }
         let state = &self.backend.read(cx).presets;
         let pending_manual = self.applied_workspace_mode == WorkspaceMode::Classic
             && state
@@ -978,6 +1079,9 @@ impl Shell {
         window.defer(cx, move |window, app| {
             let _ = shell.update(app, |shell, cx| {
                 shell.first_preset_scheduled = false;
+                if shell.editing.is_some() {
+                    return;
+                }
                 let mode = shell.applied_workspace_mode.into();
                 let Ok(mut ctx) = shell.preset_context(mode, window, cx) else {
                     // The next window reconciliation retries after the guard is released.

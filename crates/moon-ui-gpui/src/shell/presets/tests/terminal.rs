@@ -51,7 +51,7 @@ pub(in crate::shell) fn record_frame(shell: &Shell, window: &gpui::Window, cx: &
 }
 
 /// The normal isolation launcher drops ignored tests and captures benchmark output.
-pub(super) fn ignored(test: &str, body: fn()) {
+pub(crate) fn ignored(test: &str, body: fn()) {
     const ROOT: &str = "MOON_TEST_DATA_ROOT";
     if std::env::var_os(ROOT).is_some() {
         fixtures::in_own_data_dir(test, || fixtures::on_visual_stack(body));
@@ -82,13 +82,13 @@ pub(super) fn ignored(test: &str, body: fn()) {
 }
 
 /// A primary group and an optional second window sharing one backend.
-pub(in crate::shell) struct Terminal {
-    pub(in crate::shell) backend: Entity<Backend>,
+pub(crate) struct Terminal {
+    pub(crate) backend: Entity<Backend>,
     pub(in crate::shell) shell: Entity<Shell>,
-    pub(in crate::shell) window: WindowHandle<Root>,
+    pub(crate) window: WindowHandle<Root>,
     pub(in crate::shell) peer: Option<(Entity<Shell>, WindowHandle<Root>)>,
     /// Dropped last: it checks that no entity outlives it.
-    pub(in crate::shell) cx: TestAppContext,
+    pub(crate) cx: TestAppContext,
 }
 
 /// Register the group only after its Shell has finished constructing the dock.
@@ -116,7 +116,7 @@ fn open_group(
 
 impl Terminal {
     /// Use the same theme and presentation scale for every dock measurement.
-    pub(in crate::shell) fn app() -> TestAppContext {
+    pub(crate) fn app() -> TestAppContext {
         crate::test_locale::warm();
         let cx = TestAppContext::single();
         cx.update(moon_ui::init);
@@ -133,7 +133,7 @@ impl Terminal {
     }
 
     /// Start with the caller's profile, window size and initial chart.
-    pub(in crate::shell) fn open(
+    pub(crate) fn open(
         mut cx: TestAppContext,
         backend: Entity<Backend>,
         group: &str,
@@ -155,13 +155,13 @@ impl Terminal {
     }
 
     /// Keep a second group open through every subsequent transition.
-    pub(in crate::shell) fn open_peer(&mut self, group: &str, extent: [f32; 2]) {
+    pub(crate) fn open_peer(&mut self, group: &str, extent: [f32; 2]) {
         self.peer = Some(open_group(&mut self.cx, &self.backend, group, extent, None));
         self.settle();
     }
 
     /// Deliver every deferred step and the frame that measures the dock.
-    pub(in crate::shell) fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         for _ in 0..3 {
             // Restored panel windows open one per timer step.
             self.cx
@@ -203,8 +203,17 @@ impl Terminal {
         result
     }
 
+    /// Reveal a covered row through the native tab selection without rebuilding the dock.
+    pub(crate) fn activate_panel(&mut self, name: &str) -> bool {
+        self.act(|shell, window, cx| {
+            shell
+                .dock
+                .update(cx, |dock, cx| dock.activate_panel_by_name(name, window, cx))
+        })
+    }
+
     /// Choose a preset in the picker.
-    pub(in crate::shell) fn choose(&mut self, id: &PresetId) {
+    pub(crate) fn choose(&mut self, id: &PresetId) {
         assert!(self.act(|shell, window, cx| {
             let mode = shell.applied_workspace_mode.into();
             shell.switch_preset(mode, id, window, cx)

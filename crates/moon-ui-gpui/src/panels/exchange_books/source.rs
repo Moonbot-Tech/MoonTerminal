@@ -169,24 +169,48 @@ impl ExchangeBooksPanel {
             .preset_charts
             .get(&self.group)
             .filter(|_| self.preview.is_none());
-        let multiple = hosts.is_some_and(|h| h.live().nth(1).is_some());
+        // A traditional floating book still follows its primary. A docked book belongs to
+        // the native coordinate space where it was built, including before its first draw.
+        let window = self
+            .host_window
+            .filter(|_| self.dock.is_some())
+            .or_else(|| b.group_window_id(&self.group));
+        let local = hosts.is_some_and(|h| {
+            h.live_in(window).nth(1).is_some()
+                || window.is_some_and(|id| b.preset_windows.live.contains_key(&id))
+                || h.live()
+                    .any(|(_, state)| state.window.map(|w| w.window_id()) != window)
+        });
         let fixed = match self.settings(b).map(|s| &s.coin) {
             Some(CoinRef::Fixed(market)) => Some(market),
             _ => None,
         };
         let beside = hosts
-            .filter(|_| (multiple || fixed.is_some()) && self.dock.is_some())
+            .filter(|_| (local || fixed.is_some()) && self.dock.is_some())
             .and_then(|hosts| {
                 self.adjacent(
                     hosts
-                        .live()
+                        .live_in(window)
                         .filter(|(_, s)| s.visible)
                         .filter_map(|(_, state)| Some((state.view.as_ref()?.upgrade()?, state))),
                     cx,
                 )
             });
         let mut adjacent = beside.is_some();
-        let scene = self.scene_charts.as_ref().map(|charts| charts.sample(cx));
+        let scene = self
+            .scene_charts
+            .as_ref()
+            .map(|charts| charts.sample(cx))
+            .or_else(|| {
+                let hosts = hosts.filter(|_| local && !b.preset_windows.live.is_empty())?;
+                Some(Rc::new(Charts {
+                    slots: Vec::new(),
+                    drawn: hosts
+                        .live_in(window)
+                        .flat_map(|(_, state)| state.books.iter().cloned())
+                        .collect(),
+                }))
+            });
         let (host, target, aligned) = if self.preview.is_some() {
             let charts = || {
                 scene
@@ -206,10 +230,10 @@ impl ExchangeBooksPanel {
                 None => state.target.clone(),
             };
             (Some(view), market, true)
-        } else if multiple {
+        } else if local {
             let pane = hosts.and_then(|h| {
-                h.active().or_else(|| {
-                    h.live()
+                h.active_in(window).or_else(|| {
+                    h.live_in(window)
                         .filter(|(_, s)| s.visible)
                         .find_map(|(_, s)| s.panes.first())
                 })

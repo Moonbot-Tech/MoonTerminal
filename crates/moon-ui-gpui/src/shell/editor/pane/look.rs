@@ -47,7 +47,7 @@ impl ScaleDrag {
         let Some(press) = editor.record.draft.look().scale() else {
             return;
         };
-        if editor.saving || !state.pane.look.open || track.is_empty() {
+        if editor.saving || !state.pane.appearance_open() || track.is_empty() {
             return;
         }
         window.blur();
@@ -94,7 +94,6 @@ impl ScaleDrag {
 
 /// Keep the private picks while toggling inheritance during one editing session.
 pub(super) struct Controls {
-    pub(super) open: bool,
     pub(super) scroll: ScrollHandle,
     /// Once the notice has been revealed the user owns the scroll position again.
     showing_limit: bool,
@@ -136,7 +135,7 @@ impl Controls {
                     return;
                 }
                 match event {
-                    MoonSliderEvent::Change(value) if state.pane.look.open => {
+                    MoonSliderEvent::Change(value) if state.pane.appearance_open() => {
                         let requested = scale::snap(value.end());
                         let limit = editor.read(cx).scale.limit;
                         editor.update(cx, |e, cx| sample(e, requested, limit, cx));
@@ -153,7 +152,6 @@ impl Controls {
         )
         .detach();
         Self {
-            open: false,
             scroll: ScrollHandle::new(),
             showing_limit: false,
             slider,
@@ -172,7 +170,7 @@ impl Pane {
         cx: &mut App,
     ) {
         let editor = editor.read(cx);
-        let show_limit = self.look.open && editor.scale.limited;
+        let show_limit = self.appearance_open() && editor.scale.limited;
         if show_limit && !self.look.showing_limit {
             self.look.scroll.scroll_to_bottom();
         }
@@ -217,7 +215,7 @@ fn toggle(
 ) {
     let controls = &state.pane.look;
     state.editor.update(cx, |e, cx| {
-        if e.saving || !controls.open {
+        if e.saving || !state.pane.appearance_open() {
             return;
         }
         let current = e.record.draft.look();

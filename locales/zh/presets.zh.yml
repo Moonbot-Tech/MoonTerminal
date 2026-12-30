@@ -1,5 +1,13 @@
 _version: 1
 
+presets.exported: "已导出“%{name}”"
+presets.export_blocks_one: "%{n} 个模块"
+presets.export_blocks_few: "%{n} 个模块"
+presets.export_blocks_many: "%{n} 个模块"
+presets.export_windows_one: "%{n} 个窗口"
+presets.export_windows_few: "%{n} 个窗口"
+presets.export_windows_many: "%{n} 个窗口"
+
 presets.cores_widened: "%{names} 现在显示全部内核"
 
 presets.skipped: "已跳过 %{names}，此版本不支持"
@@ -65,3 +73,7 @@ presets.missing_group: "此窗口组不可用。"
 presets.mode_changed: "工作区模式已更改。"
 presets.restored_as: "已恢复为“%{name}”"
 presets.restored_only: "已恢复“%{name}”，当前窗口未更改。"
+presets.window.assets_owner: "请在管理此预设窗口的终端中打开“资产”。"
+presets.window.empty: "空窗口"
+presets.window.more: "%{names} 等，另有 %{count} 项"
+presets.window.buttons: "按钮"

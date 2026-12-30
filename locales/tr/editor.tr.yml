@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "Pencereler"
+editor.windows.include: "Ön ayardaki pencereler"
+editor.windows.main: "Ana pencere"
+editor.windows.add: "Pencere ekle"
+editor.windows.open: "Düzenlemek için aç"
+editor.windows.close: "Ön izlemeyi kapat"
+editor.windows.monitor: "Ekran %{n}"
+editor.windows.screen: "Ekran"
+editor.windows.missing: "Ekran yok. Ana ekranda açılır."
+editor.windows.offline: "Bağlı değil"
+editor.windows.name: "Pencere adı"
+editor.windows.automatic: "Otomatik"
+editor.windows.position: "Konum"
+editor.windows.size: "Boyut"
+editor.windows.invalid: "Pencere adını ve boyutlarını kontrol edin."
+editor.windows.display_error: "Kullanılabilir ekran yok."
+editor.windows.last_main: "Grafikli her pencerede bir ana sekme bırakın."
+editor.windows.maximum: "En büyük boyut"
+editor.windows.capture_error: "Açık pencereler okunamadı."
+
 editor.close_tab: "Sekmeyi kapat"
 editor.last_column: "En az bir sütun görünür kalmalı"
 
@@ -96,7 +116,6 @@ editor.green: "Yeşil"
 editor.blue: "Vurgu"
 editor.amber: "Kehribar"
 
-editor.windows: "Pencereler"
 editor.arrow_up: "Yukarı ok"
 editor.arrow_down: "Aşağı ok"
 editor.bell: "Zil"

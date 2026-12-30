@@ -20,6 +20,8 @@ pub(crate) type KeyHook = Rc<dyn Fn(&KeystrokeEvent, &mut Window, &mut App) -> b
 
 /// State which lives exactly as long as this window's editor.
 struct Edit {
+    /// Physical owner at entry. An independently edited secondary is its own root.
+    root: AnyWindowHandle,
     keys: Option<KeyHook>,
     frame: Frame,
     auto_offer: Option<String>,
@@ -111,9 +113,9 @@ pub(crate) fn on_begin_in<T: 'static>(
     .until_release(cx);
 }
 
-/// Whether the window itself belongs to an editor.
+/// One input rule for editors, removed docks waiting on a guard and retiring native hosts.
 pub(crate) fn is_edited(b: &Backend, owner: AnyWindowHandle) -> bool {
-    b.edit_gate.windows.contains_key(&owner)
+    b.edit_gate.windows.contains_key(&owner) || crate::window::preset_window::retired(b, owner)
 }
 
 /// The workspace and the editor's slider must show the same temporary zoom.
@@ -185,42 +187,106 @@ pub(crate) fn begin(
     if is_edited(backend.read(cx), owner) {
         return;
     }
-    backend.update(cx, |b, cx| {
+    let children = backend.update(cx, |b, cx| {
         b.edit_gate.pointer.starting(cx);
-        b.edit_gate.windows.insert(
-            owner,
-            Edit {
-                keys,
-                frame: Frame::default(),
-                auto_offer: None,
-                scene: None,
-                preview_limit: None,
-            },
-        );
-        if b.cancel_hold.armed_window() == Some(owner) {
-            use crate::hotkeys::cancel_hold::HoldKey;
-            if let Some(key) = b.cancel_hold.armed_key() {
-                b.edit_gate.keys.spend(
-                    owner.window_id(),
-                    match key {
-                        HoldKey::Tab => "tab",
-                        HoldKey::Delete => "delete",
-                    },
-                    cx.background_executor().now(),
-                );
-            }
-            b.cancel_hold.clear();
+        lock(b, owner, owner, keys, cx);
+        let children = b
+            .preset_windows
+            .live
+            .values()
+            .filter(|w| w.binding.owner.window_id() == owner.window_id())
+            .map(|w| AnyWindowHandle::from(w.handle))
+            .filter(|w| !b.edit_gate.windows.contains_key(w))
+            .collect::<Vec<_>>();
+        for &child in &children {
+            lock(b, owner, child, None, cx);
         }
-        if let Some(chart) = b.last_chart.remove(&owner)
-            && b.hovered_chart
-                .as_ref()
-                .is_some_and(|h| h.entity_id() == chart.entity_id())
-        {
-            b.hovered_chart = None;
-            guard_chart(b, owner, cx);
-        }
-        cx.emit(Started(owner));
+        children
     });
+    // Install every capture veto first. Dismissal can run a blur listener in another host.
+    dismiss(backend, window, cx);
+    for child in children {
+        let _ = child.update(cx, |_, w, c| dismiss(backend, w, c));
+    }
+}
+
+/// A new owner may already be editing when the previous owner releases the desktop.
+pub(crate) fn attached(
+    b: &mut Backend,
+    root: AnyWindowHandle,
+    child: AnyWindowHandle,
+    cx: &mut Context<Backend>,
+) {
+    if is_edited(b, root) && !is_edited(b, child) {
+        lock(b, root, child, None, cx);
+        let backend = cx.entity();
+        cx.defer(move |app| {
+            if is_edited(backend.read(app), child) {
+                let _ = child.update(app, |_, w, c| dismiss(&backend, w, c));
+            }
+        });
+    }
+}
+
+/// Retire the listeners and held gestures addressed to this physical window alone.
+fn lock(
+    b: &mut Backend,
+    root: AnyWindowHandle,
+    owner: AnyWindowHandle,
+    keys: Option<KeyHook>,
+    cx: &mut Context<Backend>,
+) {
+    // The first draft frame needs the market to explain missing orders. Initialize
+    // just that value with the lock, without waking other windows' input observers.
+    let scene = b
+        .terminal_group(owner.window_id())
+        .filter(|group| b.group_window_id(group) == Some(owner.window_id()))
+        .and_then(|group| b.button_chart(group))
+        .map(|target| SceneMarket(Some(target.chart.market.clone())));
+    b.edit_gate.windows.insert(
+        owner,
+        Edit {
+            root,
+            keys,
+            frame: Frame::default(),
+            auto_offer: None,
+            scene,
+            preview_limit: None,
+        },
+    );
+    revoke(b, owner, cx);
+}
+
+/// Drop held gestures at publication even when a native close has to wait.
+pub(crate) fn revoke(b: &mut Backend, owner: AnyWindowHandle, cx: &mut Context<Backend>) {
+    if b.cancel_hold.armed_window() == Some(owner) {
+        use crate::hotkeys::cancel_hold::HoldKey;
+        if let Some(key) = b.cancel_hold.armed_key() {
+            b.edit_gate.keys.spend(
+                owner.window_id(),
+                match key {
+                    HoldKey::Tab => "tab",
+                    HoldKey::Delete => "delete",
+                },
+                cx.background_executor().now(),
+            );
+        }
+        b.cancel_hold.clear();
+    }
+    if let Some(chart) = b.last_chart.remove(&owner)
+        && b.hovered_chart
+            .as_ref()
+            .is_some_and(|h| h.entity_id() == chart.entity_id())
+    {
+        b.hovered_chart = None;
+        guard_chart(b, owner, cx);
+    }
+    b.refresh_window_mark(owner.window_id(), cx);
+    cx.emit(Started(owner));
+}
+
+/// Release input capture after the lock is visible to the popup and gesture callbacks.
+fn dismiss(backend: &Entity<Backend>, window: &mut Window, cx: &mut App) {
     window.release_pointer();
     if backend.read(cx).edit_gate.pointer.owns_press(window) {
         backend.read(cx).edit_gate.pointer.released();
@@ -251,27 +317,47 @@ pub(crate) fn end(backend: &Entity<Backend>, window: &mut Window, cx: &mut App) 
     if !is_edited(backend.read(cx), owner) {
         return;
     }
-    let covered = desktop::over(backend, window, Some(owner), cx);
+    let released = backend
+        .read(cx)
+        .edit_gate
+        .windows
+        .iter()
+        .filter_map(|(&handle, edit)| (edit.root == owner).then_some(handle))
+        .collect::<Vec<_>>();
+    let covered: HashSet<_> = released
+        .iter()
+        .copied()
+        .filter(|w| desktop::over(backend, window, Some(*w), cx))
+        .collect();
     backend.update(cx, |b, cx| {
-        if let Some(group) = b
-            .edit_gate
-            .windows
-            .remove(&owner)
-            .and_then(|e| e.auto_offer)
-        {
-            let backend = cx.entity();
-            cx.defer(move |app| {
-                crate::workspace::second_core::ask_in_group_window(backend, group, app)
-            });
+        for &handle in &released {
+            if let Some(group) = b
+                .edit_gate
+                .windows
+                .remove(&handle)
+                .and_then(|e| e.auto_offer)
+            {
+                let backend = cx.entity();
+                cx.defer(move |app| {
+                    crate::workspace::second_core::ask_in_group_window(backend, group, app)
+                });
+            }
+            if covered.contains(&handle) {
+                b.edit_gate.awaiting_hit.insert(handle);
+                guard_chart(b, handle, cx);
+            }
+            note_input(b, handle);
+            b.refresh_window_mark(handle.window_id(), cx);
         }
-        if covered {
-            b.edit_gate.awaiting_hit.insert(owner);
-            guard_chart(b, owner, cx);
-        }
-        note_input(b, owner);
         cx.notify();
     });
-    window.refresh();
+    for handle in released {
+        if handle == owner {
+            window.refresh();
+        } else {
+            let _ = handle.update(cx, |_, w, _| w.refresh());
+        }
+    }
 }
 
 /// A live Main stack keeps its normal inactivity timer while its owner is editing.
@@ -283,6 +369,16 @@ fn note_input(b: &mut Backend, owner: AnyWindowHandle) {
 
 /// Closing a window also releases a hook which might otherwise keep its fields alive.
 pub(crate) fn closed(b: &mut Backend, id: WindowId, cx: &mut Context<Backend>) {
+    b.retire_chart_window(id);
+    b.refresh_window_mark(id, cx);
+    b.preset_windows.identities.get_mut().remove(&id);
+    b.preset_windows.place_main.remove(&id);
+    if b.cancel_hold
+        .armed_window()
+        .is_some_and(|handle| handle.window_id() == id)
+    {
+        b.cancel_hold.clear();
+    }
     b.edit_gate.windows.retain(|w, _| w.window_id() != id);
     b.edit_gate.keys.closed(id);
     if let Some(group) = b.edit_gate.pointer.closed(id)
@@ -305,14 +401,16 @@ pub(crate) fn selected_figure_edited(b: &Backend) -> bool {
 
 /// Keep market commands gated across the gap between uncovering and the next hit.
 fn watching(b: &Backend) -> bool {
-    !b.edit_gate.windows.is_empty() || !b.edit_gate.awaiting_hit.is_empty()
+    !b.edit_gate.windows.is_empty()
+        || !b.edit_gate.awaiting_hit.is_empty()
+        || b.preset_windows.handing_off()
 }
 
 /// Either end of a market command can be covered.
 pub(crate) fn blocked(backend: &Entity<Backend>, window: &Window, cx: &mut App) -> bool {
     let b = backend.read(cx);
-    watching(b)
-        && (is_edited(b, window.window_handle()) || desktop::over(backend, window, None, cx))
+    is_edited(b, window.window_handle())
+        || (watching(b) && desktop::over(backend, window, None, cx))
 }
 
 /// Delete can cancel an order, and Undo can delete an armed figure on the core.
@@ -324,23 +422,21 @@ pub(crate) fn spends(
 ) -> bool {
     use crate::hotkeys::HotkeyAction as A;
     let b = backend.read(cx);
-    if !watching(b) {
-        return false;
-    }
     is_edited(b, window.window_handle())
         || (action == A::FigAlert && selected_figure_edited(b))
-        || ((action.addresses_market()
-            || matches!(
-                action,
-                A::NewLong
-                    | A::NewShort
-                    | A::CancelHoveredOrder
-                    | A::FigAlert
-                    | A::FigDelete
-                    | A::FigUndo
-                    | A::CancelAllBuys
-                    | A::CancelAllBuysAllCores
-            ))
+        || (watching(b)
+            && (action.addresses_market()
+                || matches!(
+                    action,
+                    A::NewLong
+                        | A::NewShort
+                        | A::CancelHoveredOrder
+                        | A::FigAlert
+                        | A::FigDelete
+                        | A::FigUndo
+                        | A::CancelAllBuys
+                        | A::CancelAllBuysAllCores
+                ))
             && desktop::over(backend, window, None, cx))
 }
 
@@ -377,15 +473,18 @@ pub(crate) fn intercept(
 ) -> bool {
     let b = backend.read(cx);
     let owner = window.window_handle().window_id();
-    if let Some(edit) = b.edit_gate.windows.get(&window.window_handle()) {
-        let hook = edit.keys.clone();
+    if is_edited(b, window.window_handle()) {
+        let edit = b.edit_gate.windows.get(&window.window_handle());
+        let allow_dialog =
+            edit.is_some_and(|e| e.root == window.window_handle()) && dialog_open(window, cx);
+        let hook = edit.and_then(|edit| edit.keys.clone());
         backend.update(cx, |b, cx| {
             b.edit_gate
                 .keys
                 .spend(owner, &ev.keystroke.key, cx.background_executor().now());
             note_input(b, window.window_handle());
         });
-        if dialog_open(window, cx) {
+        if allow_dialog {
             return true;
         }
         if !hook.is_some_and(|hook| hook(ev, window, cx) && window.is_text_input_active()) {

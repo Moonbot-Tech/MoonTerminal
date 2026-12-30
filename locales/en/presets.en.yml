@@ -1,5 +1,13 @@
 _version: 1
 
+presets.exported: "Exported “%{name}”"
+presets.export_blocks_one: "%{n} block"
+presets.export_blocks_few: "%{n} blocks"
+presets.export_blocks_many: "%{n} blocks"
+presets.export_windows_one: "%{n} window"
+presets.export_windows_few: "%{n} windows"
+presets.export_windows_many: "%{n} windows"
+
 presets.cores_widened: "Now showing all cores in %{names}"
 
 presets.skipped: "Skipped: %{names} — unavailable in this version"
@@ -65,3 +73,7 @@ presets.missing_group: "This window group is unavailable."
 presets.mode_changed: "The workspace mode has changed."
 presets.restored_as: "Restored as “%{name}”"
 presets.restored_only: "“%{name}” restored. The current window is unchanged."
+presets.window.assets_owner: "Open Assets in the terminal that manages this preset’s windows."
+presets.window.empty: "Empty window"
+presets.window.more: "%{names} and %{count} more"
+presets.window.buttons: "Buttons"

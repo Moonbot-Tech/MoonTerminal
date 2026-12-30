@@ -230,6 +230,21 @@ fn every_reviewed_sink_rejects_a_missing_cover() {
 /// Each distinct private value has its own check, including both update row factories.
 const REQUIRED: &[(&str, &str, usize)] = &[
     (
+        "shell/editor/float.rs",
+        "covers::covered(covers::Kind::Name(covers::Alias::Preset),label)",
+        1,
+    ),
+    (
+        "shell/editor/pane/windows/controls.rs",
+        "covers::covered(covers::Kind::Name(covers::Alias::Preset),title)",
+        1,
+    ),
+    (
+        "shell/editor/pane/windows/fields.rs",
+        "covers::covered_input(input,",
+        1,
+    ),
+    (
         "shell/editor/strip.rs",
         "covers::covered_input(state.strip.field(),",
         1,

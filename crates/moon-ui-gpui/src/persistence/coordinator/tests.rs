@@ -6,6 +6,8 @@ use moon_ui::DockTopologyByName;
 
 use super::*;
 
+mod windows;
+
 impl PersistenceCoordinator {
     /// Keep a draft ahead of recovery until the caller returns. The timeout only breaks a deadlock.
     pub(in crate::persistence) fn check_busy_catalogue(&self) {
@@ -133,6 +135,11 @@ struct RecordingSink {
 }
 
 impl PersistenceSink for RecordingSink {
+    /// Model one all-or-nothing desktop transaction without touching the filesystem.
+    fn save_desktop(&mut self, state: &PresetState, _: &Desktop, _: &[ChartTabSpec]) -> bool {
+        self.save_presets(state)
+    }
+
     /// Record the actual selection that reached the worker.
     fn save_presets(&mut self, state: &PresetState) -> bool {
         self.writes

@@ -35,7 +35,7 @@ pub fn read(path: &Path) -> Result<Preset, PresetError> {
 /// Return the affected instance names separately so the transfer flags expire at import.
 pub fn read_import(path: &Path) -> Result<(Preset, Vec<String>), PresetError> {
     let (mut preset, _, mut widened) = read_local(path)?;
-    super::format::sanitize_blocks(&mut preset);
+    super::format::sanitize_import(&mut preset);
     if Library::has_links(&preset) {
         Library::check_import(&mut preset, &mut widened)?;
     }
@@ -118,6 +118,7 @@ pub fn export_with_library(
 #[derive(Clone, Debug)]
 pub struct Removed {
     pub preset: Preset,
+    windows: super::sections::windows::session::RemovedWindows,
     draft: Option<KeptDraft>,
     widened: bool,
     /// Once the identity can be remapped, a second click must not manufacture a duplicate.
@@ -229,7 +230,7 @@ impl PresetState {
         mut preset: Preset,
         reserved: &[String],
     ) -> Result<(Preset, Transfer), PresetError> {
-        super::format::sanitize_blocks(&mut preset);
+        super::format::sanitize_import(&mut preset);
         self.resolve_name(&mut preset, reserved)?;
         preset.id = new_id()?;
         let (library, facts) = self.library.import_links(&mut preset)?;
@@ -253,7 +254,7 @@ impl PresetState {
             if Library::has_links(&preset) {
                 return Err(invalid("library imports require a staged save"));
             }
-            super::format::sanitize_blocks(&mut preset);
+            super::format::sanitize_import(&mut preset);
         }
         if let std::borrow::Cow::Owned(compact) = super::format::without_implicit(&preset) {
             preset = compact;
@@ -378,6 +379,7 @@ impl PresetState {
             self.undo = None;
         }
         Ok(Removed {
+            windows: super::sections::windows::session::RemovedWindows::take(self, preset.mode, id),
             draft: self.drafts.take(id, preset.mode),
             widened: self.drafts.widened.remove(id),
             restored: Default::default(),
@@ -431,6 +433,9 @@ impl PresetState {
         }
         self.users.push(preset);
         self.invalidate_rows();
+        removed
+            .windows
+            .restore(self, removed.preset.mode, &removed.preset.id, id);
         if removed.imported {
             self.imported.insert(id.clone());
         }

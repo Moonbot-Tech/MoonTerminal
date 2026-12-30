@@ -45,9 +45,8 @@ fn marker_counts_come_from_the_membership_boundary() {
     );
 }
 
-/// Catches adding a second `DockArea` or breaking the ordered Auto surface route. Removing either
-/// `chart_tabs/mod.rs` publication leaves a report coin hidden on Report or leaves an emptied Main
-/// on Charts; bypassing the group cursor can replay another window's or a rebuilt window's event.
+/// A report coin must uncover its receiving strip. A secondary window owns its
+/// own dock, while primary opens and closes use the ordered group cursor.
 #[test]
 fn auto_workspace_keeps_one_dock_and_the_chart_route() {
     let shell = code_only(&read_src("shell/mod.rs"));
@@ -106,9 +105,25 @@ fn auto_workspace_keeps_one_dock_and_the_chart_route() {
         "Auto must reveal the receiving chart host or the requested non-chart panel in the same dock"
     );
     let open = code_only(braced_body(&chart_tabs, "fn handle_open_request("));
+    let accepted = braced_body(
+        &open,
+        "if let Some((core, market, history, tf, activate)) = req",
+    );
+    let custom = code_only(&read_src("chart_tabs/custom.rs"));
+    let route = braced_body(&custom, "fn reveal_after_click(");
+    let secondary = braced_body(
+        route,
+        "if let Some(host) = b.preset_windows.live.get(&self.window_handle.window_id())",
+    );
     assert!(
-        open.contains("request_chart_tabs_after_main_open(&group)"),
-        "a successfully opened Main chart must publish the ordered ChartTabs surface"
+        accepted.contains("self.reveal_after_click(cx)")
+            && secondary
+                .contains("preset_window::reveal(host.handle, self.host.clone(), false, bcx)")
+            && !secondary.contains("request_chart_tabs_after_main_open(")
+            && braced_body(route, "else {")
+                .contains("request_chart_tabs_after_main_open(&self.group)")
+            && route.contains("bcx.notify()"),
+        "Main must uncover the receiving secondary strip or publish the ordered group surface"
     );
     let close = code_only(braced_body(&chart_tabs, "fn sync_close_active_chart("));
     assert!(

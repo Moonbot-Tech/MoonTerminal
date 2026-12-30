@@ -398,6 +398,8 @@ pub fn header(
         ambient,
     }
     .render(base, fit.stacked, p, cx);
+    #[cfg(test)]
+    let row = super::tests::record::header(row);
     (row, needs, fit)
 }
 
@@ -614,6 +616,8 @@ pub(super) fn header_trade_mode_tag(emu_mode: Option<bool>) -> Option<AnyElement
     } else {
         MoonTag::new().label(label)
     };
+    #[cfg(test)]
+    let tag = super::tests::record::trade_mode(tag);
     Some(
         div()
             .id("header-trade-mode")

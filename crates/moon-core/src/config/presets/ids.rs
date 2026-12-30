@@ -79,8 +79,13 @@ impl BlockKind {
 
 /// Parse the complete identifier so a malformed copy cannot alias the original.
 pub fn kind_of(name: &str) -> Option<BlockKind> {
+    BlockKind::from_panel_name(base_name(name)?)
+}
+
+/// Panel instances and individual button places share one suffix grammar.
+pub(super) fn base_name(name: &str) -> Option<&str> {
     let Some((base, suffix)) = name.split_once('~') else {
-        return BlockKind::from_panel_name(name);
+        return Some(name);
     };
     if !(4..=8).contains(&suffix.len())
         || !suffix
@@ -89,7 +94,7 @@ pub fn kind_of(name: &str) -> Option<BlockKind> {
     {
         return None;
     }
-    BlockKind::from_panel_name(base)
+    Some(base)
 }
 
 /// Only recognized copies need a dedicated dock factory.
@@ -99,7 +104,11 @@ pub fn is_copy(name: &str) -> bool {
 
 /// Reuse the bare name first, then probe successive suffixes from the supplied seed.
 pub fn issue(kind: BlockKind, seed: u64, taken: &dyn Fn(&str) -> bool) -> String {
-    let base = kind.panel_name();
+    issue_name(kind.panel_name(), seed, taken)
+}
+
+/// Issue a stable first placement and probe past any seeded collisions.
+pub(super) fn issue_name(base: &str, seed: u64, taken: &dyn Fn(&str) -> bool) -> String {
     if !taken(base) {
         return base.to_owned();
     }

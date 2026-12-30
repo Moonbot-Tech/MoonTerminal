@@ -12,6 +12,61 @@ use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
 impl Backend {
+    /// A table-only secondary can still ask its owner to open a market.
+    pub(super) fn focused_chart_window(&self, group: &str) -> Option<gpui::WindowId> {
+        let id = self.preset_windows.focused?;
+        (self.terminal_group(id) == Some(group) && self.main_host_in(group, Some(id)).is_some())
+            .then_some(id)
+    }
+
+    /// Keep a window-addressed click local until it is consumed or its window retires.
+    pub(crate) fn requested_host(&self, group: &str, compare: bool) -> Option<&str> {
+        let id = if compare {
+            self.open_compare_request.as_ref().and_then(|r| r.window)
+        } else {
+            self.open_main_request.window
+        };
+        match id {
+            Some(id) if self.terminal_group(id) == Some(group) => {
+                self.main_host_in(group, Some(id))
+            }
+            Some(_) => None,
+            None => self.main_host(group),
+        }
+    }
+
+    /// Discard the original authority with its native host. A successor cannot spend it.
+    pub(crate) fn retire_chart_window(&mut self, id: gpui::WindowId) {
+        self.chart_pointer_guard.clear(id);
+        // A repinned pane can outlive its old keyboard and hover targets.
+        if let Some(owner) = self
+            .last_chart
+            .keys()
+            .find(|w| w.window_id() == id)
+            .copied()
+            && let Some(chart) = self.last_chart.remove(&owner)
+            && self
+                .hovered_chart
+                .as_ref()
+                .is_some_and(|hover| hover.entity_id() == chart.entity_id())
+        {
+            self.hovered_chart = None;
+        }
+        if self.open_main_request.window == Some(id) {
+            self.open_main_request.reconcile_group(None);
+        }
+        if self
+            .open_compare_request
+            .as_ref()
+            .is_some_and(|r| r.window == Some(id))
+        {
+            self.open_compare_request = None;
+        }
+        for hosts in self.preset_charts.values_mut() {
+            hosts.forget_window(id);
+        }
+    }
+
     /// Authorize a delayed core-specific action against the current Auto workspace.
     ///
     /// Args:
@@ -130,8 +185,9 @@ impl Backend {
         if !self.workspace_action_allows_core(group, target.0) {
             return false;
         }
-        self.open_compare_request =
-            Some(OpenCompareRequest::new(target, group.map(str::to_string)));
+        let mut request = OpenCompareRequest::new(target, group.map(str::to_string));
+        request.window = group.and_then(|g| self.focused_chart_window(g));
+        self.open_compare_request = Some(request);
         self.open_compare_request_rev = self.open_compare_request_rev.wrapping_add(1);
         true
     }
@@ -152,11 +208,9 @@ impl Backend {
         {
             return false;
         }
-        self.open_compare_request = Some(OpenCompareRequest::pair(
-            anchor,
-            target,
-            group.map(str::to_string),
-        ));
+        let mut request = OpenCompareRequest::pair(anchor, target, group.map(str::to_string));
+        request.window = group.and_then(|g| self.focused_chart_window(g));
+        self.open_compare_request = Some(request);
         self.open_compare_request_rev = self.open_compare_request_rev.wrapping_add(1);
         true
     }

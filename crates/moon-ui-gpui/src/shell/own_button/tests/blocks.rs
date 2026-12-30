@@ -20,6 +20,7 @@ mod appearance;
 mod commands;
 mod lifecycle;
 mod selection;
+mod windows;
 
 const BUTTON: &str = "own-block-Button";
 const OTHER: &str = "ChartTabs~copy";

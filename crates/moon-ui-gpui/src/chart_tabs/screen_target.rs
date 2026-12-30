@@ -36,11 +36,11 @@ impl super::hosts::ChartHosts {
         window: WindowId,
         cx: &App,
     ) -> Option<((CoreId, String), Option<usize>)> {
-        if self.live().nth(1).is_some() {
+        if self.live_in(Some(window)).nth(1).is_some() {
             let active = super::active::active_chart(backend, window, cx)?;
             return Some((active.market, self.ordinal(&active.host)));
         }
-        let (name, _) = self.live().next()?;
+        let (name, _) = self.live_in(Some(window)).next()?;
         Some((
             self.named(name)?.read(cx).report_market(cx)?,
             self.ordinal(name),

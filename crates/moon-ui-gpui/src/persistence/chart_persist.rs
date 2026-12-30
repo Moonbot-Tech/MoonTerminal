@@ -496,13 +496,14 @@ fn host_file(copies: Vec<&ChartTabSpec>) -> HostFile {
 /// Encode copied sets before staging, without introducing an empty companion file.
 pub(super) fn commit_files(
     list: &[ChartTabSpec],
+    desktop: bool,
 ) -> serde_json::Result<(Option<String>, Option<String>)> {
     let (first, copies): (Vec<_>, Vec<_>) = list.iter().partition(|s| s.host == FIRST_HOST);
     Ok((
-        (!first.is_empty())
+        (desktop || !first.is_empty())
             .then(|| serde_json::to_string_pretty(&first))
             .transpose()?,
-        (!copies.is_empty())
+        (desktop || !copies.is_empty())
             .then(|| serde_json::to_string_pretty(&host_file(copies)))
             .transpose()?,
     ))

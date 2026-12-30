@@ -131,8 +131,10 @@ impl Backend {
             }
             self.request_chart_tabs_after_main_open(&group);
         }
+        let window = self.focused_chart_window(&group);
         self.open_main_request
             .request(target, history, tf, group, authority_group, activate);
+        self.open_main_request.window = window;
     }
 
     #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]

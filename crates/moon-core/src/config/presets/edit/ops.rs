@@ -3,13 +3,14 @@
 use serde::{Deserialize, Serialize};
 
 use super::super::{
-    Axis, PresetMode, PresetNode as Node, Sections,
+    Axis, DockId, PresetMode, PresetNode as Node, Sections,
     allocate::{Held, Slot, minimum, project, resize_split},
     ids::{BlockKind, kind_of},
     sections::{
-        blocks::{BlockEntry, BlockSettings},
+        blocks::{BlockEntry, BlockSettings, ChartBlock},
         chart_tabs::TabKind,
         look::LookSection,
+        windows::main_count,
     },
 };
 use super::{EditView, fold, view::main_tab};
@@ -178,18 +179,24 @@ pub(super) fn retain_drawn(drawn: &mut Held, before: &Node, after: &Node) {
     });
 }
 
-/// A center can contain more than one chart. An unconfigured chart already owns Main.
-fn has_main(entry: Option<&BlockEntry>) -> bool {
-    match entry.and_then(|e| e.settings.as_ref()) {
-        Some(BlockSettings::Chart(chart)) => chart.tabs.iter().any(|t| t.kind == TabKind::Main),
-        _ => true,
+/// Insert a distinct Main without repurposing any of the user's Add or Custom tabs.
+pub(super) fn promote(chart: &mut ChartBlock) {
+    let mut tab = main_tab();
+    while chart.tabs.iter().any(|t| t.id == tab.id) {
+        tab.id.push('1');
     }
+    chart.tabs.insert(0, tab);
 }
 
 impl EditView {
     /// Settings are replaced atomically. The section codec checks values as well as variants.
-    pub(super) fn set(&mut self, name: &str, entry: &BlockEntry) -> Result<(), Refusal> {
-        if !fold::contains(&self.dock.center, name) {
+    pub(super) fn set(
+        &mut self,
+        target: DockId,
+        name: &str,
+        entry: &BlockEntry,
+    ) -> Result<(), Refusal> {
+        if self.owner_of(name) != Some(target) {
             return Err(Refusal::UnknownBlock);
         }
         if let Some(BlockSettings::Chart(chart)) = &entry.settings {
@@ -220,18 +227,22 @@ impl EditView {
         Ok(())
     }
 
-    /// A removed host takes its choices with it. Promote the first remaining chart if needed.
-    pub(super) fn remove(&mut self, name: &String) -> Result<(), Refusal> {
-        if !fold::contains(&self.dock.center, name) {
+    /// The legacy dock promotes its first remaining chart here. Window sets reconcile both ends together.
+    pub(super) fn remove(&mut self, target: DockId, name: &String) -> Result<(), Refusal> {
+        if self.owner_of(name) != Some(target) {
             return Err(Refusal::UnknownBlock);
         }
-        fold::prune(&mut self.dock.center, std::slice::from_ref(name), None);
+        let dock = self.dock_mut(target)?;
+        fold::prune(&mut dock.center, std::slice::from_ref(name), None);
+        if name == BlockKind::Books.panel_name() {
+            dock.exchange_books = None;
+        }
         self.blocks.shown.retain(|p| p != name);
         let old = self.blocks.entries.remove(name);
-        if name == BlockKind::Books.panel_name() {
-            self.dock.exchange_books = None;
-        }
-        if kind_of(name) != Some(BlockKind::Chart) || !has_main(old.as_ref()) {
+        if self.windows.is_some()
+            || kind_of(name) != Some(BlockKind::Chart)
+            || main_count(old.as_ref()) == 0
+        {
             return Ok(());
         }
         let Some(next) = fold::names(&self.dock.center)
@@ -240,7 +251,7 @@ impl EditView {
         else {
             return Ok(());
         };
-        if has_main(self.blocks.entries.get(&next)) {
+        if main_count(self.blocks.entries.get(&next)) != 0 {
             return Ok(());
         }
         if let Some(BlockSettings::Chart(chart)) = self
@@ -253,11 +264,7 @@ impl EditView {
                 // A full strip cannot promote Main without destroying a user's tab.
                 return Ok(());
             }
-            let mut tab = main_tab();
-            while chart.tabs.iter().any(|t| t.id == tab.id) {
-                tab.id.push('1');
-            }
-            chart.tabs.insert(0, tab);
+            promote(chart);
         }
         Ok(())
     }

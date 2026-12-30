@@ -892,19 +892,16 @@ pub(super) struct ColorGroup {
 /// A reopened group with the same name must not inherit a stale window's action.
 fn classic_owner_group(backend: &Backend, owner: Option<WindowId>) -> Option<&str> {
     let owner = owner?;
-    let group = backend
-        .group_windows
-        .iter()
-        .find_map(|(group, handle)| (handle.window_id() == owner).then_some(group))
-        .or_else(|| {
-            backend
-                .detached_panel_windows
-                .iter()
-                .find_map(|((group, _), handle)| (handle.window_id() == owner).then_some(group))
-                .filter(|group| backend.group_windows.contains_key(*group))
-        })?;
-    (backend.workspace_mode(group) == moon_core::config::WorkspaceMode::Classic)
-        .then_some(group.as_str())
+    let group = backend.terminal_group(owner).or_else(|| {
+        backend
+            .detached_panel_windows
+            .iter()
+            .find_map(|((group, _), handle)| {
+                (handle.window_id() == owner).then_some(group.as_str())
+            })
+            .filter(|group| backend.group_windows.contains_key(*group))
+    })?;
+    (backend.workspace_mode(group) == moon_core::config::WorkspaceMode::Classic).then_some(group)
 }
 
 /// Build the same localized reset control for the page and its layout probe.

@@ -7,9 +7,11 @@ mod coin;
 mod columns;
 mod form;
 mod look;
+pub(super) mod monitor_map;
 mod own_cards;
 mod own_form;
 pub(super) mod tables;
+pub(super) mod windows;
 
 use std::{cell::Cell, rc::Rc};
 
@@ -48,8 +50,17 @@ pub(super) fn fitted(preferred: f32, width: f32, auto: bool, ratio: f32) -> f32 
     preferred.min((width - reserved) / ratio).clamp(MIN, MAX) * ratio
 }
 
+/// A page switch never changes the active dock or its undo history.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    Blocks,
+    Windows,
+    Look,
+}
+
 /// This state belongs to one open editor. Switching blocks resets only the form scroll.
 pub(super) struct Pane {
+    pub page: Page,
     pub width: f32,
     pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     search: Entity<MoonInputState>,
@@ -64,30 +75,10 @@ pub(super) struct Pane {
     uses: Cell<Option<(moon_core::config::presets::library::LibraryId, u64, usize)>>,
 }
 
-impl Screen {
-    /// A refused save visits Appearance just like its tab. Neither path may leave
-    /// Delete targeting a block whose inspector is no longer visible.
-    pub(super) fn select_page(
-        &mut self,
-        appearance: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.blur();
-        if appearance && self.editor.read(cx).selected.is_some() {
-            self.editor.update(cx, |e, cx| e.select(None, cx));
-        }
-        self.pane.look.open = appearance;
-        self.pane.dismiss();
-        self.pane.sync_look(&self.editor, window, cx);
-        cx.notify();
-    }
-}
-
 impl Pane {
     /// Skip the extra header and toolbar measurements while editing unrelated blocks.
     pub(super) fn appearance_open(&self) -> bool {
-        self.look.open
+        self.page == Page::Look
     }
 
     /// An absent or damaged width opens at the design's default.
@@ -111,6 +102,7 @@ impl Pane {
         })
         .detach();
         Self {
+            page: Page::Blocks,
             width: width
                 .filter(|w| w.is_finite())
                 .unwrap_or(DEFAULT)
@@ -156,7 +148,7 @@ impl Pane {
     /// Selecting a block opens its first field. Clearing one keeps the requested page.
     pub fn selection_changed(&mut self, selected: bool) {
         if selected {
-            self.look.open = false;
+            self.page = Page::Blocks;
         }
         self.cards.reset();
         self.invalidate_uses();
@@ -194,8 +186,12 @@ pub(super) fn view(
     let editor = state.editor.read(cx);
     state.pane.cards.clear();
     let inner = width - design::ui_value(cx, 2. * PAGE_INSET + 1.);
-    let showing_look = state.pane.look.open;
-    let (body, scroll) = if showing_look {
+    let (body, scroll) = if state.pane.page == Page::Windows {
+        (
+            windows::view(screen, inner, p, cx),
+            state.desk.scroll.clone(),
+        )
+    } else if state.pane.page == Page::Look {
         (
             look::view(screen, inner, p, cx),
             state.pane.look.scroll.clone(),
@@ -213,11 +209,19 @@ pub(super) fn view(
     };
     let body = body.p(design::ui_px(cx, PAGE_INSET)).w_full();
     let body = match &state.gesture {
-        Some(Gesture::Scale(hold)) if showing_look => hold.anchor(body, scroll.clone(), cx),
+        Some(Gesture::Scale(hold)) if state.pane.appearance_open() => {
+            hold.anchor(body, scroll.clone(), cx)
+        }
         _ => body.into_any_element(),
     };
     let weak = screen.downgrade();
     let tabs = weak.clone();
+    let pages = [
+        (Page::Blocks, t!("editor.blocks").to_string()),
+        (Page::Windows, t!("editor.windows").to_string()),
+        (Page::Look, t!("editor.look").to_string()),
+    ];
+    let order = pages.each_ref().map(|(page, _)| *page);
     v_flex()
         .flex_none()
         .relative()
@@ -248,17 +252,15 @@ pub(super) fn view(
                     MoonTabStrip::new("editor-pages")
                         .padding_left(design::ui_value(cx, 8.))
                         .gap(design::ui_value(cx, 2.))
-                        .item(
-                            MoonTabItem::new(t!("editor.blocks").to_string())
-                                .selected(!showing_look),
-                        )
-                        .item(
-                            MoonTabItem::new(t!("editor.look").to_string()).selected(showing_look),
-                        )
-                        .on_click(move |index, _, window, cx| {
-                            let _ = tabs.update(cx, |state, cx| {
-                                state.select_page(index == 1, window, cx);
-                            });
+                        .items(pages.into_iter().map(|(page, label)| {
+                            MoonTabItem::new(label)
+                                .selected(state.pane.page == page)
+                                .disabled(editor.saving)
+                        }))
+                        .on_click(move |index, _, w, c| {
+                            if let Some(&page) = order.get(index) {
+                                let _ = tabs.update(c, |s, c| s.show_page(page, w, c));
+                            }
                         }),
                     p,
                     window,

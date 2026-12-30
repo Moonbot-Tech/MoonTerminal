@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "窗口"
+editor.windows.include: "在预设中保存窗口"
+editor.windows.main: "主窗口"
+editor.windows.add: "添加窗口"
+editor.windows.open: "打开编辑"
+editor.windows.close: "关闭预览"
+editor.windows.monitor: "显示器 %{n}"
+editor.windows.screen: "显示器"
+editor.windows.missing: "显示器未连接，将在主显示器上打开"
+editor.windows.offline: "未连接"
+editor.windows.name: "窗口名称"
+editor.windows.automatic: "自动"
+editor.windows.position: "位置"
+editor.windows.size: "大小"
+editor.windows.invalid: "请检查窗口名称和尺寸。"
+editor.windows.display_error: "无可用显示器。"
+editor.windows.last_main: "每个图表窗口须保留一个主标签页。"
+editor.windows.maximum: "最大尺寸"
+editor.windows.capture_error: "无法读取打开的窗口。"
+
 editor.close_tab: "关闭标签页"
 editor.last_column: "至少保留一列"
 
@@ -96,7 +116,6 @@ editor.green: "绿色"
 editor.blue: "强调色"
 editor.amber: "琥珀色"
 
-editor.windows: "窗口"
 editor.arrow_up: "向上箭头"
 editor.arrow_down: "向下箭头"
 editor.bell: "铃铛"

@@ -7,6 +7,40 @@ use moon_core::config::presets::{PresetId, PresetMode, PresetName, PresetState, 
 mod labels;
 mod session;
 
+/// A future panel must be reported even when only a secondary dock declares it.
+#[test]
+fn import_lists_unsupported_panels_from_every_dock() {
+    use crate::shell::presets::tests::windows::separate;
+    use moon_core::config::presets::{WindowsSection, user};
+    for (mode, key) in [
+        (PresetMode::Manual, "windows"),
+        (PresetMode::Auto, "auto_windows"),
+    ] {
+        let set = WindowsSection {
+            main: None,
+            windows: vec![separate(1, &["Orders", "FuturePanel"])],
+        };
+        let p = user::snapshot(
+            "Transfer",
+            mode,
+            Sections::from([(key.into(), serde_json::json!(set))]),
+        )
+        .unwrap();
+        assert_eq!(super::skipped(&p), ["FuturePanel"]);
+        if mode == PresetMode::Auto {
+            let mut local = p;
+            local.sections.insert(
+                "windows".into(),
+                serde_json::json!(WindowsSection {
+                    main: None,
+                    windows: vec![separate(2, &["OtherPanel"])]
+                }),
+            );
+            assert_eq!(super::skipped(&local), ["FuturePanel", "OtherPanel"]);
+        }
+    }
+}
+
 /// Only an envelope newer than this reader can be repaired by upgrading.
 #[test]
 fn invalid_known_and_reserved_formats_report_file_damage() {

@@ -270,6 +270,21 @@ impl Shell {
         });
     }
 
+    /// One Shell drains each queue. Secondary windows never race it for the same toast.
+    fn notice_window(&self, cx: &App) -> Option<AnyWindowHandle> {
+        if let Some(active) = cx.active_window() {
+            if active == self.window_handle {
+                return Some(active);
+            }
+            let b = self.backend.read(cx);
+            let child = b.preset_windows.live.get(&active.window_id())?;
+            return (child.binding.owner.window_id() == self.window_handle.window_id()
+                && child.current(b))
+            .then_some(active);
+        }
+        self.window_active.then_some(self.window_handle)
+    }
+
     /// Offer to restart a Compact core whose whitelists dropped coins it still holds markets for.
     ///
     /// Drained only by the active window's shell, like [`Self::drain_engine_action_toasts`]. The
@@ -277,9 +292,10 @@ impl Shell {
     /// Core Status menu, because a restart stops the core's strategies and, with the matching core
     /// setting, cancels its entries on the way out.
     pub(super) fn drain_restart_offers(&mut self, cx: &mut Context<Self>) {
-        if !self.window_active
-            || crate::shell::editor::gate::is_edited(self.backend.read(cx), self.window_handle)
-        {
+        let Some(handle) = self.notice_window(cx) else {
+            return;
+        };
+        if crate::shell::editor::gate::is_edited(self.backend.read(cx), handle) {
             return;
         }
         let offers = self
@@ -288,7 +304,6 @@ impl Shell {
         if offers.is_empty() {
             return;
         }
-        let handle = self.window_handle;
         let backend = self.backend.clone();
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
@@ -327,20 +342,20 @@ impl Shell {
         use moon_core::feed::trade_sound::TradeEdge;
         use rust_i18n::t;
 
-        let handle = self.window_handle;
+        let owner = self.window_handle;
         let active = cx.active_window();
         let Some(toast) = self
             .backend
-            .update(cx, |b, _| b.take_trade_sound_toast(handle, active))
+            .update(cx, |b, _| b.take_trade_sound_toast(owner, active))
         else {
             return;
         };
         let backend = self.backend.clone();
         let source_group = self.group.clone();
         cx.defer(move |app| {
-            if app.active_window() != Some(handle) {
+            let Some(handle) = toast.destination(backend.read(app), app.active_window()) else {
                 return;
-            }
+            };
             let _ = handle.update(app, move |_, window, app| {
                 use moon_ui::MoonWindowExt as _;
                 let market = toast.event.market;
@@ -383,16 +398,15 @@ impl Shell {
     /// queue lives on the shared `Backend`, so every group window observing it would otherwise
     /// show the same toast.
     pub(super) fn drain_strategy_edit_toasts(&mut self, cx: &mut Context<Self>) {
-        if !self.window_active {
+        let Some(handle) = self.notice_window(cx) else {
             return;
-        }
+        };
         let toasts = self
             .backend
             .update(cx, |b, _| b.take_strategy_edit_toasts());
         if toasts.is_empty() {
             return;
         }
-        let handle = self.window_handle;
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
                 use moon_ui::MoonWindowExt as _;
@@ -411,14 +425,13 @@ impl Shell {
     /// in the log, and the sound lists mark the name, so a card that stays until dismissed only
     /// stacks over the chart.
     pub(super) fn drain_missing_sound_toasts(&mut self, cx: &mut Context<Self>) {
-        if !self.window_active {
+        let Some(handle) = self.notice_window(cx) else {
             return;
-        }
+        };
         let notices = crate::media::sound::take_missing_notices();
         if notices.is_empty() {
             return;
         }
-        let handle = self.window_handle;
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
                 use moon_ui::MoonWindowExt as _;
@@ -449,7 +462,7 @@ impl Shell {
     ///
     /// Returns:
     ///     Nothing; handled actions stop event propagation.
-    pub(super) fn on_hotkey(
+    pub(crate) fn on_hotkey(
         &mut self,
         ev: &KeyDownEvent,
         window: &mut Window,
@@ -568,7 +581,8 @@ impl Shell {
         use crate::hotkeys::HotkeyAction;
         let group = self.group.clone();
 
-        let host = |close| self.backend.read(cx).chart_key_host(&group, close);
+        let id = window.window_handle().window_id();
+        let host = |close| self.backend.read(cx).chart_key_host(&group, id, close);
         match action {
             HotkeyAction::SuperZoomIn | HotkeyAction::SuperZoomOut => {
                 let Some(host) = host(false) else { return true };
@@ -673,7 +687,8 @@ impl Shell {
                 backend.update(cx, |b, bcx| {
                     let host = match origin {
                         Origin::Key(_) => {
-                            let Some(host) = b.chart_key_host(group, false) else {
+                            let Some(host) = b.chart_key_host(group, owner.window_id(), false)
+                            else {
                                 return true;
                             };
                             host
@@ -716,7 +731,12 @@ impl Shell {
             HotkeyAction::NewLong | HotkeyAction::NewShort => {
                 let target = origin.map_key(|_| {
                     let b = backend.read(cx);
-                    Self::chart_fallback(b, b.window_target(group), window)
+                    Self::chart_fallback(
+                        b,
+                        b.window_aim(group, Some(window.window_handle().window_id()))
+                            .0,
+                        window,
+                    )
                 });
                 crate::hotkeys::new_long(
                     backend,
@@ -735,7 +755,8 @@ impl Shell {
                     Origin::Button(activation) => Origin::Button(activation),
                     Origin::Key(press) if other.addresses_market() => {
                         let b = backend.read(cx);
-                        let (own, authority) = b.window_aim(group);
+                        let (own, authority) =
+                            b.window_aim(group, Some(window.window_handle().window_id()));
                         let own = Self::chart_fallback(b, own, window);
                         let Some(target) = crate::hotkeys::aimed_target(
                             backend, group, own, authority, &press, window, cx,

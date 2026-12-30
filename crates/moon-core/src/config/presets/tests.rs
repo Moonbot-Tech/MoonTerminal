@@ -5,10 +5,12 @@ use serde_json::json;
 use super::*;
 use crate::config::{LiteCfg, ProfileAge, WindowLayout, toml_io};
 
+mod bars;
 mod blocks;
 mod own_wire;
 mod supported;
 mod v1_golden;
+mod windows;
 
 /// A truncated file must fail before any settings are returned.
 #[test]
@@ -19,14 +21,14 @@ fn malformed_file_is_refused() {
 /// A version check limited to future files would accidentally accept version zero.
 #[test]
 fn accepts_only_supported_formats() {
-    for version in [1, 2, 6, 7] {
+    for version in [1, 2, 4, 5, 6, 7] {
         let file = json!({
             "format": version, "id": "user.sample", "name": {"text": "Test"},
             "mode": "manual", "sections": {}
         });
         assert!(parse_preset(&file.to_string()).is_ok());
     }
-    for version in [0, 3, 4, 5, PRESET_FORMAT_VERSION + 1] {
+    for version in [0, 3, PRESET_FORMAT_VERSION + 1] {
         let file = json!({
             "format": version, "id": "builtin.scalping", "name": {"key": "presets.name.scalping"},
             "mode": "manual", "sections": {}
@@ -451,7 +453,11 @@ fn switching_restores_captured_edits_until_reset() {
     });
     assert_eq!(state.group_mut(group).memory.get(&a), Some(&x));
     assert!(!state.group_mut(group).memory.contains_key(&b));
-    assert_eq!(first, defaults);
+    let with_rows = |mut sections: Sections| {
+        sections.insert("bars".into(), json!("derive"));
+        sections
+    };
+    assert_eq!(first, with_rows(defaults.clone()));
     assert_eq!(state.active(group, mode), b);
     assert_eq!(state.active(group, PresetMode::Auto).0, "mine.auto");
 
@@ -459,10 +465,13 @@ fn switching_restores_captured_edits_until_reset() {
     let mut state: PresetState = serde_json::from_slice(&bytes).expect("restore captured edits");
     let second = state.switch_plan(group, mode, &a, y.clone(), |_| defaults.clone());
     assert_eq!(state.group_mut(group).memory.get(&b), Some(&y));
-    assert_eq!(second, x);
+    assert_eq!(second, with_rows(x));
     assert_eq!(state.active(group, mode), a);
 
-    assert_eq!(state.reset(group, &a, |_| defaults.clone()), defaults);
+    assert_eq!(
+        state.reset(group, &a, |_| defaults.clone()),
+        with_rows(defaults)
+    );
     let memory = &state.group_mut(group).memory;
     assert!(!memory.contains_key(&a));
     assert_eq!(memory.get(&b), Some(&y));
@@ -562,7 +571,9 @@ fn personal_reset_and_undo_preserve_the_upgrade() {
     assert!(state.is_edited("A", &mine, factory));
     state.switch_plan("A", mode, &mine, original.clone(), factory);
     assert!(state.is_edited("A", &arbitrage, factory));
-    assert_eq!(state.reset("A", &mine, factory), original);
+    let mut target = original.clone();
+    target.insert("bars".into(), json!("derive"));
+    assert_eq!(state.reset("A", &mine, factory), target);
     assert!(!state.is_edited("A", &mine, factory));
     assert_eq!(
         state.undo_reset(state.reset_generation),
@@ -570,7 +581,7 @@ fn personal_reset_and_undo_preserve_the_upgrade() {
     );
     assert_eq!(state.group_mut("A").memory.get(&mine), Some(&edit));
     assert!(state.undo_reset(state.reset_generation).is_none());
-    assert_eq!(state.reset("A", &mine, factory), original);
+    assert_eq!(state.reset("A", &mine, factory), target);
 }
 
 /// Empty captures must not suppress the factory and partial captures must keep its dock.
@@ -592,6 +603,7 @@ fn only_remembered_keys_override_factory_sections() {
     let plan = state.switch_plan("A", mode, &a, edit.clone(), factory);
     let mut expected = defaults.clone();
     expected.insert("blocks".into(), json!({"entries": {}, "shown": []}));
+    expected.insert("bars".into(), json!("derive"));
     assert_eq!(plan, expected);
     let partial = state.switch_plan("A", mode, &b, Sections::new(), factory);
     assert_eq!(partial.get("lite"), edit.get("lite"));

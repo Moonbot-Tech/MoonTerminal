@@ -94,7 +94,13 @@ fn resizing(pos: Point<Pixels>, size: Size<Pixels>, band: Edges<Pixels>) -> bool
 
 /// The native frame and MoonUI's modal layer both sit outside the editor's shield.
 fn spend(backend: &Entity<Backend>, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let Some(frame) = frame(backend.read(cx), window) else {
+    let b = backend.read(cx);
+    if !super::is_edited(b, window.window_handle()) {
+        return;
+    }
+    let Some(frame) = frame(b, window) else {
+        window.prevent_default();
+        cx.stop_propagation();
         return;
     };
     if !super::dialog_open(window, cx)

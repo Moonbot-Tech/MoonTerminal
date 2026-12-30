@@ -1218,9 +1218,14 @@ pub fn detach_button(
     dock: Option<WeakEntity<DockArea>>,
     cx: &App,
 ) -> AnyElement {
-    // Auto owns navigation through its single window and refuses detachment, so the control is not
-    // rendered there at all — a visible button that answers a click with nothing reads as a bug.
-    if !crate::workspace::should_persist_normal_dock(backend.read(cx).workspace_mode(&group)) {
+    // Standby terminals and ordinary AUTO layouts cannot create a second physical host.
+    if !crate::shell::presets::windows::can_detach(backend.read(cx), &group)
+        || backend
+            .read(cx)
+            .preset_windows
+            .panel_window(&group, &name)
+            .is_some()
+    {
         return div().into_any_element();
     }
     MoonButton::new(SharedString::from(format!("detach-{name}")))
@@ -1233,9 +1238,10 @@ pub fn detach_button(
             // form, and a detach finishing during teardown creates a window whose spec is never
             // saved. All three gates lived only in `shell/docks.rs` while this button — rendered by
             // six panels — went straight to `spawn`.
-            if !crate::workspace::should_persist_normal_dock(
-                backend.read(app).workspace_mode(&group),
-            ) || !crate::window::detached::supports_panel(&name)
+            if !crate::shell::presets::windows::can_detach(backend.read(app), &group)
+                || !crate::window::detached::supports_panel(&name)
+                || backend.read(app).preset_guards.blocked(&group)
+                || app.has_active_drag()
                 || backend.read(app).quitting
             {
                 return;
@@ -1255,6 +1261,9 @@ pub fn detach_button(
             // asking to SEE that window, so raise it rather than doing nothing.
             if backend.read(app).is_detached(&group, &name) {
                 crate::window::detached::raise_existing(&backend, &group, &name, app);
+                return;
+            }
+            if crate::shell::presets::windows::managed(backend.read(app), &group) {
                 return;
             }
             let mut spec =

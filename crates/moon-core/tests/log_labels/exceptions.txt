@@ -298,6 +298,7 @@ moon-ui-gpui/src/update.rs | "timed out waiting for {label}" | Updater process o
 moon-ui-gpui/src/update.rs | "{label} process exited with {status}" | Updater process or option identifier.
 moon-ui-gpui/src/window/detached.rs | "panel:{group}/{panel}" | Detached window key and title.
 moon-ui-gpui/src/window/detached.rs | "{} · {}",crate::persistence::panel_meta::panel_title(&self.panel),self.group | Detached window key and title.
+moon-ui-gpui/src/window/preset_window/render.rs | " · {} · ",self.group | Group name painted only in the privacy-covered preset window title.
 moon-ui-gpui/src/window/windowing.rs | "{APP_ID}.{group}" | Platform window id.
 moon-core/src/feed/live/archive_probe.rs | avg_trade_qty,trade_avg_price,size_if_base,size_if_base/avg_trade_qty,size_if_quote,size_if_quote/avg_trade_qty,mini_avg_price | Public exchange archive volumes used to infer candle units.
 moon-core/src/local_core/sys.rs | "{SETUP}: {} bytes",entry.size() | Installer entry length in bytes.

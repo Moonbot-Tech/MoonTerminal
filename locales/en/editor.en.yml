@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "Windows"
+editor.windows.include: "Windows in preset"
+editor.windows.main: "Main window"
+editor.windows.add: "Add window"
+editor.windows.open: "Open for editing"
+editor.windows.close: "Close preview"
+editor.windows.monitor: "Display %{n}"
+editor.windows.screen: "Display"
+editor.windows.missing: "Display missing. Opens on the main display."
+editor.windows.offline: "Disconnected"
+editor.windows.name: "Window name"
+editor.windows.automatic: "Automatic"
+editor.windows.position: "Position"
+editor.windows.size: "Size"
+editor.windows.invalid: "Check the window name and dimensions."
+editor.windows.display_error: "No display is available."
+editor.windows.last_main: "Keep a Main tab in each window with charts."
+editor.windows.maximum: "Maximum size"
+editor.windows.capture_error: "Could not read the open windows."
+
 editor.close_tab: "Close tab"
 editor.last_column: "Keep at least one column visible"
 
@@ -96,7 +116,6 @@ editor.green: "Green"
 editor.blue: "Accent"
 editor.amber: "Amber"
 
-editor.windows: "Windows"
 editor.arrow_up: "Up arrow"
 editor.arrow_down: "Down arrow"
 editor.bell: "Bell"

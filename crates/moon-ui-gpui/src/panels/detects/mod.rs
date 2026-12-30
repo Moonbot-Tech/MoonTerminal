@@ -970,6 +970,8 @@ impl Render for DetectsPanel {
             self.seed_sliders(&cfg, _window, cx);
         }
         let toolbar = gear_shown.then(|| popup::toolbar(self, &cfg, &lite, p, cx));
+        #[cfg(test)]
+        let toolbar = toolbar.map(crate::chrome::tests::record::detects);
         let divider = gear_shown.then(|| {
             crate::design::panel_rule(
                 cx,

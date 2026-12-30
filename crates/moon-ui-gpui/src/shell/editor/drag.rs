@@ -1,6 +1,7 @@
 //! Pointer ownership and placement. All coordinates passed to the draft are scene-local.
 
 use gpui::*;
+use moon_core::config::presets::edit::windows::WindowRefusal;
 use moon_core::config::presets::{
     PresetMode,
     allocate::need,
@@ -11,6 +12,7 @@ use moon_core::config::presets::{
 use super::{
     Screen,
     dividers::Resize,
+    float::{FrameGesture, Projection},
     gate,
     pane::{self, chart},
     scene::{Leaf, Quick, bounds},
@@ -23,6 +25,8 @@ pub(super) enum Gesture {
     Scale(pane::ScaleDrag),
     Button(String, Command),
     Reorder(pane::Reorder),
+    Window(pane::monitor_map::Adjustment),
+    Frame(FrameGesture),
 }
 
 /// A button acts on release only when the pointer is still on the same command.
@@ -40,11 +44,13 @@ pub(super) struct BlockDrag {
     pub position: Point<Pixels>,
     pub height: f32,
     pub moving: bool,
+    surface: Projection,
     proposal: Option<Proposal>,
 }
 
 /// The operation accepted on release is the same operation that supplied the displayed rectangle.
 pub(super) struct Proposal {
+    pub refusal: Option<WindowRefusal>,
     pub op: EditOp,
     pub result: Result<Landing, Refusal>,
     pub fallback: Bounds<Pixels>,
@@ -60,6 +66,7 @@ impl BlockDrag {
             position: start,
             height: height.min(170.),
             moving: false,
+            surface: Projection::main(Size::default()),
             proposal: None,
         }
     }
@@ -78,10 +85,34 @@ impl BlockDrag {
             self.proposal = None;
             return;
         };
+        let draft = &state.editor.read(cx).record.draft;
+        let surface = if matches!(op, EditOp::Remove(_)) {
+            state.layout.dock(draft.focused_window())
+        } else {
+            state.layout.surface(pos - state.bounds.origin)
+        };
+        let Some(surface) = surface.map(|s| s.projection) else {
+            self.proposal = None;
+            return;
+        };
+        if self.surface != surface {
+            self.proposal = None;
+            self.surface = surface;
+        }
+        let mut refusal = None;
         self.propose(op, fallback, caret, |op| {
-            let e = state.editor.read(cx);
-            e.record.draft.preview(op, e.area)
+            draft
+                .preview_for(surface.target, op, surface.area)
+                .map_err(|why| {
+                    refusal = Some(why);
+                    why.into()
+                })
         });
+        if refusal.is_some()
+            && let Some(proposal) = self.proposal.as_mut()
+        {
+            proposal.refusal = refusal;
+        }
     }
 
     /// Keep a refused answer for the entire zone, including a return to the source slot.
@@ -101,6 +132,7 @@ impl BlockDrag {
         }
         let result = preview(&op);
         self.proposal = Some(Proposal {
+            refusal: None,
             op,
             result,
             fallback,
@@ -108,11 +140,12 @@ impl BlockDrag {
         });
     }
 
-    /// Returning to the original place has no highlight and no release action.
-    pub(super) fn target(&self) -> Option<&Proposal> {
+    /// Drawing and release use one projection. Returning to the original slot has no target.
+    pub(super) fn target(&self) -> Option<(Projection, &Proposal)> {
         self.proposal
             .as_ref()
             .filter(|p| p.result != Err(Refusal::SamePlace))
+            .map(|p| (self.surface, p))
     }
 
     /// Do not commit a stale highlight if geometry changed between the last move and release.
@@ -127,13 +160,25 @@ impl BlockDrag {
                 }
                 return;
             }
-            let Some(proposal) = self.target() else {
+            let Some((surface, proposal)) = self.target() else {
                 return;
             };
-            let current = e.record.draft.preview(&proposal.op, e.area);
+            if state
+                .layout
+                .dock(surface.target)
+                .is_none_or(|s| s.projection != surface)
+            {
+                return;
+            }
+            let current = e
+                .record
+                .draft
+                .preview_for(surface.target, &proposal.op, surface.area);
             if let Err(why) = current {
-                e.refuse(why, cx);
-            } else if current == proposal.result {
+                e.refuse_window(why, cx);
+            } else if current.as_ref().ok() == proposal.result.as_ref().ok()
+                && e.focus_surface(surface, cx)
+            {
                 if matches!(proposal.op, EditOp::Remove(_)) {
                     let _ = e.apply(proposal.op.clone(), cx);
                 } else {
@@ -263,18 +308,49 @@ impl Screen {
                 && local.y >= px(0.)
                 && local.y < self.bounds.size.height
             {
+                if !self.finish_window_field(cx) {
+                    return;
+                }
                 window.blur();
+                let main = Projection::main(self.bounds.size);
+                if !self.editor.update(cx, |e, c| e.focus_surface(main, c)) {
+                    return;
+                }
                 self.gesture = Some(Gesture::Resize(Resize::rail(self, pos)));
                 cx.notify();
             }
             return;
         }
+        if !self.finish_window_field(cx) {
+            return;
+        }
         window.blur();
-        if let Some(gap) = self
-            .layout
+        let Some(surface) = self.layout.surface(local) else {
+            return;
+        };
+        let projection = surface.projection;
+        if let Some(gesture) = FrameGesture::begin(self, projection, pos, cx) {
+            if matches!(gesture, Gesture::Frame(FrameGesture::Move { .. }))
+                && !self
+                    .editor
+                    .update(cx, |e, c| e.focus_surface(projection, c))
+            {
+                return;
+            }
+            self.gesture = Some(gesture);
+            cx.notify();
+            return;
+        }
+        if !self
+            .editor
+            .update(cx, |e, c| e.focus_surface(projection, c))
+        {
+            return;
+        }
+        if let Some(gap) = surface
             .dividers
             .iter()
-            .find(|gap| bounds(gap.rect).contains(&local))
+            .find(|gap| projection.project(bounds(gap.rect)).contains(&local))
         {
             self.gesture = Resize::split(self, gap.clone(), pos, cx).map(Gesture::Resize);
         } else if let Some(leaf) = self.layout.hit(local) {
@@ -331,6 +407,8 @@ impl Screen {
             Gesture::Resize(resize) => resize.sample(self, pos, cx),
             Gesture::Scale(slider) => slider.sample(self, pos, window, cx),
             Gesture::Reorder(row) => row.sample(pos),
+            Gesture::Window(change) => change.sample(self, pos, cx),
+            Gesture::Frame(change) => change.sample(self, pos),
             Gesture::Button(..) => {}
         }
         self.gesture = Some(gesture);
@@ -348,6 +426,8 @@ impl Screen {
             Some(Gesture::Resize(resize)) => resize.finish(self, true, cx),
             Some(Gesture::Scale(slider)) => slider.finish(self, true, cx),
             Some(Gesture::Reorder(row)) => row.finish(&self.editor, cx),
+            Some(Gesture::Window(change)) => change.finish(self, true, cx),
+            Some(Gesture::Frame(change)) => change.finish(self, Some(pos), cx),
             Some(Gesture::Button(name, cmd)) => {
                 let local = pos - self.bounds.origin;
                 if self.layout.hit(local).is_some_and(|leaf| {
@@ -386,6 +466,8 @@ impl Screen {
         };
         match gesture {
             Gesture::Resize(resize) => resize.finish(self, false, cx),
+            Gesture::Window(change) => change.finish(self, false, cx),
+            Gesture::Frame(change) => change.finish(self, None, cx),
             Gesture::Scale(slider) => slider.finish(self, false, cx),
             _ => {}
         }
@@ -500,7 +582,6 @@ fn destination(
     pos: Point<Pixels>,
 ) -> Option<(EditOp, Bounds<Pixels>, Option<Bounds<Pixels>>)> {
     let local = pos - state.bounds.origin;
-    let whole = Bounds::new(Point::default(), state.bounds.size);
     if !state.bounds.contains(&pos) {
         if let Source::Existing(name) = source
             && let Some(pane) = state.pane.bounds.get()
@@ -512,15 +593,20 @@ fn destination(
         }
         return None;
     }
+    let surface = state.layout.surface(local)?;
+    let whole = surface.projection.body;
+    if !whole.contains(&local) {
+        return None;
+    }
     let leaf = state.layout.hit(local);
     let (side, edge) = nearest(whole, local, false);
-    let (target, fallback, caret) = if state.layout.leaves.is_empty() {
+    let (target, fallback, caret) = if surface.leaves.is_empty() {
         (Target::Only, whole, None)
     } else if let Some(leaf) = leaf.filter(|leaf| leaf.strip_hit(local)) {
         let (target, caret) = between(leaf, source, local.x)?;
         (target, leaf.rect, Some(caret))
-    } else if edge < 14.
-        && state.layout.leaves.len() > 1
+    } else if edge < 14. * surface.projection.scale
+        && surface.leaves.len() > 1
         && leaf.is_none_or(|leaf| nearest(leaf.rect, local, true).1 < 0.28)
     {
         (Target::Window { side }, whole, None)

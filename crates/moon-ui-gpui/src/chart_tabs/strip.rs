@@ -732,6 +732,8 @@ impl Render for ChartTabs {
                     .size_full(),
             )
             .when(self.strip_visible(), |root| {
+                #[cfg(test)]
+                let root = crate::chrome::tests::record::chart(root);
                 root.child(
                     // Tabs yield (`flex_1 min_w_0`); the right chrome cluster is a real flex sibling,
                     // not an overlay. This row does not clip: hanging coin/figstyle layers are lifted.

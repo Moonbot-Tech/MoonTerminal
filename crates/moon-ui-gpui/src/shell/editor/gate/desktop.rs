@@ -158,6 +158,17 @@ pub(super) fn over(
         .keys()
         .chain(&b.edit_gate.awaiting_hit)
         .copied()
+        .chain(
+            b.edit_gate
+                .pointer
+                .groups
+                .borrow()
+                .keys()
+                .copied()
+                .filter(|handle| {
+                    !b.edit_gate.windows.contains_key(handle) && super::is_edited(b, *handle)
+                }),
+        )
         .filter(|handle| only.is_none_or(|own| own == *handle))
         .collect();
     if edited.is_empty() {

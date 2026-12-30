@@ -1,6 +1,6 @@
 //! Library edits are not preset edits. Only removing a placement affects the dock.
 
-use super::{Draft, Refusal, ops};
+use super::{Draft, Refusal};
 use crate::config::presets::{
     PresetError,
     library::{Library, LibraryId, OwnBlock, placements},
@@ -26,13 +26,9 @@ impl Draft {
         j.missing = missing;
         let original = j.visible(&j.start.sections, &j.detached)?;
         let view = j.visible(&j.current.sections, &j.detached)?;
-        ops::retain_drawn(
-            &mut j.current.drawn,
-            &self.view.dock.center,
-            &view.dock.center,
-        );
+        j.current.retain_drawn(&self.view, &view);
         self.original = original;
-        self.view = view;
+        self.install(view);
         Ok(())
     }
 
@@ -117,9 +113,9 @@ impl Draft {
         let view = j
             .visible(&frame.sections, &j.detached)
             .map_err(|_| Refusal::Invalid)?;
-        let names = view.dock.panel_names();
+        let names = view.panel_names();
         frame.identity.added.retain(|name, _| names.contains(name));
-        ops::retain_drawn(&mut frame.drawn, &self.view.dock.center, &view.dock.center);
+        frame.retain_drawn(&self.view, &view);
         j.check(&frame.sections)?;
         self.accept(frame, view);
         Ok(())

@@ -3,6 +3,7 @@
 mod dividers;
 mod drag;
 mod empty;
+mod float;
 pub(crate) mod gate;
 mod overlay;
 mod pane;
@@ -18,8 +19,8 @@ use std::{collections::BTreeSet, rc::Rc};
 
 use gpui::{AnyWindowHandle, Context, Entity, EventEmitter, Modifiers, SharedString};
 use moon_core::config::presets::{
-    PresetMode,
-    edit::{Area, DraftRecord, EditOp, Landing, NodePath, Refusal},
+    DockId, PresetMode,
+    edit::{Area, DraftRecord, EditOp, Landing, NodePath, Refusal, WindowOp},
 };
 
 use super::Shell;
@@ -30,7 +31,7 @@ pub(crate) use scene::chart_strip;
 pub(super) use scene::mount;
 
 /// One frame is measured in content pixels, including the eight-pixel drag targets.
-const GAP: f32 = 8.;
+pub(in crate::shell) const GAP: f32 = 8.;
 
 /// Keep gestures and control state out of the serializable record.
 struct Screen {
@@ -38,6 +39,7 @@ struct Screen {
     editor: Entity<Editor>,
     strip: strip::Strip,
     pane: pane::Pane,
+    desk: pane::windows::Desktop,
     preferences: preferences::Preferences,
     previews: Option<Previews>,
     dirty: bool,
@@ -68,8 +70,9 @@ impl Screen {
                     EditorEvent::Changed => {
                         this.pane.invalidate_uses();
                         this.dirty = true;
+                        this.sync_windows(cx);
                     }
-                    EditorEvent::ScaleRefused => this.select_page(true, window, cx),
+                    EditorEvent::ScaleRefused => this.show_page(pane::Page::Look, window, cx),
                     EditorEvent::Closed => return,
                 }
                 this.strip.sync(&this.editor, window, cx);
@@ -94,9 +97,13 @@ impl Screen {
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.cancel_gesture(cx);
+            } else {
+                this.refresh_desktop(window, cx);
             }
         })
         .detach();
+        cx.observe_window_bounds(window, |this, window, cx| this.refresh_desktop(window, cx))
+            .detach();
         let backend = editor.read(cx).backend.clone();
         let mut library = std::sync::Arc::downgrade(&backend.read(cx).presets.library);
         cx.observe(&backend, move |screen, backend, cx| {
@@ -143,6 +150,7 @@ impl Screen {
             editor,
             strip,
             pane,
+            desk: pane::windows::Desktop::new(window, cx),
             preferences: preferences::Preferences::default(),
             previews: None,
             dirty: true,
@@ -179,6 +187,11 @@ impl Screen {
             }
             Shortcut::Undo => self.editor.update(cx, Editor::undo),
             Shortcut::Redo => self.editor.update(cx, Editor::redo),
+            Shortcut::Delete if self.pane.page == pane::Page::Windows => {
+                if let DockId::Window(id) = self.desk.selected {
+                    self.window_edit(WindowOp::Delete(id), cx);
+                }
+            }
             Shortcut::Delete => {
                 self.editor.update(cx, |editor, cx| {
                     if let Some(name) = editor.selected.clone() {
@@ -187,6 +200,10 @@ impl Screen {
                 });
             }
             Shortcut::Escape => {
+                if self.pane.page == pane::Page::Windows {
+                    // Clearing pending input before Blur keeps the draft and redo cursor intact.
+                    self.sync_fields(cx);
+                }
                 window.blur();
                 if self.adding_tab.take().is_some()
                     || self.pane.dismiss()
@@ -256,6 +273,8 @@ impl EventEmitter<EditorEvent> for Editor {}
 /// Only the shell translates a refused operation.
 pub(crate) enum Issue {
     Refused(Refusal),
+    Window(moon_core::config::presets::edit::windows::WindowRefusal),
+    Capture,
     Name(NameIssue),
     Blocked(SharedString),
     Write,
@@ -427,7 +446,10 @@ impl Editor {
 
     /// Geometry, selection and text need a repaint and a journal update without rebuilding panels.
     fn remember(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.issue, Some(Issue::Refused(_))) {
+        if matches!(
+            self.issue,
+            Some(Issue::Refused(_) | Issue::Window(_) | Issue::Capture)
+        ) {
             self.issue = None;
         }
         session::remember(self, cx);
@@ -485,7 +507,7 @@ impl Editor {
         }
         let reset = matches!(op, EditOp::Replace(_));
         let mut numbers = None;
-        let result = self.record.draft.apply_in(
+        let result = self.record.draft.apply_block_in(
             &self.backend.read(cx).presets.library,
             op,
             self.area,
@@ -505,9 +527,9 @@ impl Editor {
                 }
                 self.changed(cx);
             }
-            Err(error) => self.refuse(error, cx),
+            Err(error) => self.refuse_window(error, cx),
         }
-        result
+        result.map_err(Into::into)
     }
 
     /// Capture the press once, before the first sample.

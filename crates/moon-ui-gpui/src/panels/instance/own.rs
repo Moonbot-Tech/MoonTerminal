@@ -71,11 +71,7 @@ impl OwnPanel {
             // A mark can move between two fixed charts without a backend-wide notification.
             cx.subscribe(&backend, |this, backend, event: &ActiveChartChanged, cx| {
                 let b = backend.read(cx);
-                if b.group_windows
-                    .get(&this.block.group)
-                    .is_some_and(|w| w.window_id() == event.0)
-                    && this.button_changed(b)
-                {
+                if event.0 == this.block.group && this.button_changed(b) {
                     cx.notify();
                 }
             })

@@ -9,7 +9,7 @@ use rust_i18n::t;
 
 use super::action::{Description, Reach, Route, Toggle};
 use crate::hotkeys::{self, HotkeyAction};
-use crate::{Backend, chart_tabs::active::active_chart, display_text::flatten_lines};
+use crate::{Backend, display_text::flatten_lines};
 
 /// Keep only the latest chart label per owner. The catalogue needs a locked snapshot.
 #[derive(Default)]
@@ -76,6 +76,7 @@ pub(crate) struct ButtonState {
 /// The owner's live mark, including the pane in case two charts show the same coin.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Mark {
+    pub window: AnyWindowHandle,
     pub host: String,
     pub pane: EntityId,
     pub market: (CoreId, String),
@@ -228,8 +229,8 @@ impl Activation {
     /// A published mark is safe during render. At the event boundary also check the live
     /// pane, as the chart may have changed before its next publication.
     pub(crate) fn current(&self, b: &Backend, cx: &App) -> bool {
-        if self.mark().is_some() {
-            self.chart(b, self.owner, cx).is_some()
+        if let Some(mark) = self.mark() {
+            self.chart(b, mark.window, cx).is_some()
         } else {
             self.unchanged(b)
         }
@@ -243,17 +244,14 @@ impl Activation {
         cx: &App,
     ) -> Option<gpui::Entity<crate::panels::ChartPanel>> {
         let mark = self.mark()?;
-        if self.owner != window || !self.unchanged(b) {
+        if mark.window != window || !self.unchanged(b) {
             return None;
         }
-        let chart = active_chart(b, window.window_id(), cx)?;
-        if chart.pane.entity_id() != mark.pane
-            || chart.host != mark.host
-            || chart.market != mark.market
-        {
+        let target = b.button_chart(&self.group)?;
+        if !target.live(b, &self.group, cx) {
             return None;
         }
-        chart.pane.upgrade()
+        target.chart.pane.upgrade()
     }
 }
 
@@ -312,15 +310,28 @@ impl Target {
                             .ok_or_else(no_chart)?,
                     )
                 } else {
-                    let chart = b
-                        .preset_charts
-                        .get(group)
-                        .and_then(|hosts| hosts.active())
-                        .filter(|chart| {
-                            !chart.market.1.is_empty() && chart.pane.upgrade().is_some()
-                        })
+                    if b.group_windows.get(group).is_some_and(|owner| {
+                        crate::shell::editor::gate::is_edited(b, (*owner).into())
+                    }) {
+                        return Err(t!("own_button.editing").to_string());
+                    }
+                    let target = b
+                        .button_chart(group)
+                        .filter(|target| !target.chart.market.1.is_empty())
                         .ok_or_else(no_chart)?;
+                    if matches!(
+                        info.route,
+                        Route::Key(HotkeyAction::StepChartTab { .. } | HotkeyAction::SwitchCharts)
+                    ) && b
+                        .preset_windows
+                        .charts
+                        .contains_key(&target.window.window_id())
+                    {
+                        return Err(t!("own_button.no_strip").to_string());
+                    }
+                    let chart = target.chart;
                     Self::Chart(Mark {
+                        window: target.window,
                         host: chart.host.clone(),
                         pane: chart.pane.entity_id(),
                         market: chart.market.clone(),

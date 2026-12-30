@@ -788,6 +788,77 @@ fn closed_manual_peer_keeps_its_live_blocks_on_definition_rewrite() {
     );
 }
 
+/// A later rewrite must wait behind an unrelated open draft on the first owner.
+#[test]
+fn a_manual_followers_windows_wait_for_its_current_draft_to_close() {
+    use crate::shell::presets::tests::windows::{save as save_desk, secondary, separate};
+    use moon_core::config::presets::edit::windows::WindowOp;
+    run(
+        concat!(
+            module_path!(),
+            "::a_manual_followers_windows_wait_for_its_current_draft_to_close"
+        ),
+        |t| {
+            let mode = PresetMode::Manual;
+            let child = separate(2, &["Report"]);
+            let id = save_desk(
+                t,
+                mode,
+                &["Orders"],
+                Default::default(),
+                Some(vec![child.clone()]),
+            );
+            t.open_peer(PEER, SIZE);
+            peer(t, |s, w, c| assert!(s.switch_preset(mode, &id, w, c)));
+            t.choose(&id);
+            let before = secondary(t);
+            assert_eq!(before.len(), 1);
+            assert_eq!(
+                t.backend
+                    .read_with(&t.cx, |b, _| b.preset_windows.live[&before[0].window_id()]
+                        .binding
+                        .group
+                        .clone()),
+                PEER
+            );
+            peer(t, |s, w, c| open(s, Entry::New { empty: true }, w, c));
+            let draft = peer(t, |s, _, c| {
+                let editor = s.editing.as_ref().unwrap();
+                editor.update(c, |e, c| e.apply(EditOp::Add(BlockKind::Log), c).unwrap());
+                serde_json::to_value(&editor.read(c).record).unwrap()
+            });
+            act(t, |s, w, c| open(s, Entry::Current, w, c));
+            act(t, |s, _, c| {
+                s.editing.as_ref().unwrap().update(c, |e, c| {
+                    e.record
+                        .draft
+                        .apply_window(WindowOp::Delete(child.id), e.area.gap, 1.)
+                        .unwrap();
+                    e.changed(c);
+                })
+            });
+            act(t, save);
+            let saved = load(t);
+            assert!(saved.groups[PEER].pending_manual_apply);
+            assert_eq!(secondary(t), before);
+            peer(t, |s, _, c| {
+                assert_eq!(
+                    serde_json::to_value(&s.editing.as_ref().unwrap().read(c).record).unwrap(),
+                    draft
+                );
+                assert!(s.backend.read(c).is_detached(PEER, "Report"));
+            });
+            peer(t, cancel);
+            t.settle();
+            assert!(secondary(t).is_empty());
+            t.backend.read_with(&t.cx, |b, _| {
+                assert!(!b.presets.groups[PEER].pending_manual_apply);
+                assert!(!b.is_detached(PEER, "Report"));
+            });
+        },
+    );
+}
+
 /// A local sibling edit is recaptured before the definition changes and survives a restart.
 #[test]
 fn manual_sibling_with_a_local_edit_keeps_its_own_layout_after_rewrite() {

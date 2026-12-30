@@ -14,6 +14,7 @@ use moon_core::session::CoreId;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OpenMainRequest {
     target: Option<(CoreId, String)>,
+    pub(super) window: Option<gpui::WindowId>,
     history: ChartHistoryScope,
     tf: Option<TfId>,
     group: Option<String>,
@@ -67,6 +68,7 @@ impl OpenMainRequest {
         activate: bool,
     ) {
         self.target = Some(target);
+        self.window = None;
         self.history = history;
         self.tf = tf;
         self.group = Some(group);
@@ -129,6 +131,7 @@ impl OpenMainRequest {
         if current_group.is_some() && self.group == current_group {
             return false;
         }
+        self.window = None;
         self.revision = self.revision.wrapping_add(1);
         if let Some(group) = current_group {
             self.group = Some(group);
@@ -210,6 +213,7 @@ impl OpenMainRequest {
             return None;
         }
         self.pending = false;
+        self.window = None;
         let activate = std::mem::take(&mut self.activate);
         let tf = self.tf;
         self.target
@@ -240,6 +244,7 @@ pub(crate) enum CompareWith {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OpenCompareRequest {
     pub(super) target: (CoreId, String),
+    pub(super) window: Option<gpui::WindowId>,
     pub(super) with: CompareWith,
     pub(super) authority_group: Option<String>,
 }
@@ -256,6 +261,7 @@ impl OpenCompareRequest {
     pub(super) fn new(target: (CoreId, String), authority_group: Option<String>) -> Self {
         Self {
             target,
+            window: None,
             with: CompareWith::EveryExchange,
             authority_group,
         }
@@ -278,6 +284,7 @@ impl OpenCompareRequest {
     ) -> Self {
         Self {
             target,
+            window: None,
             with: CompareWith::Chart(anchor),
             authority_group,
         }
@@ -292,6 +299,7 @@ impl OpenCompareRequest {
     ) -> Self {
         Self {
             target,
+            window: None,
             with: CompareWith::Exchanges(exchanges, tf),
             authority_group: None,
         }

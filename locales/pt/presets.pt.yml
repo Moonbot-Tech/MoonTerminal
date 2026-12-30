@@ -1,5 +1,13 @@
 _version: 1
 
+presets.exported: "Exportação de “%{name}” concluída"
+presets.export_blocks_one: "%{n} bloco"
+presets.export_blocks_few: "%{n} blocos"
+presets.export_blocks_many: "%{n} blocos"
+presets.export_windows_one: "%{n} janela"
+presets.export_windows_few: "%{n} janelas"
+presets.export_windows_many: "%{n} janelas"
+
 presets.cores_widened: "Agora todos os núcleos aparecem em %{names}"
 
 presets.skipped: "Sem suporte nesta versão: %{names}"
@@ -65,3 +73,7 @@ presets.missing_group: "O grupo desta janela está indisponível."
 presets.mode_changed: "O modo de trabalho mudou."
 presets.restored_as: "Predefinição restaurada como «%{name}»"
 presets.restored_only: "A predefinição «%{name}» foi restaurada. A janela não mudou."
+presets.window.assets_owner: "Abra Ativos no terminal que gerencia as janelas desta predefinição."
+presets.window.empty: "Janela vazia"
+presets.window.more: "%{names} e mais %{count}"
+presets.window.buttons: "Botões"

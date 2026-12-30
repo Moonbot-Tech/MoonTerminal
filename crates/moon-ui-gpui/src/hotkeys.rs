@@ -1222,8 +1222,8 @@ pub(crate) fn pre_dispatch<'a>(
 /// the WINDOW's own dispatch, which is where the scale, the chart switch, the shot and the
 /// placement of a manual order are routed. Reached through the window's root view rather than by
 /// a second copy of that routing. Every window's root is `moon_ui::Root`, which carries the real
-/// view — a group window's [`Shell`], a detached chart window's [`DetachedChartHost`] — as an
-/// `AnyView`; that inner view is what is downcast, and each keeps its own `dispatch_hotkey`.
+/// view as an `AnyView`. A separate preset dock uses its current owner's Shell with the physical
+/// window of the gesture, so pointer bindings, shots and chart commands keep their own target.
 ///
 /// Called DEFERRED from the chart's mouse handler (`Window::defer`), never inline: the handler
 /// runs with the panel leased, and both `pre_dispatch` and the shell's routing reach for the
@@ -1246,6 +1246,9 @@ pub fn dispatch_from_chart(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    if crate::window::preset_window::retired(backend.read(cx), window.window_handle()) {
+        return true;
+    }
     if pre_dispatch(action, false, backend, window, cx) {
         return true;
     }
@@ -1262,20 +1265,23 @@ pub fn dispatch_from_chart(
                 shell.dispatch_hotkey(action, HotkeyPress::POINTER, window, scx)
             }))
         }
-        Err(other) => other
-            .downcast::<crate::chart_tabs::DetachedChartHost>()
-            .ok()
-            .map(|host| {
-                host.update(cx, |host, hcx| {
-                    host.dispatch_hotkey_at(
-                        action,
-                        clicked.into(),
-                        HotkeyPress::POINTER,
-                        window,
-                        hcx,
-                    )
-                })
-            }),
+        Err(other) => match other.downcast::<crate::window::preset_window::PresetHost>() {
+            Ok(host) => Some(host.update(cx, |host, cx| host.dispatch(action, window, cx))),
+            Err(other) => other
+                .downcast::<crate::chart_tabs::DetachedChartHost>()
+                .ok()
+                .map(|host| {
+                    host.update(cx, |host, hcx| {
+                        host.dispatch_hotkey_at(
+                            action,
+                            clicked.into(),
+                            HotkeyPress::POINTER,
+                            window,
+                            hcx,
+                        )
+                    })
+                }),
+        },
     });
     routed.unwrap_or_else(|| {
         log::warn!("a chart click resolved to {action:?}, but its window has no hotkey routing");

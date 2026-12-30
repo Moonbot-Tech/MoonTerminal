@@ -18,8 +18,8 @@ use gpui::*;
 use moon_core::config::{
     Language, paths,
     presets::{
-        MINE_AUTO, MINE_MANUAL, Preset, PresetError, PresetId, PresetMode, PresetState,
-        PresetTopology, Sections, mode_default, user,
+        DockId, MINE_AUTO, MINE_MANUAL, Preset, PresetError, PresetId, PresetMode, PresetState,
+        Sections, mode_default, sections::windows::WorkspaceDocks, user,
     },
 };
 use moon_ui::{MoonInputState, MoonPalette};
@@ -298,13 +298,39 @@ pub(super) enum Action {
 
 type Dispatch = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 
+/// Count the snapshot that actually went to disk. A disabled window reserves its
+/// block names, but contributes neither a visible block nor a window to the export line.
+fn export_notice(preset: &Preset) -> String {
+    use crate::display_text::plural_key;
+    let workspace = imported_docks(preset);
+    let blocks = workspace.enabled_count();
+    let count = workspace
+        .iter()
+        .filter(|d| d.enabled && d.id != DockId::Main)
+        .count();
+    let mut parts = vec![
+        t!("presets.exported", name = label(&preset.name)).to_string(),
+        t!(
+            &plural_key("presets.export_blocks", blocks as u64),
+            n = blocks
+        )
+        .to_string(),
+    ];
+    if count > 0 {
+        parts.push(
+            t!(
+                &plural_key("presets.export_windows", count as u64),
+                n = count
+            )
+            .to_string(),
+        );
+    }
+    parts.join(" · ")
+}
+
 /// Read panel order before filtering out unavailable panels or installing the import.
-fn imported_dock(preset: &Preset) -> Option<PresetTopology> {
-    let auto = preset.mode == PresetMode::Auto;
-    preset
-        .sections
-        .get(if auto { "auto_dock" } else { "manual_dock" })
-        .and_then(|v| serde_json::from_value::<PresetTopology>(v.clone()).ok())
+fn imported_docks(preset: &Preset) -> WorkspaceDocks {
+    WorkspaceDocks::read(&preset.sections, preset.mode).unwrap_or_default()
 }
 
 /// Disambiguate copies as the dock does without exposing private instance IDs in a notice.
@@ -321,9 +347,15 @@ fn widened_titles(preset: &Preset, widened: &[String]) -> Vec<String> {
         .filter_map(|key| BlocksSection::deserialize(preset.sections.get(key)?).ok())
         .flat_map(|section| section.entries)
         .collect::<std::collections::BTreeMap<_, _>>();
-    let names = imported_dock(preset)
-        .map(|tree| tree.panel_names())
-        .unwrap_or_else(|| entries.keys().cloned().collect());
+    let mut seen = std::collections::HashSet::new();
+    let mut names: Vec<_> = imported_docks(preset)
+        .all()
+        .flat_map(|d| d.tree.panel_names())
+        .filter(|name| seen.insert(name.clone()))
+        .collect();
+    if names.is_empty() {
+        names.extend(entries.keys().cloned());
+    }
     widened
         .iter()
         .map(|name| {
@@ -339,9 +371,10 @@ fn widened_titles(preset: &Preset, widened: &[String]) -> Vec<String> {
 /// Show unsupported panels and chart kinds in one notice without applying an imported file.
 fn skipped(preset: &Preset) -> Vec<String> {
     let auto = preset.mode == PresetMode::Auto;
-    let mut skipped = imported_dock(preset)
-        .map(|mut tree| manual_dock::available(&mut tree, &[], auto).skipped)
-        .unwrap_or_default();
+    let mut skipped = Vec::new();
+    for dock in imported_docks(preset).all() {
+        skipped.extend(manual_dock::available(&mut dock.tree.clone(), &[], auto).skipped);
+    }
     if let Some(value) = preset.sections.get("chart_tabs")
         && let Ok((_, names)) = moon_core::config::presets::sections::chart_tabs::split(value)
     {
@@ -743,6 +776,7 @@ impl Shell {
         let library = self.backend.read(cx).presets.library.clone();
         let name = label(&preset.name);
         let home = paths::preset_export_home().unwrap_or_default();
+        let notice = export_notice(&preset);
         let destination = cx.prompt_for_new_path(&home, Some("preset.json"));
         cx.spawn_in(window, async move |view, cx| {
             let result = match destination.await {
@@ -771,7 +805,7 @@ impl Shell {
                     .to_string(),
                     cx,
                 ),
-                Ok(_) => {}
+                Ok(_) => this.picker_notice(notice, cx),
                 Err(PresetError::Library(issue)) => {
                     this.set_lite_settings_open(true, w, cx);
                     this.picker.error = Some(Problem::Library(issue));

@@ -157,13 +157,6 @@ impl Shell {
 
             // Build bottom tabs while omitting detached panels, whose windows startup restores.
             // Detaching removes the panel from the dock, so persisted dock state excludes it.
-            let detached_set: std::collections::HashSet<String> = backend
-                .read(cx)
-                .detached
-                .iter()
-                .filter(|s| s.group == group)
-                .map(|s| s.panel.clone())
-                .collect();
             // Build the default bottom strip from the panel registry in home-tab order: Orders,
             // Assets, Report, Alerts, News, CoreStatus, Log. `shell::docks` uses that same registry
             // order to re-seat a returning panel, so the two cannot disagree. A panel restored as a
@@ -171,7 +164,7 @@ impl Shell {
             // `build_docked(None)` starts each panel fresh, matching a first-run layout.
             let mut bottom_tabs: Vec<Rc<dyn PanelView>> = Vec::new();
             for name in crate::panels::registry::home_ordered_names() {
-                if detached_set.contains(*name) {
+                if backend.read(cx).is_detached(&group, name) {
                     continue;
                 }
                 if let Some(kind) = crate::panels::registry::find(name) {
@@ -182,8 +175,8 @@ impl Shell {
             // Place the entire default layout in the center split. The same builder is the
             // Classic reset path, so a fresh window and a reset cannot diverge.
             let center = Self::default_classic_center(
-                Rc::new(charts),
-                Rc::new(detects),
+                Rc::new(charts) as Rc<dyn PanelView>,
+                Rc::new(detects) as Rc<dyn PanelView>,
                 bottom_tabs,
                 &weak,
                 window,
@@ -374,7 +367,8 @@ impl Shell {
                     == moon_core::config::WorkspaceMode::AutoTrading;
                 match event {
                     DockEvent::DetachRequested { panel_name } => {
-                        if auto {
+                        if !super::presets::windows::can_detach(this.backend.read(cx), &this.group)
+                        {
                             return;
                         }
                         this.defer_detach_panel(panel_name.to_string(), true, cx);
@@ -479,6 +473,8 @@ impl Shell {
             if look.owns_scale() {
                 crate::window::group_window::sync_minimum(look, window, cx);
             }
+            crate::window::preset_window::main_placement::on_bounds(window, cx);
+            crate::shell::presets::windows::display_event(&this.backend, cx);
             if this.picker.invalidate() {
                 cx.notify();
             }
@@ -511,8 +507,10 @@ impl Shell {
                 this.backend.update(cx, |b, _| b.cancel_hold.clear());
             }
             if this.window_active {
+                crate::shell::presets::windows::display_event(&this.backend, cx);
                 let group = this.group.clone();
                 this.backend.update(cx, |b, bcx| {
+                    b.preset_windows.focused = None;
                     b.note_main_input(&group);
                     b.focus_singleton_owner(&group, bcx);
                 });

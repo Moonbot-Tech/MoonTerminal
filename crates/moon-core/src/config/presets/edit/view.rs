@@ -1,20 +1,24 @@
-//! Typed boundaries between a portable preset and a single editor window.
+//! Typed boundaries between a portable preset and its editable docks.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::super::{
-    PresetMode, PresetNode as Node, PresetTopology, SectionCodec, Sections, codec,
+    PresetMode, PresetNode as Node, PresetTopology, SectionCodec, Sections, WindowsSection, codec,
     ids::BlockKind,
     sections::{
         auto_dock::AUTO_DOCK,
+        bars,
         blocks::{
             AUTO_BLOCKS, BLOCKS, BlockEntry, BlockSettings, BlocksSection, ChartBlock, ChartTab,
             CoinRef, CoreRef,
         },
         chart_tabs::{self, TabKind},
         chart_view::ChartViews,
+        columns::{COLUMNS, ColumnsSection},
         manual_dock::MANUAL_DOCK,
+        windows,
     },
 };
 use super::{Area, fold};
@@ -34,6 +38,8 @@ pub struct EditView {
     pub mode: PresetMode,
     pub dock: PresetTopology,
     pub blocks: BlocksSection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<WindowsSection>,
 }
 
 /// Select the two sections the editor owns in this mode.
@@ -76,6 +82,23 @@ pub(super) fn validate_changes(
             c.validate(value, mode)
                 .map_err(|_| EditError::InvalidSection(key.clone()))?;
         }
+    }
+    // A deletion matters as much as an insertion. Other sections cannot affect dock membership
+    // or the number of Main tabs and should not decode every window on each pointer sample.
+    let (dock, blocks) = keys(mode);
+    if [
+        dock,
+        blocks,
+        BLOCKS.key(),
+        windows::WINDOWS.key(),
+        windows::for_mode(mode).key(),
+        "chart_tabs",
+    ]
+    .iter()
+    .any(|&key| base.get(key) != sections.get(key))
+    {
+        windows::validate_workspace(sections, mode)
+            .map_err(|(key, _)| EditError::InvalidSection(key.into()))?;
     }
     Ok(())
 }
@@ -172,11 +195,23 @@ impl EditView {
             blocks.entries.extend(local.entries);
             blocks.shown = local.shown;
         }
+        let mut windows = windows::effective(sections, mode)
+            .map_err(|_| EditError::InvalidSection(windows::for_mode(mode).key().into()))?;
+        for w in windows.iter_mut().flat_map(|set| &mut set.windows) {
+            fold::fold(&mut w.dock);
+            for name in &blocks.shown {
+                w.dock.select_tab(name);
+            }
+        }
         let chart = BlockKind::Chart.panel_name();
-        if let Some(chart_block) = (fold::contains(&dock.center, chart)
-            && !blocks.entries.contains_key(chart))
-        .then(|| legacy_chart(sections))
-        .flatten()
+        let has_chart = fold::contains(&dock.center, chart)
+            || windows
+                .iter()
+                .flat_map(|set| &set.windows)
+                .any(|w| fold::contains(&w.dock.center, chart));
+        if let Some(chart_block) = (has_chart && !blocks.entries.contains_key(chart))
+            .then(|| legacy_chart(sections))
+            .flatten()
         {
             blocks.entries.insert(
                 chart.into(),
@@ -189,7 +224,12 @@ impl EditView {
         for p in &blocks.shown {
             dock.select_tab(p);
         }
-        Ok(Self { mode, dock, blocks })
+        Ok(Self {
+            mode,
+            dock,
+            blocks,
+            windows,
+        })
     }
 
     /// Only changed sections are replaced. Opening an old dock alone keeps its original encoding.
@@ -204,6 +244,7 @@ impl EditView {
     /// other names stay local, including when the draft is a shared AUTO layout.
     fn write_changes(&self, sections: &mut Sections, before: &Self, issued: Option<&str>) {
         let (layout, entries) = keys(self.mode);
+        self.write_windows(sections, before);
         let mut local: BlocksSection = decode(sections, BLOCKS.key()).unwrap_or_default();
         let mut shared: BlocksSection = decode(sections, entries).unwrap_or_default();
         let old_local = local.clone();
@@ -252,7 +293,9 @@ impl EditView {
         detached: &[String],
     ) -> Result<Self, EditError> {
         let mut view = Self::project(mode, sections)?;
-        fold::prune(&mut view.dock.center, detached, None);
+        if view.windows.is_none() {
+            fold::prune(&mut view.dock.center, detached, None);
+        }
         Ok(view)
     }
 
@@ -286,7 +329,7 @@ impl EditView {
     ) -> Result<(), EditError> {
         let mut before = Self::project(self.mode, sections)?;
         before.resolve_numbers(numbers);
-        if detached.is_empty() {
+        if detached.is_empty() || self.windows.is_some() {
             self.write_changes(sections, &before, issued);
         } else {
             let mut saved = self.clone();
@@ -299,6 +342,10 @@ impl EditView {
     /// Compare visible choices at their native precision, independently of undo depth.
     pub(super) fn same_content(&self, other: &Self) -> bool {
         self.mode == other.mode
+            && match (&self.windows, &other.windows) {
+                (Some(a), Some(b)) => a.same_layout(b),
+                (a, b) => a == b,
+            }
             && neutral(self.dock.clone()).matches(&neutral(other.dock.clone()))
             && BLOCKS.equivalent(
                 &serde_json::json!(self.blocks),
@@ -373,12 +420,63 @@ pub(super) fn select_chart(sections: &mut Sections, view: &EditView, host: &str,
     true
 }
 
-/// Compare the opaque reset payload separately from an already projected view.
-pub(super) fn same_other(mode: PresetMode, a: &Sections, b: &Sections) -> bool {
+/// Dock and block comparisons use their projected values, including the local AUTO layer.
+fn projected(mode: PresetMode, key: &str) -> bool {
     let (dock, entries) = keys(mode);
-    a.keys()
-        .chain(b.keys())
-        .all(|k| k == dock || k == entries || k == BLOCKS.key() || a.get(k) == b.get(k))
+    key == dock
+        || key == entries
+        || key == BLOCKS.key()
+        || key == windows::WINDOWS.key()
+        || key == windows::for_mode(mode).key()
+}
+
+/// Codec comparisons are directional. An additive reset requests tabs without closing extras.
+fn same_setting(key: &str, target: &Value, captured: &Value) -> bool {
+    if target == captured {
+        return true;
+    }
+    if !codec(key).is_some_and(|c| c.equivalent(target, captured)) {
+        return false;
+    }
+    if key != COLUMNS.key() {
+        return true;
+    }
+    // The picker tolerates an unseeded table. A reset must still deliver its first explicit list.
+    let (Ok(wanted), Ok(live)) = (
+        ColumnsSection::deserialize(target),
+        ColumnsSection::deserialize(captured),
+    ) else {
+        return false;
+    };
+    [(wanted.orders, live.orders), (wanted.report, live.report)]
+        .into_iter()
+        .all(|(want, have)| {
+            (want.visible.is_empty() || !have.visible.is_empty())
+                && (want.order.is_empty() || !have.order.is_empty())
+        })
+}
+
+/// Preserve the live encoding of equivalent settings before projecting a reset into chart blocks.
+pub(super) fn preserve_capture(mode: PresetMode, reset: &mut Sections, start: &Sections) {
+    for (key, target) in reset {
+        let Some(captured) = start.get(key) else {
+            continue;
+        };
+        if !projected(mode, key) && target != captured && same_setting(key, target, captured) {
+            target.clone_from(captured);
+        }
+    }
+}
+
+/// Compare requested settings outside the projected view without losing a first explicit choice.
+pub(super) fn same_other(mode: PresetMode, target: &Sections, captured: &Sections) -> bool {
+    target.keys().chain(captured.keys()).all(|key| {
+        projected(mode, key)
+            || match (target.get(key), captured.get(key)) {
+                (Some(wanted), Some(live)) => same_setting(key, wanted, live),
+                (wanted, live) => bars::same(key, wanted, live),
+            }
+    })
 }
 
 /// Live glues use legacy per-window values only without an instance override.

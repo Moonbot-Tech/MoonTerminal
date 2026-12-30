@@ -134,7 +134,7 @@ pub(crate) struct Publication {
 
 /// Each mounted face owns its demand. A visible number does not need a minimized peer's line.
 pub(super) struct Demand {
-    host: Option<AnyWindowHandle>,
+    host: Option<(AnyWindowHandle, WeakEntity<crate::Backend>)>,
     pub(super) daily: bool,
 }
 
@@ -258,7 +258,7 @@ impl ReportRead {
     /// Ask for missing days when a line joins a settled number-only read.
     pub(super) fn watch(
         &mut self,
-        host: Option<AnyWindowHandle>,
+        host: Option<(AnyWindowHandle, WeakEntity<crate::Backend>)>,
         daily: bool,
         cx: &mut Context<Self>,
     ) -> Rc<Demand> {
@@ -282,9 +282,13 @@ impl ReportRead {
         }
         let mut demand = None;
         for viewer in viewers {
-            if viewer.host.is_none_or(|host| {
-                host.update(cx, |_, w, c| !super::minimized(w, c))
-                    .unwrap_or(false)
+            if viewer.host.as_ref().is_none_or(|(host, backend)| {
+                host.update(cx, |_, w, c| {
+                    backend
+                        .upgrade()
+                        .is_some_and(|b| !super::hidden(w, b.read(c), c))
+                })
+                .unwrap_or(false)
             }) {
                 if viewer.daily {
                     return Some(true);

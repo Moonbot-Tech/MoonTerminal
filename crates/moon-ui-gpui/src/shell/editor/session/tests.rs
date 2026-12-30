@@ -15,6 +15,7 @@ use crate::{
     test_support::fixtures,
 };
 
+mod bars;
 mod charts;
 mod columns;
 mod look;
@@ -22,6 +23,7 @@ mod own;
 mod own_base;
 mod own_live;
 mod peers;
+mod windows;
 
 const GROUP: &str = "UNIT_01";
 const PEER: &str = "UNIT_02";

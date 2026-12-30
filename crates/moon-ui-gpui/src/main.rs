@@ -469,6 +469,8 @@ struct Backend {
     reconnect_request: Vec<CoreId>,
     /// Open group windows mapped from group to handle, used for eye-button focus and deduplication.
     group_windows: HashMap<String, WindowHandle<Root>>,
+    /// Physical secondary docks. A group can own many, but only one group owns a preset.
+    preset_windows: window::preset_window::Registry,
     /// Runtime choices only. Each workspace mode can inherit either part of the common look.
     window_looks: HashMap<String, design::window_look::WorkspaceLooks>,
     /// Groups whose `open_window` call is constructing a Shell before its handle can be registered.

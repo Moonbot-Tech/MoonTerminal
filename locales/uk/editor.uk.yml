@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "Вікна"
+editor.windows.include: "Вікна в пресеті"
+editor.windows.main: "Головне вікно"
+editor.windows.add: "Додати вікно"
+editor.windows.open: "Відкрити для редагування"
+editor.windows.close: "Закрити перегляд"
+editor.windows.monitor: "Монітор %{n}"
+editor.windows.screen: "Монітор"
+editor.windows.missing: "Монітора немає, відкриється на головному"
+editor.windows.offline: "Не підключено"
+editor.windows.name: "Назва вікна"
+editor.windows.automatic: "Автоматично"
+editor.windows.position: "Положення"
+editor.windows.size: "Розмір"
+editor.windows.invalid: "Перевірте назву й розміри вікна."
+editor.windows.display_error: "Немає доступного монітора."
+editor.windows.last_main: "Залиште головний графік у кожному вікні з графіками."
+editor.windows.maximum: "Максимальний розмір"
+editor.windows.capture_error: "Не вдалося прочитати відкриті вікна."
+
 editor.close_tab: "Закрити вкладку"
 editor.last_column: "Останній стовпець залишається"
 
@@ -96,7 +116,6 @@ editor.green: "Зелений"
 editor.blue: "Акцент"
 editor.amber: "Бурштиновий"
 
-editor.windows: "Вікна"
 editor.arrow_up: "Стрілка вгору"
 editor.arrow_down: "Стрілка вниз"
 editor.bell: "Дзвіночок"

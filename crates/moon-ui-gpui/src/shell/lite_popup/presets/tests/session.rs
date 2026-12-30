@@ -861,3 +861,45 @@ fn notices_expire_independently_and_restore_the_assigned_name() {
         },
     );
 }
+
+/// Count the enabled children of the exported snapshot, without the terminal or off entries.
+#[test]
+fn export_success_counts_only_enabled_windows_and_cancellation_says_nothing() {
+    use crate::shell::presets::tests::windows::{save, separate};
+    run(
+        concat!(
+            module_path!(),
+            "::export_success_counts_only_enabled_windows_and_cancellation_says_nothing"
+        ),
+        |t| {
+            let mut off = separate(2, &["News"]);
+            off.enabled = false;
+            let id = save(
+                t,
+                PresetMode::Manual,
+                &["Orders"],
+                Default::default(),
+                Some(vec![separate(1, &["Report"]), off]),
+            );
+            t.choose(&id);
+            t.act(|s, w, c| s.preset_action(Action::Export, w, c));
+            t.cx.simulate_new_path_selection(|_| None);
+            t.settle();
+            t.with_shell(|s, _, _| assert!(s.picker.notices.info.is_none()));
+            t.act(|s, w, c| s.preset_action(Action::Export, w, c));
+            let path = moon_core::config::paths::user_presets_dir().join("desk.preset.json");
+            t.cx.simulate_new_path_selection(|_| Some(path.clone()));
+            t.settle();
+            assert!(path.exists());
+            t.with_shell(|s, _, _| {
+                let text = s.picker.notices.info.as_deref().expect("export feedback");
+                assert!(
+                    text.contains("Desktop")
+                        && text.contains("1 window")
+                        && !text.contains("2 windows"),
+                    "{text}"
+                );
+            });
+        },
+    );
+}

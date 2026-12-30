@@ -1,5 +1,7 @@
 //! Live placement tests over a real GPUI dock, with synthetic servers and a private profile.
 
+mod windows;
+
 use super::*;
 use gpui::{Modifiers, VisualTestContext};
 use moon_core::config::{
