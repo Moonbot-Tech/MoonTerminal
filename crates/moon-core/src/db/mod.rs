@@ -49,6 +49,7 @@ pub mod report_recovery;
 mod sql_sum;
 pub mod sqlite_order;
 mod strategy_name_match;
+mod strategy_trade_names;
 pub mod tape_owners;
 #[cfg(test)]
 pub(crate) mod test_support;

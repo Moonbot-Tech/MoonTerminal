@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, params_from_iter};
 
 use super::*;
 use crate::db::read_fail::read_file;
+use crate::db::strategy_trade_names::unarchived_strategy_names;
 
 /// Convert one generic Report value to its stored text identity.
 ///
@@ -250,7 +251,8 @@ pub(super) fn nth_newest_close_sql(table: &str) -> String {
 /// Identity uses the same liquidation attribution and NULL-to-Manual semantics as
 /// the exact filter, so every offered option can return the rows it represents.
 /// Legacy sources that cannot identify strategies are skipped. Names come from the
-/// attached strategy database when available and otherwise use the signed numeric id. Both
+/// attached strategy database, then from the strategy's own trades when the archive never held it
+/// ([`unarchived_strategy_names`]), and otherwise use the signed numeric id. Both
 /// strategy predicates are deliberately removed so an active checkbox or name mask does not hide
 /// alternative strategies that match every other Report filter.
 ///
@@ -390,6 +392,20 @@ pub fn distinct_strategies(
                         .cloned()
                         .unwrap_or_else(|| strategy_id.to_string()),
                 });
+            }
+        }
+    }
+    let archived = |key: &ReportStrategyKey| names.contains_key(&(key.core_uid, key.strategy_id));
+    if has_strategy_names
+        && out
+            .iter()
+            .any(|strategy| strategy.key.strategy_id != 0 && !archived(&strategy.key))
+    {
+        let recovered = unarchived_strategy_names(conn).map_err(|e| read_fail_on(conn, CTX, e))?;
+        for strategy in &mut out {
+            let key = (strategy.key.core_uid as i64, strategy.key.strategy_id);
+            if let Some(name) = recovered.get(&key) {
+                strategy.name.clone_from(name);
             }
         }
     }

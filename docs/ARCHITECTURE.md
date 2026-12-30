@@ -765,7 +765,11 @@ name filter, Orders and the Strategies tree share `moon_core::strategy_query` (c
 and `*` zero or more. Inside literal brackets they stay within a single tag, so `[????]` finds
 `[AB12]` but skips `[A][B]`. Use `\?`, `\*` and `\\` for the literal symbols.
 Analytics calls `mt_strategy_name_match` in SQL and Report resolves matching strategy ids
-once per read. An exclusion-only query keeps rows without strategy metadata.
+once per read. An exclusion-only query keeps rows of a strategy nothing names.
+A strategy deleted on its core before this terminal first connected has trades and no head in
+`strategies.sqlite`. Its name is read from its newest trade's `channelname`
+(`db::strategy_trade_names`) at read time and never stored, for the Report picker, the Analytics
+groups and top trades, and both masks; it still counts as deleted, and an archived head always wins.
 The Report applies it through the shared `ReportFilter`, so rows,
 totals, stale-result identity, and export cannot diverge. The Strategies tree prunes its selection
 to the rows the filter shows, with the search prune debounced until the text settles. Strategy catalog discovery clears all three

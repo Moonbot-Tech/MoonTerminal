@@ -1,6 +1,7 @@
 //! strategy mask items for report reads.
 
 use super::*;
+use crate::db::strategy_trade_names::unarchived_strategy_names;
 
 /// Return whether one filter needs the attached strategy-name metadata.
 ///
@@ -210,7 +211,8 @@ impl StrategyMeta {
 /// Positive: the pairs with at least one named row the query matches, as the old per-row
 /// `EXISTS (.. match = 1)`. Exclusion-only: the pairs with at least one named row the query
 /// rejects, as the old `NOT EXISTS (.. name IS NOT NULL AND match = 0)`. Like that subquery, deleted
-/// strategies stay in. Rows whose core uid is not an integer, whose strategy id is not integral,
+/// strategies stay in, and one the archive never held is judged by the name its trades carry
+/// ([`unarchived_strategy_names`]). Rows whose core uid is not an integer, whose strategy id is not integral,
 /// or whose name is not valid text are skipped.
 ///
 /// Args:
@@ -258,6 +260,11 @@ fn resolve_strategy_name_mask(
             pairs.entry(core_uid).or_default().insert(strategy_id);
         }
     }
+    for ((core_uid, strategy_id), name) in unarchived_strategy_names(conn)? {
+        if query.matches(&name) == positive {
+            pairs.entry(core_uid).or_default().insert(strategy_id);
+        }
+    }
     Ok(Some(NameMaskSet { positive, pairs }))
 }
 
@@ -286,8 +293,9 @@ fn integral_id(v: ValueRef<'_>) -> Option<i64> {
 ///
 /// Two shapes. A query with a positive term keeps rows whose strategy name matches, so rows
 /// without a named strategy drop out. An exclusion-only query means "everything except", so it
-/// drops only rows whose named strategy fails it: manual, sid-0, unknown-strategy and NULL-core
-/// rows survive (`CASE` defaults to zero and `COALESCE` keeps a NULL result from dropping the row).
+/// drops only rows whose named strategy fails it: manual, sid-0 and NULL-core rows, and those of
+/// a strategy neither the archive nor its trades name, survive (`CASE` defaults to zero and
+/// `COALESCE` keeps a NULL result from dropping the row).
 ///
 /// Args:
 ///     sql: Mutable WHERE clause receiving the name predicate.

@@ -122,6 +122,24 @@ fn the_name_at_trade_is_read_from_both_channel_shapes() {
     assert_eq!(name_in_channel("<>"), None);
 }
 
+/// A bracket inside the name stays in it, and one outside the known shape does not get in.
+///
+/// Reading the last `<…>` for every shape shows `UP1>` as `UP1` and loses `UP1<` altogether.
+#[test]
+fn a_bracket_inside_the_name_stays_in_it() {
+    for (channel, name) in [
+        ("MoonShot: (strategy <UP1>>)", "UP1>"),
+        ("MoonShot: (strategy <UP1<>)", "UP1<"),
+        ("JoinKey: 17  <A<B>C>", "A<B>C"),
+        ("Pump <5m> up: (strategy <UP1>)", "UP1"),
+        ("(strategy <UP1>) price > 5", "UP1"),
+        (" <UP1>", "UP1"),
+    ] {
+        assert_eq!(name_in_channel(channel), Some(name), "{channel:?}");
+    }
+    assert_eq!(name_in_channel("(strategy <>)"), None);
+}
+
 /// Keep both endpoint stamps when the seconds-only close precedes the precise buy.
 #[test]
 fn automation_keeps_inverted_mixed_precision_stamps() {

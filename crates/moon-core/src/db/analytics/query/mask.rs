@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use crate::strategy_query::StrategyQuery;
 
 use super::super::super::strategy_name_match::install_strategy_name_match;
+use super::super::super::strategy_trade_names::unarchived_strategy_names;
 use super::Query;
 
 /// One Analytics strategy-name mask, resolved against a connection before any SQL is built.
@@ -21,13 +22,23 @@ pub(in crate::db) enum StrategyMask {
     /// A mask was asked for, but the strategy metadata cannot answer it. Fails CLOSED.
     Unavailable,
     /// Ready predicate for a query with a positive term: only rows of a matching named strategy
-    /// pass. The payload is the trimmed raw mask as an already-escaped SQL string literal, quotes
-    /// included; `mt_strategy_name_match` parses it.
-    Match(String),
+    /// pass.
+    Match(MaskSql),
     /// Ready predicate for an exclusion-only query ("everything except"): only rows of a named
-    /// strategy that fails it drop, so rows without strategy metadata survive. Payload as in
-    /// [`Self::Match`].
-    Exclude(String),
+    /// strategy that fails it drop, so rows of a strategy nothing names survive.
+    Exclude(MaskSql),
+}
+
+/// The two pieces of SQL a resolved mask is made of: one per place a strategy's name lives.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::db) struct MaskSql {
+    /// The trimmed raw mask as an already-escaped SQL string literal, quotes included;
+    /// `mt_strategy_name_match` parses it against the archived names.
+    pub(in crate::db::analytics) literal: String,
+    /// ` UNION ALL VALUES (core, id), …` listing the strategies the archive never held whose
+    /// trades' name the mask selects, or empty when there is none. Matched in Rust already: their
+    /// names are parsed out of the trades and exist in no table.
+    pub(in crate::db::analytics) unarchived: String,
 }
 
 impl StrategyMask {
@@ -51,7 +62,8 @@ impl StrategyMask {
     ///     The resolved mask.
     ///
     /// Errors:
-    ///     Returns SQLite's registration error when the match function cannot be installed.
+    ///     Returns SQLite's error when the match function cannot be installed or the names of the
+    ///     strategies the archive never held cannot be read.
     pub(in crate::db::analytics) fn resolve(
         conn: &Connection,
         q: &Query,
@@ -76,10 +88,27 @@ impl StrategyMask {
         // separator, so the Rust shape and the SQL-side parse of this literal agree.
         let text = mask.replace('\0', " ");
         let literal = crate::db::tuner::sql_str_list(&[text]);
-        Ok(if query.has_positive() {
-            Self::Match(literal)
+        let positive = query.has_positive();
+        let mut pairs = unarchived_strategy_names(conn)?
+            .into_iter()
+            .filter(|(_, name)| query.matches(name) == positive)
+            .map(|((core_uid, strategy_id), _)| format!("({core_uid}, {strategy_id})"))
+            .collect::<Vec<_>>();
+        // One mask gives one statement text, whatever order the map came out in.
+        pairs.sort_unstable();
+        let unarchived = if pairs.is_empty() {
+            String::new()
         } else {
-            Self::Exclude(literal)
+            format!(" UNION ALL VALUES {}", pairs.join(", "))
+        };
+        let sql = MaskSql {
+            literal,
+            unarchived,
+        };
+        Ok(if positive {
+            Self::Match(sql)
+        } else {
+            Self::Exclude(sql)
         })
     }
 
@@ -91,6 +120,10 @@ impl StrategyMask {
     /// report ROW. The Report pages a table; Analytics scans whole periods and `groups()` embeds
     /// the source twice, so the per-row form is the wrong shape here even though the semantics are
     /// identical.
+    ///
+    /// [`Self::Match`] wraps its `UNION ALL` in a plain `SELECT`: SQLite seeks the trade index by a
+    /// row-value `IN` only when the subquery is not itself a compound one (a single `VALUES` row is
+    /// let through), and without the seek a masked month cost ten times as much.
     ///
     /// `mt_strategy_name_match` rather than `LIKE` keeps `%`, `_` and `\` literal and applies the
     /// shared `moon_core::strategy_query` syntax, matching the Report and the tree exactly. The
@@ -117,16 +150,23 @@ impl StrategyMask {
             // Never reached from `where_branches`, which short-circuits the whole source. Kept so
             // that the ONE thing a caller can do with an unavailable mask is match no rows.
             Self::Unavailable => Some(" AND 1=0".to_string()),
-            Self::Match(literal) => Some(format!(
+            Self::Match(MaskSql {
+                literal,
+                unarchived,
+            }) => Some(format!(
                 " AND ({core_uid_col}, {value_expr}) IN \
-                 (SELECT core_uid, strategy_id FROM strat.strategies \
-                 WHERE mt_strategy_name_match(name, {literal}) = 1)"
+                 (SELECT core_uid, strategy_id FROM (\
+                 SELECT core_uid, strategy_id FROM strat.strategies \
+                 WHERE mt_strategy_name_match(name, {literal}) = 1{unarchived}))"
             )),
-            Self::Exclude(literal) => Some(format!(
+            Self::Exclude(MaskSql {
+                literal,
+                unarchived,
+            }) => Some(format!(
                 " AND (({core_uid_col}, {value_expr}) NOT IN \
                  (SELECT core_uid, strategy_id FROM strat.strategies \
                  WHERE core_uid IS NOT NULL AND strategy_id IS NOT NULL AND name IS NOT NULL \
-                 AND mt_strategy_name_match(name, {literal}) = 0)) IS NOT 0"
+                 AND mt_strategy_name_match(name, {literal}) = 0{unarchived})) IS NOT 0"
             )),
         }
     }

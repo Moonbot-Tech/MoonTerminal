@@ -1,3 +1,4 @@
+use super::mask::MaskSql;
 use super::{
     ProjectionMode, Query, QueryReadExt, StrategyMask, effective_sid_expr, quote_breakdown_on,
     strategies_attached, unified_from, unified_from_mode,
@@ -281,7 +282,10 @@ fn strategy_name_mask_covers_the_no_exact_selection_branch() {
         strategy_name_mask: "ema_".to_string(),
         ..q()
     };
-    let mask = StrategyMask::Match("'ema_'".to_string());
+    let mask = StrategyMask::Match(MaskSql {
+        literal: "'ema_'".to_string(),
+        ..Default::default()
+    });
     let branches = query.where_branches(
         "closedate > 0",
         &cols(&["closedate", "core_uid", "strategyid"]),
@@ -329,6 +333,55 @@ fn strategy_name_mask_keeps_same_ids_on_different_cores_separate() {
         selected_count_and_profit(&connection, &source),
         (1, 3.5),
         "only core 1's EMA_Fast trade belongs in the masked result"
+    );
+}
+
+/// A positive mask must keep seeking trades by the cores it selects from, not walk the period.
+///
+/// Breakage: handing `IN` the `UNION ALL` of archived and trade-named strategies directly makes
+/// SQLite walk the whole period instead, once it lists two of the latter. Consequence: every
+/// masked Analytics read of a month took ten times as long on a real replica, same answer.
+#[test]
+fn a_positive_name_mask_seeks_the_trades_of_its_cores() {
+    let connection = conn_with_orders();
+    attach_strategies(&connection);
+    connection
+        .execute_batch(
+            "CREATE INDEX idx_rep_strategy_close ON orders_rep(core_uid, strategyid, closedate);
+             CREATE INDEX idx_rep_closedate ON orders_rep(closedate);
+             INSERT INTO strat.strategies VALUES (1, 5, 'EMA_Fast', 0);
+             INSERT INTO orders_rep VALUES
+                 (1,'alpha','HEAD',0,900,1000,3.5,5,0,100.0,'','',''),
+                 (1,'alpha','GONE',0,900,1000,9.0,6,0,100.0,'(strategy <EMA_Gone>)','',''),
+                 (1,'alpha','LOST',0,900,1000,2.0,7,0,100.0,'(strategy <EMA_Lost>)','','');",
+        )
+        .expect("archived and unarchived strategies");
+    let query = Query {
+        strategy_name_mask: "ema_".to_string(),
+        ..q()
+    };
+    let source = unified_from(&connection, &query)
+        .expect("masked source")
+        .expect("orders source");
+    assert!(
+        source.contains("UNION ALL VALUES (1, 6), (1, 7)"),
+        "both unarchived strategies must be in the list: {source}"
+    );
+    assert_eq!(selected_count_and_profit(&connection, &source), (3, 14.5));
+
+    let plan = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN SELECT o.pnl FROM {source}"))
+        .expect("plan")
+        .query_map(rusqlite::params![0, i64::MAX], |row| {
+            row.get::<_, String>(3)
+        })
+        .expect("plan rows")
+        .map(|line| line.expect("plan line"))
+        .collect::<Vec<_>>();
+    assert!(
+        plan.iter()
+            .any(|line| line.starts_with("SEARCH r ") && line.contains("core_uid=?")),
+        "{plan:#?}"
     );
 }
 
