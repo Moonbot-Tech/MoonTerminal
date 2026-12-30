@@ -687,6 +687,11 @@ pub fn presets_state_path() -> PathBuf {
     cfg_dir().join("presets.json")
 }
 
+/// Shared definitions have their own version, independent of the workspace journal.
+pub fn blocks_path() -> PathBuf {
+    cfg_dir().join("blocks.json")
+}
+
 /// Recover a definition and its journal together before opening the catalogue.
 pub fn preset_commit_path() -> PathBuf {
     cfg_dir().join("preset-commit.pending.json")

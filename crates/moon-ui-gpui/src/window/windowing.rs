@@ -1226,7 +1226,7 @@ pub(crate) fn configure_dwm_window(window: &Window) {
 /// * `_` - Window accepted for API parity with the Windows implementation.
 pub(crate) fn configure_dwm_window(_: &Window) {}
 
-/// Set a Windows group window's large and small native icons from embedded icon bytes.
+/// Set both native icons when the group window has a Windows handle.
 ///
 /// The function asks `CreateIconFromResourceEx` for 32-pixel and 16-pixel `HICON` handles using
 /// resource version `0x00030000`, then sends them with `WM_SETICON` for the live taskbar and
@@ -1238,7 +1238,6 @@ pub(crate) fn configure_dwm_window(_: &Window) {}
 /// * `icon_id` - Embedded group-icon ID.
 #[cfg(target_os = "windows")]
 pub(crate) fn set_group_window_icon(window: &Window, icon_id: u32) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateIconFromResourceEx, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SendMessageW, WM_SETICON,
@@ -1247,13 +1246,10 @@ pub(crate) fn set_group_window_icon(window: &Window, icon_id: u32) {
     let Some(png) = crate::media::icons::group_icon_png(icon_id) else {
         return;
     };
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+    let Some(handle) = window_hwnd(window) else {
         return;
     };
-    let RawWindowHandle::Win32(h) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = HWND(h.hwnd.get() as *mut _);
+    let hwnd = HWND(handle as *mut _);
     unsafe {
         for (size, which) in [(32_i32, ICON_BIG), (16_i32, ICON_SMALL)] {
             if let Ok(hicon) =

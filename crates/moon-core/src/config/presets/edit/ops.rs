@@ -48,6 +48,8 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     New(BlockKind),
+    /// A card reuses its definition, unlike Duplicate which forks it.
+    Library(BlockKind, super::super::library::LibraryId),
     Existing(String),
     Copy(String),
 }
@@ -60,6 +62,7 @@ pub enum EditOp {
         target: Target,
     },
     Add(BlockKind),
+    Link(BlockKind, super::super::library::LibraryId),
     Duplicate(String),
     Remove(String),
     Resize {
@@ -98,9 +101,20 @@ pub enum Refusal {
     SmallestSize,
     SamePlace,
     UnknownBlock,
+    Library(super::super::library::LibraryIssue),
     Limit,
     WrongMode,
     Invalid,
+}
+
+impl Refusal {
+    /// Library admission failures retain a stable reason for translated editor feedback.
+    pub(super) fn library(error: super::super::PresetError) -> Self {
+        match error {
+            super::super::PresetError::Library(issue) => Self::Library(issue),
+            _ => Self::Library(super::super::library::LibraryIssue::Invalid),
+        }
+    }
 }
 
 impl Area {

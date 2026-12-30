@@ -7,6 +7,35 @@ use super::{
     narrow_to_catalog,
 };
 
+/// A current candle spanning a big move keeps the final price from looking like a split.
+#[test]
+fn signed_price_change_uses_the_wrapped_ring_and_the_running_candle() {
+    use crate::config::LabelWindow;
+    use crate::market::{MarketDataSource, MarketStore};
+
+    let source = MarketDataSource::new(MarketStore::shared(0.0));
+    assert_eq!(
+        source.signed_price_change(1, "XALPHAUSDT", LabelWindow::H1),
+        None
+    );
+
+    let now = 1_700_000_000_000;
+    // The opening price and the redenomination are on opposite halves of the ring.
+    // The unfinished bar spans 200 to 400, a real move rather than a second split.
+    let first = [(now - 3_540_000, 100., 100.)];
+    let last = [(now - 60_000, 200., 200.)];
+    let change = |front: &[(i64, f64, f64)], back: &[(i64, f64, f64)], running| {
+        let (scan, _) = super::DayScan::for_window(now, LabelWindow::H1).unwrap();
+        super::signed_price_change(scan, (front, back), |bar| *bar, running, now, 400.)
+    };
+    let running = Some((195., 405.));
+    assert_eq!(change(&first, &last, None), Some(0.));
+    assert_eq!(change(&first, &last, running), Some(100.));
+    assert_eq!(change(&[], &last, running), None);
+    assert_ne!(change(&first, &[], running), Some(100.));
+    assert_eq!(change(&[], &[], running), None);
+}
+
 /// Sharing a market must not share mutable member fields or copy market strings for each core.
 #[test]
 fn shared_market_rows_keep_account_values_independent() {

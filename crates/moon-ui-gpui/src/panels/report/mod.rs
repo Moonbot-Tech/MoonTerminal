@@ -36,6 +36,9 @@ mod window;
 
 mod block;
 
+pub(super) use query::GENERATION_QUERY_INTERVAL;
+pub(super) use state::row_rejection_counts;
+
 use crate::panels::instance::BlockCx;
 use columns::{as_i64, value_to_string};
 use controls::ReportScopeControl;
@@ -214,7 +217,7 @@ impl Period {
     ///
     /// Returns:
     ///     Inclusive absolute bounds; `None` leaves that edge unbounded.
-    fn range_at(self, now: i64, zone: &TimeZone) -> (Option<i64>, Option<i64>) {
+    pub(super) fn range_at(self, now: i64, zone: &TimeZone) -> (Option<i64>, Option<i64>) {
         let Some(today) = moon_core::util::display_time::date(now, zone) else {
             return (None, None);
         };
@@ -1083,6 +1086,26 @@ impl crate::controls::CoreComboHost for ReportPanel {
     }
 }
 
+/// Read the same universe for every group Report and tile before applying its own selection.
+/// A session universe hidden by membership must never fall back to configured cores.
+pub(super) fn report_scope(
+    b: &Backend,
+    group: &str,
+    retained: RetainedCoreScope<'_>,
+) -> EffectiveCoreScope {
+    b.effective_workspace_scope(group, retained)
+        .or_configured(|| b.configured_workspace_scope(group, retained))
+}
+
+/// A single quote keeps its own currency. A mixed scope needs complete conversion.
+pub(super) fn footer_valuation(totals: &db::QuoteBreakdown) -> (bool, Option<db::UsdtTotal>) {
+    let mixed = matches!(
+        totals.scope(),
+        db::QuoteScope::Mixed | db::QuoteScope::Unknown
+    );
+    (mixed, mixed.then(|| totals.unified_usdt()).flatten())
+}
+
 impl ReportPanel {
     /// Expose the report's stored period keys in exactly the live menu order.
     pub(crate) fn editor_periods() -> Vec<(&'static str, String)> {
@@ -1206,7 +1229,7 @@ impl ReportPanel {
     /// Returns:
     ///     Effective group scope, widened to configured active cores when its session universe is
     ///     empty, or `None` for an explicit standalone report.
-    pub(super) fn report_scope(&self, b: &Backend) -> Option<EffectiveCoreScope> {
+    fn report_scope(&self, b: &Backend) -> Option<EffectiveCoreScope> {
         if self.standalone {
             return None;
         }
@@ -1216,9 +1239,7 @@ impl ReportPanel {
         } else {
             Self::retained_core_scope(&retained)
         };
-        let scope = b
-            .effective_workspace_scope(&self.group, retained_scope)
-            .or_configured(|| b.configured_workspace_scope(&self.group, retained_scope));
+        let scope = report_scope(b, &self.group, retained_scope);
         Some(self.block.narrow(b, scope))
     }
 

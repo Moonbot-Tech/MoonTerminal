@@ -15,6 +15,8 @@ use super::*;
 use serde_json::json;
 use std::collections::BTreeSet;
 
+mod own;
+
 /// Use the actual pretty-printed preset envelope for editor admission.
 pub(super) fn open(
     mode: PresetMode,

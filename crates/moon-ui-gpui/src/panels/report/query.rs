@@ -12,7 +12,7 @@ use std::time::Duration;
 pub(super) const MAX_REPORT_ROWS: usize = 500;
 
 /// Minimum spacing between automatic Report queries driven by writer generations.
-const GENERATION_QUERY_INTERVAL: Duration = Duration::from_secs(5);
+pub(in crate::panels) const GENERATION_QUERY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Action selected by the generation refresh gate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -362,6 +362,15 @@ impl ReportPanel {
         }
     }
 
+    /// Compare a tile with the real Report query, ignoring only presentation metadata.
+    #[cfg(test)]
+    pub(in crate::panels) fn aggregate_filter(&self, cx: &App) -> ReportFilter {
+        let mut filter = self.filter(cx);
+        filter.core_names = Default::default();
+        filter.core_uids.sort_unstable();
+        filter
+    }
+
     /// Request current rows and retain the scope already consumed by this explicit change.
     pub(super) fn request_requery(&mut self, cx: &mut Context<Self>) {
         let scope = self.report_scope(self.backend.read(cx));
@@ -375,11 +384,11 @@ impl ReportPanel {
         cx.notify();
     }
 
-    /// Record a generation for the next visible render.
+    /// Measure the remaining throttle on the same clock that wakes the next visible render.
     pub(super) fn requery_on_generation(&mut self, cx: &mut Context<Self>) {
         let since = self
             .last_query_start
-            .map(|t| t.elapsed())
+            .map(|t| cx.background_executor().now().saturating_duration_since(t))
             .unwrap_or(GENERATION_QUERY_INTERVAL);
         match self.generation_refresh.observe(since) {
             GenerationRefreshPlan::Idle => {}
@@ -415,7 +424,7 @@ impl ReportPanel {
         cx.notify();
     }
 
-    /// Start a pending read from a visible body render.
+    /// Start a pending read from a visible body render and anchor the generation throttle.
     pub(super) fn schedule_requery(&mut self, cx: &mut Context<Self>) {
         if self.query_inflight {
             return;
@@ -433,7 +442,7 @@ impl ReportPanel {
         self.generation_refresh.query_started();
         self.query_inflight = true;
         self.query_seq = self.query_seq.wrapping_add(1);
-        self.last_query_start = Some(std::time::Instant::now());
+        self.last_query_start = Some(cx.background_executor().now());
         // Keep stale rows while a refresh is in flight to avoid flicker. A
         // completed `NotReady` or `Failed` result discards them through `LoadState`.
         self.data.begin();

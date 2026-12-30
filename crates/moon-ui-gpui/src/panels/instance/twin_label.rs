@@ -17,6 +17,9 @@ use rust_i18n::t;
 use crate::Backend;
 use crate::persistence::panel_meta;
 
+mod own;
+pub(crate) use own::title as own_title;
+
 /// A panel can be asked for its title while its DockArea is leased. Keep just the strip
 /// membership alongside a weak handle to the settings, without retaining any panel views.
 #[derive(Default)]
@@ -126,6 +129,11 @@ pub(crate) fn title(group: &str, name: &str, app: &App) -> Option<SharedString> 
         .find(|strip| strip.iter().any(|n| n == name))?;
     let backend = backend.upgrade()?;
     let b = backend.read(app);
+    if kind_of(name)?.is_own() {
+        return own_title(name, names, group, b, |n| {
+            b.presets.library.get(b.block(group, n)?.library_id()?)
+        });
+    }
     let suffix = distinguish(
         name,
         names,

@@ -5,6 +5,15 @@ use moon_core::config::WorkspaceMode;
 use moon_core::session::CoreId;
 use moon_core::session::core_order::CoreOrder;
 
+/// Keep the same mode fallback while a tick borrows the trade settings for writing.
+pub(super) fn group_mode(layout: &moon_core::config::WindowLayout, group: &str) -> WorkspaceMode {
+    layout
+        .workspace_mode_by_group
+        .get(group)
+        .copied()
+        .unwrap_or_else(|| layout.default_workspace_mode())
+}
+
 /// Missing metadata remains visible; configured entries apply the viewing window's preset.
 fn displays(
     server: Option<&moon_core::config::ServerConfig>,
@@ -150,11 +159,7 @@ impl Backend {
     ///     which is every layout written before the preset existed. The fallback lives here
     ///     because this is the single read choke point every workspace-mode consumer goes through.
     pub(crate) fn workspace_mode(&self, group: &str) -> WorkspaceMode {
-        self.layout
-            .workspace_mode_by_group
-            .get(group)
-            .copied()
-            .unwrap_or_else(|| self.layout.default_workspace_mode())
+        group_mode(&self.layout, group)
     }
 
     /// Return the raw persisted Auto top-tab preference for one group.

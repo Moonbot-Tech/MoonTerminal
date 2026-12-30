@@ -108,6 +108,9 @@ impl Shell {
         {
             backend.update(cx, |b, _| super::presets::migrate_group(b, &group));
         }
+        backend.update(cx, |b, app| {
+            crate::panels::instance::own::slots::register(b, &group, app);
+        });
         let saved = backend
             .read(cx)
             .dock_states

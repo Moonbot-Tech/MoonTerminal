@@ -49,7 +49,7 @@ fn metadata() -> Vec<(String, String)> {
         .unwrap()
 }
 
-/// Commit through the ordinary writer and deliver the same revision the app drains.
+/// Deliver a revision only after the writer publishes the delete's immediate edge.
 fn commit(t: &mut Terminal, rec_id: i64) {
     t.backend.update(&mut t.cx, |b, cx| {
         let handle = b.reports.as_ref().unwrap();
@@ -58,12 +58,20 @@ fn commit(t: &mut Terminal, rec_id: i64) {
             rec_id,
         });
         assert!(handle.tx.flush(Duration::from_secs(5)));
+        // Flush can share the delete's batch and acknowledge before generation publication.
+        // A second fence necessarily runs in a later batch, after that publication.
+        assert!(handle.tx.flush(Duration::from_secs(5)));
+        assert!(
+            handle
+                .immediate_commit_dirty
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+        );
         b.report_revision.update(cx, |_, c| c.notify());
     });
     t.settle();
 }
 
-/// One generation must refresh the mounted data. A second timer dies with the scene.
+/// A commit partway through the throttle waits only the remaining time. Close cancels the next wake.
 #[test]
 fn report_publishes_rows_and_cancels_the_next_wake_on_close() {
     run(
@@ -89,9 +97,10 @@ fn report_publishes_rows_and_cancels_the_next_wake_on_close() {
             paint(t, &slot, p.view("Report"));
             let publication = |t: &Terminal| panel.read_with(&t.cx, |v, _| v.preview_publication());
             assert_eq!(publication(t), (2, false));
+            t.cx.executor().advance_clock(Duration::from_secs(3));
             commit(t, 1);
             assert_eq!(publication(t), (2, true));
-            t.cx.executor().advance_clock(Duration::from_secs(6));
+            t.cx.executor().advance_clock(Duration::from_secs(3));
             t.settle();
             assert_eq!(ReportPanel::timer_wakes(), initial + 1);
             assert_eq!(publication(t), (1, false));

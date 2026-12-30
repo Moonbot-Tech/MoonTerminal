@@ -58,10 +58,10 @@ pub struct ManualTrading {
     /// reconciliation tick. Compared by the chart panel ahead of its render throttle so the
     /// Panic Sell / Stop Panic control repaints at once.
     pub(super) panic_rev: u64,
-    /// Hotkey-only debounce clock for Panic Sell, keyed per `(core, market)` and shared by every
-    /// window because the hotkey dispatcher has no state of its own. Pruned by the coordination
-    /// tick.
+    /// The hotkey and custom buttons share this guard across windows for the same market.
     pub(super) last_panic_press: HashMap<(CoreId, String), Instant>,
+    /// A placement can follow a different chart between two clicks in the same burst.
+    pub(super) last_panic_button: HashMap<(String, String), Instant>,
 }
 
 impl ManualTrading {

@@ -12,6 +12,39 @@ use crate::panels::instance::BlockCx;
 use crate::persistence::table_persist::TableBinding;
 use crate::workspace::{EffectiveCoreScope, RetainedCoreScope, resolve_group_scope};
 
+/// Intersect the stored selection with visible members, retaining the workspace boundary
+/// even when no member survives.
+pub(crate) fn narrow_selection(
+    b: &Backend,
+    group: &str,
+    selection: &TableCores,
+    scope: EffectiveCoreScope,
+) -> EffectiveCoreScope {
+    let active;
+    let selected = match selection {
+        TableCores::All => return scope,
+        TableCores::Active => {
+            active = b.active_trade_core(group);
+            active.as_slice()
+        }
+        TableCores::Uids(ids) => ids.as_slice(),
+    };
+    let ids: Vec<_> = scope
+        .ids()
+        .iter()
+        .copied()
+        .filter(|id| selected.contains(id))
+        .collect();
+    let mode = if scope.is_workspace_owned() {
+        WorkspaceMode::AutoTrading
+    } else {
+        WorkspaceMode::Classic
+    };
+    let rail = ids.first().copied().filter(|_| scope.is_auto_core());
+    resolve_group_scope(mode, rail, &ids, RetainedCoreScope::Explicit(&ids))
+        .with_membership_counts(scope.membership_shown(), scope.membership_total())
+}
+
 impl BlockCx {
     /// An explicit AUTO subset is still rail-owned, but is never the full summary.
     pub(crate) fn overview_count(&self, b: &Backend, ids: &[u64]) -> Option<usize> {
@@ -79,29 +112,7 @@ impl BlockCx {
         let Some(table) = self.table(b) else {
             return scope;
         };
-        let active;
-        let selected = match &table.cores {
-            TableCores::All => return scope,
-            TableCores::Active => {
-                active = b.active_trade_core(&self.group);
-                active.as_slice()
-            }
-            TableCores::Uids(ids) => ids.as_slice(),
-        };
-        let ids: Vec<_> = scope
-            .ids()
-            .iter()
-            .copied()
-            .filter(|id| selected.contains(id))
-            .collect();
-        let mode = if scope.is_workspace_owned() {
-            WorkspaceMode::AutoTrading
-        } else {
-            WorkspaceMode::Classic
-        };
-        let rail = ids.first().copied().filter(|_| scope.is_auto_core());
-        resolve_group_scope(mode, rail, &ids, RetainedCoreScope::Explicit(&ids))
-            .with_membership_counts(scope.membership_shown(), scope.membership_total())
+        narrow_selection(b, &self.group, &table.cores, scope)
     }
 
     /// Update the Classic picker without changing the window's trading selection.

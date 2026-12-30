@@ -332,6 +332,26 @@ pub fn measured_signed_delta(avg: f64, value: f64) -> Option<f64> {
     (avg > 0.0 && value.is_finite() && value != 0.0).then_some(value)
 }
 
+/// The retained ring excludes the unfinished candle. Feed it last, as for the Screener's
+/// daily move, so a change of scale is inferred from neighbouring prices on the same tape.
+fn signed_price_change<C>(
+    mut scan: DayScan,
+    (front, back): (&[C], &[C]),
+    candle: impl Fn(&C) -> (i64, f64, f64),
+    running: Option<(f64, f64)>,
+    now_ms: i64,
+    price: f64,
+) -> Option<f64> {
+    for (time, low, high) in front.iter().chain(back).map(candle) {
+        scan.bar(time, low, high);
+    }
+    if let Some((low, high)) = running {
+        scan.bar(now_ms, low, high);
+    }
+    let change = scan.finish(price)?.change_pct;
+    change.is_finite().then_some(change)
+}
+
 impl MarketDataSource {
     /// Builds one screener row per market PER MEMBER core of a group on one exchange.
     ///
@@ -442,6 +462,43 @@ impl MarketDataSource {
             last,
             delta_1h: state.and_then(|d| measured_signed_delta(d.coin_1h_avg, d.coin_1h_delta)),
             delta_24h: state.and_then(|d| measured_signed_delta(d.coin_24h_avg, d.coin_24h_delta)),
+        })
+    }
+
+    /// Signed price change over one, three or twenty-four hours from the Screener's tape.
+    /// A range magnitude or a deviation from the moving average would tell a different story.
+    /// The provider, ring and price must all be available on the same snapshot.
+    pub fn signed_price_change(
+        &self,
+        core: CoreId,
+        market: &str,
+        window: crate::config::LabelWindow,
+    ) -> Option<f64> {
+        let provider = self.provider_of_market(core, market)?;
+        let data = self.core_client(provider)?.snapshot_versioned()?;
+        let price = data.markets().price(market)?.p_last;
+        let derived = data.market_history_derived_snapshot_now(market);
+        let candles = data.market_history_readers(market)?.candles_5m?;
+        let now_ms = MoonTime::now().unix_millis();
+        let (scan, limit) = DayScan::for_window(now_ms, window)?;
+        let running = derived
+            .and_then(|d| d.current_candle)
+            .map(|c| (f64::from(c.low()), f64::from(c.high())));
+        candles.with_last(limit, |view| {
+            signed_price_change(
+                scan,
+                view.as_slices(),
+                |c| {
+                    (
+                        c.time().unix_millis(),
+                        f64::from(c.low()),
+                        f64::from(c.high()),
+                    )
+                },
+                running,
+                now_ms,
+                price,
+            )
         })
     }
 

@@ -95,6 +95,8 @@ pub(super) const PROVEN_PANELS: &[&str] = &[
     "CoreStatus",
     "Log",
     "BtcMini",
+    "Tile",
+    "Button",
     "Coins",
     "ExchangeBooks",
     "ChartTabs",

@@ -10,7 +10,7 @@ use moon_core::config::{
 use rust_i18n::t;
 
 /// Send platform pixels, including the wheel delta, through the zoom conversion.
-fn scroll(v: &mut VisualTestContext, at: Point<Pixels>, down: f32) {
+pub(super) fn scroll(v: &mut VisualTestContext, at: Point<Pixels>, down: f32) {
     let zoom = v.update(|w, _| w.content_zoom());
     let position = at.map(|x| x * zoom);
     v.simulate_mouse_move(position, None, Modifiers::none());

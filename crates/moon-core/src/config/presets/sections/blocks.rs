@@ -10,6 +10,7 @@ use super::chart_view::KindView;
 use super::columns::{TableColumns, table_keys};
 use crate::config::layout::{MiniCoin, VenueKey};
 use crate::config::presets::ids::{BlockKind, kind_of};
+use crate::config::presets::library::LibraryId;
 use crate::config::presets::{PresetMode, SectionCodec, SectionScope, Sections};
 use crate::config::{BookKind, DetectViewCfg, ReportFilterPrefs};
 
@@ -41,6 +42,8 @@ pub enum BlockSettings {
     Report(ReportBlock),
     BtcMini(BtcBlock),
     Detects(DetectsBlock),
+    Tile { library: LibraryId },
+    Button { library: LibraryId },
 }
 
 /// Tab membership and the current selection inside a chart host.
@@ -130,7 +133,7 @@ impl TableCores {
     }
 
     /// Duplicate and empty sets have no unambiguous picker representation.
-    fn validate(&self) -> Result<(), String> {
+    pub(in crate::config::presets) fn validate(&self) -> Result<(), String> {
         let Self::Uids(ids) = self else { return Ok(()) };
         if ids.is_empty()
             || ids.len() > Self::MAX_SELECTION
@@ -198,6 +201,14 @@ pub fn effective<'a>(
 }
 
 impl BlocksSection {
+    /// A placement or its shown tab may be the only reference in a window-local layer.
+    pub(in crate::config::presets) fn uses_library(&self) -> bool {
+        self.entries
+            .keys()
+            .chain(&self.shown)
+            .any(|name| kind_of(name).is_some_and(BlockKind::is_own))
+    }
+
     /// An empty section requires no new wire capabilities.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.shown.is_empty()
@@ -237,6 +248,28 @@ impl BlocksSection {
 }
 
 impl BlockEntry {
+    /// Settings of an own block live in the library. Only its placement belongs here.
+    pub fn library_id(&self) -> Option<LibraryId> {
+        match self.settings.as_ref()? {
+            BlockSettings::Tile { library } | BlockSettings::Button { library } => Some(*library),
+            _ => None,
+        }
+    }
+
+    /// Keep a placement's independent header choice when assigning an imported or copied id.
+    pub(in crate::config::presets) fn link(
+        &mut self,
+        kind: BlockKind,
+        id: LibraryId,
+    ) -> Result<(), String> {
+        self.settings = Some(match kind {
+            BlockKind::Tile => BlockSettings::Tile { library: id },
+            BlockKind::Button => BlockSettings::Button { library: id },
+            _ => return Err("not a library block".into()),
+        });
+        Ok(())
+    }
+
     /// Navigation changes neither the local settings nor their shared baseline.
     fn clear_navigation(&mut self) {
         if let Some(BlockSettings::Chart(chart)) = &mut self.settings {
@@ -261,7 +294,9 @@ impl BlockEntry {
         }
         let settings = raw.get("settings").unwrap_or(&Value::Null);
         match (kind, &entry.settings) {
-            (_, None) => {}
+            (_, None) if !kind.is_own() => {}
+            (K::Tile, Some(S::Tile { library })) | (K::Button, Some(S::Button { library }))
+                if library.valid() => {}
             (K::Chart, Some(S::Chart(chart))) => {
                 chart.validate()?;
                 if let Some(tabs) = output
@@ -490,9 +525,17 @@ impl SectionCodec for BlocksCodec {
 
     /// Navigation alone also requires an instance-aware reader.
     fn format(&self, v: &Value) -> u32 {
-        if BlocksSection::deserialize(v).is_ok_and(|s| {
-            s.shown.is_empty() && s.entries.values().all(|e| *e == BlockEntry::default())
-        }) {
+        let Ok(section) = BlocksSection::deserialize(v) else {
+            return 2;
+        };
+        if section.uses_library() {
+            crate::config::presets::format::OWN_FORMAT
+        } else if section.shown.is_empty()
+            && section
+                .entries
+                .values()
+                .all(|e| *e == BlockEntry::default())
+        {
             1
         } else {
             2

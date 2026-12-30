@@ -127,3 +127,6 @@ dock.btc_mini.empty: "Không có %{coin} trên các core đã kết nối"
 dock.btc_mini.ticks: "Tick 2 giờ"
 dock.btc_mini.reference: "nét đứt — giá 24 giờ trước"
 dock.detects_strip.crowd: "đám đông"
+
+dock.tab.tile: "Ô số liệu"
+dock.tab.button: "Nút"

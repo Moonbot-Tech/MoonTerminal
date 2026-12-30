@@ -47,9 +47,13 @@ pub(crate) fn find(mode: PresetMode, id: &PresetId) -> Option<&'static Preset> {
         .find(|preset| preset.mode == mode && preset.id == *id)
 }
 
-/// Width of the column a ready MANUAL preset gives to `name`, for a panel opened outside any
-/// remembered place.
+/// A reopened panel with no remembered place uses its ready MANUAL column. Own blocks
+/// have no built-in definition, so use the same natural width as the editor.
 pub(crate) fn column_width(name: &str) -> Option<f32> {
+    if let Some(kind) = moon_core::config::presets::ids::kind_of(name).filter(|kind| kind.is_own())
+    {
+        return moon_core::config::presets::allocate::need(kind).preferred[0];
+    }
     /// Carry down the nearest fixed column, since a height inside it is not a width.
     fn find(node: &PresetNode, name: &str, width: Option<f32>) -> Option<f32> {
         match node {

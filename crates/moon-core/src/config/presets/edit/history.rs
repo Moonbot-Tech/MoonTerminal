@@ -12,6 +12,12 @@ pub(super) const HISTORY: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Identity {
+    /// Sparse library edits belong to the same step as the placement that created them.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::config::presets::library::Edits::is_empty"
+    )]
+    pub library: super::super::library::Edits,
     /// Absence follows the original definition, including a suffix assigned on delete undo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -97,6 +103,10 @@ impl Delta {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Journal {
+    /// A projection against this computer's library. Keep the actual deltas intact so
+    /// undoing a shared deletion can immediately restore the original positions.
+    #[serde(skip)]
+    pub missing: BTreeSet<super::super::library::LibraryId>,
     pub start: Preset,
     pub detached: Vec<String>,
     pub seed: u64,
@@ -135,6 +145,7 @@ impl Journal {
             .and_then(|d| d.identity.as_ref())
             .filter(|old| {
                 old.added == current.added
+                    && old.library == current.library
                     && old.copies == current.copies
                     && old.name != current.name
             });
@@ -161,6 +172,24 @@ impl Journal {
     /// Resolve actual stack addresses only in the working projection.
     pub fn visible(&self, sections: &Sections, detached: &[String]) -> Result<EditView, EditError> {
         let mut view = EditView::visible(self.start.mode, sections, detached)?;
+        if !self.missing.is_empty() {
+            let missing: BTreeSet<_> = view
+                .blocks
+                .entries
+                .iter()
+                .filter(|(_, entry)| {
+                    entry
+                        .library_id()
+                        .is_some_and(|id| self.missing.contains(&id))
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
+            view.dock.retain_panels(|name| !missing.contains(name));
+            view.blocks
+                .entries
+                .retain(|name, _| !missing.contains(name));
+            view.blocks.shown.retain(|name| !missing.contains(name));
+        }
         view.resolve_numbers(&self.numbers);
         Ok(view)
     }
@@ -248,6 +277,11 @@ impl Journal {
 
     /// Invalid placement generations and conflicting copy destinations cannot be replayed.
     fn validate_frame(&self, frame: &Frame) -> Result<(), EditError> {
+        frame
+            .identity
+            .library
+            .validate()
+            .map_err(|_| EditError::InvalidSection("library".into()))?;
         self.check(&frame.sections)?;
         let view = EditView::visible(self.start.mode, &frame.sections, &[])?;
         let names = view.dock.panel_names();
@@ -267,6 +301,54 @@ impl Journal {
             return Err(EditError::Limit);
         }
         Ok(())
+    }
+
+    /// Rebase every stored identity and discard steps that now reproduce their predecessor.
+    /// Delta order runs backwards from the cursor on both branches.
+    pub fn rebase_library(&mut self, live: &super::super::library::Library) {
+        let current = &mut self.current.identity;
+        current.library.rebase(live);
+        for identity in self
+            .undo
+            .iter_mut()
+            .chain(&mut self.redo)
+            .filter_map(|d| d.identity.as_mut())
+        {
+            identity.library.rebase(live);
+        }
+
+        /// A pure identity step can become empty when another window has applied that edit.
+        fn redundant<'a>(
+            mut from: &'a Identity,
+            path: impl ExactSizeIterator<Item = &'a Delta> + DoubleEndedIterator,
+        ) -> Vec<usize> {
+            let mut drop = Vec::new();
+            for (i, delta) in path.enumerate().rev() {
+                if let Some(to) = &delta.identity {
+                    if to == from && delta.put.is_empty() && delta.remove.is_empty() {
+                        drop.push(i);
+                    }
+                    from = to;
+                }
+            }
+            drop
+        }
+        for i in redundant(current, self.undo.iter()) {
+            self.undo.remove(i);
+        }
+        for i in redundant(current, self.redo.iter()) {
+            self.redo.remove(i);
+        }
+    }
+
+    /// A library-only edit can survive in redo even when no placement ever changed.
+    pub fn has_library_history(&self) -> bool {
+        !self.current.identity.library.is_empty()
+            || self
+                .undo
+                .iter()
+                .chain(&self.redo)
+                .any(|d| d.identity.as_ref().is_some_and(|i| !i.library.is_empty()))
     }
 
     /// All versions of each section occur at an endpoint or in a stored delta.

@@ -14,6 +14,7 @@ moon-ai/src/mcp/recorded_archive.rs | self.view!=WindowView::Spans||(self.offset
 moon-ai/src/mcp/recorded_archive.rs | self.view==WindowView::Spans||self.view==detail,"allowed views for this source: spans, {name}" | Archive view keyword.
 moon-ai/src/mcp/tools.rs | tool_available(&name,can_act(&access)),auth::Denied("action requires a scope absent from this a | Tool identifier tested for authorization, absent from the message.
 moon-ai/src/mcp/tunnel.rs | "mcp tunnel: command headers {:?}, subject={}",headers.keys().collect::<Vec<_>>(),subject.is_some() | Reports subject presence as a boolean.
+moon-app/src/manual_trading/panic.rs | "cancel buys on all cores: {} market request(s) to {} online core(s), {offline} offline skipped",total.accepted,ready.len() | The total counts accepted cancellation requests, not money.
 moon-app/src/manual_trading/sizing.rs | exit.take_profit_mode | The take-profit mode is an enum, not a profit amount.
 moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::MissingStrategy(name.to_string()) | Typed refusal shown to the trader.
 moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::QuoteMismatch{core,account:account.unwrap_or_default().trim().to_string(),m | Market quote currency in a typed order refusal.

@@ -127,3 +127,6 @@ dock.btc_mini.empty: "Bağlı çekirdeklerde %{coin} yok"
 dock.btc_mini.ticks: "2 sa. tik"
 dock.btc_mini.reference: "kesik — 24 sa. önceki fiyat"
 dock.detects_strip.crowd: "kalabalık"
+
+dock.tab.tile: "Karo"
+dock.tab.button: "Düğme"
