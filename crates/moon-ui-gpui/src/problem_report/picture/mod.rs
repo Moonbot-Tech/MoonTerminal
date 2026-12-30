@@ -41,12 +41,11 @@ impl Labels {
         let mut shorter = None;
         let full = match alias {
             Alias::Core(id) => format!("{} {id}", self.core),
-            Alias::Strategy(id) => {
-                let number = masks.strategy_number(id);
-                shorter = Some([
-                    format!("{} {number}", self.short_strategy),
-                    number.to_string(),
-                ]);
+            Alias::Strategy(core, id) => {
+                let number = masks
+                    .strategy_number(Some(core), id)
+                    .map_or_else(|| "?".to_owned(), |n| n.to_string());
+                shorter = Some([format!("{} {number}", self.short_strategy), number.clone()]);
                 format!("{} {number}", self.strategy)
             }
             Alias::Group => self.group.clone(),

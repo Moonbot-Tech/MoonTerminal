@@ -45,7 +45,7 @@ impl fmt::Debug for KnownValues {
 enum Alias {
     Text(String),
     Core(Option<u64>),
-    Strategy(Option<u64>),
+    Strategy(Option<(u64, u64)>),
 }
 
 /// A name's alias in prose and its eligibility outside a field or guillemets.
@@ -73,6 +73,7 @@ pub(super) struct Known {
     pub exchanges: HashSet<String>,
     core_names: HashMap<String, Option<u64>>,
     strategies: HashMap<String, Option<(u64, u64)>>,
+    strategy_cores: HashMap<u64, Option<u64>>,
     strategy_prefix: Option<Regex>,
     names: HashMap<String, Name>,
     exact_words: HashSet<String>,
@@ -205,6 +206,10 @@ impl Known {
                 continue;
             }
             let identity = Some((*uid, *id));
+            let core = known.strategy_cores.entry(*id).or_insert(Some(*uid));
+            if *core != Some(*uid) {
+                *core = None;
+            }
             let entry = known.strategies.entry(normalized(name)).or_insert(identity);
             if *entry != identity {
                 *entry = None;
@@ -216,7 +221,7 @@ impl Known {
             }
         }
         for (name, identity) in &known.strategies {
-            add(name.clone(), Alias::Strategy(identity.map(|(_, id)| id)));
+            add(name.clone(), Alias::Strategy(*identity));
         }
         for (names, alias) in [
             (input.groups, GROUP_ALIAS),
@@ -303,15 +308,32 @@ impl Known {
     /// Unknown and ambiguous names must not implicate a specific strategy.
     pub fn strategy(&self, value: &str) -> String {
         let identity = self.strategies.get(&normalized(value)).copied().flatten();
-        self.strategy_alias(identity.map(|(_, id)| id))
+        self.strategy_alias(identity)
+    }
+
+    /// A named typed label can disambiguate a reused id even without a core prefix.
+    pub(super) fn strategy_core(&self, name: &str, digits: &str) -> Option<u64> {
+        let (uid, id) = self.strategies.get(&normalized(name)).copied().flatten()?;
+        (digits.parse::<u64>().ok()? == id).then_some(uid)
+    }
+
+    /// A numeric field without context must not guess when the catalogue knows two owners.
+    pub(super) fn label_number(&self, core: Option<u64>, id: u64) -> Option<usize> {
+        let core = match (core, self.strategy_cores.get(&id)) {
+            (None, Some(owner)) => Some((*owner)?),
+            _ => core,
+        };
+        self.history.strategy_number(core, id)
     }
 
     /// Standalone names and order facts use the capitalized form.
-    pub(super) fn strategy_alias(&self, id: Option<u64>) -> String {
-        id.map_or_else(
-            || format!("{STRATEGY_LABEL} ?"),
-            |id| format!("{STRATEGY_WORD} {}", self.history.strategy_number(id)),
-        )
+    pub(super) fn strategy_alias(&self, identity: Option<(u64, u64)>) -> String {
+        identity
+            .and_then(|(uid, id)| self.history.strategy_number(Some(uid), id))
+            .map_or_else(
+                || format!("{STRATEGY_LABEL} ?"),
+                |number| format!("{STRATEGY_WORD} {number}"),
+            )
     }
 
     /// An internal '>' can belong to a strategy, while a later '>' can be a comparison.
@@ -481,7 +503,7 @@ impl Known {
                     .get(&key)
                     .filter(|_| matches!(name.map(|n| &n.alias), Some(Alias::Core(_))))
                 {
-                    let alias = self.strategy_alias(identity.map(|(_, id)| id));
+                    let alias = self.strategy_alias(*identity);
                     slots.strategies.insert(out.last_slot(), alias);
                 }
             }

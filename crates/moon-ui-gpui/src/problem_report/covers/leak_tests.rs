@@ -590,7 +590,7 @@ fn no_private_glyph_survives_outside_the_covers() {
                                     assert!(
                                         here.plates
                                             .iter()
-                                            .any(|p| p.kind == Kind::Name(Alias::Strategy(1)))
+                                            .any(|p| p.kind == Kind::Name(Alias::Strategy(1, 1)))
                                     );
                                     assert!(
                                         here.glyphs

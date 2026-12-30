@@ -17,7 +17,7 @@ fn strategy_numbers_survive_refresh_and_restart_per_report() {
     let mut names = values();
     names.strategies = vec![(3, 42, "UNIT_01".into()), (3, 99, "UNIT_02".into())];
     let mut cleaner = Cleaner::with_history(names.clone(), history.clone()).unwrap();
-    assert_eq!(history.strategy_number(99), 1);
+    assert_eq!(history.strategy_number(Some(3), 99), Some(1));
     assert_eq!(cleaner.words("strategy=42"), "strategy=стратегия 2");
     names.strategies.push((3, 42, "UNIT_03".into()));
     cleaner.refresh(names).unwrap();
@@ -30,8 +30,64 @@ fn strategy_numbers_survive_refresh_and_restart_per_report() {
         cleaner.log("edit strategy 42 failed\n", Source::Own).text,
         "edit стратегия 2 failed\n"
     );
-    assert_eq!(history.strategy_number(42), 2);
-    assert_eq!(masks.for_report().strategy_number(42), 1);
+    assert_eq!(history.strategy_number(Some(3), 42), Some(2));
+    assert_eq!(masks.for_report().strategy_number(Some(3), 42), Some(1));
+}
+
+/// Manual orders cannot reserve a number. A repeated wire id needs its core
+/// even if a command was dropped or a log arrived without a strategy name.
+#[test]
+fn strategy_labels_respect_core_and_manual_orders() {
+    let mut names = values();
+    names.strategies = vec![(1, 42, "UNIT_01".into()), (2, 42, "UNIT_02".into())];
+    let mut cleaner = Cleaner::new(names).unwrap();
+    assert_eq!(
+        cleaner.quote("strat_id=0 eff_strat=0"),
+        "strat_id=стратегия ? eff_strat=стратегия ?"
+    );
+    assert_eq!(cleaner.strategy(2, 0), "стратегия ?");
+    assert_eq!(cleaner.words("UNIT_02 UNIT_01"), "Стратегия 1 Стратегия 2");
+    assert_eq!(
+        cleaner.log("strat 42 «UNIT_02»\n", Source::Own).text,
+        "стратегия 1\n"
+    );
+    assert_eq!(
+        cleaner
+            .log(
+                "core 1 «CORE_A» DisableRunningStrategy id=42\n",
+                Source::Own
+            )
+            .text,
+        "Ядро 1 DisableRunningStrategy id=стратегия 2\n"
+    );
+    assert_eq!(
+        cleaner.log("strat 42\n", Source::CoreUid(1)).text,
+        "стратегия 2\n"
+    );
+    assert_eq!(cleaner.log("strat 42\n", Source::Own).text, "стратегия ?\n");
+}
+
+/// Consuming only the leading digits would leak a private suffix and would
+/// rewrite a number copied from a picture into the description.
+#[test]
+fn numeric_prefixes_stay_inside_private_names() {
+    let mut names = values();
+    names.strategies.push((1, 42, "5 MIN PUMP".into()));
+    let mut cleaner = Cleaner::new(names).unwrap();
+    assert_eq!(
+        cleaner.words("strategy 5 MIN PUMP failed"),
+        "strategy Стратегия 1 failed"
+    );
+    assert_eq!(
+        cleaner.words("my strategy 1 failed"),
+        "my strategy 1 failed"
+    );
+    assert_eq!(
+        cleaner
+            .log("strategy 5 MIN PUMP failed\n", Source::Own)
+            .text,
+        "strategy Стратегия 1 failed\n"
+    );
 }
 
 /// Use the same inventory for prose, quotes and log expectations.

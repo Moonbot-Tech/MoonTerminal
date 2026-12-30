@@ -427,6 +427,25 @@ fn placement_reserves_the_entry() {
     }
 }
 
+/// A floating editor must not swallow a small client's entire visible area.
+#[test]
+fn opening_leaves_an_exposed_edge_for_small_clients() {
+    let area = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(1280.), px(800.)),
+    };
+    let preferred = place(area, area, false, 1., 1., 600.);
+    let client = Bounds {
+        origin: point(px(780.), px(300.)),
+        size: size(px(300.), px(250.)),
+    };
+    assert_eq!(preferred.intersect(&client), client);
+    let safe = super::avoid_occlusion(area, preferred, &[client]);
+    assert!(!safe.intersects(&client));
+    assert_eq!(safe.bottom(), preferred.bottom());
+    assert_eq!(super::avoid_occlusion(area, preferred, &[area]), preferred);
+}
+
 /// Retry keeps the attached object and the earlier incident even after a worker failure.
 #[test]
 fn retry_preserves_deal_and_crash() {

@@ -29,7 +29,7 @@ mod source_tests;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Alias {
     Core(u64),
-    Strategy(u64),
+    Strategy(u64, u64),
     Group,
     Preset,
 }

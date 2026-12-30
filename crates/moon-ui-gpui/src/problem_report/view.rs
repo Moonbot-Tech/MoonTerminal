@@ -27,12 +27,8 @@ const DISCLOSURE_STEP: f32 = -1.5;
 
 /// The title and incident cards follow the header's selected city at the event instant.
 fn clock(at: i64) -> String {
-    clock_in(at, &crate::chartdx::axes::display_zone())
-}
-
-/// Keep a fixed-width clock even when an incident has an out-of-range timestamp.
-fn clock_in(at: i64, zone: &jiff::tz::TimeZone) -> String {
-    let time = moon_core::util::display_time::format_chart_clock(at, zone, true, at);
+    let zone = crate::chartdx::axes::display_zone();
+    let time = moon_core::util::display_time::format_chart_clock(at, &zone, true, at);
     if time.is_empty() {
         "--:--:--".into()
     } else {

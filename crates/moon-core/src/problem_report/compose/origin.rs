@@ -51,7 +51,7 @@ fn strategy(order: &Order, cleaner: &Cleaner) -> String {
         "стратегия",
         order
             .strategy
-            .map_or_else(|| UNKNOWN.into(), |id| cleaner.strategy(id)),
+            .map_or_else(|| UNKNOWN.into(), |id| cleaner.strategy(order.uid, id)),
     )
 }
 

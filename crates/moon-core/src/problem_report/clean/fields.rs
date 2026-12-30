@@ -380,7 +380,12 @@ pub(super) fn keys(record: &mut Record) {
 
 impl Cleaner {
     /// Resolve whole identities and hide unknown values through the same bounds in every source.
-    pub(super) fn fields(&mut self, record: &mut Record, slots: &super::known::Slots) {
+    pub(super) fn fields(
+        &mut self,
+        record: &mut Record,
+        slots: &super::known::Slots,
+        core: Option<u64>,
+    ) {
         record.edit(|text, out| {
             for (kind, span) in spans(text, &slots.headers, Some(&self.known)) {
                 let raw = &text[span.clone()];
@@ -398,7 +403,7 @@ impl Cleaner {
                         let alias = if kind == Kind::Core {
                             self.core_number(head)
                         } else {
-                            self.strategy_label(head)
+                            self.strategy_label(core, head)
                         };
                         out.hide(span.start..span.start + head.len(), &alias);
                     }

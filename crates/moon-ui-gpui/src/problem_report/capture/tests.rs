@@ -7,35 +7,50 @@ use image::Rgb;
 #[test]
 fn loaded_five_window_capture() {
     let press = Instant::now();
-    let clock = std::cell::Cell::new(press);
+    // A delayed foreground handoff forces later turns past press + one second.
+    let armed_at = press + Duration::from_millis(900);
+    let clock = std::cell::Cell::new(armed_at);
     let mut accepted = Vec::new();
-    for (i, ms) in [60, 80, 90, 100, 70].into_iter().enumerate() {
-        let armed = clock.get();
-        let frames = FrameNumbers::default();
-        let paint = armed + Duration::from_millis(ms);
-        let result = capture_with_pause(
-            Turn::new(press, armed),
-            &frames,
-            || {
-                let mut image = stamped();
-                image.put_pixel(4, 4, Rgb([42; 3]));
-                Ok((clock.get(), image))
-            },
-            |image| verify(image, 1., &|n| frames.contains(n)),
-            || clock.get(),
-            |delay| {
-                clock.set(clock.get() + delay);
-                if clock.get() >= paint {
-                    frames.publish(1);
-                }
-            },
-        );
-        if result.is_ok() {
-            accepted.push(i);
-        }
-    }
+    let requests = [60, 80, 90, 100, 70]
+        .into_iter()
+        .enumerate()
+        .map(|(i, ms)| {
+            let armed = clock.get();
+            (armed, (i, armed + Duration::from_millis(ms)))
+        });
+    pictures(
+        press,
+        requests,
+        |job, &(_, paint)| {
+            let frames = FrameNumbers::default();
+            capture_with_pause(
+                job.turn,
+                &frames,
+                || {
+                    let mut image = stamped();
+                    image.put_pixel(4, 4, Rgb([42; 3]));
+                    Ok((clock.get(), image))
+                },
+                |image| verify(image, 1., &|n| frames.contains(n)),
+                || clock.get(),
+                |delay| {
+                    clock.set(clock.get() + delay);
+                    if clock.get() >= paint {
+                        frames.publish(1);
+                    }
+                },
+            )
+        },
+        |(i, paint), result, deadline| {
+            assert!(deadline > paint);
+            if result.is_ok() {
+                accepted.push(i);
+            }
+        },
+    )
+    .unwrap();
     assert_eq!(accepted, [0, 1, 2, 3, 4]);
-    assert_eq!(clock.get() - press, Duration::from_millis(400));
+    assert_eq!(clock.get() - armed_at, Duration::from_millis(400));
 }
 
 /// A live sender with no pixels must not stall the draft or trigger a stale-frame retry.
@@ -241,11 +256,17 @@ fn one_worker_finishes_each_window_before_reading_the_next() {
             assert!(Job::start(job.turn.armed).is_none());
             events.borrow_mut().push(*id);
         },
-        |id, _| events.borrow_mut().push(-id),
+        |id, _, _| events.borrow_mut().push(-id),
     )
     .unwrap();
     assert_eq!(events.into_inner(), [1, -1, 2, -2]);
-    assert!(Job::start(Instant::now()).is_some());
+    pictures(
+        Instant::now(),
+        std::iter::empty::<(Instant, ())>(),
+        |_, _| (),
+        |_, _, _| {},
+    )
+    .unwrap();
 }
 
 /// A silent or foreign first frame costs one turn, leaving the next clients intact.

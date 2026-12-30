@@ -292,7 +292,7 @@ fn read(
             (w.handle, w.identity.clone(), armed),
         )
     });
-    let _ = capture::pictures(
+    let acquired = capture::pictures(
         pressed,
         requests,
         |job, (_, _, armed)| {
@@ -300,21 +300,28 @@ fn read(
             super::attempt(|| adapter::picture(job, native, *scale, numbers))
                 .unwrap_or(Err(NoPicture::NotReadable))
         },
-        |(handle, identity, armed), image| {
+        |(handle, identity, armed), image, turn_end| {
             if let Err(reason) = armed {
                 results.push(Err(reason));
                 return;
             }
-            let union = on_ui(ui, end, move |local, cx| {
+            let union = on_ui(ui, turn_end, move |local, cx| {
                 let guard = local.armed.take().ok_or(NoPicture::NotReadable)?;
                 identity.verify_live(local.backend.read(cx), handle.window_id(), cx)?;
                 handle
                     .update(cx, |_, window, cx| adapter::finish(guard, window, cx))
                     .map_err(|_| NoPicture::NotReadable)?
             });
+            if matches!(union, Err(NoPicture::OutOfTime)) {
+                // FIFO cleanup must precede the next arm even if the UI was
+                // already late when we tried to post the finish request.
+                ui.post(|local, _| drop(local.armed.take()));
+            }
             let result = match union {
                 Ok(map) => image.map(|pixels| (pixels, map)),
-                Err(NoPicture::NotReadable) => Err(image.err().unwrap_or(NoPicture::NotReadable)),
+                Err(reason @ (NoPicture::NotReadable | NoPicture::OutOfTime)) => {
+                    Err(image.err().unwrap_or(reason))
+                }
                 Err(reason) => Err(reason),
             };
             if result.is_ok()
@@ -326,6 +333,13 @@ fn read(
         },
     );
     drop(restore);
+    if acquired.is_err() {
+        return windows
+            .iter()
+            .filter(|w| w.refusal.is_none())
+            .map(|_| Err(NoPicture::OutOfTime))
+            .collect();
+    }
     results
         .into_iter()
         .map(|result| {

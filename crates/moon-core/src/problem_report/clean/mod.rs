@@ -29,6 +29,7 @@ mod tests;
 pub enum Source {
     Own,
     Core,
+    CoreUid(u64),
 }
 
 impl From<super::logs::Source> for Source {
@@ -36,7 +37,7 @@ impl From<super::logs::Source> for Source {
     fn from(source: super::logs::Source) -> Self {
         match source {
             super::logs::Source::Terminal => Self::Own,
-            super::logs::Source::Core(_) => Self::Core,
+            super::logs::Source::Core(uid) => Self::CoreUid(uid),
         }
     }
 }
@@ -48,13 +49,20 @@ pub struct Cleaned {
     pub dropped: usize,
 }
 
+/// A raw id can occur on several cores. Keep unqualified references only while unambiguous.
+#[derive(Default)]
+struct StrategyNumbers {
+    count: usize,
+    by_id: HashMap<u64, HashMap<Option<u64>, usize>>,
+}
+
 /// Keep historical identities and the strongest classification reached by each name.
 /// The private spellings must never appear in debug output.
 #[derive(Clone, Default)]
 pub struct MaskHistory {
     removed: Arc<Mutex<HashMap<u64, usize>>>,
     strong: Arc<Mutex<HashSet<String>>>,
-    strategies: Arc<Mutex<HashMap<u64, usize>>>,
+    strategies: Arc<Mutex<StrategyNumbers>>,
 }
 
 impl MaskHistory {
@@ -66,12 +74,30 @@ impl MaskHistory {
         }
     }
 
-    /// Plates and terminal labels both carry the public strategy id alone. Assign
-    /// numbers on first use so even a large, unseen catalogue takes no space on a plate.
-    pub fn strategy_number(&self, id: u64) -> usize {
+    /// Assign numbers on first use. Zero denotes a manual order. An unscoped log
+    /// can borrow the sole known number, but must never choose between two cores.
+    pub fn strategy_number(&self, core: Option<u64>, id: u64) -> Option<usize> {
+        if id == 0 {
+            return None;
+        }
         let mut numbers = self.strategies.lock().unwrap_or_else(|e| e.into_inner());
-        let next = numbers.len() + 1;
-        *numbers.entry(id).or_insert(next)
+        let StrategyNumbers { count, by_id } = &mut *numbers;
+        let scopes = by_id.entry(id).or_default();
+        if core.is_none() && !scopes.is_empty() {
+            return if scopes.len() == 1 {
+                scopes.values().next().copied()
+            } else {
+                None
+            };
+        }
+        if let Some(number) = scopes.remove(&None) {
+            scopes.insert(core, number);
+            return Some(number);
+        }
+        Some(*scopes.entry(core).or_insert_with(|| {
+            *count += 1;
+            *count
+        }))
     }
 
     /// Number a removed core only when a record actually refers to it.
@@ -207,12 +233,19 @@ impl Cleaner {
         prose: bool,
     ) -> Option<String> {
         secrets::hide(&mut record, &self.secrets);
-        self.labels(&mut record);
+        let source_core = match source {
+            Some(Source::CoreUid(uid)) => Some(uid),
+            _ => None,
+        };
+        let core = self.labels(&mut record, source_core);
         if !code {
             angles::hide(&mut record, source.unwrap_or(Source::Own), &self.known);
         }
         let slots = self.known.hide(&mut record, code);
-        self.fields(&mut record, &slots);
+        self.fields(&mut record, &slots, core);
+        if source.is_some() {
+            self.command_strategies(&mut record, core);
+        }
         shapes::hide(&mut record, &self.known, code, prose);
         let suspect = !code && leftovers::hide(&mut record);
         (!suspect || source.is_none()).then(|| record.finish())
@@ -227,16 +260,17 @@ impl Cleaner {
     }
 
     /// Render attached order and trade identities through the same map as log names.
-    pub(super) fn strategy(&self, id: u64) -> String {
-        self.known.strategy_alias(Some(id))
+    pub(super) fn strategy(&self, uid: u64, id: u64) -> String {
+        self.known.strategy_alias(Some((uid, id)))
     }
 
     /// Preserve the label's lowercase grammar and leave missing or invalid ids unknown.
-    fn strategy_label(&self, digits: &str) -> String {
-        let number = digits.parse::<u64>().map_or_else(
-            |_| "?".to_owned(),
-            |id| self.known.history.strategy_number(id).to_string(),
-        );
+    fn strategy_label(&self, core: Option<u64>, digits: &str) -> String {
+        let number = digits
+            .parse::<u64>()
+            .ok()
+            .and_then(|id| self.known.label_number(core, id))
+            .map_or_else(|| "?".to_owned(), |n| n.to_string());
         format!("{} {number}", vocabulary::STRATEGY_LABEL)
     }
 }

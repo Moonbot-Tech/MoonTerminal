@@ -1,4 +1,4 @@
-//! A click owns one serial worker. Only the native pixel acquisition has a deadline.
+//! Each serial capture bounds foreground handoffs and native reads. Encoding runs afterwards.
 
 use image::RgbImage;
 use std::{
@@ -55,19 +55,28 @@ pub struct Job {
     turn: Turn,
 }
 
-/// Read a lazy sequence of window requests on one worker. Return each result to the UI
-/// immediately, so that window's guard can be consumed before obtaining the next request.
+/// A replacement draft can start before the old reader finishes. Wait only
+/// on the worker, within this press's ceiling, before arming any new client.
 pub fn pictures<T, R>(
     pressed: Instant,
     requests: impl Iterator<Item = (Instant, T)>,
     mut read: impl FnMut(&mut Job, &T) -> R,
-    mut finish: impl FnMut(T, R),
+    mut finish: impl FnMut(T, R, Instant),
 ) -> Result<(), super::covers::Refusal> {
-    let mut job = Job::start(pressed).ok_or(super::covers::Refusal::Busy)?;
+    let mut job = loop {
+        if let Some(job) = Job::start(pressed) {
+            break job;
+        }
+        let left = (pressed + SET_LIMIT).saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(super::covers::Refusal::Busy);
+        }
+        std::thread::sleep(Duration::from_millis(5).min(left));
+    };
     for (armed, request) in requests {
         job.turn = Turn::new(pressed, armed);
         let image = read(&mut job, &request);
-        finish(request, image);
+        finish(request, image, job.turn.end);
     }
     Ok(())
 }

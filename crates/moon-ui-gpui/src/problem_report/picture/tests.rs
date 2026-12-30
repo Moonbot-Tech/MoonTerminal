@@ -30,14 +30,14 @@ fn loaded_strategy_uses_one_number_in_pixels_facts_and_logs() {
         frames: vec![1],
         plates: vec![
             Plate {
-                kind: Kind::Name(Alias::Strategy(id)),
+                kind: Kind::Name(Alias::Strategy(3, id)),
                 left: 0,
                 top: 0,
                 right: 100,
                 bottom: 24,
             },
             Plate {
-                kind: Kind::Name(Alias::Strategy(id)),
+                kind: Kind::Name(Alias::Strategy(3, id)),
                 left: 100,
                 top: 0,
                 right: 200,
@@ -59,7 +59,7 @@ fn loaded_strategy_uses_one_number_in_pixels_facts_and_logs() {
     );
     assert!(image::imageops::crop_imm(&png, 0, 0, 100, 24).to_image() == expected);
     assert!((100..200).all(|x| (0..6).all(|y| png.get_pixel(x, y).0 == colors.name)));
-    assert_eq!(history.strategy_number(17), 2);
+    assert_eq!(history.strategy_number(Some(4), id), Some(2));
     for (x, label) in [(0, "Стр. 1"), (100, "1")] {
         let tile = text(label, 12, colors.name, colors.ink, false).unwrap();
         let (width, height) = tile.dimensions();
@@ -69,7 +69,7 @@ fn loaded_strategy_uses_one_number_in_pixels_facts_and_logs() {
             scale: 1.,
             frames: vec![2],
             plates: vec![Plate {
-                kind: Kind::Name(Alias::Strategy(id)),
+                kind: Kind::Name(Alias::Strategy(3, id)),
                 left: x,
                 top: 0,
                 right: x + width,
@@ -88,12 +88,13 @@ fn loaded_strategy_uses_one_number_in_pixels_facts_and_logs() {
     }
     let mut cleaner = Cleaner::with_history(
         KnownValues {
-            strategies: vec![(3, id, "UNIT_01".into())],
+            strategies: vec![(3, id, "UNIT_01".into()), (4, id, "UNIT_02".into())],
             ..Default::default()
         },
         history,
     )
     .unwrap();
+    assert_eq!(cleaner.quote("UNIT_02 UNIT_01"), "Стратегия 2 Стратегия 1");
     let mut input = crate::problem_report::work::tests::input(String::new());
     input.origin = Origin::OrderRow {
         order: Order {
@@ -178,7 +179,7 @@ fn strip_uses_only_directory_labels_and_the_captured_language() {
         );
         for (alias, text) in [
             (Alias::Core(19), "Core 19"),
-            (Alias::Strategy(45), "Strategy 1"),
+            (Alias::Strategy(3, 45), "Strategy 1"),
             (Alias::Group, "Group"),
             (Alias::Preset, "Custom preset"),
         ] {
