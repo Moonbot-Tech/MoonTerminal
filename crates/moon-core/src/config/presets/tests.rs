@@ -6,6 +6,8 @@ use super::*;
 use crate::config::{LiteCfg, ProfileAge, WindowLayout, toml_io};
 
 mod blocks;
+mod own_wire;
+mod supported;
 mod v1_golden;
 
 /// A truncated file must fail before any settings are returned.
@@ -17,14 +19,14 @@ fn malformed_file_is_refused() {
 /// A version check limited to future files would accidentally accept version zero.
 #[test]
 fn accepts_only_supported_formats() {
-    for version in [1, 2] {
+    for version in [1, 2, 6, 7] {
         let file = json!({
             "format": version, "id": "user.sample", "name": {"text": "Test"},
             "mode": "manual", "sections": {}
         });
         assert!(parse_preset(&file.to_string()).is_ok());
     }
-    for version in [0, PRESET_FORMAT_VERSION + 1] {
+    for version in [0, 3, 4, 5, PRESET_FORMAT_VERSION + 1] {
         let file = json!({
             "format": version, "id": "builtin.scalping", "name": {"key": "presets.name.scalping"},
             "mode": "manual", "sections": {}

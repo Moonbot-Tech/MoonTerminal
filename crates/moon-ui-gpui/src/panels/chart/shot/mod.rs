@@ -2,7 +2,8 @@
 //!
 //! The whole path, end to end:
 //!
-//! 1. **Which chart.** [`resolve`] takes the chart under the pointer when there is one, and
+//! 1. **Which chart.** [`resolve`] keeps a button's marked pane in its owner's window.
+//!    For a key it takes the chart under the pointer when there is one, and
 //!    otherwise the last chart the pointer was over IN THE SAME OS WINDOW
 //!    (`Backend::last_chart`). Both are scoped to the window the keystroke actually reached: a
 //!    hotkey is not a cursor gesture, and the chart hovered most recently anywhere may sit in a
@@ -79,6 +80,21 @@ use rust_i18n::t;
 
 use crate::Backend;
 use crate::panels::ChartPanel;
+use crate::shell::own_button::{Activation, Origin};
+
+/// A shortcut follows this window's hover history. A button keeps its original mark
+/// through the caption frames and the asynchronous native capture.
+#[derive(Clone)]
+struct Subject {
+    window: AnyWindowHandle,
+    button: Option<Box<Activation>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Opt in to recording the selected panel before any native capture or clipboard work.
+    pub(crate) static CAPTURES: std::cell::Cell<Option<Vec<gpui::EntityId>>> = const { std::cell::Cell::new(None) };
+}
 
 /// What one press of the chart-shot hotkey achieved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +189,8 @@ pub(crate) struct ShotInputs {
 ///
 /// Args:
 ///     backend: Application backend, holding the hovered and last-hovered charts.
-///     window: The window the keystroke arrived at, which is also the window captured.
+///     origin: The key's hover policy or the exact chart marked on the button.
+///     window: The owner whose chart is captured.
 ///     cx: Application context used to resolve entities and show the notification.
 ///
 /// Returns:
@@ -181,10 +198,17 @@ pub(crate) struct ShotInputs {
 ///     to whatever else the keystroke might mean in a focused text field.
 pub(crate) fn copy_active_chart(
     backend: &Entity<Backend>,
+    origin: Origin<'_>,
     window: &mut gpui::Window,
     cx: &mut App,
 ) -> bool {
-    let handle = window.window_handle();
+    let subject = Subject {
+        window: window.window_handle(),
+        button: match origin {
+            Origin::Key(()) => None,
+            Origin::Button(activation) => Some(Box::new(activation.clone())),
+        },
+    };
     // Read the native handle HERE, off the `&mut Window` already in hand. Resolving it downstream
     // through `handle.update(cx, ..)` cannot work: this function is itself called from inside that
     // window's update, and gpui refuses the re-entrant borrow — which surfaced as a capture that
@@ -194,7 +218,7 @@ pub(crate) fn copy_active_chart(
     // `None` means a capture arm took the shot over: it has to substitute the caption, wait for
     // that to reach the screen and only then photograph it, so it reports its own outcome when the
     // picture exists rather than here, several frames too early.
-    let Some(outcome) = run(backend, handle, native, window, cx) else {
+    let Some(outcome) = run(backend, subject, native, window, cx) else {
         return true;
     };
     if let ShotOutcome::Failed | ShotOutcome::NoChart = outcome {
@@ -210,7 +234,7 @@ pub(crate) fn copy_active_chart(
 ///
 /// Args:
 ///     backend: Application backend holding the per-window hover trail.
-///     window: OS window whose chart slot is captured.
+///     subject: The owner window and the chart selection to check before capture.
 ///     native: That window's native handle, resolved by the caller while it still holds the
 ///         `&mut Window` — see `copy_active_chart` for why it cannot be resolved here.
 ///     gpui_window: The live window, used by the capture arms to schedule the frame callbacks
@@ -222,14 +246,20 @@ pub(crate) fn copy_active_chart(
 ///     own once it has a picture.
 fn run(
     backend: &Entity<Backend>,
-    window: AnyWindowHandle,
+    subject: Subject,
     native: Option<isize>,
     gpui_window: &mut gpui::Window,
     cx: &mut App,
 ) -> Option<ShotOutcome> {
-    let Some(panel) = resolve(backend, window, cx) else {
+    let Some(panel) = resolve(backend, &subject, cx) else {
         return Some(ShotOutcome::NoChart);
     };
+    #[cfg(test)]
+    if let Some(mut captures) = CAPTURES.take() {
+        captures.push(panel.entity_id());
+        CAPTURES.set(Some(captures));
+        return None;
+    }
 
     #[cfg(windows)]
     {
@@ -240,13 +270,13 @@ fn run(
         // Geometry is deliberately NOT read here. The caption has to be swapped and drawn first,
         // and by the time that frame exists this one would be several frames stale, so the Windows
         // arm reads it again next to the capture itself.
-        caption::begin(backend.clone(), panel, window, native, gpui_window, cx);
+        caption::begin(backend.clone(), panel, subject, native, gpui_window, cx);
         None
     }
     #[cfg(target_os = "macos")]
     {
         let _ = native;
-        mac::begin(backend.clone(), panel, window, gpui_window, cx)
+        mac::begin(backend.clone(), panel, subject, gpui_window, cx)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -262,11 +292,11 @@ fn run(
         let Some(rect) = rect::slot_capture_rect(bounds, scale, device_size) else {
             return Some(ShotOutcome::NoChart);
         };
-        Some(unsupported::refuse(window, rect, cx))
+        Some(unsupported::refuse(subject.window, rect, cx))
     }
 }
 
-/// Choose the chart this window's keystroke means: the last one its pointer entered.
+/// Resolve the button's live mark or the last chart the key's window entered.
 ///
 /// `Backend::hovered_chart` is deliberately NOT consulted, even though every other cursor-addressed
 /// hotkey routes through it. It would answer the same thing and only sometimes: its single writer
@@ -288,20 +318,21 @@ fn run(
 ///
 /// Args:
 ///     backend: Application backend holding `last_chart` entries.
-///     window: OS window whose most recently entered chart is requested.
+///     subject: Owner and optional activation retained across frame callbacks.
 ///     cx: Application context used to read the backend.
 ///
 /// Returns:
-///     The last entered chart of `window` while it remains visible.
-fn resolve(
-    backend: &Entity<Backend>,
-    window: AnyWindowHandle,
-    cx: &App,
-) -> Option<Entity<ChartPanel>> {
+///     Only the requested chart while visible in its original window.
+fn resolve(backend: &Entity<Backend>, subject: &Subject, cx: &App) -> Option<Entity<ChartPanel>> {
+    if let Some(button) = &subject.button {
+        return button
+            .chart(backend.read(cx), subject.window, cx)
+            .filter(|chart| chart.read(cx).scene_visible);
+    }
     backend
         .read(cx)
         .last_chart
-        .get(&window)
+        .get(&subject.window)
         .and_then(|weak| weak.upgrade())
         .filter(|chart| chart.read(cx).scene_visible)
 }

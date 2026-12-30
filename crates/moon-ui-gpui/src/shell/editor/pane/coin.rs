@@ -1,4 +1,4 @@
-//! A read-only market lookup shared by chart tabs and exchange books.
+//! A read-only market lookup shared by charts, exchange books and coin-change tiles.
 
 use std::{collections::HashSet, rc::Rc};
 
@@ -63,11 +63,12 @@ pub(super) fn field(
         CoinRef::Stack => t!("dock.twin.stack_coin").to_string(),
         CoinRef::Fixed(market) => market.clone(),
     };
+    let fixed_only = form.kind == moon_core::config::presets::ids::BlockKind::Tile;
     if !form.disclosure(
         "coin",
         t!("dock.coins.coin").to_string(),
         label,
-        None,
+        fixed_only.then_some(crate::problem_report::covers::Kind::Whole),
         form.editor.saving,
     ) {
         return;
@@ -76,10 +77,14 @@ pub(super) fn field(
     let input = &pane.market;
     let matches = &pane.matches;
     let searching = matches.query.as_deref().is_some_and(|q| !q.is_empty());
-    let mut options = vec![
-        (CoinRef::Shared, t!("dock.twin.shared_coin").to_string()),
-        (CoinRef::Stack, t!("dock.twin.stack_coin").to_string()),
-    ];
+    let mut options = if fixed_only {
+        Vec::new()
+    } else {
+        vec![
+            (CoinRef::Shared, t!("dock.twin.shared_coin").to_string()),
+            (CoinRef::Stack, t!("dock.twin.stack_coin").to_string()),
+        ]
+    };
     if !searching && let CoinRef::Fixed(market) = &coin {
         options.push((coin.clone(), market.clone()));
     }
@@ -109,7 +114,8 @@ pub(super) fn field(
         let weak = form.screen.downgrade();
         let name = form.name.to_owned();
         let change = change.clone();
-        form.add(
+        form.add(crate::problem_report::covers::covered_if(
+            fixed_only,
             MoonButton::new(("editor-market-choice", i))
                 .full_width()
                 .small()
@@ -128,7 +134,7 @@ pub(super) fn field(
                         cx.notify();
                     });
                 }),
-        );
+        ));
     }
     if searching && matches.rows.is_empty() {
         form.add(t!("editor.not_found").to_string());

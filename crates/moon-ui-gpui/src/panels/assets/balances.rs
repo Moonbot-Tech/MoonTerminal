@@ -14,7 +14,8 @@ use super::*;
 use moon_core::config::TotalMode;
 use moon_core::session::BalanceState;
 use moon_core::session::balances::{
-    AccountAggregate, AccountReading, FoldedGroup, TotalMember, aggregate_accounts,
+    AccountAggregate, AccountReading, BalanceAggregate, FoldedGroup, TotalMember,
+    aggregate_accounts,
 };
 use moon_core::venue::{AccountMergeKey, Brand};
 use moon_ui::{MoonText, MoonTooltip};
@@ -203,23 +204,14 @@ pub(super) fn figure_width(a: Option<&CoreAgg>, cx: &App) -> f32 {
 /// empty-selection-means-all filter, and the aggregate folds cores sharing one exchange account
 /// into one contribution so that account's money is counted once.
 fn scope_totals(aggs: &[CoreAgg], sel: &HashSet<CoreId>) -> ScopeTotals {
-    let members: Vec<TotalMember> = aggs
-        .iter()
-        .filter(|a| in_scope(sel, a.id))
-        .map(|a| TotalMember {
-            name: a.name.clone(),
-            reading: a.reading.clone(),
-            merge: a.merge.clone(),
-            mode: a.mode,
-        })
-        .collect();
+    let (accounts, all_cores) = scope_accounts(aggs, sel);
     let AccountAggregate {
         sum: summed,
         folded,
         excluded_by_user,
-    } = aggregate_accounts(&members);
+    } = accounts;
     ScopeTotals {
-        all_cores: members.len(),
+        all_cores,
         free: summed.free.unwrap_or(0.0),
         total: summed.total.unwrap_or(0.0),
         awaiting: summed.awaiting as usize,
@@ -230,6 +222,39 @@ fn scope_totals(aggs: &[CoreAgg], sel: &HashSet<CoreId>) -> ScopeTotals {
         excluded_names: excluded_by_user,
         fold_detail: folded,
     }
+}
+
+/// Preserve the wallet folding and the number of source cores for each consumer.
+fn scope_accounts(aggs: &[CoreAgg], sel: &HashSet<CoreId>) -> (AccountAggregate, usize) {
+    let members: Vec<TotalMember> = aggs
+        .iter()
+        .filter(|a| in_scope(sel, a.id))
+        .map(|a| TotalMember {
+            name: a.name.clone(),
+            reading: a.reading.clone(),
+            merge: a.merge.clone(),
+            mode: a.mode,
+        })
+        .collect();
+    (aggregate_accounts(&members), members.len())
+}
+
+/// A resolved workspace intersection never uses the Assets picker's empty-means-all shorthand.
+pub(in crate::panels) fn selected_balances(
+    b: &Backend,
+    ids: &[CoreId],
+) -> Option<BalanceAggregate> {
+    if ids.is_empty() {
+        return None;
+    }
+    let selected: HashSet<_> = ids.iter().copied().collect();
+    let cores =
+        CoreOrder::new(&b.config).from_sessions(b.session.sessions(), |s| selected.contains(&s.id));
+    if cores.len() != selected.len() {
+        return None;
+    }
+    let aggs = AssetsView::per_core(b, cores.into_iter().collect());
+    Some(scope_accounts(&aggs, &selected).0.sum)
 }
 
 /// Whether every in-scope core contributed a figure classified as live.

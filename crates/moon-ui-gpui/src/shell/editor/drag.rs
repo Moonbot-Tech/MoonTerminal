@@ -120,7 +120,8 @@ impl BlockDrag {
         state.editor.update(cx, |e, cx| {
             if !self.moving {
                 match self.source {
-                    Source::New(kind) => e.place(EditOp::Add(kind), cx),
+                    Source::New(kind) => e.place_card(kind, None, cx),
+                    Source::Library(kind, id) => e.place_card(kind, Some(id), cx),
                     Source::Existing(name) => e.select(Some(name), cx),
                     Source::Copy(_) => {}
                 }
@@ -143,10 +144,37 @@ impl BlockDrag {
     }
 }
 
+impl super::Editor {
+    /// Pointer and keyboard select a library definition by id or create a fresh placement.
+    pub(super) fn place_card(
+        &mut self,
+        kind: BlockKind,
+        link: Option<moon_core::config::presets::library::LibraryId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.place(
+            link.map_or(EditOp::Add(kind), |id| EditOp::Link(kind, id)),
+            cx,
+        );
+    }
+}
+
 /// A card inside the marked side panel receives a normal GPUI press.
 pub(super) fn card(
     screen: &Entity<Screen>,
     kind: BlockKind,
+    pos: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    library_card(screen, kind, None, pos, window, cx);
+}
+
+/// Keep the same address through a short press, a moving preview and the final admission.
+pub(super) fn library_card(
+    screen: &Entity<Screen>,
+    kind: BlockKind,
+    link: Option<moon_core::config::presets::library::LibraryId>,
     pos: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -158,7 +186,7 @@ pub(super) fn card(
         }
         let height = need(kind).preferred[1].unwrap_or(170.);
         state.gesture = Some(Gesture::Block(BlockDrag::new(
-            Source::New(kind),
+            link.map_or(Source::New(kind), |id| Source::Library(kind, id)),
             pos,
             height,
         )));

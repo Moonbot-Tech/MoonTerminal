@@ -209,9 +209,13 @@ impl Backend {
         self.manual_mut().toggle_panic_sell(core, market)
     }
 
-    /// See [`ManualEdit::panic_sell_hotkey`].
-    pub(crate) fn panic_sell_hotkey(&mut self, core: CoreId, market: String) -> bool {
-        self.manual_mut().panic_sell_hotkey(core, market)
+    /// A rejected send needs feedback while a press in the debounce interval stays quiet.
+    pub(crate) fn panic_sell_hotkey(
+        &mut self,
+        core: CoreId,
+        market: String,
+    ) -> moon_app::manual_trading::PanicPress {
+        self.manual_mut().panic_sell_hotkey_result(core, market)
     }
 
     /// See [`ManualEdit::tick_panic_local`].
@@ -219,14 +223,17 @@ impl Backend {
         self.manual_mut().tick_panic_local()
     }
 
-    /// See [`ManualView::cancel_all_buys_for_core`].
-    pub(crate) fn cancel_all_buys_for_core(&self, core: CoreId) -> usize {
-        self.manual().cancel_all_buys_for_core(core)
+    /// Keep the attempted count so the UI can report a partial cancellation.
+    pub(crate) fn cancel_all_buys_for_core(
+        &self,
+        core: CoreId,
+    ) -> moon_app::manual_trading::BuyCancelReport {
+        self.manual().cancel_all_buys_for_core_report(core)
     }
 
-    /// See [`ManualView::cancel_all_buys_all_cores`].
-    pub(crate) fn cancel_all_buys_all_cores(&self) -> usize {
-        self.manual().cancel_all_buys_all_cores()
+    /// The fleet operation uses the same accounting as a single core.
+    pub(crate) fn cancel_all_buys_all_cores(&self) -> moon_app::manual_trading::BuyCancelReport {
+        self.manual().cancel_all_buys_all_cores_report()
     }
 
     /// See [`ManualView::market_position_short`].

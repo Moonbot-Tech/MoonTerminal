@@ -7,9 +7,15 @@ use serde::{Deserialize, Serialize};
 use super::sections::look::{LOOK_FORMAT, LookSection};
 use super::{Preset, PresetName, Sections, codec};
 
-/// Format three belongs to the local draft journal, never to portable definitions.
+/// The first reader that resolves shared tile and button definitions.
+pub(super) const OWN_FORMAT: u32 = 7;
+
+/// Transfer-only library definitions are checked against placements, outside the section registry.
+pub(super) const OWN_BLOCKS: &str = "own_blocks";
+
+/// Version three belongs only to drafts. Never silently accept a reserved section format.
 pub(super) fn portable_version(version: u32) -> bool {
-    matches!(version, 1 | 2 | LOOK_FORMAT)
+    matches!(version, 1 | 2 | LOOK_FORMAT | OWN_FORMAT)
 }
 
 /// Bound the work and allocation of parsing an imported file.
@@ -27,6 +33,7 @@ struct PresetFile<T = Preset> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum PresetError {
     Malformed(String),
+    Library(super::library::LibraryIssue),
     UnsupportedFormat(u32),
     InvalidSection { key: String, reason: String },
 }
@@ -36,6 +43,7 @@ impl fmt::Display for PresetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Malformed(reason) => write!(f, "malformed preset: {reason}"),
+            Self::Library(issue) => write!(f, "block library: {issue:?}"),
             Self::UnsupportedFormat(version) => write!(f, "unsupported preset format {version}"),
             Self::InvalidSection { key, reason } => write!(f, "invalid section {key}: {reason}"),
         }
@@ -120,7 +128,16 @@ fn parse_envelope(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError>
             if key == LookSection::key(file.preset.mode) {
                 section.sanitize(value);
             }
+        } else if file.format > 1 && !(file.format >= OWN_FORMAT && key == OWN_BLOCKS) {
+            // Version one stored opaque sections. Later numbers can combine features
+            // from different readers, so the number alone no longer proves support.
+            return Err(PresetError::UnsupportedFormat(file.format));
         }
+    }
+    if file.format < OWN_FORMAT && format_of(&file.preset.sections) >= OWN_FORMAT {
+        return Err(PresetError::Malformed(
+            "library references require format seven".into(),
+        ));
     }
     widened.sort_unstable();
     widened.dedup();
@@ -162,7 +179,7 @@ pub(super) fn without_implicit(preset: &Preset) -> std::borrow::Cow<'_, Preset> 
     result
 }
 
-/// Write local choices including unknown sections, without synthetic reset targets.
+/// Preserve opaque legacy choices without writing synthetic reset targets.
 pub fn to_json(preset: &Preset) -> String {
     let definition = without_implicit(preset);
     serde_json::to_string_pretty(&PresetFile {
@@ -174,6 +191,14 @@ pub fn to_json(preset: &Preset) -> String {
 
 /// Remove machine-specific data from a copy so export preserves local edits.
 pub fn to_export_json(preset: &Preset) -> String {
+    let mut portable = export_preset(preset);
+    // Callers with no library cannot grant authority to foreign references.
+    super::library::Library::remove_links(&mut portable.sections, |_, _| true);
+    to_json(&portable)
+}
+
+/// Keep table scope notices and block definitions on the same sanitized projection.
+pub(super) fn export_preset(preset: &Preset) -> Preset {
     use super::{
         SectionCodec,
         sections::blocks::{AUTO_BLOCKS, BLOCKS, BlocksCodec},
@@ -194,5 +219,5 @@ pub fn to_export_json(preset: &Preset) -> String {
             BlocksCodec::mark_export(source, copy);
         }
     }
-    to_json(&portable)
+    portable
 }

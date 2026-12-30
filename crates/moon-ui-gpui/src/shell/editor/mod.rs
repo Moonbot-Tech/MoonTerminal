@@ -12,6 +12,7 @@ mod scale;
 mod scene;
 pub(crate) mod session;
 mod strip;
+pub(in crate::shell) use strip::library_reason;
 
 use std::{collections::BTreeSet, rc::Rc};
 
@@ -64,7 +65,10 @@ impl Screen {
                     EditorEvent::Selected => this
                         .pane
                         .selection_changed(this.editor.read(cx).selected.is_some()),
-                    EditorEvent::Changed => this.dirty = true,
+                    EditorEvent::Changed => {
+                        this.pane.invalidate_uses();
+                        this.dirty = true;
+                    }
                     EditorEvent::ScaleRefused => this.select_page(true, window, cx),
                     EditorEvent::Closed => return,
                 }
@@ -93,7 +97,26 @@ impl Screen {
             }
         })
         .detach();
-        let revision = editor.read(cx).backend.read(cx).market_catalog_revision();
+        let backend = editor.read(cx).backend.clone();
+        let mut library = std::sync::Arc::downgrade(&backend.read(cx).presets.library);
+        cx.observe(&backend, move |screen, backend, cx| {
+            let current = &backend.read(cx).presets.library;
+            let next = std::sync::Arc::downgrade(current);
+            if !library.ptr_eq(&next) {
+                library = next;
+                let live = current.clone();
+                screen.editor.update(cx, |editor, app| {
+                    if !editor.saving {
+                        match editor.record.draft.refresh_library(&live) {
+                            Ok(()) => editor.changed(app),
+                            Err(_) => editor.refuse(Refusal::Invalid, app),
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        let revision = backend.read(cx).market_catalog_revision();
         cx.observe(&revision, |screen, _, cx| {
             screen.pane.catalog_changed(&screen.editor, cx);
         })
@@ -144,6 +167,16 @@ impl Screen {
             return;
         }
         match shortcut {
+            Shortcut::Card(back) => {
+                if self.editor.read(cx).selected.is_none() {
+                    self.pane.move_card_focus(back, window, cx);
+                }
+            }
+            Shortcut::Place => {
+                if self.editor.read(cx).selected.is_none() {
+                    self.pane.place_focused(&self.editor, window, cx);
+                }
+            }
             Shortcut::Undo => self.editor.update(cx, Editor::undo),
             Shortcut::Redo => self.editor.update(cx, Editor::redo),
             Shortcut::Delete => {
@@ -237,6 +270,8 @@ pub(crate) enum NameIssue {
 /// The screen owns active gestures. Give it first refusal before changing history.
 #[derive(Clone, Copy)]
 enum Shortcut {
+    Card(bool),
+    Place,
     Escape,
     Delete,
     Undo,
@@ -268,9 +303,21 @@ fn key_hook_with_layout(
         let mods = event.keystroke.modifiers;
         let command = Modifiers::secondary_key();
         let shortcut = match key {
+            "tab"
+                if !event.is_held
+                    && (!mods.modified()
+                        || mods
+                            == Modifiers {
+                                shift: true,
+                                ..Default::default()
+                            }) =>
+            {
+                Shortcut::Card(mods.shift)
+            }
             "tab" => return false,
             "escape" if !event.is_held => Shortcut::Escape,
             _ if window.is_text_input_active() => return key != "escape",
+            "enter" | "space" if !mods.modified() && !event.is_held => Shortcut::Place,
             "delete" if !mods.modified() && !event.is_held => Shortcut::Delete,
             "z" if mods == command => Shortcut::Undo,
             "z" if mods
@@ -296,6 +343,45 @@ fn free_set(b: &Backend, held: &BTreeSet<u32>) -> Option<u32> {
 }
 
 impl Editor {
+    /// Rebuild the scene from a private library delta, leaving every live panel untouched.
+    fn change_own(
+        &mut self,
+        id: moon_core::config::presets::library::LibraryId,
+        block: moon_core::config::presets::library::OwnBlock,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving {
+            return;
+        }
+        match self
+            .record
+            .draft
+            .change_own(&self.backend.read(cx).presets.library, id, block)
+        {
+            Ok(()) => self.changed(cx),
+            Err(error) => self.refuse(error, cx),
+        }
+    }
+
+    /// Deletion from the card list, unlike removing one placement, edits the definition.
+    fn delete_own(
+        &mut self,
+        id: moon_core::config::presets::library::LibraryId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving {
+            return;
+        }
+        match self
+            .record
+            .draft
+            .delete_own(&self.backend.read(cx).presets.library, id)
+        {
+            Ok(()) => self.changed(cx),
+            Err(error) => self.refuse(error, cx),
+        }
+    }
+
     /// Only a removed owner can lend its comparison to another strip on installation.
     pub(super) fn set_available(&self, host: &str, number: u32, cx: &App) -> bool {
         let draft = &self.record.draft;
@@ -399,13 +485,18 @@ impl Editor {
         }
         let reset = matches!(op, EditOp::Replace(_));
         let mut numbers = None;
-        let result = self.record.draft.apply_with_sets(op, self.area, |held| {
-            numbers
-                .get_or_insert_with(|| {
-                    chart_tabs::hosts::SetNumbers::for_editor(self.backend.read(cx), None)
-                })
-                .issue(held.iter().copied())
-        });
+        let result = self.record.draft.apply_in(
+            &self.backend.read(cx).presets.library,
+            op,
+            self.area,
+            |held| {
+                numbers
+                    .get_or_insert_with(|| {
+                        chart_tabs::hosts::SetNumbers::for_editor(self.backend.read(cx), None)
+                    })
+                    .issue(held.iter().copied())
+            },
+        );
         match result {
             Ok(_) => {
                 if reset {

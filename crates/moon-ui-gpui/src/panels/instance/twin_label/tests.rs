@@ -5,6 +5,97 @@ use moon_core::config::presets::sections::blocks::{
     BooksBlock, ChartBlock, ChartTab, TableBlock, TableCores, TableKind,
 };
 
+/// The tab strip and overflow label must retain the user's caption and expose the
+/// first differing definition setting. An identical third tab needs a number.
+#[test]
+fn shared_captions_distinguish_own_tabs_by_period_and_button_style() {
+    use crate::test_support::fixtures;
+    use moon_core::config::presets::{
+        actions::{ButtonAction, WindowAction},
+        library::{Button, ButtonColor, Figure, OwnBlock, ReportMetric, Tile, TilePeriod},
+    };
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::shared_captions_distinguish_own_tabs_by_period_and_button_style"
+        ),
+        1,
+        |backend, app| {
+            let _en = crate::test_locale::force("en");
+            let group = "UNIT_01";
+            let names = [
+                "Tile",
+                "Tile~other",
+                "Button",
+                "Button~other",
+                "Button~third",
+            ]
+            .map(String::from);
+            backend.update(app, |b, _| {
+                for name in &names {
+                    let block = if name.starts_with("Tile") {
+                        OwnBlock::Tile(Tile {
+                            title: Some("Profit".into()),
+                            figure: Figure::Report {
+                                metric: ReportMetric::Profit,
+                                period: if name == "Tile" {
+                                    TilePeriod::Today
+                                } else {
+                                    TilePeriod::Yesterday
+                                },
+                            },
+                            ..Default::default()
+                        })
+                    } else {
+                        OwnBlock::Button(Button {
+                            action: Some(ButtonAction::Window(WindowAction::Analytics)),
+                            label: Some("Inspect".into()),
+                            color: if name == "Button" {
+                                ButtonColor::Neutral
+                            } else {
+                                ButtonColor::Red
+                            },
+                            ..Default::default()
+                        })
+                    };
+                    let id = std::sync::Arc::make_mut(&mut b.presets.library)
+                        .add(block)
+                        .unwrap();
+                    let entry = b
+                        .presets
+                        .group_mut(group)
+                        .live_manual
+                        .blocks
+                        .entries
+                        .entry(name.clone())
+                        .or_default();
+                    entry.settings = Some(if name.starts_with("Tile") {
+                        BlockSettings::Tile { library: id }
+                    } else {
+                        BlockSettings::Button { library: id }
+                    });
+                }
+            });
+            app.default_global::<Strips>().0.insert(
+                group.into(),
+                Group {
+                    backend: backend.downgrade(),
+                    strips: vec![names.to_vec()],
+                    tabbed: names.to_vec(),
+                },
+            );
+            let other = title(group, "Tile~other", app).unwrap();
+            assert_eq!(
+                &*other,
+                format!("Profit · {}", t!("report.period.yesterday"))
+            );
+            let button = title(group, "Button~other", app).unwrap();
+            assert_eq!(&*button, format!("Inspect · {}", t!("editor.red")));
+            assert_ne!(title(group, "Button~third", app), Some(button));
+        },
+    );
+}
+
 /// Use a known locale and neutral local names for every displayed field.
 fn suffix(kind: &str, settings: BlockSettings, label: Option<&str>) -> Option<String> {
     // Compare trade modes on the same core scope, since a missing table means all cores.

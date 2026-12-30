@@ -55,7 +55,7 @@ impl SectionGlue for Lite {
         serde_json::to_value(saved(&b.layout, &cx.group)).ok()
     }
 
-    /// Install the policy and visibility before bounding the selected order size.
+    /// Install the policy and visibility. The preset bounds once all placement adapters finish.
     fn apply(&self, value: &Value, cx: &mut PresetCx<'_, '_>) -> ApplyReport {
         if let Ok(lite) = serde_json::from_value::<LiteSectionPayload>(value.clone()) {
             cx.shell.backend.update(cx.app, |b, app| {
@@ -66,9 +66,6 @@ impl SectionGlue for Lite {
                 let policy_changed = previous != Some(lite.silence_hidden_hotkeys);
                 let changed = restore(&mut b.layout, &cx.group, lite, cx.inherit_lite);
                 b.layout_dirty |= changed || policy_changed;
-                if (changed || policy_changed) && b.bound_lite_selection() {
-                    b.mark_backend_dirty(app);
-                }
                 if changed {
                     crate::chrome::lite::publish_change(app);
                 }

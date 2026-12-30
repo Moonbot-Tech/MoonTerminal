@@ -33,6 +33,136 @@ pub fn query_report_wins(conn: &Connection, filter: &ReportFilter) -> ReadResult
     Ok(result)
 }
 
+/// Additive closed-trade facts for ratios over one or several civil days.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReportOutcomes {
+    pub wins: i64,
+    pub closed: i64,
+    priced: i64,
+    gains: f64,
+    losses: f64,
+}
+
+impl ReportOutcomes {
+    /// Combine the inputs, since neither win rates nor profit factors can be added.
+    pub fn merge(&mut self, other: Self) {
+        self.wins += other.wins;
+        self.closed += other.closed;
+        self.priced += other.priced;
+        self.gains += other.gains;
+        self.losses += other.losses;
+    }
+
+    /// Missing prices must not turn a partial sum into a believable profit factor.
+    pub fn gains_losses(&self) -> Option<(f64, f64)> {
+        (self.closed > 0
+            && self.priced == self.closed
+            && self.gains.is_finite()
+            && self.losses.is_finite())
+        .then_some((self.gains, self.losses))
+    }
+}
+
+/// Read the win count and both sides of realized profit. A caller drawing a line requests
+/// civil days on the Report display axis. A single number gets one aggregate at key zero.
+///
+/// Pass the full period's quote breakdown from the same pinned snapshot. Even a single-quote
+/// day in a mixed period uses that period's valuation. Unpriced rows still count towards wins.
+/// Errors follow the Report reader's native retry policy.
+pub fn query_report_outcomes(
+    conn: &Connection,
+    filter: &ReportFilter,
+    period: &QuoteBreakdown,
+    daily: bool,
+) -> ReadResult<BTreeMap<i64, ReportOutcomes>> {
+    use crate::db::QuoteScope;
+    let _money = super::super::pin_money_read(conn);
+    const CTX: &str = "reports: daily outcomes";
+    let filter = ReportFilter {
+        rows: RowScope::Closed,
+        ..filter.clone()
+    };
+    let sources = read_sources_res(conn)?;
+    let meta = report_strategy_meta(conn, &filter).map_err(|e| read_fail_on(conn, CTX, e))?;
+    if daily {
+        crate::db::analytics::time_zone::install(conn, &filter.axis)
+            .map_err(|e| read_fail_on(conn, CTX, e))?;
+    }
+    with_valuation_fallback(conn, CTX, "reports: native daily outcomes", |attached| {
+        let mut days = BTreeMap::<i64, ReportOutcomes>::new();
+        for src in &sources {
+            let time = match filter.period_basis {
+                PeriodBasis::OpenDate => "buydate",
+                PeriodBasis::CloseDate => "closedate",
+            };
+            // The closed predicate cannot admit a row without a close column.
+            if !src.cols.contains("closedate") || !src.cols.contains(time) {
+                continue;
+            }
+            let (where_sql, params) = build_where(&filter, &src.cols, &meta);
+            let profit = profit_column(src).row_sql();
+            let (amount, joins) = match period.scope() {
+                QuoteScope::Single(currency) if src.cols.contains("profitbtc") => {
+                    let (quote, _) = crate::db::quote::trusted_quote_group("r", &src.cols);
+                    (
+                        format!(
+                            "CASE WHEN ({quote})={} AND typeof(r.profitbtc) IN ('integer','real') THEN ({profit}) END",
+                            currency.ordinal()
+                        ),
+                        String::new(),
+                    )
+                }
+                QuoteScope::Mixed if period.unified_usdt().is_some() => {
+                    crate::db::valuation::projection(
+                        filter.valuation,
+                        attached,
+                        "r",
+                        &src.cols,
+                        source_partition(src),
+                    )
+                    .map_or_else(
+                        || ("NULL".into(), String::new()),
+                        |projection| (projection.profit_usdt, projection.joins),
+                    )
+                }
+                _ => ("NULL".into(), String::new()),
+            };
+            // Keep the indexable time predicate from build_where. Only the grouping uses
+            // the display clock, including historical offset changes and short civil days.
+            let (bucket, grouping) = if daily {
+                (
+                    format!("mt_local_bucket(CAST(r.{time} AS INTEGER), 86400, r.core_uid)"),
+                    "GROUP BY day_start",
+                )
+            } else {
+                ("0".to_owned(), "")
+            };
+            let sql = format!(
+                "SELECT day_start, COALESCE(SUM(won), 0), COUNT(*), COUNT(pnl),
+                        COALESCE(SUM(MAX(pnl, 0.0)), 0.0), COALESCE(SUM(MAX(-pnl, 0.0)), 0.0)
+                 FROM (SELECT {bucket} AS day_start,
+                              ({profit}) > 0 AS won, {amount} AS pnl
+                       FROM {} r{joins}{where_sql})
+                 {grouping}",
+                src.table
+            );
+            let mut statement = conn.prepare(&sql)?;
+            let mut rows = statement.query(rusqlite::params_from_iter(&params))?;
+            while let Some(row) = rows.next()? {
+                let day = if daily { row.get(0)? } else { 0 };
+                days.entry(day).or_default().merge(ReportOutcomes {
+                    wins: row.get(1)?,
+                    closed: row.get(2)?,
+                    priced: row.get(3)?,
+                    gains: row.get(4)?,
+                    losses: row.get(5)?,
+                });
+            }
+        }
+        Ok(days)
+    })
+}
+
 /// SQL projecting the rec id the soft-delete protocol addresses a row by.
 ///
 /// `newrecid` is a real column only on the typed replica; a legacy source projects `0`, which

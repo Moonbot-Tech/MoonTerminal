@@ -21,6 +21,7 @@ use rust_i18n::t;
 
 /// The timer owns exactly one undo opportunity in this window.
 pub(super) enum Undo {
+    Library(session::SharedUndo),
     Reset(u64),
     Delete(Box<user::Removed>, bool),
     Cancel(KeptDraft),
@@ -154,6 +155,7 @@ impl Shell {
             return;
         }
         let done = match &undo {
+            Undo::Library(change) => change.submit(self, cx),
             Undo::Cancel(item) => session::restore(self, item, window, cx),
             Undo::Reset(generation) => self.undo_preset_reset(*generation, window, cx),
             Undo::Delete(removed, selected) => {
@@ -195,7 +197,7 @@ impl Shell {
         } else if matches!(undo, Undo::Cancel(_)) {
             // A newer record owns the slot. Keep the original Undo and its deadline.
             self.picker.notices.undo = Some(undo);
-        } else if matches!(undo, Undo::Delete(..)) {
+        } else if matches!(undo, Undo::Delete(..) | Undo::Library(_)) {
             self.picker.notices.undo = Some(undo);
             self.picker_notice(t!("presets.write_error").to_string(), cx);
         } else {
@@ -211,6 +213,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let undo_valid = match &self.picker.notices.undo {
+            Some(Undo::Library(change)) => change.current(&self.backend.read(cx).presets),
             Some(Undo::Reset(generation)) => self
                 .backend
                 .read(cx)

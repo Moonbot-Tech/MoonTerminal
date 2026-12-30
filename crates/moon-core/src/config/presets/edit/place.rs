@@ -319,7 +319,7 @@ impl EditView {
         names: &Names<'_>,
     ) -> Result<(BlockKind, String), Refusal> {
         let kind = match source {
-            Source::New(k) => *k,
+            Source::New(k) | Source::Library(k, _) => *k,
             Source::Existing(p) | Source::Copy(p) => {
                 path_for(&self.dock.center, p)?;
                 kind_of(p).ok_or(Refusal::UnknownBlock)?

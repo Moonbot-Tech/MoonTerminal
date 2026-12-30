@@ -275,6 +275,9 @@ impl PresetCx<'_, '_> {
                 self.skipped.extend(report.skipped);
             }
         }
+        self.shell.backend.update(self.app, |b, app| {
+            crate::panels::instance::own::slots::incoming(b, &self.group, id, sections, app)
+        });
         // Blocks follow the dock in the adapter order. The new group choices
         // are available only after both sections have been installed.
         if self.manual_applied && mode == PresetMode::Manual {
@@ -332,6 +335,29 @@ impl PresetCx<'_, '_> {
         );
         self.apply(mode, &id, &sections, true);
         self.apply_auto_groups(state, &id, others);
+    }
+
+    /// Apply only the current marked dock and its block layers after a deletion elsewhere.
+    /// A splitter drag or Lite edit can still be newer than the remembered preset.
+    fn prune_dock(&mut self, state: &PresetState, mode: PresetMode) {
+        let id = state.active(&self.group, mode);
+        let mut sections: Sections = GLUES
+            .iter()
+            .filter(|glue| {
+                matches!(
+                    glue.key(),
+                    "manual_dock" | "auto_dock" | "blocks" | "auto_blocks"
+                ) && included(glue.key(), mode, true)
+            })
+            .filter_map(|glue| glue.capture(self).map(|v| (glue.key().to_owned(), v)))
+            .collect();
+        if mode == PresetMode::Auto {
+            self.shell
+                .backend
+                .update(self.app, |b, _| b.presets.prune_auto_overrides());
+        }
+        state.library.prune(&mut sections);
+        self.apply_sections(mode, &id, &sections, true);
     }
 
     /// Auto dock events carry geometry and tab focus only. Restore local controls separately.
@@ -439,6 +465,7 @@ impl PresetCx<'_, '_> {
                     group.live_auto = std::mem::take(&mut live.live_auto);
                 }
             }
+            state.refresh_removed_blocks();
             b.presets = state;
             if !b.presets.pending_auto_apply {
                 b.preset_guards.deferred = None;
@@ -448,6 +475,9 @@ impl PresetCx<'_, '_> {
                     entry.pending_manual_apply && entry.active_manual == pending.id
                 })
             });
+            // Reset and Undo can replace the shared AUTO dock without applying any
+            // sections to its peers. Only the published state resolves their new slots.
+            crate::panels::instance::own::slots::republish(b, app);
             crate::problem_report::work::remember_settings(b, app);
             if switched || reset_filter {
                 b.report_revision.update(app, |_, cx| cx.notify());
@@ -867,6 +897,8 @@ impl Shell {
             || backend.presets.pending_first_apply.contains(&self.group)
         {
             self.apply_workspace_mode(next, window, cx);
+            self.backend
+                .update(cx, crate::panels::instance::own::slots::republish);
             return;
         }
         let previous = self.applied_workspace_mode.into();
@@ -904,6 +936,7 @@ impl Shell {
             mode == PresetMode::Auto && std::mem::take(&mut state.pending_auto_apply);
         let with_dock = pending_auto
             || pending_manual
+            || state.needs_prune(&group, mode)
             || first
                 && (mode == PresetMode::Manual
                     || (!state.auto_memory.contains_key(&id)
@@ -933,7 +966,10 @@ impl Shell {
         let pending_auto =
             self.applied_workspace_mode == WorkspaceMode::AutoTrading && state.pending_auto_apply;
         if self.first_preset_scheduled
-            || !(pending_auto || pending_manual || state.pending_first_apply.contains(&self.group))
+            || !(pending_auto
+                || pending_manual
+                || state.pending_first_apply.contains(&self.group)
+                || state.needs_prune(&self.group, self.applied_workspace_mode.into()))
         {
             return;
         }
@@ -959,6 +995,9 @@ impl Shell {
                 }
                 if state.pending_first_apply.remove(&ctx.group) || pending_manual || pending_auto {
                     ctx.restore_selection(&mut state, mode, true, pending_auto);
+                    ctx.publish(state);
+                } else if state.needs_prune(&ctx.group, mode) {
+                    ctx.prune_dock(&state, mode);
                     ctx.publish(state);
                 }
             });

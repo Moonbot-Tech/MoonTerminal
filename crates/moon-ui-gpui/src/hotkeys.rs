@@ -33,7 +33,7 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, KeystrokeEvent,
     Modifiers, ModifiersChangedEvent, Window,
 };
-use moon_app::manual_trading::ManualOrderTerms;
+use moon_app::manual_trading::{BuyCancelReport, ManualOrderTerms, PanicPress};
 use moon_core::config::{
     GestureSlot, HotkeysConfig, KeySlot, MouseGestureBinding, Placement, SHIFT_PERCENT,
     SPLIT_ORDER_PARTS,
@@ -44,6 +44,7 @@ use moon_core::session::CoreId;
 use moon_ui::{MoonHotkeyCapture, MoonHotkeyModifierWatch, MoonInputState};
 
 use crate::Backend;
+use crate::shell::own_button::Origin;
 
 /// Wake just the owning shell to install the next frame's mouse listener.
 pub(crate) struct ChartHoverLost(pub(crate) gpui::AnyWindowHandle);
@@ -1047,16 +1048,29 @@ const HOTKEYS_TRACE: &str = moon_core::diagnostics::HOTKEYS_TARGET;
 /// market: the press is refused and says why. One rule for both halves, so the key
 /// never buys one market while the pointer shows another.
 ///
-/// Returns whether the press was spent; the market entry always is, because every way it sends
-/// nothing is put on screen.
-pub fn new_long(
+/// A button is itself the click target. It can only request a market entry on its marked
+/// pane. A stale face returns false so its caller can show the refusal and repaint.
+pub(crate) fn new_long<'a>(
     backend: &Entity<Backend>,
     short: bool,
-    fallback: WindowTarget,
+    origin: impl Into<Origin<'a, WindowTarget>>,
     group: &str,
     window: &Window,
     cx: &mut App,
 ) -> bool {
+    let fallback = match origin.into() {
+        Origin::Key(target) => target,
+        Origin::Button(activation) => {
+            return backend.update(cx, |b, bcx| {
+                if !activation.current(b, bcx) {
+                    return false;
+                }
+                let target = activation.mark().map(|mark| mark.market.clone());
+                market_entry(b, bcx, target, Some(group), short);
+                true
+            });
+        }
+    };
     if crate::panels::place_in_hovered_book(backend, short, window, cx) {
         return true;
     }
@@ -1144,16 +1158,21 @@ fn with_hovered_chart(
 ///   performs only when the market has exactly one active sell order.
 ///
 /// Escape's own rule lives in [`escape_leaves_sells_zone`], which the same callers run first.
-pub fn pre_dispatch(
+/// A button shares the edit gate but supplies its own address even for Split.
+pub(crate) fn pre_dispatch<'a>(
     action: HotkeyAction,
-    is_held: bool,
+    origin: impl Into<Origin<'a, bool>>,
     backend: &Entity<Backend>,
     window: &Window,
     cx: &mut App,
 ) -> bool {
-    if crate::shell::editor::gate::spends(action, backend, window, cx)
-        || (is_held && action.suppress_on_repeat())
-    {
+    if crate::shell::editor::gate::spends(action, backend, window, cx) {
+        return true;
+    }
+    let Origin::Key(is_held) = origin.into() else {
+        return false;
+    };
+    if is_held && action.suppress_on_repeat() {
         return true;
     }
     match action {
@@ -1320,22 +1339,41 @@ fn lite_silences_drawing(b: &Backend, group: &str, action: HotkeyAction) -> bool
     !turns_off && Backend::hotkey_silenced(&b.layout, group, action)
 }
 
+/// Keys can resolve a pointer market independently of the window's whole-core address.
+pub(crate) struct KeyAim {
+    pub target: Option<(CoreId, String)>,
+    pub active_core: Option<CoreId>,
+}
+
 /// Execute a shared backend action against the caller's trading context.
 ///
-/// `target` is the market the press acts on ([`aimed_target`]) as `(core, market)`, and
-/// `active_core` is the calling window's active trading core. `group` owns size and exit hotkeys even when no core is live. `true`
+/// A button owns its visible shortcut and must still match its painted target. Keys keep
+/// the pointer aim and the hidden-control policy. `group` owns size and exit hotkeys. `true`
 /// means the action was handled and the caller should stop key propagation; for command-sending
 /// actions it does not guarantee remote success. Actions that require caller-level window,
 /// hovered-chart, group-revision, or application context return `false` for caller routing.
-pub fn apply(
+pub(crate) fn apply(
     action: HotkeyAction,
     b: &mut Backend,
     bcx: &mut Context<Backend>,
     group: &str,
-    target: Option<(CoreId, String)>,
-    active_core: Option<CoreId>,
+    origin: Origin<'_, KeyAim>,
 ) -> bool {
     use HotkeyAction as A;
+    let (target, active_core, button) = match origin {
+        Origin::Key(aim) => (aim.target, aim.active_core, None),
+        Origin::Button(activation) => {
+            if !activation.current(b, bcx) {
+                return false;
+            }
+            (
+                activation.mark().map(|mark| mark.market.clone()),
+                activation.core(),
+                Some(activation),
+            )
+        }
+    };
+    let key = button.is_none();
     #[cfg(test)]
     if action.addresses_market()
         && let Some(target) = &target
@@ -1346,7 +1384,7 @@ pub fn apply(
         // In silencing groups a hidden drawing picker consumes an arming key and does
         // nothing; see `lite_silences_drawing`.
         A::FigTool(_) | A::SwitchFigure | A::SellsToRect
-            if lite_silences_drawing(b, group, action) =>
+            if key && lite_silences_drawing(b, group, action) =>
         {
             true
         }
@@ -1367,12 +1405,16 @@ pub fn apply(
             true
         }
         A::SwitchFigure => {
-            // Cycle through tools and keep drawing mode enabled, matching Moonbot's switch-figure
-            // action. This action never exits drawing mode; the Cursor entry or the active-tool
-            // toggle does. Disarming first means the cycle starts from the tool the mode
-            // interrupted rather than from the `Channel` it forced.
+            // The key always cycles. A pressed custom button also offers a way out of
+            // drawing when the picker is hidden. The temporary sell zone and the cut tool are
+            // separate tools, so the cycle starts from the tool they stood over.
+            let stop = button.is_some_and(|face| face.pressed);
             b.end_tool_modes();
-            b.select_fig_tool(b.next_fig_tool());
+            if stop {
+                b.fig_draw_mode = false;
+            } else {
+                b.select_fig_tool(b.next_fig_tool());
+            }
             bcx.notify();
             true
         }
@@ -1394,7 +1436,7 @@ pub fn apply(
         // `fig_delete_or_cancel`.
         A::FigDelete => false,
         // A silenced key must not propagate to another binding.
-        A::OrderSize(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
+        A::OrderSize(_) if key && Backend::hotkey_silenced(&b.layout, group, action) => true,
         A::OrderSize(i) => {
             b.set_order_size_sel(group, i);
             b.order_size_rev = b.order_size_rev.wrapping_add(1);
@@ -1426,7 +1468,7 @@ pub fn apply(
             None => false,
         },
         // Lite: the sell-preset twin of the size gate above.
-        A::SellPreset(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
+        A::SellPreset(_) if key && Backend::hotkey_silenced(&b.layout, group, action) => true,
         A::SellPreset(i) => {
             if b.edit_group_exit(group, ClientSettingsEdit::SelectFixedSellSlot(i + 1)) {
                 b.order_size_rev = b.order_size_rev.wrapping_add(1);
@@ -1438,14 +1480,19 @@ pub fn apply(
         }
         A::CancelBuy => match target {
             Some((core, market)) => {
-                b.cancel_buy_orders(core, &market);
+                if b.cancel_buy_orders(core, &market) == 0 && !key {
+                    warn_send_failure(bcx);
+                }
                 true
             }
             None => false,
         },
         A::CancelAllBuys => match active_core {
             Some(core) => {
-                b.cancel_all_buys_for_core(core);
+                let report = b.cancel_all_buys_for_core(core);
+                if !key {
+                    show_cancellation_failures(report, bcx);
+                }
                 true
             }
             None => false,
@@ -1453,16 +1500,23 @@ pub fn apply(
         // Consumed even with no core online: the key is ours, and the summary line in the log
         // says that nothing went out.
         A::CancelAllBuysAllCores => {
-            b.cancel_all_buys_all_cores();
+            let report = b.cancel_all_buys_all_cores();
+            if !key {
+                show_cancellation_failures(report, bcx);
+            }
             true
         }
-        // The only debounce on the Panic Sell path: an impatient re-jab within the hotkey's
-        // debounce window is absorbed as a no-op. The direct chart-button path is deliberately
-        // unguarded because it is an explicit click on the labelled control.
+        // The market guard is shared. Only a placed button follows a moving chart mark.
         A::PanicSell => match target {
             Some((core, market)) => {
-                if b.panic_sell_hotkey(core, market) {
-                    bcx.notify();
+                let result = match button {
+                    None => b.panic_sell_hotkey(core, market),
+                    Some(activation) => activation.panic_press(b, core, market),
+                };
+                match result {
+                    PanicPress::Accepted => bcx.notify(),
+                    PanicPress::Refused if !key => warn_send_failure(bcx),
+                    PanicPress::Absorbed | PanicPress::Refused => {}
                 }
                 // Consumed rather than merely ignored, same as `pre_dispatch`: the key is ours
                 // even when the press itself was absorbed, and must not fall through.
@@ -1474,10 +1528,7 @@ pub fn apply(
             Some((core, market)) => {
                 if let Err(error) = b.session.market_sell_position(core, market) {
                     log::warn!("hotkey market sell position failed: {error}");
-                    warn_in_active_window(
-                        bcx,
-                        rust_i18n::t!("core_expert.svc_not_sent").to_string(),
-                    );
+                    warn_send_failure(bcx);
                 }
                 true
             }
@@ -1494,6 +1545,9 @@ pub fn apply(
                 };
                 if let Err(error) = b.session.join_sells(core, market, short) {
                     log::warn!("hotkey join sells failed: {error}");
+                    if !key {
+                        warn_send_failure(bcx);
+                    }
                 }
                 true
             }
@@ -1513,13 +1567,25 @@ pub fn apply(
             Some((core, market)) => {
                 if let Err(error) = b.session.split_order_for_market(core, market, parts) {
                     log::warn!("hotkey split order failed: {error}");
+                    if !key {
+                        warn_send_failure(bcx);
+                    }
                 }
                 true
             }
             None => false,
         },
         A::ShiftOrder { sell, up } => match target {
-            Some((core, market)) => shift_orders(b, core, &market, sell, up),
+            Some((core, market)) => match shift_orders(b, core, &market, sell, up) {
+                Ok(handled) => handled,
+                Err(error) => {
+                    log::warn!("hotkey shift orders failed: {error}");
+                    if !key {
+                        warn_send_failure(bcx);
+                    }
+                    true
+                }
+            },
             None => false,
         },
 
@@ -1822,6 +1888,29 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The receiving channel can close before the connection badge changes.
+fn warn_send_failure(cx: &mut App) {
+    warn_in_active_window(cx, rust_i18n::t!("core_expert.svc_not_sent").to_string());
+}
+
+/// Never call a rejected batch empty or imply that accepted markets were skipped.
+fn show_cancellation_failures(report: BuyCancelReport, cx: &mut App) {
+    match (report.accepted, report.attempted) {
+        (0, 0) => warn_in_active_window(cx, rust_i18n::t!("own_button.no_orders").to_string()),
+        (0, _) => warn_send_failure(cx),
+        (accepted, total) if accepted < total => warn_in_active_window(
+            cx,
+            rust_i18n::t!(
+                "own_button.partial_cancel",
+                accepted = accepted,
+                total = total
+            )
+            .to_string(),
+        ),
+        _ => {}
+    }
+}
+
 /// Show a warning toast in the window that holds the input — the one the key was pressed or the
 /// chart clicked in. The one copy of this step: the market-entry refusals and the chart's
 /// placement refusal both come through here.
@@ -1892,27 +1981,19 @@ pub(crate) fn sells_to_zone(b: &mut Backend, core: CoreId, market: &str, a: f64,
 /// That hands the selection to the core, and it does not draw the same line the chart's own drag
 /// does: a partially filled entry is still in its buy phase and moves here, while dragging its line
 /// refuses it. The core's phase is the authoritative answer, and matching Moonbot is the point.
-fn shift_orders(b: &mut Backend, core: CoreId, market: &str, sell: bool, up: bool) -> bool {
-    // Local pre-check so the ways this press can do nothing — no order of that phase, a market this
-    // core does not hold, a core that is not connected — are not all logged as a sent command;
-    // moonproto drops a candidate-less bulk move silently and tells nobody.
-    //
-    // It asks the SAME question the core's gate asks — `OrderWorkerStatus`, the authoritative
-    // lifecycle phase — rather than inferring one from the lines. A Buy line exists for an order's
-    // whole life, including long after the entry filled, so "the line is there" would answer yes on
-    // every market that ever bought.
-    let phase = if sell { "SellSet" } else { "BuySet" };
-    let has_phase = b.session.store().core(core).is_some_and(|data| {
-        data.orders
-            .iter()
-            .any(|order| order.market == market && order.status == phase)
-    });
-    if !has_phase {
+fn shift_orders(
+    b: &mut Backend,
+    core: CoreId,
+    market: &str,
+    sell: bool,
+    up: bool,
+) -> anyhow::Result<bool> {
+    if let Err(phase) = shift_phase(b, core, market, sell) {
         log::warn!(
             "hotkey shift orders: {} market={market} has no order in {phase}, nothing sent",
             moon_core::feed::core_label(core),
         );
-        return false;
+        return Ok(false);
     }
     let percent = if up { SHIFT_PERCENT } else { -SHIFT_PERCENT };
     log::info!(
@@ -1920,11 +2001,28 @@ fn shift_orders(b: &mut Backend, core: CoreId, market: &str, sell: bool, up: boo
         moon_core::feed::core_label(core),
         if sell { "sell" } else { "buy" },
     );
-    if let Err(error) = b
-        .session
-        .shift_orders_percent(core, market.to_string(), sell, percent)
-    {
-        log::warn!("hotkey shift orders failed: {error}");
-    }
-    true
+    b.session
+        .shift_orders_percent(core, market.to_string(), sell, percent)?;
+    Ok(true)
+}
+
+/// Check the core's lifecycle phase for the key and the button. A Buy line alone
+/// outlives the entry, and the core silently drops a move without any candidates.
+pub(crate) fn shift_phase(
+    b: &Backend,
+    core: CoreId,
+    market: &str,
+    sell: bool,
+) -> Result<(), &'static str> {
+    let phase = if sell { "SellSet" } else { "BuySet" };
+    b.session
+        .store()
+        .core(core)
+        .is_some_and(|data| {
+            data.orders
+                .iter()
+                .any(|order| order.market == market && order.status == phase)
+        })
+        .then_some(())
+        .ok_or(phase)
 }

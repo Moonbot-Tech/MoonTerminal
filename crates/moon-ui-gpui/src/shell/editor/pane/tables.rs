@@ -78,7 +78,7 @@ fn core_cover(pick: &TableCores) -> Option<Kind> {
 }
 
 /// Include unavailable saved picks until explicitly cleared. UIDs, not display order, name cores.
-fn cores(form: &mut Form<'_>, current: TableCores) {
+pub(super) fn cores(form: &mut Form<'_>, current: TableCores) {
     let b = form.editor.backend.read(form.cx);
     let mut servers: Vec<_> = b
         .config
@@ -153,7 +153,16 @@ fn cores(form: &mut Form<'_>, current: TableCores) {
                         .on_click(move |_, w, cx| {
                             w.blur();
                             form::update(&editor, &name, cx, |e, n, cx| {
-                                edit(e, n, |t| choose_core(t, &key), cx)
+                                if kind_of(n) == Some(BlockKind::Tile) {
+                                    super::own_form::edit_tile(
+                                        e,
+                                        n,
+                                        |t| choose_core(&mut t.cores, &key),
+                                        cx,
+                                    )
+                                } else {
+                                    edit(e, n, |t| choose_core(&mut t.cores, &key), cx)
+                                }
                             });
                         }),
                 )),
@@ -162,12 +171,12 @@ fn cores(form: &mut Form<'_>, current: TableCores) {
 }
 
 /// A second press deselects a single core. Clearing the last pick restores All.
-fn choose_core(t: &mut TableBlock, key: &TableCores) {
+fn choose_core(cores: &mut TableCores, key: &TableCores) {
     let TableCores::Uids(picks) = key else {
-        t.cores = key.clone();
+        *cores = key.clone();
         return;
     };
-    let mut ids = match &t.cores {
+    let mut ids = match cores {
         TableCores::Uids(v) => v.iter().copied().collect(),
         _ => HashSet::new(),
     };
@@ -177,7 +186,7 @@ fn choose_core(t: &mut TableBlock, key: &TableCores) {
         }
     }
     if let Some(selected) = TableCores::from_selection(&ids) {
-        t.cores = selected;
+        *cores = selected;
     }
 }
 

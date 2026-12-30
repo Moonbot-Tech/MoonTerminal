@@ -606,8 +606,10 @@ fn manual_strategy_hotkey_wakes_the_toolbar_only_for_a_resolved_slot() {
                     b,
                     bcx,
                     &group,
-                    None,
-                    Some(1)
+                    super::Origin::Key(super::KeyAim {
+                        target: None,
+                        active_core: Some(1)
+                    })
                 ));
                 assert_eq!(b.manual().manual_strat_active(1), Some(1));
                 assert_ne!(b.order_size_rev, before);
@@ -617,8 +619,10 @@ fn manual_strategy_hotkey_wakes_the_toolbar_only_for_a_resolved_slot() {
                     b,
                     bcx,
                     &group,
-                    None,
-                    Some(1)
+                    super::Origin::Key(super::KeyAim {
+                        target: None,
+                        active_core: Some(1)
+                    })
                 ));
                 assert_eq!(b.order_size_rev, current);
             })

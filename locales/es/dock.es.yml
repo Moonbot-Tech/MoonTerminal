@@ -127,3 +127,6 @@ dock.btc_mini.empty: "No hay %{coin} en los núcleos conectados"
 dock.btc_mini.ticks: "Ticks 2 h"
 dock.btc_mini.reference: "trazos — precio hace 24 h"
 dock.detects_strip.crowd: "multitud"
+
+dock.tab.tile: "Mosaico"
+dock.tab.button: "Botón"

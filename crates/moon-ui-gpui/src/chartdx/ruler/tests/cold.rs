@@ -1,36 +1,155 @@
 //! Cold-process coverage for dictionary lookups that previously overflowed default test stacks.
 
-use std::process::Command;
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+};
 
-/// Removing a locale guard from a previously crashing test must fail even when another test
-/// already warmed the dictionary in this process. Each child runs exactly one test with the
-/// default Rust test-thread stack and its own uninitialized translation backend.
+/// Run each lookup in a fresh process with a default test stack. Limit simultaneous
+/// launches and report every failure in list order, regardless of completion order.
 #[test]
 fn localized_tests_initialize_on_default_stacks() {
     let binary = std::env::current_exe().expect("terminal test binary");
-    for test in COLD_LOOKUPS {
-        let output = Command::new(&binary)
-            .args([test, "--exact", "--nocapture", "--include-ignored"])
-            .env_remove("RUST_MIN_STACK")
-            .output()
-            .expect("spawn cold locale test");
-        assert!(
-            output.status.success(),
-            "{test} failed on a cold default stack: {}\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
-            "{test} must remain an exact test target, not an empty successful run",
-        );
-    }
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(BTreeMap::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&test) = COLD_LOOKUPS.get(index) else {
+                        break;
+                    };
+                    if let Err(error) = run_cold_test(&binary, test) {
+                        failures.lock().unwrap().insert(index, error);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures.into_values().collect::<Vec<_>>().join("\n\n")
+    );
+}
+
+/// Keep a failed launch, panic or empty exact match local to the responsible test.
+fn run_cold_test(binary: &Path, test: &str) -> Result<(), String> {
+    let output = Command::new(binary)
+        .args([test, "--exact", "--nocapture", "--include-ignored"])
+        .env_remove("RUST_MIN_STACK")
+        // Let fixture launchers allocate their own PID-specific profiles.
+        .env_remove("MOON_TEST_DATA_ROOT")
+        .output()
+        .map_err(|error| format!("{test} failed to start: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let reason = if !output.status.success() {
+        format!("failed on a cold default stack: {}", output.status)
+    } else if !stdout.contains("1 passed;") {
+        "must remain an exact test target, not an empty successful run".to_owned()
+    } else {
+        return Ok(());
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(format!("{test} {reason}\n{stdout}\n{stderr}"))
 }
 
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "shell::editor::session::tests::own::appearance::deleting_a_shared_button_preserves_the_peer_look",
+    "shell::editor::session::tests::own::appearance::own_button_preview_follows_the_draft_through_undo_and_redo",
+    "shell::editor::session::tests::own::appearance::one_library_button_keeps_two_presets_looks_separate",
+    "panels::tile::cache::tests::updates::visibility::minimizing_releases_the_queued_query_until_restore",
+    "panels::tile::cache::tests::updates::visibility::only_visible_peers_determine_calendar_demand",
+    "panels::tile::cache::tests::updates::a_new_commit_marks_last_total_until_the_refresh_completes",
+    "panels::tile::cache::tests::updates::switching_to_a_line_explains_the_wait_for_daily_data",
+    "panels::tile::cache::tests::updates::a_returning_tab_starts_with_the_last_figure_marked_updating",
+    "panels::tile::tests::live::owner_exclusions_do_not_make_complete_balance_tiles_partial",
+    "shell::own_button::tests::blocks::lifecycle::tab_then_held_space_places_one_order_without_toggling_live",
+    "shell::own_button::tests::blocks::lifecycle::release_on_a_disabled_face_warns_and_an_applied_toggle_is_quiet",
+    "shell::own_button::tests::blocks::appearance::collapsed_button_tooltip_explains_how_to_enable_it",
+    "shell::own_button::tests::blocks::selection::peers::reset_restores_the_peer_size_for_the_next_order",
+    "shell::own_button::tests::blocks::selection::peers::dock_reset_restores_the_peer_size_for_the_next_order",
+    "shell::own_button::tests::blocks::selection::peers::undo_removes_the_peer_size_before_the_next_order",
+    "shell::editor::session::tests::own_live::button_preview_uses_only_charts_in_the_draft",
+    "shell::own_button::action::tests::all_twelve_slot_labels_are_distinct_and_fit_the_preferred_face",
+    "shell::lite_popup::presets::tests::labels::import_describes_all_custom_definitions_without_claiming_captions",
+    "shell::lite_popup::presets::tests::labels::one_custom_placement_has_no_plural_suffix_on_the_number",
+    "shell::lite_popup::presets::tests::labels::one_excluded_spend_uses_a_count_label",
+    "shell::lite_popup::presets::tests::labels::shared_notices_keep_slavic_counts_outside_case_endings",
+    "shell::lite_popup::presets::tests::labels::tile_names_match_across_the_dock_creation_and_notices",
+    "shell::editor::tests::screen::own::library::keyboard_places_new_and_linked_cards_inside_the_editor_lock",
+    "shell::editor::tests::screen::own::library::wrapped_labels_clear_the_delete_control_and_keep_separate_rows",
+    "shell::editor::tests::screen::own::library::wide_library_uses_the_same_three_columns_for_all_cards",
+    "shell::editor::tests::screen::own::library::action_menu_scrolls_independently_of_the_caption_and_swatches",
+    "shell::editor::tests::screen::own::library::split_choice_and_caption_follow_the_settings_preview",
+    "problem_report::covers::leak_tests::own_style::own_hover_and_keyboard_focus_survive_the_clip",
+    "problem_report::covers::leak_tests::own_style::disabled_own_button_draws_the_full_muted_ink",
+    "problem_report::covers::leak_tests::own_style::colored_own_buttons_are_tinted_at_rest",
+    "panels::tile::face::tests::wide_tile_separates_the_unit_and_caps_its_plot",
+    "shell::own_button::tests::blocks::appearance::minimum_button_keeps_the_order_direction_and_reach_separate",
+    "shell::own_button::tests::blocks::lifecycle::an_open_panic_tooltip_tracks_the_next_direction_without_pointer_motion",
+    "shell::own_button::tests::commands::long_custom_label_and_the_real_command_are_both_recoverable",
+    "panels::tile::face::tests::open_amount_tooltip_replaces_the_old_amount_with_the_gap",
+    "panels::instance::twin_label::tests::shared_captions_distinguish_own_tabs_by_period_and_button_style",
+    "shell::editor::session::tests::own::storage::done_drops_only_the_last_placement_of_a_saved_unassigned_button",
+    "shell::editor::session::tests::own::storage::done_after_editing_a_v1_extension_reopens_the_definition_and_history",
+    "shell::editor::session::tests::own::storage::deleting_a_shared_button_keeps_another_windows_live_lite_edit",
+    "panels::tile::face::tests::a_clipped_library_card_neither_starts_nor_keeps_a_reader",
+    "panels::tile::face::tests::live_and_report_explain_the_same_partial_explicit_scope",
+    "panels::tile::face::tests::open_pnl_refreshes_on_the_orders_table_publication",
+    "shell::own_button::tests::blocks::lifecycle::covered_button_invalidates_its_tab_when_the_mark_changes",
+    "shell::own_button::tests::blocks::lifecycle::preview_explains_the_missing_orders_before_the_editor_lock",
+    "shell::own_button::tests::blocks::selection::identical_lite_limits_drop_the_old_slot_before_an_immediate_order",
+    "shell::own_button::tests::blocks::selection::native_tab_close_retires_a_size_and_a_sell_in_both_modes",
+    "shell::own_button::tests::blocks::selection::late_group_in_a_read_only_profile_bounds_both_controls",
+    "shell::own_button::tests::commands::panic_button_keeps_its_direction_after_the_snapshot_reverts",
+    "shell::own_button::tests::blocks::lifecycle::space_after_a_pointer_order_only_toggles_live",
+    "shell::own_button::tests::blocks::lifecycle::repainted_size_and_side_cannot_replace_the_mouse_down_command",
+    "shell::own_button::tests::blocks::lifecycle::panic_burst_stays_with_the_button_when_the_mark_moves",
+    "shell::own_button::tests::blocks::lifecycle::another_click_before_the_toggle_repaints_is_quiet",
+    "shell::own_button::tests::failures::visible_drawing_button_can_enter_and_leave_a_silenced_mode",
+    "shell::own_button::tests::blocks::commands::dock_commands_send_to_the_coin_core_or_fleet_named_by_the_painted_face",
+    "shell::own_button::tests::blocks::commands::dock_size_sell_and_drawing_buttons_update_their_live_owners",
+    "shell::own_button::tests::blocks::commands::dock_navigation_and_capture_use_the_second_marked_chart",
+    "shell::own_button::tests::blocks::commands::dock_launchers_open_the_named_windows",
+    "shell::own_button::tests::blocks::lifecycle::another_editor_cannot_redirect_a_pressed_button_or_leave_a_deleted_hit_live",
+    "shell::own_button::tests::blocks::lifecycle::an_edited_window_sends_nothing_from_a_docked_button",
+    "shell::own_button::tests::blocks::lifecycle::the_dock_repaints_on_an_order_chart_mark_and_active_core_change",
+    "shell::own_button::tests::blocks::selection::new_long_keeps_the_clicked_own_size_through_restart_preset_and_mode_changes",
+    "shell::own_button::tests::a_catalogue_publication_replaces_the_fallback_on_the_same_market",
+    "shell::editor::tests::screen::own::removing_an_unassigned_button_leaves_no_library_card",
+    "problem_report::covers::leak_tests::editor::own::measured_tile_amounts_and_coverage_are_rendered_and_redacted",
+    "panels::tile::face::tests::clock_is_shared_and_notifies_only_for_changed_displayed_readings",
+    "shell::editor::session::tests::own::kept_draft_and_second_preset_can_both_publish_the_same_button",
+    "shell::editor::session::tests::own::open_windows_rebase_shared_edits_and_last_done_can_be_undone",
+    "shell::editor::session::tests::own::boot_keeps_unavailable_placements_and_allows_replacing_a_lost_file",
+    "shell::editor::session::tests::own::shared_undo_cannot_delete_an_addition_that_another_preset_has_placed",
+    "shell::editor::session::tests::own::one_notice_reverts_shared_deletion_private_edit_and_addition",
+    "shell::editor::session::tests::own_live::b5_survives_restart_preset_and_mode_changes_before_lite_clamps",
+    "panels::tile::face::tests::minimum_tile_keeps_its_caption_amount_and_reason_on_the_same_rows",
+    "shell::editor::session::tests::own_live::slot_visibility_follows_the_real_tab_and_the_published_definition",
+    "shell::editor::session::tests::own_live::a_live_button_requires_the_same_library_entry_at_click_time",
+    "problem_report::covers::leak_tests::editor::own::own_captions_are_covered_on_the_scene_and_selected_form",
+    "shell::editor::tests::screen::own::own_cards_and_button_fields_fit_the_minimum_window",
+    "shell::editor::tests::screen::own::all_tile_figures_rebind_in_each_language_without_changing_their_placement",
+    "shell::editor::tests::screen::own::editing_button_cards_never_dispatches_and_only_the_library_cross_deletes_everywhere",
+    "shell::editor::session::tests::own_base::own_cards_create_their_real_panels",
+    "shell::editor::session::tests::own::shared_button_changes_are_private_until_done_and_reversible_afterwards",
+    "shell::editor::session::tests::own::global_deletion_and_notice_undo_restore_the_same_placements",
+    "shell::lite_popup::presets::tests::session::staged_card_import_preserves_selection_and_explains_the_transfer",
     "analytics::tuner::ticks::tapes::download::tests::status_bar_download_window_uses_the_common_minimum_and_opening_size",
     "chart_tabs::tests::pointer_target::window_look::workspace_look_never_arms_a_preview_arrival",
     "chart_tabs::tests::pointer_target::window_look::workspace_look_restyles_the_held_arrival_without_restarting_it",
@@ -274,6 +393,36 @@ const COLD_LOOKUPS: &[&str] = &[
     "chart_tabs::tests::pointer_target::keys_in_a_detached_window_follow_the_same_rule",
     "chart_tabs::tests::pointer_target::multiple::regression::trading::cancel_all_buys_respects_the_window_scope",
     "chart_tabs::tests::pointer_target::the_books_panel_shows_the_chart_the_pointer_rested_on",
+    "panels::tile::tests::reports::the_default_report_and_the_tile_request_the_same_rows",
+    "shell::own_button::action::tests::every_dispatch_action_has_a_localized_button_or_an_explicit_exclusion",
+    "shell::own_button::action::tests::toggles_read_the_existing_backend_without_sending_a_command",
+    "backend::lite::tests::own_slots_are_sparse_and_only_extend_the_installed_group",
+    "shell::own_button::tests::commands::caption_clicks_remain_independent_of_the_shared_guard",
+    "shell::own_button::tests::commands::market_buttons_and_keys_queue_the_same_market_commands",
+    "shell::own_button::tests::commands::order_slots_and_drawing_modes_match_keys_without_unmuting_hidden_keys",
+    "shell::own_button::tests::commands::panic_key_and_button_share_the_burst_in_both_directions",
+    "shell::own_button::tests::commands::panic_tracks_order_lines_and_debounces_across_both_inputs",
+    "shell::own_button::tests::commands::whole_core_and_fleet_use_the_addresses_on_their_faces",
+    "shell::own_button::tests::destinations::changing_the_markets_on_one_strip_invalidates_painted_orders",
+    "shell::own_button::tests::destinations::crossing_a_chart_does_not_redirect_entry_split_cancel_or_capture",
+    "shell::own_button::tests::destinations::detached_panel_uses_owner_mark_and_trade_core_and_obeys_both_locks",
+    "shell::own_button::tests::destinations::launchers_open_their_actual_singleton_once",
+    "shell::own_button::tests::destinations::navigation_reaches_the_marked_strip_of_the_owner",
+    "shell::own_button::tests::existing_keys_keep_their_repeat_and_editor_policy",
+    "shell::own_button::tests::destinations::detached_chart_shortcut_keeps_its_own_core",
+    "shell::own_button::tests::failures::both_entry_tooltips_match_the_private_size_on_the_wire",
+    "shell::own_button::tests::failures::changing_order_settings_cannot_block_an_exit_or_cancel",
+    "shell::own_button::tests::failures::fleet_cancels_the_cores_online_at_click_time",
+    "shell::own_button::tests::failures::refused_commands_warn_only_on_the_button_path_and_allow_panic_retry",
+    "shell::own_button::tests::faces_name_the_real_recipient_and_explain_missing_targets",
+    "shell::own_button::tests::refusals::auto_overview_never_borrows_a_core_for_slots_or_bulk_cancel",
+    "shell::own_button::tests::refusals::an_unresolved_venue_refuses_both_entry_paths",
+    "shell::own_button::tests::refusals::changed_library_action_and_edited_owner_send_nothing",
+    "shell::own_button::tests::refusals::key_preview_replaces_the_split_count_and_invalidates_the_old_action",
+    "shell::own_button::tests::refusals::offline_and_missing_cores_never_reach_the_queue",
+    "shell::own_button::tests::refusals::order_dependent_actions_require_the_same_eligible_side",
+    "shell::own_button::tests::refusals::sell_slots_cannot_claim_a_strategy_owned_exit",
+    "shell::own_button::tests::refusals::size_exit_core_and_split_changes_refuse_the_previous_face",
     "shell::presets::tests::detached::a_panel_closed_under_another_preset_is_back_in_its_own",
     "shell::presets::tests::detached::a_detached_panels_place_survives_a_restart",
     "shell::presets::tests::detached::a_first_detach_over_a_mismatched_dock_keeps_the_slot",

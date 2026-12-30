@@ -11,6 +11,85 @@ use super::super::{Action, active_name};
 
 const GROUP: &str = "UNIT_01";
 
+/// A library import publishes both files without changing the open preset or borrowing a local id.
+#[test]
+fn staged_card_import_preserves_selection_and_explains_the_transfer() {
+    use moon_core::config::presets::{
+        Area, Draft, EditOp,
+        ids::BlockKind,
+        library::{Button, Library, OwnBlock},
+    };
+    run(
+        concat!(
+            module_path!(),
+            "::staged_card_import_preserves_selection_and_explains_the_transfer"
+        ),
+        |t| {
+            let mut source = Library::default();
+            let foreign = source
+                .add(OwnBlock::Button(Button {
+                    label: Some("Caption".into()),
+                    ..Default::default()
+                }))
+                .unwrap();
+            let mut preset = user::snapshot("Imported", PresetMode::Auto, Sections::new()).unwrap();
+            let mut draft = Draft::open(
+                preset.clone(),
+                &[],
+                37,
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
+            draft
+                .apply_in(
+                    &source,
+                    EditOp::Link(BlockKind::Button, foreign),
+                    Area {
+                        size: [1094., 606.],
+                        gap: 8.,
+                    },
+                    |_| None,
+                )
+                .unwrap();
+            draft.sections().merge_into(&mut preset.sections).unwrap();
+            let path = moon_core::config::paths::user_presets_dir().join("share.json");
+            user::export_with_library(&path, &preset, &source).unwrap();
+            let (p, widened) = user::read_import(&path).unwrap();
+            let before = t.act(|s, _, c| {
+                let before = s.backend.read(c).presets.active(GROUP, PresetMode::Manual);
+                s.register_import(p, widened, c);
+                assert!(s.backend.read(c).presets.users.is_empty());
+                before
+            });
+            t.backend
+                .update(&mut t.cx, |b, _| b.finish_pending_persistence());
+            t.settle();
+            t.with_shell(|s, _, c| {
+                let state = &s.backend.read(c).presets;
+                assert_eq!(state.active(GROUP, PresetMode::Manual), before);
+                assert!(s.lite_settings_open);
+                assert_eq!(state.users.len(), 1);
+                assert!(state.library.get(foreign).is_none());
+                let local = state.library.entries().next().unwrap();
+                assert_eq!(local.block, *source.get(foreign).unwrap());
+                assert_eq!(state.library_uses(local.id, None), 1);
+                assert_eq!(
+                    *state.library,
+                    Library::load(&moon_core::config::paths::blocks_path())
+                );
+                let text = s.picker.notices.info.as_deref().unwrap();
+                assert!(
+                    text.contains("AUTO")
+                        && text.contains("Custom blocks · 1")
+                        && !text.to_lowercase().contains("caption"),
+                    "{text}"
+                );
+            });
+        },
+    );
+}
+
 /// A real window over synthetic markets, with an empty private catalogue.
 fn run(test: &str, check: fn(&mut Terminal)) {
     fixtures::in_own_data_dir(test, || {

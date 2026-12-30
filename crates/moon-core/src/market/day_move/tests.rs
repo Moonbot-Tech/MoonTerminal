@@ -30,6 +30,62 @@ fn moved(bars: &[(i64, f64, f64)], price: f64) -> Option<DayMove> {
     scan.finish(price)
 }
 
+/// The same tape can rise over an hour and fall over a day. A range cannot tell the two apart.
+#[test]
+fn signed_windows_use_the_screener_price_and_the_full_requested_history() {
+    use crate::config::LabelWindow::{H1, H3, H24};
+    let changes = |window, bars: &[(i64, f64, f64)]| {
+        let (mut scan, limit) = DayScan::for_window(NOW, window).unwrap();
+        for &(closed, low, high) in bars.iter().skip(bars.len().saturating_sub(limit)) {
+            scan.bar(closed, low, high);
+        }
+        scan.finish(99.).map(|value| value.change_pct)
+    };
+    let bars = day(&[120., 111., 88., 99.]);
+    let screener = moved(&bars, 99.).unwrap();
+    assert!(screener.change_pct < 0.);
+    assert_eq!(
+        changes(H24, &bars).unwrap().to_bits(),
+        screener.change_pct.to_bits()
+    );
+    let hour = changes(H1, &bars).unwrap();
+    let three = changes(H3, &bars).unwrap();
+    assert!(three > hour && hour > 0.);
+    assert_eq!(changes(H1, &bars[bars.len() - 11..]), None);
+    assert_eq!(changes(H3, &bars[bars.len() - 35..]), None);
+    assert_eq!(changes(H24, &bars[bars.len() - 240..]), None);
+
+    let negative = day(&[112., 100.]);
+    assert!(changes(H3, &negative).unwrap() < 0.);
+    assert_eq!(
+        changes(H24, &negative).unwrap().to_bits(),
+        moved(&negative, 99.).unwrap().change_pct.to_bits()
+    );
+}
+
+/// Use the price just before a missing opening bar, never a later bar from a shorter window.
+#[test]
+fn an_hourly_gap_accepts_at_most_one_bar_of_previous_history() {
+    use crate::config::LabelWindow::{H1, H3};
+    for window in [H1, H3] {
+        let start = NOW - window.millis();
+        let change = |age, covering| {
+            let (mut scan, limit) = DayScan::for_window(NOW, window).unwrap();
+            assert!(limit >= (window.millis() / BAR_MS) as usize + 2);
+            scan.bar(start - age, 99., 101.);
+            if covering {
+                scan.bar(start + BAR_MS / 2, 79., 81.);
+            }
+            scan.bar(start + BAR_MS * 2, 100., 110.);
+            scan.finish(120.).map(|value| value.change_pct)
+        };
+        assert_eq!(change(0, false), Some(20.));
+        assert_eq!(change(BAR_MS, false), Some(20.));
+        assert_eq!(change(BAR_MS + 1, false), None);
+        assert_eq!(change(0, true), Some(50.));
+    }
+}
+
 /// Swapping two arms, or measuring the trip from the start alone, puts a coin that came back under an
 /// arrow that says it left.
 #[test]

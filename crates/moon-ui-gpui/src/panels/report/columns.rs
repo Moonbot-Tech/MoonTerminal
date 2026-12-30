@@ -589,7 +589,7 @@ fn report_chart_history(
 ///
 /// Returns:
 ///     Catalog-verified market, or `None` while the selected core cannot resolve it.
-pub(super) fn resolve_market(b: &Backend, core: u64, coin: &str) -> Option<String> {
+pub(in crate::panels) fn resolve_market(b: &Backend, core: u64, coin: &str) -> Option<String> {
     let quote = b
         .config
         .servers

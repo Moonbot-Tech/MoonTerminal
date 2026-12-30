@@ -127,3 +127,6 @@ dock.btc_mini.empty: "%{coin} нет на подключённых ядрах"
 dock.btc_mini.ticks: "тики за 2 ч"
 dock.btc_mini.reference: "пунктир — цена 24 ч назад"
 dock.detects_strip.crowd: "толпа"
+
+dock.tab.tile: "Плитка"
+dock.tab.button: "Кнопка"

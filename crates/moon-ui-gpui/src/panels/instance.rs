@@ -3,9 +3,11 @@
 use std::{cell::Cell, rc::Rc};
 
 pub(crate) mod live;
+pub(crate) mod own;
 pub(crate) mod twin_label;
 use gpui::{AnyElement, App, SharedString, WeakEntity, Window};
 use moon_core::config::presets::ids::{BlockKind, is_copy, kind_of};
+use moon_core::config::presets::library::OwnBlock;
 use moon_core::config::presets::sections::blocks::BlockEntry;
 use moon_ui::{DockArea, MoonBackgroundPolicy, PanelState, PanelView};
 
@@ -42,6 +44,7 @@ pub(crate) fn keep_preview_task(preview: bool, task: gpui::Task<()>) -> Option<g
 #[derive(Clone, Debug)]
 pub(crate) struct Snapshot {
     pub entry: Rc<BlockEntry>,
+    pub own: Option<Rc<OwnBlock>>,
     pub visible: Rc<Cell<bool>>,
 }
 
@@ -58,7 +61,13 @@ pub(crate) struct BlockCx {
 pub(crate) fn editor_header(name: &str, bare: bool, choice: Option<bool>) -> bool {
     match kind_of(name) {
         Some(BlockKind::Chart | BlockKind::DetectsStrip) => false,
-        kind => choice.unwrap_or(!bare && kind != Some(BlockKind::BtcMini)),
+        kind => choice.unwrap_or(
+            !bare
+                && !matches!(
+                    kind,
+                    Some(BlockKind::BtcMini | BlockKind::Tile | BlockKind::Button)
+                ),
+        ),
     }
 }
 
@@ -76,6 +85,22 @@ pub(crate) fn live_header(b: &crate::Backend, group: &str, name: &str) -> bool {
 }
 
 impl BlockCx {
+    /// Resolve a live link at use time. A draft can mask a live definition by deleting it.
+    pub(crate) fn own<'a>(&'a self, b: &'a crate::Backend) -> Option<&'a OwnBlock> {
+        let expected = kind_of(&self.name)?;
+        let own = if let Some(snapshot) = &self.preview {
+            snapshot.own.as_deref()?
+        } else {
+            if !b.editor_chart_layout(&self.group) {
+                return None;
+            }
+            b.presets
+                .library
+                .get(b.block(&self.group, &self.name)?.library_id()?)?
+        };
+        (own.kind() == expected).then_some(own)
+    }
+
     /// A title-only entry is meaningful even without table or chart settings.
     pub(crate) fn dock_header(&self, b: &crate::Backend) -> bool {
         if let Some(snapshot) = &self.preview {

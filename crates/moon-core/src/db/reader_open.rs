@@ -137,6 +137,25 @@ pub(in crate::db) fn attach_databases(conn: &Connection, attach: AttachSet) -> R
 /// Returns:
 ///     Tuned report connection whose descriptors are held under the reader budget.
 pub fn open_reader_with(attach: AttachSet) -> ReadResult<ReportReader> {
+    open_budgeted(attach, || {
+        reader_budget::acquire_with_cancellation(
+            reader_budget::READER_WAIT,
+            &read_cancel::current_is_cancelled,
+        )
+    })
+}
+
+/// A tile waits in its own queue. Leave the last Report permit free and retry later
+/// when other readers are busy, applying the same recovery and valuation checks.
+pub fn open_tile_reader() -> ReadResult<ReportReader> {
+    open_budgeted(AttachSet::ALL, reader_budget::try_spare)
+}
+
+/// A permit acquired between the two recovery checks protects the entire connection lifetime.
+fn open_budgeted(
+    attach: AttachSet,
+    acquire: impl FnOnce() -> reader_budget::AcquireOutcome,
+) -> ReadResult<ReportReader> {
     let path = paths::reports_db_path();
     report_recovery::ensure_read_access().map_err(|error| {
         ReadFail::failed(
@@ -151,9 +170,7 @@ pub fn open_reader_with(attach: AttachSet) -> ReadResult<ReportReader> {
     if read_cancel::current_is_cancelled() {
         return Err(read_fail::superseded_read(FailCode::None));
     }
-    let permit = match reader_budget::acquire_with_cancellation(reader_budget::READER_WAIT, &|| {
-        read_cancel::current_is_cancelled()
-    }) {
+    let permit = match acquire() {
         reader_budget::AcquireOutcome::Permit(permit) => permit,
         reader_budget::AcquireOutcome::Cancelled => {
             return Err(read_fail::superseded_read(FailCode::None));
