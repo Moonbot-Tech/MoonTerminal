@@ -3,7 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use moon_core::config::{
-    self, AppConfig, DetectViewFile, LiteCfg, WindowLayout, paths,
+    self, DetectViewFile, LiteCfg, WindowLayout, paths,
     presets::{PresetId, Sections, sections::lite::LiteSectionPayload, user},
 };
 use serde_json::json;
@@ -67,29 +67,30 @@ fn add_preset(
         .unwrap()
 }
 
-/// Persist the real group choice and the complete workspace in the private test profile.
-fn save(t: &mut Terminal) {
+/// Save the workspace and serialize only the groups. A full config save uses the OS keyring.
+fn save(t: &mut Terminal) -> Vec<u8> {
     assert!(paths::has_data_dir_override());
-    t.backend.update(&mut t.cx, |b, _| {
+    let groups = t.backend.update(&mut t.cx, |b, _| {
         b.finish_pending_persistence();
         assert!(b.config.servers.iter().all(|server| server.synthetic));
-        b.config.save().unwrap();
         config::write_file_atomic(
             &paths::blocks_path(),
             b.presets.library.to_json().unwrap().as_bytes(),
             "test blocks",
         )
         .unwrap();
+        serde_json::to_vec(&b.config.groups).unwrap()
     });
     copies::profile::save(t);
+    assert!(!paths::servers_path().exists());
+    groups
 }
 
-/// Read the saved groups and preset files before constructing a new Backend. Only
-/// synthetic sessions are installed, regardless of the connection file representation.
-fn restart() -> Terminal {
+/// Restore the saved group choices into fresh synthetic sessions before preset startup.
+fn restart(groups: &[u8]) -> Terminal {
     assert!(paths::has_data_dir_override());
     let mut cfg = fixtures::app_config(3);
-    cfg.groups = AppConfig::load(None, false).unwrap().groups;
+    cfg.groups = serde_json::from_slice(groups).unwrap();
     cfg.charts_split_by_core = false;
     for server in &mut cfg.servers {
         server.synthetic = true;
@@ -331,8 +332,8 @@ fn late_group_in_a_read_only_profile_bounds_both_controls() {
     );
 }
 
-/// Choose B5 once by mouse. Neither startup, preset installation nor a mode
-/// change may shrink the next live order while that fifth slot is still present.
+/// A single B5 click must size the next order across restart, preset and mode changes
+/// until a preset removes the fifth slot.
 #[test]
 fn new_long_keeps_the_clicked_own_size_through_restart_preset_and_mode_changes() {
     terminal(
@@ -364,8 +365,8 @@ fn new_long_keeps_the_clicked_own_size_through_restart_preset_and_mode_changes()
             assert!(take_sent_core_commands().is_empty());
             t.settle();
             long_order(t, 1);
-            save(t);
-            let mut fresh = restart();
+            let groups = save(t);
+            let mut fresh = restart(&groups);
             long_order(&mut fresh, 1);
             fresh.choose(&next);
             long_order(&mut fresh, 1);

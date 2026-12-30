@@ -384,11 +384,11 @@ impl ReportPanel {
         cx.notify();
     }
 
-    /// Record a generation for the next visible render.
+    /// Measure the remaining throttle on the same clock that wakes the next visible render.
     pub(super) fn requery_on_generation(&mut self, cx: &mut Context<Self>) {
         let since = self
             .last_query_start
-            .map(|t| t.elapsed())
+            .map(|t| cx.background_executor().now().saturating_duration_since(t))
             .unwrap_or(GENERATION_QUERY_INTERVAL);
         match self.generation_refresh.observe(since) {
             GenerationRefreshPlan::Idle => {}
@@ -424,7 +424,7 @@ impl ReportPanel {
         cx.notify();
     }
 
-    /// Start a pending read from a visible body render.
+    /// Start a pending read from a visible body render and anchor the generation throttle.
     pub(super) fn schedule_requery(&mut self, cx: &mut Context<Self>) {
         if self.query_inflight {
             return;
@@ -442,7 +442,7 @@ impl ReportPanel {
         self.generation_refresh.query_started();
         self.query_inflight = true;
         self.query_seq = self.query_seq.wrapping_add(1);
-        self.last_query_start = Some(std::time::Instant::now());
+        self.last_query_start = Some(cx.background_executor().now());
         // Keep stale rows while a refresh is in flight to avoid flicker. A
         // completed `NotReady` or `Failed` result discards them through `LoadState`.
         self.data.begin();
