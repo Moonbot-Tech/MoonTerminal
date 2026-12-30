@@ -890,28 +890,12 @@ impl AnalyticsView {
                     risk,
                     screen_entry,
                 };
-                // The floor holds over the set the search scored: the deals the strategies as
-                // they stand leave open, or place nearer the price than the trade did, are cut
-                // from it first.
-                let (
-                    Suggested {
-                        result,
-                        candidate,
-                        searched,
-                    },
-                    checks,
-                    lost,
-                ) = run(&fields, &params, &handle);
-                let result = result.and_then(|found| {
-                    sample_floor(
-                        sample_n
-                            .saturating_sub(found.stats.left_open)
-                            .saturating_sub(found.stats.nearer_corridor),
-                    )
-                        .map(|()| found)
-                });
-                // A candidate is laid over В1 only beside a result the sample may be searched for.
-                let candidate = candidate.filter(|_| !matches!(result, Err(SearchMiss::TooFew { .. })));
+                let (found, checks, lost) = run(&fields, &params, &handle);
+                let Suggested {
+                    result,
+                    candidate,
+                    searched,
+                } = found.over_floor(sample_n);
                 (result, candidate, searched, checks, lost)
             },
             move |this, (result, candidate, searched, checks, lost), cx| {

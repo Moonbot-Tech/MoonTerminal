@@ -34,10 +34,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use super::super::load::{ArchivedLines, replay_row};
+use super::super::load::replay_row;
 use super::super::state::{DealKey, DealRow, RowAddress, TapeStatus};
-use moon_core::db::order_traces::read_many;
-use moon_core::db::tuner::ticks::Deal;
+use moon_core::db::tuner::ticks::{Deal, replay};
 use moon_core::market::ReplayAddress;
 use moon_core::market::trade_replay::venue_caps::TickValue;
 use moon_core::market::trade_replay::worker::{self, TradeReplayRequest};
@@ -946,7 +945,9 @@ fn serve_cluster(
         let core = row.deal.core_uid;
         let uid = row.deal.report_uid;
         let replayed_at = Instant::now();
-        let lines = archived_lines_of(&row.deal);
+        let lines = replay::archived_lines([&row.deal])
+            .remove(&key)
+            .unwrap_or_default();
         let report_hook_depth = row.deal.hook_depth_pct;
         let model = super::super::model_cfg::current();
         let sample = super::super::signature::SamplePolicy::current();
@@ -1090,17 +1091,6 @@ fn fetch_identity(key: DealKey) -> u64 {
     let mut hash = DefaultHasher::new();
     ("ticks", key).hash(&mut hash);
     hash.finish() | 1
-}
-
-/// The archived lines of one deal.
-fn archived_lines_of(deal: &Deal) -> ArchivedLines {
-    if deal.report_uid == 0 {
-        return ArchivedLines::default();
-    }
-    read_many(deal.core_uid, &[deal.report_uid])
-        .ok()
-        .and_then(|entries| entries.get(&deal.report_uid).map(ArchivedLines::of))
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -1,11 +1,12 @@
+moon-ai/src/mcp/searches/fields.rs | !knobs.iter().any(|before|before.key==knob.key),"{} is named twice",field.name | Strategy field key of the live schema.
+moon-ai/src/mcp/searches/fields.rs | "{kind} has no field {}",field.name | Strategy kind and field key returned to the MCP caller.
+moon-ai/src/mcp/searches/fields.rs | "{} is no number, switch or choice that changes the result",field.name | Strategy field key of the live schema.
+moon-ai/src/mcp/searches/fields.rs | "{} is a switch or a choice and takes no range",field.name | Strategy field key of the live schema.
+moon-ai/src/mcp/entry_exit.rs | "{}: the model has no entry of {kind}, only of MoonShot; name exit fields, or use backtest_search",field.name | Strategy field key and kind returned to the MCP caller.
 moon-ai/src/mcp/backtest/plan.rs | !names.contains(&variant.name),"two variants are called \"{}\"",variant.name | Backtest validation returned to the MCP caller.
 moon-ai/src/mcp/backtest/plan.rs | "strategy \"{}\" is of kind {}, which acts on what no tape holds",head.name,head.kind | Backtest strategy validation returned to the MCP caller.
 moon-ai/src/mcp/backtest/plan.rs | asked.contains(&id),"variant \"{}\" changes strategy {id}, which is not in the run",variant.name | Backtest variant validation returned to the MCP caller.
 moon-ai/src/mcp/backtest/plan.rs | out.insert(id,fields).is_none(),"variant \"{}\" names strategy {id} twice",variant.name | Backtest variant validation returned to the MCP caller.
-moon-ai/src/mcp/backtest/search.rs | "{} is named twice",field.name | Strategy field key of the live schema.
-moon-ai/src/mcp/backtest/search.rs | "{kind} has no field {}",field.name | Strategy kind and field key returned to the MCP caller.
-moon-ai/src/mcp/backtest/search.rs | "{} is no number, switch or choice that changes a run",field.name | Strategy field key of the live schema.
-moon-ai/src/mcp/backtest/search.rs | "{} is a switch or a choice and takes no range",field.name | Strategy field key of the live schema.
 moon-ai/src/mcp/http.rs | "missing {name}" | Required HTTP parameter key.
 moon-ai/src/mcp/knowledge.rs | i>=group_fields||item["available"]==true,"MoonDoc tab contains an unavailable or ambiguous para | MoonDoc field identifier.
 moon-ai/src/mcp/local/stdio.rs | "usage: {} mcp-stdio [--socket PATH]",program.name | Standalone CLI program name.

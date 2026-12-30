@@ -1004,6 +1004,7 @@ const SERDE_READERS: &[&str] = &[
     super::backtest::RUN,
     super::backtest::READ,
     super::backtest::SEARCH,
+    super::entry_exit::SEARCH,
     super::sets::LIST,
     super::sets::EDIT,
     super::sets::CUT,
@@ -1076,6 +1077,7 @@ fn tool(
                     | super::book_observation::TOOL
                     | super::backtest::RUN
                     | super::backtest::SEARCH
+                    | super::entry_exit::SEARCH
                     | reports::FILTER_SEARCH
                     | super::searches::STOP
             ),
@@ -1596,6 +1598,8 @@ fn build_catalog() -> Vec<Tool> {
             tool(name, description, properties, required, true)
         }),
     );
+    let (name, description, properties, required) = super::entry_exit::schema(&core);
+    tools.push(tool(name, description, properties, required, true));
     let sets = super::sets::schemas(&core, &offset);
     tools.extend(
         sets.map(|(name, description, properties, required, read_only)| {
