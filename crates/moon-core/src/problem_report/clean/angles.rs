@@ -20,11 +20,18 @@ fn strategy_prefix(prefix: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("strategy"))
 }
 
-/// Standalone numeric values and known market spellings are public outside strategy slots.
-fn public(name: &str, known: &Known) -> bool {
-    if name.parse::<f64>().is_ok_and(f64::is_finite) {
-        return true;
-    }
+/// Match a whole wire field so a longer label cannot grant its value the same exemption.
+fn worker_id(prefix: &str) -> bool {
+    matches!(
+        prefix
+            .strip_suffix('=')
+            .and_then(|s| s.rsplit(|c| !word(c)).next()),
+        Some("OrderID" | "CorrelationTag" | "WorkerTag")
+    )
+}
+
+/// Known market spellings are public outside strategy and worker id slots.
+fn market(name: &str, known: &Known) -> bool {
     let symbol = name.to_ascii_uppercase();
     let pair = crate::symbol::parse::split_market(&symbol, crate::symbol::Exchange::Unknown);
     known.coins.contains(&symbol)
@@ -77,7 +84,7 @@ fn explicit_name<'a>(tail: &'a str, known: &Known) -> &'a str {
     &segment[..end]
 }
 
-/// Hide through the line ending if the core stopped writing before the closing bracket.
+/// Protect wire ids from later name lookups and mask even truncated strategy names.
 pub(super) fn hide(record: &mut Record, source: Source, known: &Known, core: Option<u64>) {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| fixed(&format!("^{PLACEHOLDER}")));
     record.edit(|text, out| {
@@ -91,8 +98,10 @@ pub(super) fn hide(record: &mut Record, source: Source, known: &Known, core: Opt
                 out.hide(start..start + "<Short>".len(), "<Short>");
                 continue;
             }
-            let explicit = strategy_prefix(&text[..start]);
-            if (!explicit && (source == Source::Own || tail.starts_with("< ")))
+            let prefix = &text[..start];
+            let explicit = strategy_prefix(prefix);
+            let id = source != Source::Own && worker_id(prefix);
+            if (!explicit && !id && (source == Source::Own || tail.starts_with("< ")))
                 || MARKER.is_match(tail)
             {
                 continue;
@@ -111,11 +120,17 @@ pub(super) fn hide(record: &mut Record, source: Source, known: &Known, core: Opt
                 .split(['<', '\r', '\n'])
                 .next()
                 .unwrap_or_default();
-            if segment
-                .split_once('>')
-                .is_some_and(|(first, _)| public(first, known))
-            {
-                continue;
+            if let Some((value, _)) = segment.split_once('>') {
+                let number = value.parse::<f64>().is_ok_and(f64::is_finite);
+                if id && (number || value == "not assigned") {
+                    // A real strategy can share the sentinel's spelling. Keep this occurrence
+                    // out of the dictionary pass so it cannot reserve a strategy number.
+                    out.hide(from..from + value.len(), value);
+                    continue;
+                }
+                if !id && (number || market(value, known)) {
+                    continue;
+                }
             }
             let end = known.strategy_end(segment).or_else(|| bare_end(segment));
             let name = &segment[..end.unwrap_or(segment.len())];
