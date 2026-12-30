@@ -38,7 +38,7 @@ pub(super) fn deleted_strategy_row(
         .border_color(moon_alpha(p.border, 0.0))
         .cursor_pointer()
         .child(covered_name(
-            Alias::Strategy(id),
+            Alias::Strategy(core, id),
             div().flex_1().min_w_0().truncate().child(
                 MoonText::new(name.to_string())
                     .mono(true)
@@ -188,7 +188,7 @@ pub(super) fn strategy_row(
         .border_color(moon_alpha(p.border, 0.0))
         .cursor_pointer()
         .child(covered_name(
-            Alias::Strategy(id),
+            Alias::Strategy(core, id),
             div()
                 .flex_1()
                 .min_w_0()

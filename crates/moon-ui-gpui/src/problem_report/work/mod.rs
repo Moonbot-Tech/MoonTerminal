@@ -65,8 +65,9 @@ impl Snapshot {
     }
 }
 
-/// Defer to the end of the event so the initiating panel and its root are readable.
-pub fn begin(press: Press, cx: &mut App) -> Work {
+/// Defer until the initiating root is readable. A status click can report a
+/// previously active trade, but its physical caller still gets the first turn.
+pub fn begin(press: Press, caller: Option<gpui::AnyWindowHandle>, cx: &mut App) -> Work {
     let (commands, recv) = mpsc::channel();
     let (send, updates) = updates();
     cx.defer(move |cx| {
@@ -76,7 +77,8 @@ pub fn begin(press: Press, cx: &mut App) -> Work {
         };
         let front = press.from;
         let pressed = press.pressed;
-        let (windows, snapshot) = collect_press(press, &backend, fps, cx);
+        let (mut windows, snapshot) = collect_press(press, &backend, fps, cx);
+        windows.sort_by_key(|w| Some(w.handle) != caller);
         let ui = ui::Ui::new(backend, snapshot.history_seed(), cx);
         let failed = send.clone();
         let launch = std::thread::Builder::new()
@@ -88,6 +90,7 @@ pub fn begin(press: Press, cx: &mut App) -> Work {
                     "opened from {}",
                     entry(&snapshot.input.origin)
                 );
+                let ready = send.clone();
                 serve(
                     snapshot,
                     &ui,
@@ -97,7 +100,15 @@ pub fn begin(press: Press, cx: &mut App) -> Work {
                         ui.read(|local, cx| history::capture(local.backend.read(cx), cx))?;
                         ui.history.current()
                     },
-                    |at| shots::capture_all(&ui, windows, pressed, at),
+                    |at| {
+                        let mut shots = shots::capture_all(&ui, windows, pressed, at, || {
+                            let _ = ready.send(Update::Captured);
+                        });
+                        // Keep the original incident's default attachment.
+                        let subject = front.map(|w| Shot(w.window_id().as_u64()));
+                        shots.sort_by_key(|s| Some(s.offer.shot) != subject);
+                        shots
+                    },
                     |known, shot| shots::retake(&ui, front, known, shot),
                 );
             });

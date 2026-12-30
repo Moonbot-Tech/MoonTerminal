@@ -29,6 +29,7 @@ mod tests;
 pub enum Source {
     Own,
     Core,
+    CoreUid(u64),
 }
 
 impl From<super::logs::Source> for Source {
@@ -36,7 +37,7 @@ impl From<super::logs::Source> for Source {
     fn from(source: super::logs::Source) -> Self {
         match source {
             super::logs::Source::Terminal => Self::Own,
-            super::logs::Source::Core(_) => Self::Core,
+            super::logs::Source::Core(uid) => Self::CoreUid(uid),
         }
     }
 }
@@ -48,15 +49,57 @@ pub struct Cleaned {
     pub dropped: usize,
 }
 
+/// A raw id can occur on several cores. Keep unqualified references only while unambiguous.
+#[derive(Default)]
+struct StrategyNumbers {
+    count: usize,
+    by_id: HashMap<u64, HashMap<Option<u64>, usize>>,
+}
+
 /// Keep historical identities and the strongest classification reached by each name.
 /// The private spellings must never appear in debug output.
 #[derive(Clone, Default)]
 pub struct MaskHistory {
     removed: Arc<Mutex<HashMap<u64, usize>>>,
     strong: Arc<Mutex<HashSet<String>>>,
+    strategies: Arc<Mutex<StrategyNumbers>>,
 }
 
 impl MaskHistory {
+    /// Carry session privacy decisions forward, but start each report's strategy list at one.
+    pub fn for_report(&self) -> Self {
+        Self {
+            strategies: Default::default(),
+            ..self.clone()
+        }
+    }
+
+    /// Assign numbers on first use. Zero denotes a manual order. An unscoped log
+    /// can borrow the sole known number, but must never choose between two cores.
+    pub fn strategy_number(&self, core: Option<u64>, id: u64) -> Option<usize> {
+        if id == 0 {
+            return None;
+        }
+        let mut numbers = self.strategies.lock().unwrap_or_else(|e| e.into_inner());
+        let StrategyNumbers { count, by_id } = &mut *numbers;
+        let scopes = by_id.entry(id).or_default();
+        if core.is_none() && !scopes.is_empty() {
+            return if scopes.len() == 1 {
+                scopes.values().next().copied()
+            } else {
+                None
+            };
+        }
+        if let Some(number) = scopes.remove(&None) {
+            scopes.insert(core, number);
+            return Some(number);
+        }
+        Some(*scopes.entry(core).or_insert_with(|| {
+            *count += 1;
+            *count
+        }))
+    }
+
     /// Number a removed core only when a record actually refers to it.
     fn removed_alias(&self, uid: u64) -> String {
         let mut gone = self.removed.lock().unwrap_or_else(|e| e.into_inner());
@@ -65,7 +108,7 @@ impl MaskHistory {
     }
 }
 
-/// Holds sensitive literal patterns and stable numbers for cores missing from the snapshot.
+/// Holds sensitive literal patterns and stable core and strategy numbers.
 pub struct Cleaner {
     known: Known,
     secrets: secrets::Patterns,
@@ -92,7 +135,7 @@ impl Cleaner {
         Self::with_history(values, MaskHistory::default())
     }
 
-    /// Share historical core numbers and strong private names across independently compiled dictionaries.
+    /// Keep strategy numbers, historical core numbers and private names across dictionary refreshes.
     pub fn with_history(
         mut values: KnownValues,
         history: MaskHistory,
@@ -190,12 +233,24 @@ impl Cleaner {
         prose: bool,
     ) -> Option<String> {
         secrets::hide(&mut record, &self.secrets);
-        self.labels(&mut record);
+        let source_core = match source {
+            Some(Source::CoreUid(uid)) => Some(uid),
+            _ => None,
+        };
+        let core = self.labels(&mut record, source_core, prose);
         if !code {
-            angles::hide(&mut record, source.unwrap_or(Source::Own), &self.known);
+            angles::hide(
+                &mut record,
+                source.unwrap_or(Source::Own),
+                &self.known,
+                core,
+            );
         }
-        let slots = self.known.hide(&mut record, code);
-        self.fields(&mut record, &slots);
+        let slots = self.known.hide(&mut record, code, core);
+        self.fields(&mut record, &slots, core, prose);
+        if source.is_some() {
+            self.command_strategies(&mut record, core);
+        }
         shapes::hide(&mut record, &self.known, code, prose);
         let suspect = !code && leftovers::hide(&mut record);
         (!suspect || source.is_none()).then(|| record.finish())
@@ -207,5 +262,36 @@ impl Cleaner {
             return format!("{CORE_WORD} ?");
         };
         self.known.core_alias(Some(uid))
+    }
+
+    /// Render attached order and trade identities through the same map as log names.
+    pub(super) fn strategy(&self, uid: u64, id: u64) -> String {
+        self.known.strategy_alias(Some((uid, id)))
+    }
+
+    /// A number copied from a plate into prose is already an alias. Numeric
+    /// log fields and complete typed labels always identify a wire strategy.
+    fn strategy_label(&self, core: Option<u64>, digits: &str, prose: bool) -> String {
+        let number = digits
+            .parse::<u64>()
+            .ok()
+            .and_then(|id| {
+                if prose && id != 0 {
+                    let number = usize::try_from(id).ok()?;
+                    let assigned = self
+                        .known
+                        .history
+                        .strategies
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .count;
+                    if number <= assigned {
+                        return Some(number);
+                    }
+                }
+                self.known.label_number(core, id)
+            })
+            .map_or_else(|| "?".to_owned(), |n| n.to_string());
+        format!("{} {number}", vocabulary::STRATEGY_LABEL)
     }
 }

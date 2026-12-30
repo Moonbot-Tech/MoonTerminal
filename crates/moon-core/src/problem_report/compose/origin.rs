@@ -45,13 +45,13 @@ fn order_fields(lines: &mut Vec<String>, order: &Order) {
     ));
 }
 
-/// A numeric strategy id is safe even when its private name is a common word.
-fn strategy(order: &Order) -> String {
+/// Use the same short number as the picture even when the name is a common word.
+fn strategy(order: &Order, cleaner: &Cleaner) -> String {
     key(
         "стратегия",
         order
             .strategy
-            .map_or_else(|| UNKNOWN.into(), |id| format!("Стратегия {id}")),
+            .map_or_else(|| UNKNOWN.into(), |id| cleaner.strategy(order.uid, id)),
     )
 }
 
@@ -168,7 +168,7 @@ pub(super) fn render(
             order_fields(&mut lines, order);
             lines.push(key("цена", number(price.filter(|v| v.is_finite()), "")));
             lines.push(key("размер", "<сумма>"));
-            lines.push(strategy(order));
+            lines.push(strategy(order, cleaner));
             match state {
                 Some(OrderState::Entry { phase, percent }) => {
                     lines.push(key("фаза", *phase));
@@ -208,7 +208,7 @@ pub(super) fn render(
                 closed.push_str(&format!(", часы ядра {offset:+} с к UTC"));
             }
             lines.push(key("закрыта", closed));
-            lines.push(strategy(&trade.order));
+            lines.push(strategy(&trade.order, cleaner));
             if let Origin::Deal { display: d, .. } = &input.origin {
                 lines.push(key("на экране", quote(cleaner, d.screen.as_deref())));
                 for (k, v) in [

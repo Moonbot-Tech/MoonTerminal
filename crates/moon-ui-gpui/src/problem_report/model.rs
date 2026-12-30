@@ -70,7 +70,7 @@ pub enum NoPicture {
     OldSystem,
     /// Device pixels cannot carry a verifiable stamp at this zoom.
     SmallScale,
-    /// No native image was obtained in the shared acquisition budget.
+    /// The window or the full set ran out of acquisition time.
     #[cfg(any(windows, target_os = "macos", test))]
     OutOfTime,
     /// The compositor only returned unmarked or earlier frames.
@@ -135,6 +135,8 @@ pub struct CoreName {
 
 /// Answers of the background work, in any order.
 pub enum Update {
+    /// The editor can open while the worker collects the remaining clients.
+    Captured,
     /// Core numbers, once per press.
     Cores(Vec<CoreName>),
     /// Inventory and authoritative selection at opening, on retake and after losing an attachment.

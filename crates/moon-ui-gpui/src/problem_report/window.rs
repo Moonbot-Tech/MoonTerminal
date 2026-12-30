@@ -120,7 +120,42 @@ fn place(
     }
 }
 
-/// Start gathering before opening the window so it cannot cover its own subject.
+/// Keep small clients drawing while the report opens. Prefer the normal
+/// anchor on ties and stay above the same status bar on a crowded display.
+fn avoid_occlusion(
+    work: Bounds<Pixels>,
+    preferred: Bounds<Pixels>,
+    clients: &[Bounds<Pixels>],
+) -> Bounds<Pixels> {
+    let mut best = preferred;
+    let mut fewest = usize::MAX;
+    for y in [preferred.top(), work.top() + px(6.)] {
+        for x in [
+            preferred.left(),
+            work.left(),
+            work.right() - preferred.size.width,
+        ] {
+            let candidate = Bounds {
+                origin: point(x, y),
+                ..preferred
+            };
+            let hidden = clients
+                .iter()
+                .filter(|client| candidate.intersect(client) == **client)
+                .count();
+            if hidden == 0 {
+                return candidate;
+            }
+            if hidden < fewest {
+                best = candidate;
+                fewest = hidden;
+            }
+        }
+    }
+    best
+}
+
+/// Only registered clients are captured, independently of the editor's position.
 pub(crate) fn open(press: Press, window: &mut Window, cx: &mut App) {
     open_local(press, None, window, cx);
 }
@@ -179,7 +214,7 @@ fn open_local(
             at,
             local_fault,
             automatic,
-            super::work::begin(press.clone(), cx),
+            super::work::begin(press.clone(), Some(window.window_handle()), cx),
         );
         draft.source = Some(press);
         draft.frozen = frozen;
@@ -200,6 +235,18 @@ fn open_local(
         watchdog::send_report,
         open_native,
     );
+}
+
+/// A first validated capture can end the opening wait before the worker has
+/// produced any selectable offers. Keep later updates queued for the editor.
+fn ready_to_open(draft: &mut Draft) -> bool {
+    while let Some(update) = draft.receive() {
+        if matches!(update, super::model::Update::Captured) {
+            return true;
+        }
+        draft.update(update);
+    }
+    draft.offered || draft.failed
 }
 
 /// Keep the same guard lifecycle for a reused editor and a new native window.
@@ -260,15 +307,8 @@ fn show(
                 .deadline
                 .is_some_and(|end| std::time::Instant::now() < end)
         }) {
-            {
-                let mut state = session.borrow_mut();
-                let d = &mut state.draft;
-                while let Some(update) = d.receive() {
-                    d.update(update);
-                }
-                if d.offered || d.failed {
-                    break;
-                }
+            if ready_to_open(&mut session.borrow_mut().draft) {
+                break;
             }
             cx.background_executor()
                 .timer(Duration::from_millis(10))
@@ -291,6 +331,26 @@ fn show(
                 zoom,
                 desired,
             );
+            let bounds = if !session.borrow().draft.automatic && !session.borrow().draft.offered {
+                let clients = cx
+                    .windows()
+                    .into_iter()
+                    .filter_map(|handle| {
+                        handle
+                            .update(cx, |_, w, cx| {
+                                (windowing::window_display_id(w, cx) == display
+                                    && windowing::minimized_state(w) != Some(true))
+                                .then(|| w.bounds().intersect(&area))
+                            })
+                            .ok()
+                            .flatten()
+                    })
+                    .filter(|b| !b.is_empty())
+                    .collect::<Vec<_>>();
+                avoid_occlusion(area, bounds, &clients)
+            } else {
+                bounds
+            };
             let opened = create(session, bounds, owner, display, cx);
             let slot = cx.global_mut::<Slot>();
             slot.opening = false;
@@ -329,6 +389,12 @@ fn open_native(
     );
     opts.display_id = display;
     opts.is_resizable = false;
+    // Keep the native surface composited so AppKit need not suspend a covered
+    // client's display link. The MoonUI root still paints the full opaque ground.
+    #[cfg(target_os = "macos")]
+    {
+        opts.window_background = WindowBackgroundAppearance::Transparent;
+    }
     cx.open_window(opts, move |window, cx| {
         #[cfg(windows)]
         windowing::configure_dwm_window(window);
@@ -451,7 +517,7 @@ impl Report {
             .filter(|h| cx.windows().contains(h))
             .or_else(|| front::fallback(cx));
         let fresh = restart(&self.session.borrow().draft, retry, from, |press| {
-            super::work::begin(press, cx)
+            super::work::begin(press, from, cx)
         });
         if let Some((_, number)) = receipt {
             fresh.pin(Some(number));

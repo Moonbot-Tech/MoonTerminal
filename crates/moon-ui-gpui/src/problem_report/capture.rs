@@ -1,4 +1,4 @@
-//! A click owns one serial worker. Only the native pixel acquisition has a deadline.
+//! Each serial capture bounds foreground handoffs and native reads. Encoding runs afterwards.
 
 use image::RgbImage;
 use std::{
@@ -15,7 +15,8 @@ use crate::panels::chart::shot::win::own::capture_own_window;
 #[cfg(target_os = "macos")]
 pub use crate::panels::chart::shot::client_request;
 
-pub(super) const BUDGET: Duration = Duration::from_millis(250);
+pub(super) const SET_LIMIT: Duration = Duration::from_secs(4);
+const WINDOW_LIMIT: Duration = Duration::from_secs(1);
 
 /// Accept only a nonblank picture whose stamp is covered by the caller's frame union.
 fn verify(mut image: RgbImage, scale: f32, covered: &impl Fn(u32) -> bool) -> Option<RgbImage> {
@@ -26,28 +27,24 @@ fn verify(mut image: RgbImage, scale: f32, covered: &impl Fn(u32) -> bool) -> Op
     Some(image)
 }
 
-/// Split only the wait for paint and retries. A native acquisition already in
-/// flight is still judged against the shared deadline of the original press.
+/// A client gets its own paint and acquisition interval, capped by the whole set.
 #[derive(Clone, Copy)]
 struct Turn {
-    pressed: Instant,
-    retry_until: Instant,
+    armed: Instant,
+    end: Instant,
 }
 
 impl Turn {
-    /// An already requested still can arrive after this client's retry turn.
-    fn reply_left(self, now: Instant) -> Duration {
-        (self.pressed + BUDGET).saturating_duration_since(now)
+    /// Never spend the next client's time waiting for this one's reply.
+    fn left(self, now: Instant) -> Duration {
+        self.end.saturating_duration_since(now)
     }
 
-    /// An early success leaves its unused time to the remaining clients.
-    fn share(pressed: Instant, now: Instant, remaining: usize) -> Self {
-        let end = pressed + BUDGET;
-        let count = u32::try_from(remaining).unwrap_or(u32::MAX).max(1);
-        let retry_until = now.min(end) + end.saturating_duration_since(now) / count;
+    /// Use the UI's arm time even if the worker woke up later.
+    fn new(pressed: Instant, armed: Instant) -> Self {
         Self {
-            pressed,
-            retry_until,
+            armed,
+            end: (armed + WINDOW_LIMIT).min(pressed + SET_LIMIT),
         }
     }
 }
@@ -58,19 +55,28 @@ pub struct Job {
     turn: Turn,
 }
 
-/// Read a lazy sequence of window requests on one worker. Return each result to the UI
-/// immediately, so that window's guard can be consumed before obtaining the next request.
+/// A replacement draft can start before the old reader finishes. Wait only
+/// on the worker, within this press's ceiling, before arming any new client.
 pub fn pictures<T, R>(
     pressed: Instant,
-    mut requests: impl ExactSizeIterator<Item = T>,
+    requests: impl Iterator<Item = (Instant, T)>,
     mut read: impl FnMut(&mut Job, &T) -> R,
-    mut finish: impl FnMut(T, R),
+    mut finish: impl FnMut(T, R, Instant),
 ) -> Result<(), super::covers::Refusal> {
-    let mut job = Job::start(pressed).ok_or(super::covers::Refusal::Busy)?;
-    while let Some(request) = requests.next() {
-        job.turn = Turn::share(pressed, Instant::now(), requests.len() + 1);
+    let mut job = loop {
+        if let Some(job) = Job::start(pressed) {
+            break job;
+        }
+        let left = (pressed + SET_LIMIT).saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(super::covers::Refusal::Busy);
+        }
+        std::thread::sleep(Duration::from_millis(5).min(left));
+    };
+    for (armed, request) in requests {
+        job.turn = Turn::new(pressed, armed);
         let image = read(&mut job, &request);
-        finish(request, image);
+        finish(request, image, job.turn.end);
     }
     Ok(())
 }
@@ -90,11 +96,12 @@ impl Job {
         static ACTIVE: Mutex<()> = Mutex::new(());
         Some(Self {
             _reader: lease(&ACTIVE)?,
-            turn: Turn::share(pressed, pressed, 1),
+            turn: Turn::new(pressed, pressed),
         })
     }
 
-    /// Give the newly painted client one composition before the first print.
+    /// PrintWindow is synchronous and cannot be cancelled. A late print can only
+    /// deliver to its own dropped receiver, never to the next window's guard.
     #[cfg(windows)]
     pub(crate) fn picture(
         &mut self,
@@ -102,16 +109,36 @@ impl Job {
         scale: f32,
         frames: &FrameNumbers,
     ) -> Result<RawShot, NoPicture> {
-        let mut first = true;
+        let turn = self.turn;
+        let (request, requests) = std::sync::mpsc::channel();
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("report-print".into())
+            .spawn(move || {
+                let mut first = true;
+                while requests.recv().is_ok() {
+                    if std::mem::take(&mut first) {
+                        // SAFETY: the compositor fence takes no pointers or application locks.
+                        let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+                    }
+                    if turn.left(Instant::now()).is_zero() {
+                        break;
+                    }
+                    let result = capture_own_window(HWND(handle as *mut _))
+                        .map_err(|_| NoPicture::NotReadable);
+                    if send.send(result).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| NoPicture::NotReadable)?;
         capture(
-            self.turn,
+            turn,
             frames,
             || {
-                if std::mem::take(&mut first) {
-                    // SAFETY: the compositor fence takes no pointers or application locks.
-                    let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
-                }
-                capture_own_window(HWND(handle as *mut _)).map_err(|_| NoPicture::NotReadable)
+                request.send(()).map_err(|_| NoPicture::NotReadable)?;
+                recv.recv_timeout(turn.left(Instant::now()))
+                    .map_err(|_| NoPicture::OutOfTime)?
             },
             |dib| {
                 #[cfg(test)]
@@ -121,7 +148,7 @@ impl Job {
         )
     }
 
-    /// Judge the still by its timestamp and bound the subsequent AppKit copy separately.
+    /// The ScreenCaptureKit still and the AppKit copy share the armed client's deadline.
     #[cfg(target_os = "macos")]
     pub(crate) fn picture(
         &mut self,
@@ -136,13 +163,13 @@ impl Job {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 request(sender);
                 let (at, pixels) = receiver
-                    .recv_timeout(self.turn.reply_left(Instant::now()))
+                    .recv_timeout(self.turn.left(Instant::now()))
                     .map_err(|_| NoPicture::OutOfTime)?
                     .map_err(|_| NoPicture::NotReadable)?;
-                if at < self.turn.pressed || self.turn.reply_left(at).is_zero() {
+                if at < self.turn.armed || self.turn.left(at).is_zero() {
                     return Err(NoPicture::OutOfTime);
                 }
-                Ok((at, copied_pixels(pixels, Duration::from_secs(2))?))
+                Ok((at, copied_pixels(pixels, self.turn.left(Instant::now()))?))
             },
             |pixels| RawShot::new(pixels, scale, frames),
         )
@@ -191,7 +218,7 @@ impl RawShot {
     }
 }
 
-/// Wait within the original budget for a painted stamp, then pace stale presentations.
+/// Wait for the client's own painted stamp, then pace stale presentations.
 fn capture<T, R>(
     turn: Turn,
     frames: &FrameNumbers,
@@ -212,7 +239,7 @@ fn capture_with_pause<T, R>(
 ) -> Result<R, NoPicture> {
     let mut reason = NoPicture::OutOfTime;
     while let Some(left) = turn
-        .retry_until
+        .end
         .checked_duration_since(now())
         .filter(|d| !d.is_zero())
     {
@@ -227,14 +254,14 @@ fn capture_with_pause<T, R>(
         if frames.refusal().is_some() {
             return Err(NoPicture::NotReadable);
         }
-        if obtained < turn.pressed || turn.reply_left(obtained).is_zero() {
+        if obtained < turn.armed || turn.left(obtained).is_zero() {
             return Err(NoPicture::OutOfTime);
         }
         if let Some(result) = accept(raw) {
             return Ok(result);
         }
         reason = NoPicture::Stale;
-        let left = turn.retry_until.saturating_duration_since(now());
+        let left = turn.left(now());
         pause(Duration::from_millis(3).min(left));
     }
     Err(reason)

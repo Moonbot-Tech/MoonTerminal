@@ -136,7 +136,7 @@ pub(super) fn attach(backend: &Entity<Backend>, seed: Capture, cx: &mut App) -> 
     Reader {
         shared: session.shared.clone(),
         seen: Cell::new(0),
-        masks: session.masks.clone(),
+        masks: session.masks.for_report(),
     }
 }
 

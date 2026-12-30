@@ -25,15 +25,15 @@ mod tests;
 const DISCLOSURE_LINE: f32 = 18.;
 const DISCLOSURE_STEP: f32 = -1.5;
 
-/// UTC on the title and incident card comes from the press, never the latest repaint.
+/// The title and incident cards follow the header's selected city at the event instant.
 fn clock(at: i64) -> String {
-    let seconds = at.div_euclid(1000).rem_euclid(86400);
-    format!(
-        "{:02}:{:02}:{:02}",
-        seconds / 3600,
-        seconds / 60 % 60,
-        seconds % 60
-    )
+    let zone = crate::chartdx::axes::display_zone();
+    let time = moon_core::util::display_time::format_chart_clock(at, &zone, true, at);
+    if time.is_empty() {
+        "--:--:--".into()
+    } else {
+        time
+    }
 }
 
 /// Only public diagnosis labels may enter the card. Never echo a transport error.

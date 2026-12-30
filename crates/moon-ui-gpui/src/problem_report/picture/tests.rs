@@ -2,6 +2,131 @@
 use super::*;
 use crate::problem_report::covers::Plate;
 
+/// Raw strategy ids leave a blank column and cannot be matched to the report's short labels.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn loaded_strategy_uses_one_number_in_pixels_facts_and_logs() {
+    use moon_core::problem_report::{
+        clean::{Cleaner, KnownValues, MaskHistory},
+        compose,
+        input::{Order, Origin},
+        logs::Source,
+    };
+    crate::test_locale::warm();
+    let id = 18_000_000_000_000_000_001;
+    let history = MaskHistory::default();
+    let strip = Strip {
+        core: None,
+        exchange: None,
+        taken_ms: 0,
+        theme: UiThemeMode::Light,
+        labels: Labels::new("ru"),
+    };
+    let colors = strip.colors();
+    let map = CoverMap {
+        width: 480,
+        height: 40,
+        scale: 1.,
+        frames: vec![1],
+        plates: vec![
+            Plate {
+                kind: Kind::Name(Alias::Strategy(3, id)),
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 24,
+            },
+            Plate {
+                kind: Kind::Name(Alias::Strategy(3, id)),
+                left: 100,
+                top: 0,
+                right: 200,
+                bottom: 6,
+            },
+        ],
+    };
+    let body = Body::cover(RgbImage::new(480, 40), map, strip, &history).unwrap();
+    let png = image::load_from_memory(&body.caption(None).unwrap().png)
+        .unwrap()
+        .to_rgb8();
+    let tile = text("Стратегия 1", 12, colors.name, colors.ink, false).unwrap();
+    let mut expected = RgbImage::from_pixel(100, 24, Rgb(colors.name));
+    image::imageops::replace(
+        &mut expected,
+        &tile,
+        ((100 - tile.width()) / 2).into(),
+        ((24 - tile.height()) / 2).into(),
+    );
+    assert!(image::imageops::crop_imm(&png, 0, 0, 100, 24).to_image() == expected);
+    assert!((100..200).all(|x| (0..6).all(|y| png.get_pixel(x, y).0 == colors.name)));
+    assert_eq!(history.strategy_number(Some(4), id), Some(2));
+    for (x, label) in [(0, "Стр. 1"), (100, "1")] {
+        let tile = text(label, 12, colors.name, colors.ink, false).unwrap();
+        let (width, height) = tile.dimensions();
+        let map = CoverMap {
+            width: 480,
+            height: 40,
+            scale: 1.,
+            frames: vec![2],
+            plates: vec![Plate {
+                kind: Kind::Name(Alias::Strategy(3, id)),
+                left: x,
+                top: 0,
+                right: x + width,
+                bottom: height,
+            }],
+        };
+        let strip = Strip {
+            core: None,
+            exchange: None,
+            taken_ms: 1,
+            theme: UiThemeMode::Light,
+            labels: Labels::new("ru"),
+        };
+        let next = Body::cover(RgbImage::new(480, 40), map, strip, &history).unwrap();
+        assert!(image::imageops::crop_imm(&next.image, x, 0, width, height).to_image() == tile);
+    }
+    let mut cleaner = Cleaner::with_history(
+        KnownValues {
+            strategies: vec![(3, id, "UNIT_01".into()), (4, id, "UNIT_02".into())],
+            ..Default::default()
+        },
+        history,
+    )
+    .unwrap();
+    assert_eq!(cleaner.quote("UNIT_02 UNIT_01"), "Стратегия 2 Стратегия 1");
+    let mut input = crate::problem_report::work::tests::input(String::new());
+    input.origin = Origin::OrderRow {
+        order: Order {
+            chart_market: None,
+            copy: None,
+            uid: 3,
+            coin: None,
+            task: None,
+            side: None,
+            strategy: Some(id),
+        },
+        price: None,
+        state: None,
+    };
+    let report = compose::compose(&input, &mut cleaner, &[]);
+    assert!(report.text.contains("Стратегия 1\n"));
+    assert!(!report.text.contains(&id.to_string()));
+    assert_eq!(
+        compose::clean_record(
+            &mut cleaner,
+            Source::Terminal,
+            &format!("strat {id} «UNIT_01»")
+        )
+        .unwrap(),
+        "стратегия 1"
+    );
+    assert_eq!(
+        compose::clean_record(&mut cleaner, Source::Core(3), "strategy <UNIT_01>").unwrap(),
+        "strategy <Стратегия 1>"
+    );
+}
+
 /// A late retake must not show the old day or an exchange from a different host.
 #[test]
 fn metadata_tracks_the_pictured_window_across_midnight() {
@@ -54,11 +179,18 @@ fn strip_uses_only_directory_labels_and_the_captured_language() {
         );
         for (alias, text) in [
             (Alias::Core(19), "Core 19"),
-            (Alias::Strategy(45), "Strategy 45"),
+            (Alias::Strategy(3, 45), "Strategy 1"),
             (Alias::Group, "Group"),
             (Alias::Preset, "Custom preset"),
         ] {
-            assert_eq!(strip.labels.alias(Kind::Name(alias)).as_deref(), Some(text));
+            assert_eq!(
+                strip
+                    .labels
+                    .alias(alias, &Default::default())
+                    .next()
+                    .as_deref(),
+                Some(text)
+            );
         }
         assert_eq!(strip.labels.more, "… (full text in report)");
     }
@@ -115,6 +247,7 @@ fn covered_body(theme: UiThemeMode) -> Body {
             theme,
             labels: Labels::new("ru"),
         },
+        &Default::default(),
     )
     .unwrap()
 }

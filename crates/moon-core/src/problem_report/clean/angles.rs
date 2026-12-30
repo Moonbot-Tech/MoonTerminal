@@ -78,7 +78,7 @@ fn explicit_name<'a>(tail: &'a str, known: &Known) -> &'a str {
 }
 
 /// Hide through the line ending if the core stopped writing before the closing bracket.
-pub(super) fn hide(record: &mut Record, source: Source, known: &Known) {
+pub(super) fn hide(record: &mut Record, source: Source, known: &Known, core: Option<u64>) {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| fixed(&format!("^{PLACEHOLDER}")));
     record.edit(|text, out| {
         let mut embedded = known.embedded_angles(text).peekable();
@@ -100,7 +100,7 @@ pub(super) fn hide(record: &mut Record, source: Source, known: &Known) {
             let from = start + 1;
             if explicit {
                 let name = explicit_name(&text[from..], known);
-                out.hide(from..from + name.len(), &known.strategy(name));
+                out.hide(from..from + name.len(), &known.strategy(name, core));
                 continue;
             }
             while embedded.next_if(|span| span.end <= start).is_some() {}
@@ -119,7 +119,7 @@ pub(super) fn hide(record: &mut Record, source: Source, known: &Known) {
             }
             let end = known.strategy_end(segment).or_else(|| bare_end(segment));
             let name = &segment[..end.unwrap_or(segment.len())];
-            out.hide(from..from + name.len(), &known.strategy(name));
+            out.hide(from..from + name.len(), &known.strategy(name, core));
         }
     });
 }

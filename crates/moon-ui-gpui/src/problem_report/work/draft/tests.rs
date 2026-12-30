@@ -123,6 +123,7 @@ fn retake_repairs_unselected_failures_and_clears_the_reason() {
             theme: moon_core::config::UiThemeMode::Light,
             labels: crate::problem_report::picture::Labels::new("ru"),
         },
+        &Default::default(),
     );
     assert!(narrow[0].body.is_some());
     worker.merge(Some(Shot(4)), narrow);
@@ -251,7 +252,7 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     draft.compose(&mut cleaner, &[]).unwrap();
     let updated = &draft.preview.as_ref().unwrap().text;
     assert!(!updated.contains("SilverFinch"));
-    assert!(updated.contains("Ядро 2 finished section Стратегия 7 size=<сумма>"));
+    assert!(updated.contains("Ядро 2 finished section Стратегия 1 size=<сумма>"));
     draft.accept_logs(vec![retained.clone()], &mut cleaner);
     draft.compose(&mut cleaner, &[]).unwrap();
     assert!(!draft.preview.as_ref().unwrap().text.contains("SilverFinch"));
