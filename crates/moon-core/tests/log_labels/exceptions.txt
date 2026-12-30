@@ -157,6 +157,7 @@ moon-core/src/strat_db/backup.rs | "strategy database source is not a file: {}",
 moon-core/src/strat_db/mod.rs | "стратегии(db): writer запущен ({})",path.display() | Application database or recovery file under the masked data root.
 moon-core/src/strat_db/mod.rs | "стратегии(db): не удалось открыть {}: {e}",path.display() | Application database or recovery file under the masked data root.
 moon-core/src/strat_db/mod.rs | |e|crate::db::read_fail::read_fail_at(CTX,&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/strat_db/stats.rs | |e|db::read_fail::read_fail_at("strategies: live strategies",&path,e) | Application database or recovery file under the masked data root.
 moon-core/src/strat_db/sync.rs | "strategies(db): saved before the first merge from the station: {}",path.display() | Application database or recovery file under the masked data root.
 moon-core/src/telegram/cloudflared.rs | CloudflaredUnavailable::ChecksumMismatch{asset:name} | Public release artifact.
 moon-core/src/telegram/cloudflared.rs | CloudflaredUnavailable::ChecksumMissing{asset:name} | Public release artifact.
@@ -267,6 +268,7 @@ moon-ui-gpui/src/diagnostics/crash/minidump.rs | "{}: {e}",path.display() | Mini
 moon-ui-gpui/src/gpu_cli.rs | "{name} is given more than once" | CLI option key.
 moon-ui-gpui/src/gpu_cli.rs | "{name} needs a value" | CLI option key.
 moon-ui-gpui/src/panels/chart/arb_open.rs | "{name} · {}",target.group | Rendered panel or screenshot caption.
+moon-ui-gpui/src/panels/chart/cut/card.rs | name.clone() | The new set's name on its way to the writer, not a failure, and never logged.
 moon-ui-gpui/src/panels/common.rs | "detach panel failed {} panel={name}: {err:#}",moon_core::feed::group_label(&group) | Built-in panel type identifier.
 moon-ui-gpui/src/panels/core_status/servers_view.rs | "cs-cores-{}",group.key.tree_id() | Core tree element id.
 moon-ui-gpui/src/panels/report/trade_log/view.rs | "{} — {} · {} · #{}",t!("report.trade_log.title"),this.request.core_name,this.request.coin,this.request.task_id | Report table, tooltip and window text.
