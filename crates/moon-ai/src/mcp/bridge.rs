@@ -1551,6 +1551,9 @@ pub(super) fn retained_operation_receipt(id: &str, entry: &AuditEntry) -> Value 
             result["confirmation_scope"] =
                 json!("matching fields observed in a later full core settings snapshot");
         }
+        ("confirmed", "temp_blacklist") => {
+            result["confirmation_scope"] = json!("the core's own settings showed the change");
+        }
         ("confirmed", "trading") => {
             result["confirmation_scope"] = json!(
                 "the core's receipt for this Start/Stop request on the same connection; not which strategies ran"
@@ -1971,6 +1974,18 @@ fn state(
         "orders" => session.automation_orders_page(id, offset, limit.unwrap_or(100)),
         "positions" => session.automation_positions(id, offset),
         "balances" => Ok(balance_page(core, id, offset)),
+        "temp_blacklist" => {
+            // The core sends nothing when a ban runs out, so its last list still names it.
+            let now = auth::now();
+            let bans: Vec<_> = (core.temp_bans())
+                .filter(|(_, until_ms)| *until_ms > now)
+                .map(|(market, until_ms)| json!({"market":market,"until_ms":until_ms}))
+                .collect();
+            Ok(
+                json!({"known":core.temp_blacklist_at_ms.is_some(),"stale":core.client_settings_stale,"bans":bans,
+                "interpretation":"Temporary bans on new entries, set by the user or by the core itself. known=false: the core has not sent its list, which is not an empty list."}),
+            )
+        }
         "settings" => Ok(
             json!({"stale":core.client_settings_stale,"manual_trading":core.client_settings.as_ref().map(|s|json!({
                 "take_profit_percent":s.take_profit_pct,"stop_loss_percent":s.stop_loss_pct,"trailing_percent":s.trailing_drop_pct,
