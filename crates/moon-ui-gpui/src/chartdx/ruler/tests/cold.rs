@@ -1,31 +1,68 @@
 //! Cold-process coverage for dictionary lookups that previously overflowed default test stacks.
 
-use std::process::Command;
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+};
 
-/// Removing a locale guard from a previously crashing test must fail even when another test
-/// already warmed the dictionary in this process. Each child runs exactly one test with the
-/// default Rust test-thread stack and its own uninitialized translation backend.
+/// Run each lookup in a fresh process with a default test stack. Limit simultaneous
+/// launches and report every failure in list order, regardless of completion order.
 #[test]
 fn localized_tests_initialize_on_default_stacks() {
     let binary = std::env::current_exe().expect("terminal test binary");
-    for test in COLD_LOOKUPS {
-        let output = Command::new(&binary)
-            .args([test, "--exact", "--nocapture", "--include-ignored"])
-            .env_remove("RUST_MIN_STACK")
-            .output()
-            .expect("spawn cold locale test");
-        assert!(
-            output.status.success(),
-            "{test} failed on a cold default stack: {}\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
-            "{test} must remain an exact test target, not an empty successful run",
-        );
-    }
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(BTreeMap::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&test) = COLD_LOOKUPS.get(index) else {
+                        break;
+                    };
+                    if let Err(error) = run_cold_test(&binary, test) {
+                        failures.lock().unwrap().insert(index, error);
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures.into_values().collect::<Vec<_>>().join("\n\n")
+    );
+}
+
+/// Keep a failed launch, panic or empty exact match local to the responsible test.
+fn run_cold_test(binary: &Path, test: &str) -> Result<(), String> {
+    let output = Command::new(binary)
+        .args([test, "--exact", "--nocapture", "--include-ignored"])
+        .env_remove("RUST_MIN_STACK")
+        // Let fixture launchers allocate their own PID-specific profiles.
+        .env_remove("MOON_TEST_DATA_ROOT")
+        .output()
+        .map_err(|error| format!("{test} failed to start: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let reason = if !output.status.success() {
+        format!("failed on a cold default stack: {}", output.status)
+    } else if !stdout.contains("1 passed;") {
+        "must remain an exact test target, not an empty successful run".to_owned()
+    } else {
+        return Ok(());
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(format!("{test} {reason}\n{stdout}\n{stderr}"))
 }
 
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
