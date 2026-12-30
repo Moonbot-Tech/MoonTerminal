@@ -46,9 +46,10 @@ pub(in crate::analytics) struct Untraded {
     parked: Option<Choice>,
     /// Whether they are still to be left out, for want of the report.
     owes_parking: bool,
-    /// The choice the other pages had when "Backtest" came. `None` once they have dropped what they
-    /// held of it.
+    /// The choice the other pages had when "Backtest" came.
     others_had: Option<Choice>,
+    /// Whether they have dropped what they held of it since.
+    are_others_retired: bool,
 }
 
 /// What a read of the store is of.
@@ -277,6 +278,7 @@ impl AnalyticsView {
             return;
         }
         self.untraded.others_had = Some((self.sel_strategy.clone(), self.sel_extra.clone()));
+        self.untraded.are_others_retired = false;
         if let Some((anchor, extra)) = self.untraded.parked.take() {
             (self.sel_strategy, self.sel_extra) = (anchor, extra);
         }
@@ -301,13 +303,21 @@ impl AnalyticsView {
             ));
         }
         // What the other pages hold, an edit or a search under way, is of the choice they had last.
-        if let Some((anchor, extra)) = self.untraded.others_had.take()
-            && (anchor != self.sel_strategy || extra != self.sel_extra)
-        {
-            if anchor != self.sel_strategy {
-                self.time_tuner.change_strategy();
-            }
+        let Some((anchor, extra)) = self.untraded.others_had.take() else {
+            return;
+        };
+        if anchor != self.sel_strategy {
+            self.time_tuner.change_strategy();
+        }
+        let is_other = anchor != self.sel_strategy || extra != self.sel_extra;
+        if is_other && !self.untraded.are_others_retired {
             self.retire_report_axes();
+        } else if self.untraded.parked.is_some() {
+            // A search that ended meanwhile has read its figures over the choice of "Backtest".
+            self.tuner.mark_report_stale();
+            self.time_tuner.mark_report_stale();
+            self.coins.mark_report_stale();
+            self.ticks[TicksAxis::Model].dirty = true;
         }
     }
 
@@ -315,7 +325,7 @@ impl AnalyticsView {
     /// is nothing to come back to.
     pub(in crate::analytics::tuner) fn forget_parked_choice(&mut self) {
         self.untraded.parked = None;
-        self.untraded.others_had = None;
+        self.untraded.are_others_retired = true;
     }
 }
 

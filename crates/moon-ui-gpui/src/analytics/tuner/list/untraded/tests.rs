@@ -300,28 +300,28 @@ fn check_page() {
     // An edit made there over what is left of the choice lives through a look at the page.
     let edit = |visual: &mut VisualTestContext| {
         visual.update(|_, app| {
-            page.read(app)
-                .tuner
-                .staged_ignore
-                .get("IgnoreFilters")
-                .copied()
+            let page = page.read(app);
+            let filters = page.tuner.staged_ignore.get("IgnoreFilters").copied();
+            (filters, page.time_tuner.ignore_staged)
         })
     };
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.tuner.staged_ignore.insert("IgnoreFilters", true);
+            page.time_tuner.ignore_staged = Some(true);
         });
     });
     turn(&mut visual, StratMode::Backtest);
     assert_eq!(chosen(&mut visual), ["18@1", "17@1"]);
     turn(&mut visual, StratMode::Filters);
     assert_eq!(chosen(&mut visual), ["17@1"]);
-    assert_eq!(edit(&mut visual), Some(true));
+    assert_eq!(edit(&mut visual), (Some(true), Some(true)));
     // It is not over the choice of another page.
     turn(&mut visual, StratMode::Backtest);
     click(&mut visual, "an-strat-row-17@1", Modifiers::secondary_key());
     turn(&mut visual, StratMode::Filters);
-    assert_eq!((chosen(&mut visual).len(), edit(&mut visual)), (0, None));
+    assert_eq!(chosen(&mut visual).len(), 0);
+    assert_eq!(edit(&mut visual), (None, None));
     turn(&mut visual, StratMode::Backtest);
     click(&mut visual, "an-strat-row-17@1", Modifiers::secondary_key());
     // While the report is being read nobody is left out; it is done before the page reads its own.

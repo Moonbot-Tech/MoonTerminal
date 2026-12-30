@@ -867,6 +867,8 @@ impl AnalyticsView {
         probe::watch(handle.clone(), restarts, seq);
         self.poll_ticks_search(axis, handle.clone(), seq, cost_key, started, cx);
         let timing_handle = handle.clone();
+        // It may end beside another choice.
+        let source = self.pick_source_label();
         self.spawn_latest_db(
             &[axis.search_lane()],
             false,
@@ -994,7 +996,7 @@ impl AnalyticsView {
                     this.ticks[axis].variant = laid;
                 }
                 if this.ticks[axis].last_result.is_some() || candidate.is_some() {
-                    this.ticks[axis].last_pick = Some(this.pick_source_label());
+                    this.ticks[axis].last_pick = Some(source);
                     this.ticks_reset_variant_inputs(axis);
                     this.ticks_variant_moved(axis, cx);
                     if axis == TicksAxis::Backtest {
