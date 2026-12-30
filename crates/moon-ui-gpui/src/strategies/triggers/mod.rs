@@ -21,6 +21,8 @@ mod scheme;
 pub(super) use scheme::MIN_PANE_W;
 
 #[cfg(test)]
+mod leak_fixture;
+#[cfg(test)]
 mod tests;
 
 use std::collections::hash_map::DefaultHasher;

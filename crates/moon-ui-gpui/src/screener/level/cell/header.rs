@@ -106,7 +106,10 @@ impl LevelCell {
             part("level-cell-venue")
                 .text_size(design::t_caption(cx))
                 .text_color(design::moon(p.text_muted))
-                .child(shown.venue.clone())
+                .child(crate::problem_report::covers::covered_if(
+                    shown.private_venue,
+                    shown.venue.clone(),
+                ))
         });
         one_line()
             .flex_none()

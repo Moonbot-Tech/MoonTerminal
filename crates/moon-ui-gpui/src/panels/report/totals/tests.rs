@@ -1022,6 +1022,7 @@ fn average_order_fact_clips_between_volume_and_open_positions() {
 /// The spelled tooltip of the average-order fact, which is the only place the core count is named.
 fn average_tip(snapshot: &ReportData, mode: ValuationMode) -> (String, Option<String>) {
     let fact = super::average_order_fact(snapshot, mode).expect("the ratio must produce a fact");
+    assert!(fact.amount, "aggregate returns must be covered in pictures");
     (fact.text, fact.spelled)
 }
 

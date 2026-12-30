@@ -26,10 +26,11 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
+use super::note_el;
 use super::{AnalyticsView, ProfitLoadState};
 use crate::design;
 use crate::design::moon;
-use crate::load_state::{LoadState, note_el};
+use crate::load_state::LoadState;
 use moon_core::db::analytics::{CalendarPeriod, CellTotals, DayCell, PreviousPeriodBasis, Query};
 use moon_core::db::{ProfitScope, ProfitUnit, ReadResult};
 

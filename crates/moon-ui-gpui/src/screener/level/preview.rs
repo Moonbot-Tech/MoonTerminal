@@ -78,6 +78,7 @@ pub(in crate::screener) struct PreviewCoin {
     core: CoreId,
     coin: SharedString,
     venue: SharedString,
+    private_venue: bool,
     brand: Option<Brand>,
 }
 
@@ -90,6 +91,7 @@ impl PreviewCoin {
             core: entry.row.core,
             coin: strip_contract_suffix(&entry.row.coin).to_string().into(),
             venue: entry.venue.label.clone(),
+            private_venue: entry.venue.private,
             brand: entry.venue.brand,
         })
     }
@@ -101,6 +103,7 @@ impl PreviewCoin {
             core: self.core,
             coin: self.coin.clone(),
             venue: self.venue.clone(),
+            private_venue: self.private_venue,
             brand: self.brand,
             tf,
         }
@@ -375,14 +378,15 @@ impl CoinPreview {
                     .child(coin.coin.clone())
                     .font_weight(FontWeight::SEMIBOLD),
             )
-            .child(
+            .child(crate::problem_report::covers::covered_if(
+                coin.private_venue,
                 div()
                     .flex_shrink_1()
                     .min_w_0()
                     .truncate()
                     .text_color(design::moon(p.text_muted))
                     .child(coin.venue.clone()),
-            );
+            ));
         h_flex()
             .flex_none()
             .flex_wrap()

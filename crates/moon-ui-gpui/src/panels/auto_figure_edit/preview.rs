@@ -368,6 +368,7 @@ pub(super) fn compute(row: &AutoFigureRow, now_ms: f64, theme: &ChartTheme) -> O
                 .map(|figure| FigureLine {
                     figure,
                     caption: None,
+                    private_caption: false,
                     cross: None,
                 })
                 .collect(),

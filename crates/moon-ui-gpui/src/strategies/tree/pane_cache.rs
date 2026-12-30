@@ -47,8 +47,8 @@ const FOOTER_LABEL_WEIGHT: f32 = 400.0;
 /// Strategy kinds present across the visible cores, as `(ordinal, name)` in display order.
 pub(in crate::strategies) type KindList = Rc<Vec<(u8, String)>>;
 
-/// Exchange sections present across the visible cores, as `(section, caption)` in section order.
-pub(in crate::strategies) type ExchangeList = Rc<Vec<(core_order::ExchangeSection, String)>>;
+/// Exchange sections present across the visible cores, as `(section, caption, private)` in section order.
+pub(in crate::strategies) type ExchangeList = Rc<Vec<(core_order::ExchangeSection, String, bool)>>;
 
 /// What the left pane needs each frame that costs a whole-account walk or a font measurement.
 pub(in crate::strategies) struct LeftPaneFrame {
@@ -233,7 +233,7 @@ impl StrategiesView {
     ///     cx: Application context used to read the session's venue map.
     ///
     /// Returns:
-    ///     Shared list of `(section, caption)` in canonical section order.
+    ///     Shared list of `(section, caption, private)` in canonical section order.
     fn pane_exchanges(
         &mut self,
         store_sig: u64,
@@ -376,11 +376,11 @@ fn kinds_present(cores: &[(CoreId, String)], store: &CoreStore) -> Vec<(u8, Stri
 ///     venues: Session-owned venue identities keyed by core.
 ///
 /// Returns:
-///     `(section, caption)` per section, unidentified first and then by brand.
+///     `(section, caption, private)` per section, unidentified first and then by brand.
 fn exchanges_present(
     cores: &[(CoreId, String)],
     venues: &std::collections::HashMap<CoreId, moon_core::venue::CoreVenue>,
-) -> Vec<(core_order::ExchangeSection, String)> {
+) -> Vec<(core_order::ExchangeSection, String, bool)> {
     core_order::exchange_sections(
         cores
             .iter()
@@ -392,6 +392,7 @@ fn exchanges_present(
         (
             core_order::section_of(venue),
             crate::controls::venue_section_label(venue),
+            venue.is_some_and(crate::problem_report::covers::private_venue),
         )
     })
     .collect()

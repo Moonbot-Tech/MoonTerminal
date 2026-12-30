@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::problem_report::covers::{self, Alias, covered_name};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::feed::TriggerCoins;
@@ -327,7 +328,10 @@ impl StrategiesView {
                                     .h(design::ui_px(cx, 12.0))
                                     .bg(moon(lane_color(lane, &p))),
                             )
-                            .child(div().truncate().text_color(moon(p.text)).child(name(core)))
+                            .child(covered_name(
+                                Alias::Core(core),
+                                div().truncate().text_color(moon(p.text)).child(name(core)),
+                            ))
                             .child(
                                 div()
                                     .text_color(moon(p.text_muted))
@@ -466,7 +470,12 @@ impl StrategiesView {
         columns.extend(model.cores.iter().map(|(core, _, _)| {
             MoonDataTableColumn::new(
                 SharedString::from(format!("core-{core}")),
-                name(*core),
+                // Table headers take strings only. Keep the fixed column and omit its private title.
+                if covers::active() {
+                    format!("#{core}")
+                } else {
+                    name(*core)
+                },
                 CORE_COL_W,
             )
             .min_width(CORE_COL_MIN)
@@ -539,7 +548,7 @@ impl StrategiesView {
                     .border_color(moon(p.border))
                     .font_family(design::mono())
                     .text_color(moon(p.blue))
-                    .child(core_name.clone()),
+                    .child(covered_name(Alias::Core(*core), core_name.clone())),
             );
             // The same rows as the table's column for this core: free keys included, so a key can
             // be armed here on a core that does not use it yet.

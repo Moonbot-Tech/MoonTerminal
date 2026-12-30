@@ -439,7 +439,14 @@ pub(crate) fn backend(
 /// The same over live sessions of `cores` synthetic cores, which open no connection. Nothing drains
 /// their feed, so none of them names an exchange or a price.
 pub(crate) fn backend_with_cores(cores: usize, cx: &mut gpui::App) -> gpui::Entity<crate::Backend> {
-    let mut cfg = app_config(cores);
+    synthetic_backend(app_config(cores), cx)
+}
+
+/// Install fixture names before constructing sessions, with connections always disabled.
+pub(crate) fn synthetic_backend(
+    mut cfg: AppConfig,
+    cx: &mut gpui::App,
+) -> gpui::Entity<crate::Backend> {
     for server in &mut cfg.servers {
         server.synthetic = true;
     }

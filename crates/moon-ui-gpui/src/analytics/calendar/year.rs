@@ -124,7 +124,7 @@ impl AnalyticsView {
                         div()
                             .text_size(design::t_body(cx))
                             .text_color(moon(sign_color(p, year_total)))
-                            .child(fmt_signed_unit(year_total)),
+                            .child(crate::analytics::covered_pnl(fmt_signed_unit(year_total))),
                     ),
             )
             .child(grid)
@@ -149,7 +149,7 @@ impl AnalyticsView {
         // total above still carries that money — so emptiness follows the figures, not the count.
         let empty = future || (trades == 0 && profit == 0.0);
         let bg = if future { moon(p.shell) } else { moon(p.panel) };
-        let border = if empty {
+        let border = if empty || crate::problem_report::covers::active() {
             moon_alpha(p.border, 0.35)
         } else {
             moon_alpha(sign_color(p, profit), 0.5)
@@ -185,13 +185,13 @@ impl AnalyticsView {
         } else {
             cell = cell
                 .child(div().flex_1())
-                .child(
+                .child(crate::analytics::covered_figure(
                     div()
                         .text_size(design::t_title(cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, profit)))
                         .child(fmt_signed(profit)),
-                )
+                ))
                 .child(
                     div()
                         .text_size(design::t_caption(cx))

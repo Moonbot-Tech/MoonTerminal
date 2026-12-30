@@ -12,7 +12,7 @@ pub fn covered_name(alias: Alias, child: impl IntoElement) -> AnyElement {
     covered(Kind::Name(alias), child)
 }
 
-/// Hide only the amount, leaving adjacent percentages and prices visible.
+/// Hide an amount or aggregate result while keeping adjacent order prices and single-deal returns visible.
 pub fn covered_sum(child: impl IntoElement) -> AnyElement {
     covered(Kind::Sum, child)
 }

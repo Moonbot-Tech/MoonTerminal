@@ -55,6 +55,8 @@ pub(crate) struct FigureLine {
     /// segment and a ray.
     pub figure: Figure,
     pub caption: Option<SharedString>,
+    /// Keep provenance through picture reuse, including a capture after an ordinary paint.
+    pub private_caption: bool,
     /// The cross that deletes the line, on lines that can be deleted here ([`cross_box`]).
     pub cross: Option<Cross>,
 }

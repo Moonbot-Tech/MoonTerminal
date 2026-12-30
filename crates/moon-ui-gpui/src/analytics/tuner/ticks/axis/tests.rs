@@ -138,6 +138,7 @@ fn with_grid(state: &mut TicksState) {
         .map(|knob| GridSection {
             section: knob.section,
             rows: vec![GridRow {
+                scalar: true,
                 key: knob.key.into(),
                 role: RowRole::Knob(knob),
             }],

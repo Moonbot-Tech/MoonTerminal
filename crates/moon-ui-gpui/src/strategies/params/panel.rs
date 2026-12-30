@@ -136,6 +136,14 @@ impl StrategiesView {
                 mode_view.update(app, |this, cx| this.set_params_full(ix == 1, cx));
             })
             .render();
+        let private_title = crate::problem_report::covers::active()
+            && match &body {
+                ParamsBody::Section(section) => {
+                    crate::strategies::sections::section_label_key(&section.title).is_none()
+                        && t!("strat.sections_all") != section.title.as_str()
+                }
+                ParamsBody::Full(_) => false,
+            };
         let mut header = h_flex()
             .w_full()
             .min_h(design::fit_h_px(cx, 28.0, 14.0, 7.0))
@@ -147,7 +155,10 @@ impl StrategiesView {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(moon(p.text))
-                    .child(title),
+                    .child(crate::problem_report::covers::covered_if(
+                        private_title,
+                        title,
+                    )),
             )
             .child(
                 h_flex()
@@ -346,6 +357,26 @@ impl StrategiesView {
         col.into_any_element()
     }
 
+    /// Adjustments can quote both the old and new free text, including a strategy path.
+    pub(in crate::strategies) fn edit_alert(
+        result: StrategyEditResult,
+        changes: &[moon_core::feed::StrategyFieldChange],
+    ) -> AnyElement {
+        let message = match result {
+            StrategyEditResult::Adjusted => t!(
+                "strat.edit_adjusted",
+                diffs = super::adjusted_diff_suffix(changes)
+            )
+            .to_string(),
+            StrategyEditResult::Superseded => t!("strat.edit_superseded").to_string(),
+            StrategyEditResult::Confirmed => unreachable!("filtered in params_model"),
+        };
+        crate::problem_report::covers::covered_if(
+            !changes.is_empty(),
+            MoonAlert::error("strat-edit-note", message),
+        )
+    }
+
     /// EXACTLY ONE `MoonAlert` for the current selection, chosen by strict priority —
     /// `Superseded > Adjusted > TimedOut`, `Pending` gets no banner at all (its badge alone is
     /// enough, see `field_row`) — never a stack and never one per row.
@@ -363,15 +394,7 @@ impl StrategiesView {
     ) -> Option<AnyElement> {
         if let Some((core, note)) = edit_note {
             let seq = note.seq;
-            let message = match note.result {
-                StrategyEditResult::Adjusted => t!(
-                    "strat.edit_adjusted",
-                    diffs = super::adjusted_diff_suffix(&note.changes)
-                )
-                .to_string(),
-                StrategyEditResult::Superseded => t!("strat.edit_superseded").to_string(),
-                StrategyEditResult::Confirmed => unreachable!("filtered in params_model"),
-            };
+
             return Some(
                 h_flex()
                     .w_full()
@@ -381,7 +404,7 @@ impl StrategiesView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(MoonAlert::error("strat-edit-note", message)),
+                            .child(Self::edit_alert(note.result, &note.changes)),
                     )
                     .child(
                         MoonButton::new("strat-edit-note-dismiss")

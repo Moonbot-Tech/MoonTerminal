@@ -22,6 +22,8 @@ mod tests;
 /// One rendered version fact, already localized.
 pub(super) struct VersionFact {
     pub(super) text: String,
+    /// Byte range of an actual amount in an armed frame. Counts can precede it in translation.
+    pub(super) sum: Option<std::ops::Range<usize>>,
     /// What the tooltip states in place of `text` when the row abbreviates. `None` = identical.
     pub(super) spelled: Option<String>,
     pub(super) tone: MoonTone,
@@ -85,6 +87,7 @@ fn stamp_fact(
         text,
         spelled,
         tone: MoonTone::Muted,
+        sum: None,
         badge: false,
     }
 }
@@ -111,6 +114,7 @@ fn money_fact(v: &VersionInfo, form: MoneyForm) -> VersionFact {
             text: "—".into(),
             spelled: Some(t!("strat.version_stats_unavailable").to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         };
     };
@@ -120,6 +124,7 @@ fn money_fact(v: &VersionInfo, form: MoneyForm) -> VersionFact {
             text: t!("strat.version_no_trades").to_string(),
             spelled: Some(tip.into_owned()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         };
     }
@@ -144,8 +149,15 @@ fn money_fact(v: &VersionInfo, form: MoneyForm) -> VersionFact {
             n = stats.trades
         )
     };
+    let private = crate::problem_report::covers::active() && stats.profit.is_some();
+    let mut sum = None;
     let text = match (form, stats.profit) {
-        (MoneyForm::Full, _) => full.to_string(),
+        (MoneyForm::Full, _) => {
+            if private && let Some(at) = full.find(&amount) {
+                sum = Some(at..at + amount.len());
+            }
+            full.to_string()
+        }
         (MoneyForm::Si, Some(total)) if total.profit.abs() >= 1000.0 => {
             let sign = if total.profit >= 0.0 { "+" } else { "" };
             let short = fmt::short(total.profit, fmt::Form::Label);
@@ -154,6 +166,7 @@ fn money_fact(v: &VersionInfo, form: MoneyForm) -> VersionFact {
         _ => amount,
     };
     VersionFact {
+        sum: sum.or_else(|| private.then_some(0..text.len())),
         text,
         spelled: Some(format!("{full}. {tip}")),
         tone: if stats.open_left > 0 {
@@ -179,12 +192,14 @@ fn kind_fact(change_kind: &str) -> Option<VersionFact> {
             text: t!("strat.version_kind_restored").to_string(),
             spelled: Some(t!("strat.version_kind_restored_tip").to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         }),
         "created" => Some(VersionFact {
             text: t!("strat.version_kind_created").to_string(),
             spelled: Some(t!("strat.version_kind_created_tip").to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         }),
         _ => None,
@@ -205,18 +220,21 @@ fn origin_fact(origin: Option<&str>) -> Option<VersionFact> {
             text: t!("strat.version_origin_local").to_string(),
             spelled: Some(t!("strat.version_origin_local_tip").to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         }),
         Some("external") => Some(VersionFact {
             text: t!("strat.version_origin_external").to_string(),
             spelled: Some(t!("strat.version_origin_external_tip").to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         }),
         None => Some(VersionFact {
             text: t!("strat.version_origin_initial").to_string(),
             spelled: Some(t!("strat.version_origin_initial_tip").to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         }),
         Some(_) => None,
@@ -318,12 +336,14 @@ pub(super) fn version_row_facts(
             text: t!("strat.version_open").to_string(),
             spelled: Some(t!("strat.version_open_tip").to_string()),
             tone: MoonTone::Accent,
+            sum: None,
             badge: true,
         }),
         VersionSlot::Previous => tail.push(VersionFact {
             text: t!("strat.version_previous").to_string(),
             spelled: Some(t!("strat.version_previous_tip").to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: true,
         }),
         VersionSlot::Older => {}
@@ -333,6 +353,7 @@ pub(super) fn version_row_facts(
             text: t!("strat.version_changed_n", n = v.n_changed).to_string(),
             spelled: Some(t!("strat.version_changed_tip", n = v.n_changed).to_string()),
             tone: MoonTone::Muted,
+            sum: None,
             badge: true,
         });
     }
@@ -347,6 +368,7 @@ pub(super) fn version_row_facts(
             text: age,
             spelled: None,
             tone: MoonTone::Muted,
+            sum: None,
             badge: false,
         });
     }

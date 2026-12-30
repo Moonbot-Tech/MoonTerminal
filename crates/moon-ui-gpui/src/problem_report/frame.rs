@@ -5,7 +5,9 @@ use gpui::{Bounds, IntoElement, Styled as _, canvas, fill, point, px, rgb, size}
 use image::RgbImage;
 
 const CELL: f32 = 4.;
-const INSET: f32 = 8.;
+const LEFT: f32 = 8.;
+// Keep both the mark and its one-pixel erasure margin above the title glyphs.
+const TOP: f32 = 2.;
 const CELLS: usize = 42;
 
 /// Bookend a little-endian frame number and its check byte with opposite colours.
@@ -40,8 +42,8 @@ pub fn stamp(number: u32) -> impl IntoElement {
         },
     )
     .absolute()
-    .left(px(INSET))
-    .top(px(INSET))
+    .left(px(LEFT))
+    .top(px(TOP))
     .w(px(CELL * CELLS as f32))
     .h(px(CELL))
 }
@@ -57,10 +59,10 @@ pub(super) fn read(scale: f32, pixel: impl Fn(u32, u32) -> Option<[u8; 3]>) -> O
     if !readable(scale) {
         return None;
     }
-    let at = |i: f32| ((INSET + i * CELL) * scale) as u32;
+    let at = |i: f32| ((LEFT + i * CELL) * scale) as u32;
     let mut cells = [false; CELLS];
     for (i, cell) in cells.iter_mut().enumerate() {
-        *cell = match pixel(at(i as f32 + 0.5), at(0.5))? {
+        *cell = match pixel(at(i as f32 + 0.5), ((TOP + CELL * 0.5) * scale) as u32)? {
             [0..=32, 0..=32, 0..=32] => false,
             [223..=255, 223..=255, 223..=255] => true,
             _ => return None,
@@ -75,17 +77,18 @@ pub fn read_and_erase(image: &mut RgbImage, scale: f32) -> Option<u32> {
     if !readable(scale) {
         return None;
     }
-    let at = |i: f32| (INSET + i * CELL) * scale;
+    let at = |i: f32| (LEFT + i * CELL) * scale;
     let start = at(0.).floor() as u32;
     let margin = start.checked_sub(1)?;
     let end = (at(CELLS as f32).ceil() as u32).checked_add(1)?;
-    let bottom = (at(1.).ceil() as u32).checked_add(1)?;
+    let top = ((TOP * scale).floor() as u32).checked_sub(1)?;
+    let bottom = (((TOP + CELL) * scale).ceil() as u32).checked_add(1)?;
     if end > image.width() || bottom >= image.height() {
         return None;
     }
     let number = read(scale, |x, y| image.get_pixel_checked(x, y).map(|p| p.0))?;
     let background = *image.get_pixel(start, bottom);
-    for y in margin..bottom {
+    for y in top..bottom {
         for x in margin..end {
             image.put_pixel(x, y, background);
         }

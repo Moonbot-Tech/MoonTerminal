@@ -1,6 +1,7 @@
 //! MoonTree strategy row helpers.
 
 use super::*;
+use crate::problem_report::covers::{Alias, covered_name};
 
 /// Renders a muted deleted-strategy row without a checkbox or DnD.
 /// Clicking selects it and jumps to its latest version; right-click opens its Restore context menu.
@@ -36,7 +37,8 @@ pub(super) fn deleted_strategy_row(
         .border_1()
         .border_color(moon_alpha(p.border, 0.0))
         .cursor_pointer()
-        .child(
+        .child(covered_name(
+            Alias::Strategy(id),
             div().flex_1().min_w_0().truncate().child(
                 MoonText::new(name.to_string())
                     .mono(true)
@@ -46,7 +48,7 @@ pub(super) fn deleted_strategy_row(
                     .line_height(ROW_LINE_BASE + step)
                     .render(),
             ),
-        )
+        ))
         .child(
             MoonBadge::new(kind.to_string())
                 .tone(MoonTone::Info)
@@ -108,7 +110,9 @@ pub(super) fn deleted_strategy_row(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The narrowest a strategy name gets beside its trigger-key chips, in design units.
+const NAME_MIN_W: f32 = 72.0;
+
 /// Render one strategy row already admitted by the effective workspace tree.
 ///
 /// Args:
@@ -129,9 +133,6 @@ pub(super) fn deleted_strategy_row(
 ///
 /// Returns:
 ///     The rendered row; staging retained on hidden Classic cores never reaches this function.
-/// The narrowest a strategy name gets beside its trigger-key chips, in design units.
-const NAME_MIN_W: f32 = 72.0;
-
 pub(super) fn strategy_row(
     view: &Entity<StrategiesView>,
     core: CoreId,
@@ -186,7 +187,8 @@ pub(super) fn strategy_row(
         .border_1()
         .border_color(moon_alpha(p.border, 0.0))
         .cursor_pointer()
-        .child(
+        .child(covered_name(
+            Alias::Strategy(id),
             div()
                 .flex_1()
                 .min_w_0()
@@ -206,7 +208,7 @@ pub(super) fn strategy_row(
                         .line_height(ROW_LINE_BASE + step)
                         .render(),
                 ),
-        )
+        ))
         .when_some(keys, |row, chips| {
             row.child(crate::strategies::triggers::chips::render_chips(
                 view,

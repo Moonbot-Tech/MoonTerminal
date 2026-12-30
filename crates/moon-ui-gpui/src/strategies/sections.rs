@@ -120,6 +120,14 @@ pub(crate) fn section_display_title(raw_title: &str, human_labels: bool) -> Stri
     }
 }
 
+/// Accept a glossary suffix only when it is the one the terminal added.
+pub(crate) fn known_heading(title: &str) -> bool {
+    match title.split_once(" · ") {
+        Some((raw, gloss)) => section_label_key(raw).is_some_and(|key| t!(key) == gloss),
+        None => section_label_key(title).is_some(),
+    }
+}
+
 /// Two-line caption for a table-of-contents row: the schema title, then its human name under it.
 ///
 /// A section with no label keeps one line, so an unrecognised section looks exactly as it did —
@@ -137,13 +145,12 @@ fn section_caption(raw_title: &str, human_labels: bool, muted: Hsla, cx: &App) -
     v_flex()
         .flex_1()
         .min_w_0()
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .truncate()
-                .child(raw_title.to_string()),
-        )
+        .child(div().w_full().min_w_0().truncate().child(
+            crate::problem_report::covers::covered_if(
+                crate::problem_report::covers::active() && section_label_key(raw_title).is_none(),
+                raw_title.to_string(),
+            ),
+        ))
         .when_some(
             section_label_key(raw_title).filter(|_| human_labels),
             |col, key| {

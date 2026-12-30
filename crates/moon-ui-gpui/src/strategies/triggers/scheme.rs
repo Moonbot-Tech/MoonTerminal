@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+use crate::problem_report::covers::{Alias, covered_if, covered_name};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::feed::SchemaField;
@@ -627,7 +628,7 @@ impl StrategiesView {
             .flex_none()
             .w(px_(model.layout.w))
             .h(px_(model.layout.h));
-        for (i, (_, lane)) in model.layout.lanes.iter().enumerate() {
+        for (i, (core, lane)) in model.layout.lanes.iter().enumerate() {
             if !viewport.intersects(lane.y, lane.y + layout::LANE_HEAD) {
                 continue;
             }
@@ -650,7 +651,10 @@ impl StrategiesView {
                             .truncate()
                             .font_family(design::mono())
                             .text_color(moon(p.text))
-                            .child(model.lane_names[i].clone()),
+                            .child(covered_name(
+                                Alias::Core(*core),
+                                model.lane_names[i].clone(),
+                            )),
                     ),
             );
         }
@@ -679,7 +683,7 @@ impl StrategiesView {
                             .truncate()
                             .text_size(design::t_caption(cx))
                             .text_color(moon(p.text_muted))
-                            .child(text),
+                            .child(covered_if(title.is_some(), text)),
                     ),
             );
         }
@@ -768,7 +772,7 @@ impl StrategiesView {
                         .truncate()
                         .font_family(design::mono())
                         .text_color(moon(if pl.on { p.text } else { p.text_soft }))
-                        .child(pl.name.clone()),
+                        .child(covered_name(Alias::Strategy(id), pl.name.clone())),
                 )
                 .child(
                     div()

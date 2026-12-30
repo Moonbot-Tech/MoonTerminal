@@ -41,6 +41,9 @@ mod view;
 mod volumes;
 mod window;
 
+#[cfg(test)]
+pub(crate) mod leak_fixture;
+
 pub(crate) use columns::{ColumnChoice, columns_menu};
 pub(crate) use view::{OrderCountMemo, ScreenerView, entry_venue};
 pub use window::open;

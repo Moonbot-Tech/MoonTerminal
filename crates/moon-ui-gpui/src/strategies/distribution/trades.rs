@@ -21,6 +21,7 @@ use crate::design::moon;
 use crate::panels::{
     is_numeric_report_column, report_cell, report_header_label, report_row_quote, report_width_for,
 };
+use crate::problem_report::covers::{self, Alias, Kind, covered_span, covered_whole, private_cell};
 use crate::strategies::StrategiesView;
 
 /// The strategy-name column: not a report column, the rows carry the strategy id only.
@@ -76,10 +77,11 @@ impl StrategiesView {
             .and_then(|stats| stats.get(&coin))
             .copied()
             .unwrap_or_default();
+        let profit = profit_text(&stat);
         let mut summary = t!(
             "strat.dist_trades_summary",
             n = stat.trades,
-            profit = profit_text(&stat)
+            profit = profit.as_str()
         )
         .to_string();
         // The read stops at the newest TRADES_LIMIT rows, and a header sort orders only those.
@@ -95,6 +97,14 @@ impl StrategiesView {
                 n = super::stats::TRADES_LIMIT
             ));
         }
+        let summary = if covers::active() && profit != "—" {
+            match summary.find(&profit) {
+                Some(at) => covered_span(Kind::Sum, summary, at..at + profit.len()),
+                None => covers::covered_sum(summary),
+            }
+        } else {
+            summary.into_any_element()
+        };
         let header = h_flex()
             .w_full()
             .flex_none()
@@ -108,7 +118,11 @@ impl StrategiesView {
             .when(design::is_facet(cx), |this| {
                 design::facet_top_rule(this, design::facet_ink(p, design::FACET_PANEL_RULE))
             })
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(coin.clone()))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(covers::covered_if(self.private_coin(&coin), coin.clone())),
+            )
             .child(div().text_color(moon(p.text_soft)).child(summary))
             .child(div().flex_1())
             .child(
@@ -126,7 +140,7 @@ impl StrategiesView {
             (_, Some(error)) => div()
                 .p(design::ui_px(cx, 12.0))
                 .text_color(moon(p.red))
-                .child(error.to_string())
+                .child(covered_whole(error.to_string()))
                 .into_any_element(),
             (None, None) => div()
                 .p(design::ui_px(cx, 12.0))
@@ -268,10 +282,20 @@ impl StrategiesView {
                 let core_uid = table.core_uids.get(ix).copied().unwrap_or(0);
                 let quote = report_row_quote(&table.cols, row);
                 MoonDataRow::new(shown.iter().map(|col| match col {
-                    Col::Strategy => MoonDataCell::text(rows.names[ix].clone()),
+                    Col::Strategy => private_cell(Kind::Whole, rows.names[ix].clone()),
                     Col::Report(col_ix, name) => {
                         let (text, color) =
                             report_cell(name, &row[*col_ix], quote, p, &axis, core_uid, &zone);
+                        if covers::active() {
+                            match *name {
+                                "closedate" | "isshort" | "profitpct" => {}
+                                "core_name" => {
+                                    return private_cell(Kind::Name(Alias::Core(core_uid)), text);
+                                }
+                                "valuation_profit_usdt" => return private_cell(Kind::Sum, text),
+                                _ => return private_cell(Kind::Whole, text),
+                            }
+                        }
                         match color {
                             Some(color) => MoonDataCell::element(
                                 div().text_color(rgb(color)).truncate().child(text),

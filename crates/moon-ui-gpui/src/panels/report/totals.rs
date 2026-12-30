@@ -441,6 +441,7 @@ fn average_order_fact(data: &ReportData, mode: db::valuation::ValuationMode) -> 
             FactTone::Warn,
             false,
         );
+        partial.amount = true;
         partial.spelled = Some(match cores {
             Some(cores) => t!(
                 "report.avg_order_pct_partial_cores_tip",
@@ -470,6 +471,7 @@ fn average_order_fact(data: &ReportData, mode: db::valuation::ValuationMode) -> 
         money_tone(sign),
         false,
     );
+    complete.amount = true;
     complete.spelled = Some(match (current, cores) {
         (true, Some(cores)) => t!(
             "report.avg_order_pct_current_cores_tip",

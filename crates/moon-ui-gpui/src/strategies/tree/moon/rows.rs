@@ -24,9 +24,11 @@ pub(super) fn render_row(
     };
 
     match node {
-        NodeData::Exchange { label, logo } => {
-            exchange_row(node_id, indent, label, logo.clone(), step, app)
-        }
+        NodeData::Exchange {
+            label,
+            private,
+            logo,
+        } => exchange_row(node_id, indent, label, *private, logo.clone(), step, app),
         NodeData::StoppedSection { count } => stopped_section_row(
             view,
             node_id,
@@ -215,6 +217,7 @@ pub(super) fn render_row(
 ///     row_id: Stable exchange identity used as the row element ID.
 ///     indent: Tree-provided indentation for the heading depth.
 ///     label: Localized shared venue-section caption.
+///     private: The cached caption includes a wire name or DEX.
 ///     logo: Prewarmed brand logo, absent for unidentified venues.
 ///     step: Local unscaled text-size step read from the tree's own preference.
 ///     app: Application context providing palette and scaled geometry.
@@ -225,6 +228,7 @@ pub(super) fn exchange_row(
     row_id: SharedString,
     indent: Pixels,
     label: &str,
+    private: bool,
     logo: Option<Arc<RenderImage>>,
     step: f32,
     app: &App,
@@ -247,7 +251,8 @@ pub(super) fn exchange_row(
                     .rounded(design::ui_px(app, 2.0)),
             )
         })
-        .child(
+        .child(crate::problem_report::covers::covered_if(
+            private,
             div().flex_1().min_w_0().truncate().child(
                 MoonText::new(label.to_string())
                     .mono(true)
@@ -258,7 +263,7 @@ pub(super) fn exchange_row(
                     .line_height(ROW_LINE_BASE + step)
                     .render(),
             ),
-        )
+        ))
         .into_any_element()
 }
 

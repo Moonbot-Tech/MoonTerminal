@@ -32,11 +32,13 @@ fn grid() -> Vec<GridSection> {
     let knob = |key: &str| {
         let param = TICK_PARAMS.iter().find(|param| param.key == key);
         GridRow {
+            scalar: true,
             key: key.to_string(),
             role: RowRole::Knob(param.expect("a field of the model")),
         }
     };
     let list = GridRow {
+        scalar: false,
         key: "CoinsBlackList".to_string(),
         role: RowRole::Fixed,
     };

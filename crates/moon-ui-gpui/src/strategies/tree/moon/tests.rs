@@ -372,6 +372,7 @@ fn drop_dest_keeps_folder_and_core_targets() {
     assert_eq!(
         drop_dest(&NodeData::Exchange {
             label: "ex".into(),
+            private: false,
             logo: None,
         }),
         None

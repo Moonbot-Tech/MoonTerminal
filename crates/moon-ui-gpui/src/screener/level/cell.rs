@@ -90,6 +90,7 @@ pub(super) struct Shown {
     pub(super) core: CoreId,
     pub(super) coin: SharedString,
     pub(super) venue: SharedString,
+    pub(super) private_venue: bool,
     pub(super) brand: Option<Brand>,
     pub(super) tf: TfId,
 }

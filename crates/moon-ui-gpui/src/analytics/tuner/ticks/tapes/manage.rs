@@ -9,6 +9,8 @@
 //! [`AnalyticsView::clean_tapes`], which a person has said yes to with the figures in front of him.
 
 mod cut;
+#[cfg(test)]
+mod leak_fixture;
 mod lines;
 mod sift;
 mod table;
@@ -16,6 +18,7 @@ mod words;
 
 pub(super) use words::delete as delete_words;
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -390,7 +393,7 @@ impl AnalyticsView {
             div()
                 .min_w_0()
                 .text_color(moon(p.amber))
-                .child(text.to_string())
+                .child(covers::covered_whole(text.to_string()))
         });
         let clean = freed.filter(|(freed, _)| *freed > 0).map(|_| {
             button(
@@ -430,7 +433,9 @@ impl AnalyticsView {
                 .border_color(moon(p.border))
                 .font_family(design::ui_font())
                 .text_size(design::t_body(cx))
-                .child(div().min_w_0().child(text.to_string()))
+                .child(covers::covered_whole(
+                    div().min_w_0().child(text.to_string()),
+                ))
                 .children(beside)
                 .children(undo)
                 .children(clean)

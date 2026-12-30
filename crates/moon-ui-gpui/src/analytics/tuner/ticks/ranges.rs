@@ -14,6 +14,7 @@
 //! Nothing here is scored: a range moves only what the NEXT search tries (`variants.rs` resolves
 //! the grids at its start), never a column or the table.
 
+use crate::problem_report::covers;
 use gpui::*;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonInput, MoonInputEvent, MoonInputState,
@@ -188,14 +189,20 @@ pub(super) fn range_cells_el(
                 } else {
                     moon_alpha(p.border, 0.0)
                 })
-                .child(
-                    MoonInput::new(SharedString::from(format!(
+                .child({
+                    let editor = MoonInput::new(SharedString::from(format!(
                         "an-ticks-range-in-{}-{key}",
                         slot.id()
                     )))
                     .state(input)
-                    .size(design::dense_input_size(cx)),
-                ),
+                    .size(design::dense_input_size(cx));
+                    if covers::active() && crate::strategies::private_strategy_number(key) {
+                        // Even a blank field can show a range derived from the strategy.
+                        covers::covered_whole(editor)
+                    } else {
+                        crate::analytics::tuner::number_input(input, editor, cx)
+                    }
+                }),
         );
     }
     cells.child(reset).into_any_element()

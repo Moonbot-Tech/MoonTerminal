@@ -7,11 +7,14 @@
 //! focus is one for the chart, the strip and the list, and so are the inks ([`super::inks`]).
 
 mod cut;
+#[cfg(test)]
+mod leak_fixture;
 pub(super) mod list;
 mod rows;
 pub(super) mod strip;
 mod trades;
 
+use crate::problem_report::covers;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -811,14 +814,22 @@ fn focus_words(trade: &Trade, p: MoonPalette, cx: &App) -> AnyElement {
                 .flex_none()
                 .font_family(design::mono())
                 .text_color(moon(color))
-                .child(result(trade)),
+                .child(if trade.is_open {
+                    result(trade).into_any_element()
+                } else {
+                    crate::analytics::covered_pnl(result(trade))
+                }),
         )
         .child(
             div()
                 .min_w_0()
                 .truncate()
                 .text_color(moon(p.text_muted))
-                .child(words),
+                .child(covers::covered_span(
+                    covers::Kind::Whole,
+                    words,
+                    0..trade.strategy.len(),
+                )),
         )
         .into_any_element()
 }

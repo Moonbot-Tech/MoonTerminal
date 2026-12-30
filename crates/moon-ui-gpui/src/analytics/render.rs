@@ -1,5 +1,6 @@
 //! Rendering for the Analytics window and its quote-safety fallback.
 
+use crate::problem_report::covers;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::db::valuation::{ValuationMode, ValuationStatus};
@@ -94,7 +95,9 @@ impl Render for AnalyticsView {
                         .gap(design::ui_px(cx, 6.0))
                         .px(design::ui_px(cx, 10.0))
                         .pb(design::ui_px(cx, 6.0))
-                        .child(MoonAlert::warning("an-integrity-banner", detail).title(title))
+                        .child(covers::covered_whole(
+                            MoonAlert::warning("an-integrity-banner", detail).title(title),
+                        ))
                         // The way out of a check that could not run, under the notice it answers.
                         .children(crate::report_notice::fresh_replica_action(
                             "an-fresh-replica",
@@ -131,10 +134,10 @@ impl Render for AnalyticsView {
                                 .gap(design::ui_px(cx, 6.0))
                                 .items_start()
                                 .child(
-                                    div().flex_1().min_w_0().child(
+                                    div().flex_1().min_w_0().child(covers::covered_whole(
                                         MoonAlert::error("an-write-error", msg)
                                             .title(t!("analytics.write_failed_title").to_string()),
-                                    ),
+                                    )),
                                 )
                                 .child(
                                     moon_ui::MoonButton::new("an-write-error-x")
@@ -201,6 +204,12 @@ impl Render for AnalyticsView {
                     .show_controls(design::show_custom_window_controls())
                     .hit_overlay(),
             )
+            .children(covers::host_stamp(
+                &self.backend,
+                covers::Host::Analytics,
+                window,
+                cx,
+            ))
     }
 }
 
@@ -238,7 +247,7 @@ fn quote_split_note(
                     design::facet_surface(el, moon_ui::MoonFacetKind::Raised, cx)
                 })
                 .text_color(moon(sign.pick(p.green, p.red, p.text_soft)))
-                .child(amount),
+                .child(covers::covered_sum(amount)),
         );
     }
     if totals.unknown_orders > 0 {

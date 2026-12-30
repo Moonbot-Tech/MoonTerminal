@@ -1,5 +1,6 @@
 //! Window-lifetime numeric conditions, evaluated from the strategy cells' displayed values.
 
+use crate::problem_report::covers;
 use gpui::*;
 use moon_core::db::analytics::GroupStat;
 use moon_ui::{
@@ -166,7 +167,11 @@ fn condition_row(
                 .gap(design::ui_px(cx, 6.0))
                 .child(column)
                 .child(operator)
-                .child(div().w(design::ui_px(cx, 100.0)).child(input))
+                .child(
+                    div()
+                        .w(design::ui_px(cx, 100.0))
+                        .child(covers::covered_sum(input)),
+                )
                 .child(remove),
         )
         .children(invalid.then(|| {
@@ -301,7 +306,7 @@ impl AnalyticsView {
         let mut chips = Vec::new();
         for row in self.strat_conditions.active() {
             let id = row.id;
-            chips.push(condition_chip(
+            let chip = condition_chip(
                 id,
                 self.condition_caption(row),
                 cx.listener(|this, _, _, cx| {
@@ -313,7 +318,9 @@ impl AnalyticsView {
                     cx.notify();
                 }),
                 cx,
-            ));
+            );
+            // Changing the selected column does not clear a previously entered cash threshold.
+            chips.push(covers::covered_sum(chip));
         }
         Some(chips_row(
             chips,
@@ -351,7 +358,7 @@ impl AnalyticsView {
                     .w_full()
                     .truncate()
                     .tooltip(crate::panels::common::text_tooltip(text.clone()))
-                    .child(text),
+                    .child(covers::covered_sum(text)),
             )
             .child(
                 MoonButton::new("condition-empty-reset")

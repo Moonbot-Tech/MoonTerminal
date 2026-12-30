@@ -348,7 +348,7 @@ fn monetary_context() {
         ),
         (
             "holdout_profit=None vs base_profit=None vs fact_profit=None, holdout_loses false",
-            "holdout_profit=None vs base_profit=None vs fact_profit=None, holdout_loses false",
+            "holdout_profit=None vs base_profit=None vs fact_profit=None, holdout_loses <скрыто>",
         ),
         (
             "train_profit=+12.45 over 8, holdout_profit=-3.4 over 2",
@@ -361,6 +361,18 @@ fn monetary_context() {
     ] {
         check(&mut cleaner, input, expected, &[]);
     }
+}
+
+/// Keep trade facts while blocking diagnostic ratios, including the tick search verdict.
+#[test]
+fn aggregate_results_do_not_survive_log_or_preview_cleaning() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    check(
+        &mut cleaner,
+        "winrate=73.84% PF 2.67 recovery_factor:1.93 drawdown=-6.32% holdout_loses true pnl=+4.5%",
+        "winrate=<скрыто> PF <скрыто> recovery_factor:<скрыто> drawdown=<скрыто> holdout_loses <скрыто> pnl=+4.5%",
+        &["73.84", "2.67", "1.93", "6.32", "true"],
+    );
 }
 
 /// Rejecting a long name must leave shorter candidates visible on either side.

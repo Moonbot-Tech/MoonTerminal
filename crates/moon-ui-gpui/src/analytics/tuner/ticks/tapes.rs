@@ -43,6 +43,8 @@ mod fives;
 mod ground;
 mod hours;
 pub(in crate::analytics::tuner) mod inks;
+#[cfg(test)]
+mod leak_fixture;
 pub(crate) mod library;
 mod load;
 mod manage;

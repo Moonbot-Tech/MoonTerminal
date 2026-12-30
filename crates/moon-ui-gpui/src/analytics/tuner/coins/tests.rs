@@ -100,6 +100,7 @@ impl gpui::Render for RowProbe {
         use gpui::{ParentElement, Styled};
         let (toggles, picks) = (self.0.clone(), self.0.clone());
         let row = super::CoinRow {
+            list_only: false,
             name: "XALPHA".into(),
             stat: Default::default(),
             black: false,

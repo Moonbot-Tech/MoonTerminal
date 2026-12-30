@@ -14,6 +14,7 @@
 //! is unreliable) — in amber as "in strategy". v1/v2 are fresh input / auto-suggestion; Save writes
 //! the non-empty changed fields. The shell (toolbar + suggestion row) is SHARED with the filter.
 
+use crate::problem_report::covers;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
@@ -391,7 +392,7 @@ impl AnalyticsView {
                 cx,
             ),
             Err(crate::load_state::Note::Loading) => None,
-            Err(note) => Some(crate::load_state::note_el(
+            Err(note) => Some(crate::analytics::note_el(
                 "an-time-fit-note",
                 note,
                 8.0,
@@ -598,9 +599,11 @@ impl AnalyticsView {
                             _ => p.text_muted,
                         }))
                         .child(match cur {
-                            Some(c) if !c.is_empty() => c,
-                            Some(_) => "—".to_string(),
-                            None => t!("analytics.time.cur_varies").to_string(),
+                            Some(c) if !c.is_empty() => covers::covered_whole(c),
+                            Some(_) => "—".into_any_element(),
+                            None => t!("analytics.time.cur_varies")
+                                .to_string()
+                                .into_any_element(),
                         }),
                 )
             });
@@ -630,13 +633,14 @@ impl AnalyticsView {
                         } else {
                             moon_alpha(p.border, 0.0)
                         })
-                        .child(
+                        .child(covers::covered_input(
+                            &input,
                             MoonInput::new(SharedString::from(format!(
                                 "tt-in-{vi}-{field}-{is_to}"
                             )))
                             .state(&input)
                             .size(design::INPUT_SIZE),
-                        ),
+                        )),
                 );
             }
             row = row.child(

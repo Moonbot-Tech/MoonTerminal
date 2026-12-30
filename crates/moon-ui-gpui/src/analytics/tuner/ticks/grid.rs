@@ -20,6 +20,7 @@
 //! fixed. A field the entry method does not read — the path-only fields under the shift — is
 //! greyed out: varying it would move no column.
 
+use crate::problem_report::covers;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
@@ -33,7 +34,7 @@ use rust_i18n::t;
 use super::super::super::AnalyticsView;
 use super::super::shared::{collapse_caret, glyph_btn};
 use super::axis::TicksAxis;
-use super::sections::{GridSection, RowRole, bare_order, layout};
+use super::sections::{GridRow, GridSection, RowRole, bare_order, layout};
 use super::state::{NowValue, TicksData};
 use crate::design;
 use crate::design::{moon, moon_alpha};
@@ -41,6 +42,19 @@ use moon_core::db::tuner::ticks::params::{ParamGroup, ParamKind, ParamSection, T
 
 /// Width of the strategy and variant cells, font-scaled px.
 const CELL_W: f32 = 60.0;
+
+/// A numeric field can also contain a formula or an uncommitted draft.
+pub(super) fn private_parameter(key: &str, value: &str) -> bool {
+    if !covers::active() || value.is_empty() || value == "—" {
+        return false;
+    }
+    if super::super::public_number(value) {
+        return crate::strategies::private_strategy_number(key);
+    }
+    !["YES", "NO", "ON", "OFF", "TRUE", "FALSE"]
+        .iter()
+        .any(|word| value.eq_ignore_ascii_case(word))
+}
 
 /// The tier of a variant cell's dropdown: the dense one, for a word to fit the numeric cell.
 const CHOICE_TIER: MoonSize = MoonSize::Xs;
@@ -184,19 +198,27 @@ pub(super) fn current_cell_el(
             el.cursor_pointer()
                 .hover(move |st| st.text_color(moon(p.text)))
         })
-        .child(text)
+        .child(covers::covered_if(
+            clickable && private_parameter(key, &text),
+            text,
+        ))
 }
 
 /// Build the shipped numeric input with its production font and density.
 pub(super) fn variant_cell_el(key: &str, input: &Entity<MoonInputState>, cx: &App) -> Div {
+    let editor = MoonInput::new(SharedString::from(format!("an-ticks-in-v-{key}")))
+        .state(input)
+        .size(design::INPUT_SIZE);
     div()
         .w(design::font_w_px(cx, CELL_W))
         .flex_none()
         .font_family(design::mono())
         .child(
-            MoonInput::new(SharedString::from(format!("an-ticks-in-v-{key}")))
-                .state(input)
-                .size(design::INPUT_SIZE),
+            if covers::active() && crate::strategies::private_strategy_number(key) {
+                covers::covered_input(input, editor)
+            } else {
+                crate::analytics::tuner::number_input(input, editor, cx)
+            },
         )
 }
 
@@ -264,7 +286,7 @@ fn choice_cell_el(
     } else {
         menu.trigger_tooltip(value.to_string())
     };
-    menu.into_any_element()
+    covers::covered_if(private_parameter(key, value), menu)
 }
 
 /// Render production field slots and their optional range with a single numeric-width contract.
@@ -311,7 +333,7 @@ pub(super) fn field_row_el(
 pub(super) fn fixed_row_el(
     key: &str,
     name: AnyElement,
-    value: String,
+    value: AnyElement,
     range: Option<AnyElement>,
     p: MoonPalette,
     cx: &App,
@@ -546,15 +568,7 @@ impl AnalyticsView {
                             cx,
                         )
                     }
-                    role => self.ticks_fixed_row(
-                        axis,
-                        &row.key,
-                        role,
-                        now,
-                        data.as_deref(),
-                        appearance,
-                        cx,
-                    ),
+                    _ => self.ticks_fixed_row(axis, row, now, data.as_deref(), appearance, cx),
                 });
             }
         }
@@ -951,7 +965,10 @@ impl AnalyticsView {
                     .cursor_pointer()
                     .text_size(design::t_body(cx))
                     .text_color(moon(if modelled { p.text } else { p.text_muted }))
-                    .child(title)
+                    .child(covers::covered_if(
+                        covers::active() && !crate::strategies::sections::known_heading(&title),
+                        title,
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ticks_toggle_section(axis, which, cx)
                     })),
@@ -972,8 +989,7 @@ impl AnalyticsView {
     fn ticks_fixed_row(
         &self,
         axis: TicksAxis,
-        key: &str,
-        role: RowRole,
+        row: &GridRow,
         now: Option<NowValue>,
         data: Option<&TicksData>,
         appearance: GridAppearance,
@@ -983,7 +999,8 @@ impl AnalyticsView {
             ranges_visible,
             palette: p,
         } = appearance;
-        let (tip, name_color) = match role {
+        let key = &row.key;
+        let (tip, name_color) = match row.role {
             RowRole::Fixed => (
                 t!(axis.words("analytics.ticks.row_fixed")).to_string(),
                 p.text_soft,
@@ -1006,9 +1023,13 @@ impl AnalyticsView {
             ),
         };
         let value = match now {
-            Some(NowValue::Same(value)) if !value.is_empty() => value,
-            Some(NowValue::Differs) => t!("analytics.time.cur_varies").to_string(),
-            _ => "—".to_string(),
+            Some(NowValue::Same(value)) if !value.is_empty() => {
+                covers::covered_if(!row.scalar || private_parameter(key, &value), value)
+            }
+            Some(NowValue::Differs) => t!("analytics.time.cur_varies")
+                .to_string()
+                .into_any_element(),
+            _ => "—".into_any_element(),
         };
         fixed_row_el(
             key,

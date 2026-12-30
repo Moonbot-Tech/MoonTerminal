@@ -10,6 +10,7 @@
 //! Such a tape lacks nothing, and the moment of the listing is kept in the page's layout
 //! ([`listing_by`]): the top-up's memory ends with the process.
 
+use crate::problem_report::covers;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -1135,7 +1136,13 @@ impl AnalyticsView {
             };
             let tip = crate::panels::common::text_tooltip(tip.join("\n"));
             let text = said(text.to_string()).id("an-tapes-fives-none");
-            return Some(text.tooltip(tip).into_any_element());
+            return Some(covers::covered_if(
+                covers::active()
+                    && owed.never.keys().any(|(key, why)| {
+                        *why == Never::NoCore && super::card::private_exchange(key)
+                    }),
+                text.tooltip(tip),
+            ));
         }
         let searching = !self.ticks[TicksAxis::Backtest].search_available();
         if searching {

@@ -22,6 +22,7 @@ use super::{
 use crate::controls::core_run::RunSlots;
 use crate::design;
 use crate::design::{moon, moon_alpha};
+use crate::problem_report::covers::{Alias, Kind, covered, covered_sum};
 
 /// Space between a group's boundary rail and its heading.
 const SECTION_LABEL_GAP: f32 = 8.0;
@@ -190,7 +191,14 @@ pub(super) fn section_header(
                 // Padding rather than a spacer sibling keeps the caption inside the flexible Name
                 // column and cannot move any numeric column at the minimum window width.
                 .pl(design::ui_px(cx, label_gap))
-                .child(head.name.clone()),
+                .child(head.name.clone())
+                .map(|label| {
+                    if head.named_group {
+                        covered(Kind::Name(Alias::Group), label)
+                    } else {
+                        label.into_any_element()
+                    }
+                }),
         )
         .into_any_element()
 }
@@ -200,6 +208,8 @@ pub(super) fn section_header(
 /// Bundled rather than passed as positional flags so plain, grouped, subtotal, and grand-total
 /// call sites cannot silently disagree about their hierarchy chrome.
 pub(super) struct RowChrome {
+    /// Supplied by the row producer so a public venue never depends on string matching.
+    pub(super) name_cover: Option<Kind>,
     /// Stable element identity of the row.
     ///
     /// Derived from the row's core, never from its rendered text: the name changes with grouping
@@ -297,11 +307,15 @@ pub(super) fn table_row(
     );
     let role = chrome.role;
     let win_rate = win_rate.map(|(width, text)| {
-        numeric_cell(text, width, cx).debug_selector(|| format!("{}-win-rate", chrome.id))
+        covered_sum(
+            numeric_cell(text, width, cx).debug_selector(|| format!("{}-win-rate", chrome.id)),
+        )
     });
     let profit_factor = profit_factor.map(|text| {
-        numeric_cell(text, PROFIT_FACTOR_COLUMN_WIDTH, cx)
-            .debug_selector(|| format!("{}-profit-factor", chrome.id))
+        covered_sum(
+            numeric_cell(text, PROFIT_FACTOR_COLUMN_WIDTH, cx)
+                .debug_selector(|| format!("{}-profit-factor", chrome.id)),
+        )
     });
     let logo_size = design::ui_px(cx, EXCHANGE_LOGO_SIZE);
     // The arrival tint is the News feed's, from the one shared definition: a full-bleed layer
@@ -365,7 +379,11 @@ pub(super) fn table_row(
                         .when(chrome.logo.is_none() && chrome.logo_gutter, |text| {
                             text.pl(design::ui_px(cx, EXCHANGE_LOGO_SIZE + NAME_LOGO_GAP))
                         })
-                        .child(name),
+                        .child(name)
+                        .map(|label| match chrome.name_cover {
+                            Some(kind) => covered(kind, label),
+                            None => label.into_any_element(),
+                        }),
                 )
                 // After the truncating name, `flex_none`, so the name gives way first and the
                 // window's minimum width does not grow.
@@ -377,18 +395,22 @@ pub(super) fn table_row(
                     ))
                 }),
         )
-        .child(numeric_cell(profit, chrome.profit_width, cx).text_color(moon(profit_color)))
+        .child(
+            numeric_cell(profit, chrome.profit_width, cx)
+                .text_color(moon(profit_color))
+                .map(covered_sum),
+        )
         .when(show_trades, |element| {
             element.child(numeric_cell(trades, trade_width, cx))
         })
         .children(win_rate)
         .children(profit_factor)
         .when(show_average, |element| {
-            element.child(numeric_cell(
+            element.child(covered_sum(numeric_cell(
                 average_order.unwrap_or_default(),
                 AVERAGE_ORDER_COLUMN_WIDTH,
                 cx,
-            ))
+            )))
         })
 }
 
