@@ -1,9 +1,7 @@
 //! Profit Monitor display preferences and the keys they own in the saved layout.
 //!
-//! The preferences live in `layout.toml` rather than in the view, so they survive a restart like
-//! every other monitor choice. Each is stored as an OPTION: an absent key means "never chosen" and
-//! takes the default below, which is what lets a default change later without silently overriding
-//! someone who deliberately turned the feature off.
+//! Each preference in `layout.toml` is optional. Stored choices and first-run defaults take
+//! precedence over the fallback for an absent key.
 
 use std::collections::HashSet;
 
@@ -61,7 +59,8 @@ pub(super) struct MonitorPrefs {
 }
 
 impl Default for MonitorPrefs {
-    /// Return the defaults applied to a profile that has never opened this popup.
+    /// Return the fallback for each unset preference. An upgrade keeps the last trade visible
+    /// unless disabled, while a new profile starts with it disabled in the layout.
     ///
     /// Row decorations, grouping and the reversible core filter are on. Win rate and profit
     /// factor are opt-in to leave space for profit and names, including on upgrade. Idle cores
