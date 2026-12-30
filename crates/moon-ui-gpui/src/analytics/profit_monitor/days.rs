@@ -468,7 +468,8 @@ struct DayColumns {
     stacked: bool,
 }
 
-/// Lay out a row without shrinking its measured text; a narrow host stacks the cells vertically.
+/// Keep wide rows on one line even when shaping exceeds the measured widths.
+/// Stacked cells can still wrap in a narrow host.
 fn day_table_row(
     values: &[String; 3],
     layout: DayColumns,
@@ -489,6 +490,7 @@ fn day_table_row(
                 design::table_row_h(cx)
             }))
             .items_center()
+            .whitespace_nowrap()
         })
         .w_full()
         .px(design::ui_px(cx, 10.0))
