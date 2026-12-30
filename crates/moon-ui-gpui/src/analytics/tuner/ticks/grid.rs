@@ -175,7 +175,10 @@ pub(super) fn current_cell_el(
         Some(NowValue::Differs) => (t!("analytics.time.cur_varies").to_string(), false),
         _ => ("—".to_string(), true),
     };
-    let measured = if mono {
+    let private = clickable && private_parameter(key, &text);
+    let measured = if private {
+        0.0
+    } else if mono {
         design::mono_body_text_width(cx, &text, 400.0)
     } else {
         design::ui_body_text_width(cx, &text, 400.0)
@@ -198,10 +201,11 @@ pub(super) fn current_cell_el(
             el.cursor_pointer()
                 .hover(move |st| st.text_color(moon(p.text)))
         })
-        .child(covers::covered_if(
-            clickable && private_parameter(key, &text),
-            text,
-        ))
+        .child(if private {
+            covers::inline_caption(text)
+        } else {
+            text.into_any_element()
+        })
 }
 
 /// Build the shipped numeric input with its production font and density.
@@ -1024,7 +1028,11 @@ impl AnalyticsView {
         };
         let value = match now {
             Some(NowValue::Same(value)) if !value.is_empty() => {
-                covers::covered_if(!row.scalar || private_parameter(key, &value), value)
+                if !row.scalar || private_parameter(key, &value) {
+                    covers::inline_caption(value)
+                } else {
+                    value.into_any_element()
+                }
             }
             Some(NowValue::Differs) => t!("analytics.time.cur_varies")
                 .to_string()

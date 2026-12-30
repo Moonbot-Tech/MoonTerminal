@@ -322,6 +322,25 @@ pub(super) fn profit_column(request: ColumnRequest<'_>, cx: &App) -> (ProfitColu
         design::mono_body_text_width(cx, "0", FontWeight::SEMIBOLD.0),
     ) / scale;
     let total_char = design::mono_title_text_width(cx, "0", FontWeight::SEMIBOLD.0) / scale;
+    // Never carry an unarmed, value-dependent floor into the picture or back into the live table.
+    if covers::active() {
+        let slots_for_text = if want_suffix { 24.0 } else { 14.0 };
+        let amount =
+            heading_width(&profit_heading(unit, true), scale, cx).max(slots_for_text * total_char);
+        let available = available_width(layout, slots, width, scale, cx);
+        return (
+            ProfitColumn {
+                width: amount.min(available).max(0.),
+                form: super::format::ProfitForm {
+                    suffix: want_suffix,
+                    ticker: true,
+                    si: false,
+                },
+                rung: 0,
+            },
+            floor,
+        );
+    }
     let mut rows = ProfitLen::default();
     for entry in entries {
         let row = match entry {

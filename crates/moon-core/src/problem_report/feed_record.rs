@@ -10,7 +10,7 @@ use moonproto::{Event, LifecycleEvent};
 
 use super::history::{HistorySnapshot, OrderHistory, Turn, Unwatched, WINDOW_MS};
 use super::link_drops::{DropSnapshot, LinkDrops};
-use crate::feed::live::parked::ParkedOrder;
+use crate::feed::live::parked::Observation;
 use crate::session::CoreId;
 use crate::util::now_unix_ms_i64;
 
@@ -123,6 +123,7 @@ pub(super) fn register(
     let mut state = inner.lock().ok()?;
     let prices_ms =
         if let Some(previous) = cores.get(&core).filter(|h| h.fingerprint == fingerprint) {
+            state.orders.end_observation(now_ms);
             if !state.retired && state.ready {
                 state.drops.status(now_ms, true, false);
             }
@@ -229,6 +230,7 @@ impl HistoryHandle {
     fn retire_at(&self, now_ms: i64) {
         self.write(|state| {
             state.drops.close(now_ms, true);
+            state.orders.end_observation(now_ms);
             state.gap_start.get_or_insert(now_ms);
             state.retired = true;
         });
@@ -236,7 +238,10 @@ impl HistoryHandle {
 
     /// Each retry creates another client, even if the feed handle survives.
     pub(crate) fn begin_client(&self) -> TurnClock {
-        self.write(|state| state.orders.fresh_client());
+        self.write(|state| {
+            state.orders.end_observation(now_unix_ms_i64());
+            state.orders.fresh_client();
+        });
         TurnClock {
             since: Instant::now(),
             previous: None,
@@ -311,9 +316,9 @@ impl HistoryHandle {
         })
     }
 
-    /// Read each protocol event once, before publication gates or filtering.
-    pub(crate) fn observe(&self, turn: Turn, events: &[Event], waiting: Option<Vec<ParkedOrder>>) {
-        self.write(|state| state.orders.drain(turn, events, waiting));
+    /// Record the drain and any refreshed waiting list before publication gates or filtering.
+    pub(crate) fn observe(&self, turn: Turn, events: &[Event], sample: Option<Observation>) {
+        self.write(|state| state.orders.drain(turn, events, sample));
     }
 
     /// A concurrent respawn must not return another endpoint's history to an old reader.

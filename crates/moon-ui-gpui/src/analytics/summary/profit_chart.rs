@@ -435,7 +435,15 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
             .rounded(px(1.5))
             .bg(color)
     };
-    let fixed_labels = measure(&total_text) + measure(&drawdown) + 2.0 * (swatch + inner) + gap;
+    let private_width = |text: &str| {
+        if covers::active() {
+            design::ui_value(cx, 96.0)
+        } else {
+            measure(text)
+        }
+    };
+    let fixed_labels =
+        private_width(&total_text) + measure(&drawdown) + 2.0 * (swatch + inner) + gap;
     let mut row = h_flex()
         .w_full()
         .flex_none()
@@ -470,13 +478,13 @@ fn legend_el(m: &ProfitChartModel, width: f32, p: MoonPalette, cx: &App) -> Div 
         let n = rest.len().min(MAX_DOTS) as f32;
         let sum: f64 = rest.iter().map(|core| core.total).sum();
         let value = fmt_signed(sum);
-        gap + n * swatch + (n + 1.0) * inner + measure(&others) + measure(&value)
+        gap + n * swatch + (n + 1.0) * inner + measure(&others) + private_width(&value)
     };
     for (k, core) in ranked.iter().take(MAX_NAMES).enumerate() {
         let name = crate::display_text::flatten_lines(&core.name);
         let value = fmt_signed(core.total);
-        let fixed = gap + swatch + 2.0 * inner + measure(&value);
-        let name_w = measure(&name);
+        let fixed = gap + swatch + 2.0 * inner + private_width(&value);
+        let name_w = private_width(&name);
         // Reserve the folded chip when it fits in the row, so a long name truncates before the
         // chip leaves. A chip wider than the whole row is not reserved: it would drop every
         // leader and still paint past the card.
@@ -759,6 +767,11 @@ fn plot_el(
             )
             .bottom(from_bottom(y)),
         );
+    }
+    // Private labels ride the curve and bars. Their positions alone would trace the plot.
+    if covers::active() {
+        pane_labels.clear();
+        labels.clear();
     }
     for (i, (k, text)) in m.ticks.iter().enumerate() {
         let frac = bucket_frac(*k, n);

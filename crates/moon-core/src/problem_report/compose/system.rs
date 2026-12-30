@@ -26,6 +26,12 @@ pub(super) fn window(value: &Window, cleaner: &mut Cleaner) -> String {
         Window::Report => "Отчёт".into(),
         Window::Analytics => "Аналитика".into(),
         Window::Strategies => "Стратегии".into(),
+        Window::Chart => "График".into(),
+        Window::Assets => "Активы".into(),
+        Window::Screener => "Скринер".into(),
+        Window::ProfitMonitor => "Монитор прибыли".into(),
+        Window::Panel => "Панель".into(),
+        Window::Trade => "Сделка".into(),
         Window::Other => "другое".into(),
     }
 }
@@ -98,7 +104,7 @@ pub(super) fn render(s: &SystemFacts, at: Option<i64>, cleaner: &mut Cleaner) ->
         let scale = d
             .scale
             .filter(|v| v.is_finite())
-            .map_or_else(|| UNKNOWN.into(), |v| format!("{v:?}"));
+            .map_or_else(String::new, |v| format!(" x{v:?}"));
         let main = if d.main == Some(true) {
             " (главное окно)"
         } else {
@@ -106,8 +112,8 @@ pub(super) fn render(s: &SystemFacts, at: Option<i64>, cleaner: &mut Cleaner) ->
         };
         let size = d
             .pixels
-            .map_or_else(|| UNKNOWN.into(), |(w, h)| format!("{w}x{h}"));
-        format!("{size} x{scale}{main}")
+            .map_or_else(|| "размер неизвестен".into(), |(w, h)| format!("{w}x{h}"));
+        format!("{size}{scale}{main}")
     }));
     let rss = s
         .rss_mb

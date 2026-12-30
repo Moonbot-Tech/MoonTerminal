@@ -1,4 +1,4 @@
-//! Compare the actual painted sprites of equal-length private values against physical plates.
+//! Compare the actual painted sprites of private values against physical plates.
 
 mod alerts;
 mod analytics;
@@ -10,10 +10,11 @@ mod layers;
 mod log;
 mod news;
 mod profit_monitor;
+mod regions;
 mod renderer;
 mod report;
 mod screener;
-mod shell;
+pub(in crate::problem_report) mod shell;
 mod strategies;
 mod tools;
 mod trade;
@@ -230,10 +231,10 @@ fn sample(
 }
 
 /// Use the registry or its typed constructor when the fixture needs a private view model.
-fn panel(name: &'static str, scale: f32, second: bool) -> Draw {
+fn panel(name: &'static str, scale: f32, suffix: char) -> Draw {
+    let second = suffix == 'B';
     draw(scale, |window, cx| {
         let backend = super::tests::dock_backend(second, cx);
-        let suffix = if second { 'B' } else { 'A' };
         backend.update(cx, |b, cx| {
             let store = b.session.store_mut();
             *store = fixtures::core_store(1, 1, 0, 1, 0);
@@ -251,7 +252,11 @@ fn panel(name: &'static str, scale: f32, second: bool) -> Draw {
             strategy.name = if second { "UNIT_12" } else { "UNIT_11" }.into();
             let mut order = fixtures::order_row(0, std::slice::from_ref(&strategy));
             order.emulator = false;
-            order.size = if second { 23.125 } else { 23.124 };
+            order.size = match suffix {
+                'L' => 123_456.78,
+                'B' => 23.125,
+                _ => 23.124,
+            };
             order.remaining_size = order.size;
             core.apply(FeedMsg::Strategies(vec![strategy]));
             core.apply(FeedMsg::Orders(vec![order].into()));
@@ -324,7 +329,11 @@ fn panel(name: &'static str, scale: f32, second: bool) -> Draw {
             "ExchangeBooks" => {
                 return Surface::View(crate::panels::ExchangeBooksPanel::books_fixture(
                     suffix,
-                    if second { 124. } else { 123. },
+                    match suffix {
+                        'L' => 123_456.78,
+                        'B' => 124.,
+                        _ => 123.,
+                    },
                     cx,
                 ));
             }
@@ -510,11 +519,36 @@ fn no_private_glyph_survives_outside_the_covers() {
                     // Report every broken surface in the same run. Each pair gets fresh windows.
                     let result = std::panic::catch_unwind(|| {
                         for scale in [1., 1.5, 2.] {
-                            let a = panel(name, scale, false);
-                            let b = panel(name, scale, true);
+                            let a = panel(name, scale, 'A');
+                            let b = panel(name, scale, 'B');
+                            if matches!(
+                                *name,
+                                "Orders"
+                                    | "Report"
+                                    | "Assets"
+                                    | "Wallet"
+                                    | "Trade"
+                                    | "TradeWindow"
+                                    | "ExchangeBooks"
+                            ) {
+                                let long = panel(name, scale, 'L');
+                                let sums = |draw: &Draw| {
+                                    draw.plates
+                                        .iter()
+                                        .filter(|p| p.kind == Kind::Sum)
+                                        .copied()
+                                        .collect::<HashSet<_>>()
+                                };
+                                assert!(!sums(&a).is_empty(), "{name} missing amounts");
+                                assert_eq!(
+                                    sums(&a),
+                                    sums(&long),
+                                    "{name} at {scale} leaked amount length"
+                                );
+                            }
                             for (here, other) in [(&a, &b), (&b, &a)] {
-                                let mut private = here.private_against(other);
-                                assert_fixture(name, scale, here, &mut private);
+                                let private = here.private_against(other);
+                                assert_fixture(name, scale, here, &private);
                                 eprintln!(
                                     "{name} at {scale}: {} changed-run glyphs, {} plates",
                                     private.len(),
@@ -586,7 +620,7 @@ fn no_private_glyph_survives_outside_the_covers() {
 }
 
 /// Public news, the market strip and the BTC plot should have no private ink.
-fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>) {
+fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &[&Glyph]) {
     let runs = || here.glyphs.iter().map(|g| &*g.text).collect::<HashSet<_>>();
     if matches!(name, "News" | "BtcMini" | "DetectsStrip") {
         if name == "News" {
@@ -636,7 +670,7 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>
         "WarningCard" => &["NODE_", "CORE_"],
         "ExchangeBooks" => &["C0"],
         "Wallet" => &[".25", "COMPACT_", "78"],
-        "Trade" => &["CORE_", "50%", "USDT"],
+        "Trade" => &["CORE_"],
         "TradeWindow" => &["CORE_", "RULE_", ".25 USDT"],
         "DetachedPanel" => &["GROUP_"],
         "DetachedChart" => &["TAB_"],
@@ -771,33 +805,37 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &mut Vec<&Glyph>
             runs()
         );
     }
-    // The full line is one shaped run. Check every byte of its known private field,
-    // and independently require the public market context outside the plate.
-    private.retain(|g| {
-        let text = &*g.text;
-        if matches!(name, "Coins" | "Dust")
-            && let Some(start) = text.find("CORE_")
-        {
-            return (start..start + 6).contains(&g.index);
+    // The private part has a fixed advance during capture. Check the actual quantities,
+    // proceeds and public suffixes independently of how the font shapes them.
+    if name == "Trade" {
+        for amounts in [["101", "102"], ["+202", "+204"]] {
+            assert!(
+                private.iter().any(|g| amounts.contains(&g.text.as_ref())),
+                "missing {amounts:?}: {:?}",
+                runs()
+            );
         }
-        if name == "Trade" && (text.contains("50%") || text.contains("USDT")) {
-            return g.index < text.find(' ').expect("public suffix");
+        for token in ["50%", "USDT"] {
+            assert!(
+                here.glyphs
+                    .iter()
+                    .any(|g| g.text.contains(token) && !here.covers(g)),
+                "hidden {token}: {:?}",
+                runs()
+            );
         }
-        true
-    });
+    }
     assert!(
         !private.is_empty(),
         "{name} at {scale} painted no private text"
     );
-    if matches!(name, "Coins" | "Dust" | "Trade") {
+    if matches!(name, "Coins" | "Dust") {
         assert!(
             here.glyphs.iter().any(|g| {
                 let text = &*g.text;
-                let public = match name {
-                    "Trade" => text[g.index..].starts_with('%'),
-                    _ => text.starts_with("CORE_") && g.index > 9,
-                };
-                public && !here.covers(g)
+                (text.starts_with(": ") || text.starts_with(" · "))
+                    && g.index > 2
+                    && !here.covers(g)
             }),
             "{name} at {scale}: public context hidden: {:?}",
             runs()

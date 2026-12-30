@@ -354,6 +354,10 @@ pub(super) fn day_table(
     let mut widths = [0.0_f32; 3];
     for col in 0..columns {
         widths[col] = table_text_width(cx, &headings[col], 400.0, true);
+        if col == 1 && crate::problem_report::covers::active() {
+            widths[col] = widths[col].max(f32::from(design::font_w_px(cx, 84.)));
+            continue;
+        }
         for row in &values {
             widths[col] = widths[col].max(table_text_width(cx, &row[col], 700.0, false));
         }
@@ -526,7 +530,7 @@ fn day_table_row(
                 .child(values[col].clone())
                 .map(|cell| {
                     if col == 1 && !heading && sign.is_some() {
-                        crate::problem_report::covers::covered_sum(cell)
+                        crate::problem_report::covers::covered_cell(cell)
                     } else {
                         cell.into_any_element()
                     }

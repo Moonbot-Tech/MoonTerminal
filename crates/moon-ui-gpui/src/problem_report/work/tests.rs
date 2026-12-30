@@ -181,6 +181,61 @@ fn entry_phase_is_not_a_fill_percentage() {
     );
 }
 
+/// An untitled root has no authority to opt in. Once registered, the owner names it even on Windows.
+#[test]
+fn unnamed_window_requires_an_owner() {
+    use gpui::AppContext as _;
+    use moon_core::problem_report::input::Window;
+    fixtures::with_visual_backend(
+        concat!(module_path!(), "::unnamed_window_requires_an_owner"),
+        57,
+        |backend, app| {
+            let _locale = crate::test_locale::force("ru");
+            let handle = app
+                .open_window(Default::default(), |w, cx| {
+                    let content = cx.new(|_| gpui::Empty);
+                    cx.new(|cx| moon_ui::Root::new(content, w, cx))
+                })
+                .expect("untitled root");
+            let inventory = |cx: &mut App| ui::inventory(&backend, Some(handle.into()), cx);
+            assert!(inventory(app).0.is_empty());
+            let minimized = |cx: &mut App| {
+                ui::inventory_with(&backend, Some(handle.into()), None, cx, |_| Some(true))
+            };
+            assert!(minimized(app).0.is_empty());
+            backend.update(app, |b, _| b.settings_window = Some(handle));
+            assert!(inventory(app).0.is_empty());
+            backend.update(app, |b, _| {
+                b.settings_window = None;
+                b.screener_window = Some(handle);
+            });
+            let (offers, visible) = inventory(app);
+            assert_eq!(offers.len(), 1);
+            assert_eq!(offers[0].title, "Скринер");
+            let (unavailable, hidden) = minimized(app);
+            assert!(hidden.windows.is_empty() && hidden.system.windows.is_empty());
+            assert_eq!(unavailable.len(), 1);
+            assert_eq!(unavailable[0].title, "Скринер");
+            assert_eq!(unavailable[0].refusal, Some(NoPicture::NotReadable));
+            assert!(unavailable[0].chart.is_none() && unavailable[0].strip.core.is_none());
+            assert!(matches!(
+                visible.system.windows.as_slice(),
+                [Window::Screener]
+            ));
+            backend.update(app, |b, _| {
+                b.screener_window = None;
+                b.profit_monitor_window = Some(handle);
+            });
+            let (offers, visible) = inventory(app);
+            assert_eq!(offers[0].title, "Монитор прибыли");
+            assert!(matches!(
+                visible.system.windows.as_slice(),
+                [Window::ProfitMonitor]
+            ));
+        },
+    );
+}
+
 /// An unreadable stamp is a zoom limit even on a visible window.
 #[cfg(any(windows, target_os = "macos"))]
 #[test]

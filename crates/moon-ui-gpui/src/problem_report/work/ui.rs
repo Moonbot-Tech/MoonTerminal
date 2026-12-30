@@ -253,12 +253,48 @@ pub(super) fn inventory(
     inventory_at(backend, front, None, cx)
 }
 
+/// Windows may supply no native title. Only the owning registry can name a client reliably.
+fn offer_title(kind: &input::Window, native: String) -> Option<String> {
+    use input::Window::*;
+    use rust_i18n::t;
+    let label = match kind {
+        Main { .. } => t!("problem_report.main_window"),
+        Analytics => t!("toolbar.analytics"),
+        Strategies => t!("toolbar.strategies"),
+        Report => t!("dock.tab.report"),
+        Assets => t!("dock.tab.assets"),
+        ProfitMonitor => t!("toolbar.profit_monitor"),
+        Screener => t!("toolbar.screener"),
+        Chart | Deal { .. } | Trade if !matches!(native.trim(), "" | "-" | "–" | "—") => {
+            return Some(native);
+        }
+        Chart => t!("detects.cfg.chart"),
+        Deal { .. } | Trade => t!("chart_labels.group.trade"),
+        Orders { .. } => t!("dock.tab.orders"),
+        Panel => t!("dock.tab.generic"),
+        Other => return None,
+    };
+    Some(label.to_string())
+}
+
 /// Inspect only registered surfaces, without activating them or borrowing another window's press.
 pub(super) fn inventory_at(
     backend: &Entity<Backend>,
     front: Option<AnyWindowHandle>,
     origin: Option<&input::Origin>,
     cx: &mut App,
+) -> (Vec<Candidate>, Visible) {
+    inventory_with(backend, front, origin, cx, windowing::minimized_state)
+}
+
+/// The test platform has no native minimization handle. Keep the registry and eligibility
+/// decisions on the same path for both real windows and the headless inventory.
+pub(super) fn inventory_with(
+    backend: &Entity<Backend>,
+    front: Option<AnyWindowHandle>,
+    origin: Option<&input::Origin>,
+    cx: &mut App,
+    minimized: impl Fn(&gpui::Window) -> Option<bool>,
 ) -> (Vec<Candidate>, Visible) {
     let mut system = SystemFacts::default();
     let mut seen = std::collections::HashSet::new();
@@ -275,56 +311,53 @@ pub(super) fn inventory_at(
         let Some(eligible) = super::adapter::eligibility(backend.read(cx), handle) else {
             continue;
         };
-        let Ok((title, geometry)) = handle.update(cx, |_, window, cx| {
-            if windowing::minimized_state(window) == Some(true)
-                || windowing::most_covered_display_id(window.bounds(), cx).is_none()
-            {
-                return (window.window_title(), None);
-            }
-            (
-                window.window_title(),
-                Some((
-                    window.display(cx).map(|d| d.id()),
-                    native_scale(window.scale_factor(), window.content_zoom()),
-                )),
-            )
-        }) else {
-            continue;
-        };
-        // Use the owning registry for translated labels, including minimized windows.
+        let (native, geometry) = handle
+            .update(cx, |_, window, cx| {
+                let readable = minimized(window) != Some(true)
+                    && windowing::most_covered_display_id(window.bounds(), cx).is_some();
+                let geometry = readable.then(|| {
+                    (
+                        window.display(cx).map(|d| d.id()),
+                        native_scale(window.scale_factor(), window.content_zoom()),
+                    )
+                });
+                (window.window_title(), geometry)
+            })
+            .unwrap_or_default();
         let b = backend.read(cx);
         let id = handle.window_id();
-        let (title, group) =
-            if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
-                (
-                    rust_i18n::t!("problem_report.main_window").to_string(),
-                    Some(group.clone()),
-                )
-            } else if let Some(((group, name), _)) = b
-                .detached_panel_windows
+        let kind = facts::window_source(b, id);
+        let Some(mut title) = offer_title(&kind, native) else {
+            continue;
+        };
+        let group = if let Some(((group, name), _)) = b
+            .detached_panel_windows
+            .iter()
+            .find(|(_, w)| w.window_id() == id)
+        {
+            title = crate::persistence::panel_meta::panel_title(name).to_string();
+            Some(group.clone())
+        } else {
+            b.group_windows
                 .iter()
                 .find(|(_, w)| w.window_id() == id)
-            {
-                (
-                    crate::persistence::panel_meta::panel_title(name).to_string(),
-                    Some(group.clone()),
-                )
-            } else {
-                let group = b
-                    .detached_chart_windows
-                    .iter()
-                    .find(|(_, w)| w.window_id() == id)
-                    .map(|(group, _)| group.clone());
-                (title, group)
-            };
+                .map(|(group, _)| group.clone())
+                .or_else(|| {
+                    b.detached_chart_windows
+                        .iter()
+                        .find(|(_, w)| w.window_id() == id)
+                        .map(|(group, _)| group.clone())
+                })
+        };
         let theme = b.preview.as_ref().unwrap_or(&b.config).ui_theme_mode;
         let labels = super::super::picture::Labels::new(&rust_i18n::locale());
+        // List a named refusal without attributing a chart, a core or a monitor to its pixels.
         let Some((display, scale)) = geometry else {
             candidates.push(Candidate {
                 handle,
                 #[cfg(any(windows, target_os = "macos", test))]
                 identity: Identity::default(),
-                shot: Shot(handle.window_id().as_u64()),
+                shot: Shot(id.as_u64()),
                 title,
                 group,
                 strip: super::super::picture::Strip {
@@ -368,7 +401,7 @@ pub(super) fn inventory_at(
                 if Some(handle) == front {
                     picked = b.scoped_trade_core(group);
                 }
-                facts::window_source(b, id)
+                kind
             } else if let Some((group, _)) = b
                 .detached_chart_windows
                 .iter()
@@ -377,7 +410,7 @@ pub(super) fn inventory_at(
                 if !b.is_auto_overview_scope(group) && Some(handle) == front {
                     picked = b.scoped_trade_core(group);
                 }
-                input::Window::Other
+                kind
             } else if let Some((_, w)) = b.trade_windows.iter().find(|(_, w)| w.window_id() == id) {
                 w.read(cx)
                     .ok()
@@ -387,11 +420,11 @@ pub(super) fn inventory_at(
                             .downcast::<crate::trade_window::TradeWindowView>()
                             .ok()
                     })
-                    .map_or(input::Window::Other, |view| input::Window::Deal {
+                    .map_or(kind, |view| input::Window::Deal {
                         coin: view.read(cx).report_coin(),
                     })
             } else {
-                facts::window_source(b, id)
+                kind
             };
         system.windows.push(public);
         let shown = picture_core(own, chart.as_ref());

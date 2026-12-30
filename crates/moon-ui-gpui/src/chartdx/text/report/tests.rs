@@ -34,6 +34,25 @@ impl gpui::Render for Probe {
     }
 }
 
+/// The live chart must not display a fabricated amount while the native reader is armed.
+#[test]
+fn private_slots_never_paint_a_number() {
+    assert_eq!(super::SLOT.chars().count(), 8);
+    for (priority, text) in [
+        (super::PRIO_BUY, "71.25"),
+        (super::PRIO_BUY, "71.25 [BUY]"),
+        (super::PRIO_SELL_SIZE, "81234.5"),
+    ] {
+        let painted = super::order_text(text, priority, false);
+        assert!(painted.starts_with(super::SLOT));
+        assert!(!painted.chars().any(char::is_numeric), "{painted}");
+    }
+    assert_eq!(
+        super::order_text("71.25 [X2]", super::PRIO_BUY, false),
+        "········ [X2]"
+    );
+}
+
 impl gpui::GpuCanvasDriver for Probe {
     /// Drive the same text callback as a GPU-only tick.
     fn frame(&mut self, _: gpui::GpuFrameInfo) -> gpui::GpuFrameDecision {
@@ -49,7 +68,12 @@ impl gpui::GpuCanvasDriver for Probe {
         for (a, b) in first.iter().zip(&second) {
             assert_eq!(a.rect, b.rect);
             assert_eq!(a.cover, b.cover);
-            assert_eq!(a.cover.is_some(), a.text != b.text, "{}", a.text);
+            if a.text == super::SLOT {
+                assert_eq!(b.text, super::SLOT);
+                assert!(matches!(a.cover, Some(Kind::Sum | Kind::Name(_))));
+            } else {
+                assert_eq!(a.cover.is_some(), a.text != b.text, "{}", a.text);
+            }
             if a.cover.is_some() {
                 private += 1;
             }
@@ -77,7 +101,15 @@ impl gpui::GpuCanvasDriver for Probe {
                 .iter()
                 .any(|r| r.text == "731" && r.cover == Some(Kind::Sum))
         );
-        for amount in ["71.25", "82.25", "63.25"] {
+        // Four independent monetary caption fields must have reserved private slots.
+        assert_eq!(
+            first
+                .iter()
+                .filter(|r| r.text == super::SLOT && r.cover == Some(Kind::Sum))
+                .count(),
+            4
+        );
+        for amount in ["71.25", "82.25"] {
             assert!(
                 first
                     .iter()
@@ -106,7 +138,7 @@ impl gpui::GpuCanvasDriver for Probe {
     }
 }
 
-/// Supply equal-width data and exercise both independent draw sites in the same pass.
+/// Change the length of every private amount without moving its public neighbours.
 fn collect(ctx: &mut GpuCanvasTextContext<'_>, second: bool) -> anyhow::Result<Vec<Run>> {
     let chart = ChartEngine::new(0., ChartTheme::default());
     let mut state = chart.state.borrow_mut();
@@ -115,13 +147,13 @@ fn collect(ctx: &mut GpuCanvasTextContext<'_>, second: bool) -> anyhow::Result<V
     pane.core = Some(7);
     pane.private_venue = true;
     let values = [
-        (Field::Core, "CORE_A", "CORE_B"),
+        (Field::Core, "CORE_A", "CORE_B_WITH_A_LONGER_NAME"),
         (Field::Venue, "EX_A", "EX_B"),
         (Field::OrderStrategy, "UNIT_11", "UNIT_12"),
-        (Field::OpenPnlMoney, "12.11", "12.12"),
-        (Field::CoinBalance, "44.71", "44.72"),
-        (Field::SessionProfit, "55.31", "55.32"),
-        (Field::LiqPrice, "63.25", "63.26"),
+        (Field::OpenPnlMoney, "1.2", "-123 456.78"),
+        (Field::CoinBalance, "44.71", "123 456.78"),
+        (Field::SessionProfit, "55.31", "-123 456.78"),
+        (Field::LiqPrice, "63.25", "123 456.78"),
         (Field::Leverage, "3x", "3x"),
         (Field::MarginMode, "cross", "cross"),
         (Field::OpenPnlPct, "10%", "10%"),
@@ -173,15 +205,15 @@ fn collect(ctx: &mut GpuCanvasTextContext<'_>, second: bool) -> anyhow::Result<V
             color: gpui::black(),
         },
         &CursorLabelTexts {
-            order_size: Some(if second { "732" } else { "731" }.into()),
+            order_size: Some(if second { "123 456.78" } else { "731" }.into()),
             depth: Some("420".into()),
             percent: Some("5%".into()),
         },
         &mut Vec::new(),
     )?;
     for (index, (priority, a, b)) in [
-        (super::PRIO_BUY, "71.25 [9]", "72.25 [9]"),
-        (super::PRIO_SELL_SIZE, "82.25", "83.25"),
+        (super::PRIO_BUY, "71.25 [9]", "123 456.78 [9]"),
+        (super::PRIO_SELL_SIZE, "82.25", "123 456.78"),
         (super::PRIO_BUY, "[X2]", "[X2]"),
         (PRIO_SELL_PCT, "+10% [9]", "+10% [9]"),
     ]
@@ -265,7 +297,7 @@ fn first_armed_tick_forces_a_resting_canvas_to_prepare() {
 
 /// Dropping a caption or concealing the depth beside the order amount both fail this test.
 #[test]
-fn chart_private_runs_follow_equal_length_changes() {
+fn chart_private_runs_keep_bounds_across_amount_lengths() {
     crate::test_support::fixtures::on_visual_stack(|| {
         let mut app = gpui::TestAppContext::single();
         let ran = Rc::new(Cell::new(false));

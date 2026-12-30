@@ -167,10 +167,17 @@ fn populated(text: &str) -> ReportInput {
         uid: 1,
         exchange: Some(text.into()),
         build: Some(text.into()),
-        waiting: Some(vec![WaitingOrder {
-            uid: 82,
-            coin: text.into(),
-        }]),
+        history: crate::problem_report::history::HistorySnapshot {
+            waiting: Some(Waiting {
+                count: 1,
+                emulator: 0,
+                orders: vec![WaitingOrder {
+                    uid: 82,
+                    coin: text.into(),
+                }],
+            }),
+            ..Default::default()
+        },
         ..Default::default()
     });
     i.system.os = Some(text.into());

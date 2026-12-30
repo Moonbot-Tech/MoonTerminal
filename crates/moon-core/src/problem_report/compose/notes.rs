@@ -1,10 +1,14 @@
 //! Highest-impact observations first. Never attribute a current table to a previous run.
 
+mod outage;
+
 use super::*;
 use crate::problem_report::history::EventKind;
+use group::{Filters, Place, Values, bucket};
 use std::collections::HashMap;
 
 const HISTORY_PER_CORE: usize = 5;
+const WAITING_CORES: usize = 5;
 const GROWTH_MB: u32 = 512;
 const GROWTH_PERCENT: u64 = 25;
 const LOSS_PERCENT: u32 = 3;
@@ -25,8 +29,19 @@ impl Notes {
             "…" => self.lines.last().map_or(2, |line| line.0),
             _ => 2,
         };
+        let width = if subject.is_empty() || subject.ends_with(": ") {
+            0
+        } else {
+            13
+        };
         self.lines
-            .push((rank, format!("  {mark:<4}{subject:<13}{}", message())));
+            .push((rank, format!("  {mark:<4}{subject:<width$}{}", message())));
+    }
+
+    /// Keep a table qualifier even when its rows share one finding.
+    fn values(&mut self, mark: &str, values: &Values, table: Option<&TableFacts>) {
+        let (subject, detail) = values.subject();
+        self.push(mark, &table_subject(table, &subject), || detail);
     }
 }
 
@@ -62,48 +77,57 @@ fn cause(at: i64, click: i64, attached: Option<&Crash<'_>>) -> String {
 
 /// A core may never have connected, so a drop record is not a prerequisite.
 fn connections(out: &mut Notes, input: &ReportInput) {
-    for c in &input.cores {
-        let message = match c.link {
-            Some(Link::Silent) => c.since_ms.map_or_else(
-                || "нет ответа".into(),
-                |at| {
-                    format!(
-                        "нет ответа {}",
-                        duration(input.pressed_at.saturating_sub(at))
-                    )
-                },
-            ),
-            Some(Link::Connecting) => "идёт подключение".into(),
-            Some(Link::Offline) => "нет связи".into(),
-            Some(Link::Disabled) => "подключение выключено".into(),
-            Some(Link::Ready) | None => continue,
-        };
-        out.push("!!", &format!("Ядро {}", c.uid), || message);
-    }
+    let mut groups: Vec<(_, Values)> = Vec::new();
+    let mut feeds = Values::default();
+    let mut silent = Vec::new();
     for c in &input.cores {
         if c.feed_on == Some(false) {
-            out.push("!!", &format!("Ядро {}", c.uid), || {
-                "поток ордеров выключен".into()
-            });
+            feeds.add(c.uid, "поток ордеров выключен".into());
         }
+        let Some(link) = &c.link else { continue };
+        let message = match link {
+            Link::Silent => {
+                if let Some(at) = c.since_ms {
+                    silent.push((c.uid, at));
+                    continue;
+                }
+                "нет ответа".into()
+            }
+            Link::Connecting => "идёт подключение".into(),
+            Link::Offline => "нет связи".into(),
+            Link::Disabled => "подключение выключено".into(),
+            Link::Ready => continue,
+        };
+        bucket(&mut groups, std::mem::discriminant(link)).add(c.uid, message);
     }
-    drops(out, input);
+    for (_, values) in groups {
+        out.values("!!", &values, None);
+    }
+    outage::silent(out, input, silent);
+    if input.cores.iter().any(|c| c.feed_on == Some(false)) {
+        out.values("!!", &feeds, None);
+    }
+    outage::drops(out, input);
 }
 
 /// A warning can be separated from its table by the severity sort.
-fn table_subject(input: &ReportInput, uid: u64) -> String {
-    let place = orders::location(input.table.as_ref().and_then(|t| t.in_press_window));
-    match input.table.as_ref().and_then(|t| t.copy) {
-        Some(n) => format!(
-            "Ядро {uid}, {}{place}: ",
-            orders::caption(PanelCopy::Orders(n))
-        ),
-        None => format!("Ядро {uid}{place}"),
+fn table_subject(table: Option<&TableFacts>, subject: &str) -> String {
+    let place = orders::location(table.and_then(|t| t.in_press_window));
+    let label = table
+        .and_then(|t| t.copy)
+        .map(|n| orders::caption(PanelCopy::Orders(n)));
+    match (subject.is_empty(), label) {
+        (true, Some(label)) => format!("{label}{place}: "),
+        (true, None) if !place.is_empty() => format!("Таблица{place}: "),
+        (_, None) if place.is_empty() => subject.to_owned(),
+        (_, None) => format!("{}{place}: ", subject.trim_end_matches(": ")),
+        (_, Some(label)) => format!("{}, {label}{place}: ", subject.trim_end_matches(": ")),
     }
 }
 
-/// A closed table or an unknown count cannot establish how many rows are missing.
+/// Only orders attached to markets are in the store and eligible for the table.
 fn missing_rows(out: &mut Notes, input: &ReportInput) {
+    let mut groups: Vec<(_, Values)> = Vec::new();
     for c in &input.cores {
         let Some(row) = orders::row(input, c.uid) else {
             continue;
@@ -112,58 +136,59 @@ fn missing_rows(out: &mut Notes, input: &ReportInput) {
             continue;
         };
         if !row.only_store.is_empty() || !row.only_panel.is_empty() {
-            out.push("!!", &table_subject(input, c.uid), || {
-                format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, состав задач различается")
-            });
+            bucket(&mut groups, true).add(c.uid, format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, состав задач различается"));
             continue;
         }
-        let waiting = c.waiting.as_ref().map_or(0, Vec::len);
-        let missing = open
-            .saturating_sub(shown)
-            .saturating_sub(hidden)
-            .saturating_sub(waiting);
+        let missing = open.saturating_sub(shown).saturating_sub(hidden);
         if missing > 0 {
-            out.push("!!", &table_subject(input, c.uid), || {
+            bucket(&mut groups, false).add(c.uid, {
                 let rest = if missing == 1 {
                     "про оставшийся ордер".into()
                 } else {
                     format!("про остальные {missing}")
                 };
-                let queue = if waiting == 0 {
-                    String::new()
-                } else {
-                    format!(", ждут рынок: {waiting}")
-                };
-                format!(
-                    "у терминала {open}, в таблице {shown}, скрыто {hidden}{queue}, {rest} неизвестно"
-                )
+                format!("у терминала {open}, в таблице {shown}, скрыто {hidden}, {rest} неизвестно")
             });
         }
+    }
+    for (_, values) in groups {
+        out.values("!!", &values, input.table.as_ref());
     }
 }
 
 /// Report measured network conditions independently of the order counts.
 fn network(out: &mut Notes, input: &ReportInput) {
+    let mut groups: Vec<(_, Values)> = Vec::new();
     for c in &input.cores {
         if let Some(loss) = c.loss_percent.filter(|&n| n >= LOSS_PERCENT) {
-            out.push("!", &format!("Ядро {}", c.uid), || {
-                format!("потери {loss} %")
-            });
+            bucket(&mut groups, "loss").add(c.uid, format!("потери {loss} %"));
         }
         if let Some(ping) = c.ping_ms.filter(|&n| n >= PING_MS) {
-            out.push("!", &format!("Ядро {}", c.uid), || {
-                format!("пинг {ping} мс")
-            });
+            bucket(&mut groups, "ping").add(c.uid, format!("пинг {ping} мс"));
         }
+    }
+    for (_, values) in groups {
+        out.values("!", &values, None);
     }
 }
 
 /// Queue membership and filter decisions are independent observations.
 fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
+    let mut filters = Filters::default();
+    let mut shown = 0;
+    let mut further = Vec::new();
     for c in &input.cores {
-        let subject = table_subject(input, c.uid);
         let row = orders::row(input, c.uid);
-        if let Some(waiting) = c.waiting.as_ref().filter(|w| !w.is_empty()) {
+        if let Some(n) = row.and_then(|r| r.hidden).filter(|&n| n > 0) {
+            filters.add(c.uid, row.and_then(|r| r.hidden_by), n);
+        }
+        if let Some(waiting) = c.history.waiting.as_ref().filter(|w| w.count > 0) {
+            if shown == WAITING_CORES {
+                further.push(c.uid);
+                continue;
+            }
+            shown += 1;
+            let subject = table_subject(input.table.as_ref(), &format!("Ядро {}", c.uid));
             out.push("!!", &subject, || {
                 let mut facts = Vec::new();
                 if let Some(n) = c.open {
@@ -175,15 +200,8 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
                 if let Some(n) = row.and_then(|r| r.shown) {
                     facts.push(format!("в таблице {n}"));
                 }
-                let mut names = waiting
-                    .iter()
-                    .take(12)
-                    .map(|w| format!("{} ({})", quote(cleaner, Some(&w.coin)), w.uid))
-                    .collect::<Vec<_>>();
-                let n = waiting.len();
-                if n > names.len() {
-                    names.push(format!("ещё {}", n - names.len()));
-                }
+                let names = history::waiting_names(waiting, cleaner);
+                let n = waiting.count;
                 let count = match n {
                     1 => "один".into(),
                     2 => "два".into(),
@@ -194,25 +212,73 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
                 } else {
                     "ждут"
                 };
-                facts.push(format!("{count} {verb} рынок: {}", names.join(", ")));
+                let extra = if c.open.is_some() { "ещё " } else { "" };
+                facts.push(format!("{extra}{count} {verb} рынок: {names}"));
                 facts.join(", ")
             });
         }
-        if let Some(n) = row.and_then(|r| r.hidden).filter(|&n| n > 0) {
-            out.push("!!", &subject, || {
-                let noun = plural(n as u64, ["ордер скрыт", "ордера скрыты", "ордеров скрыты"]);
-                if let Some(by) = row.and_then(|r| r.hidden_by) {
-                    [
-                        format!("{n} {noun} фильтром «"),
-                        orders::hidden_by(by),
-                        "»".into(),
-                    ]
-                    .concat()
-                } else {
-                    format!("{n} {noun} фильтрами")
-                }
-            });
+    }
+    if !further.is_empty() {
+        let n = further.len();
+        let noun = plural(n as u64, ["ядре", "ядрах", "ядрах"]);
+        out.push("…", "", || {
+            format!("ждут рынок ещё на {n} {noun}: {}", group::ids(&further))
+        });
+    }
+    for (subject, text) in filters.lines(Place::Main) {
+        out.push("!!", &table_subject(input.table.as_ref(), &subject), || {
+            text
+        });
+    }
+}
+
+/// A client restart can interrupt thousands of orders together. Name the remaining
+/// cores once and leave the detailed timelines in their bounded history sections.
+fn interrupted_waits(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
+    let mut shown = 0;
+    let mut skipped = 0;
+    let mut cores = Vec::new();
+    for core in &input.cores {
+        // Order ids are scoped to a core. Count its retained interruptions first, then consume
+        // it once at the newest interruption, preserving the original order of findings.
+        let mut counts = HashMap::<u64, u64>::new();
+        for event in &core.history.events {
+            if let EventKind::WaitInterrupted { uid, .. } = event.kind {
+                *counts.entry(uid).or_default() += 1;
+            }
         }
+        for event in core.history.events.iter().rev() {
+            let EventKind::WaitInterrupted { uid, .. } = event.kind else {
+                continue;
+            };
+            let Some(times) = counts.remove(&uid) else {
+                continue;
+            };
+            if shown == HISTORY_PER_CORE {
+                skipped += 1;
+                if cores.last() != Some(&core.uid) {
+                    cores.push(core.uid);
+                }
+            } else if let Some(text) = history::interruption(
+                event,
+                input.pressed_at,
+                cleaner,
+                times,
+                core.history.waiting.as_ref(),
+            ) {
+                shown += 1;
+                out.push("!", &format!("Ядро {}", core.uid), || text);
+            }
+        }
+    }
+    if skipped != 0 {
+        let noun = plural(skipped, ["ордером", "ордерами", "ордерами"]);
+        out.push("…", "", || {
+            format!(
+                "прервано наблюдение ещё за {skipped} {noun}, номера ядер: {}",
+                group::ids(&cores)
+            )
+        });
     }
 }
 
@@ -228,7 +294,11 @@ fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cl
                 waiting.insert(*uid, (e.at_ms, coin));
                 continue;
             }
-            EventKind::Released { uid } => {
+            EventKind::WaitInterrupted { uid, .. } => {
+                waiting.remove(uid);
+                continue;
+            }
+            EventKind::Released { uid, .. } => {
                 let Some((start, coin)) = waiting.remove(uid) else {
                     continue;
                 };
@@ -256,91 +326,6 @@ fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cl
     }
     if omitted != 0 {
         out.push("…", &subject, || format!("ещё {omitted}"));
-    }
-}
-
-/// A drop still in progress has no measured recovery time.
-fn drops(out: &mut Notes, input: &ReportInput) {
-    for c in &input.cores {
-        let d = &c.drops;
-        if d.count == 0 && d.unwatched.is_empty() {
-            continue;
-        }
-        out.push("!", &format!("Ядро {}", c.uid), || {
-            let span = history::coverage(
-                d.covered_ms(input.pressed_at),
-                &d.unwatched,
-                input.pressed_at,
-            );
-            if d.count == 0 {
-                return format!("наблюдение {span}");
-            }
-            let mut s = format!(
-                "связь рвалась {} {} {span}",
-                d.count,
-                plural(d.count, ["раз", "раза", "раз"])
-            );
-            if let Some(last) = d.drops.last() {
-                let elapsed = match (last.back_ms, last.ended_ms) {
-                    (Some(at), _) => format!(" на {}", duration(at.saturating_sub(last.lost_ms))),
-                    (None, Some(at)) => format!(
-                        ", наблюдение остановлено в {}",
-                        moment(at, input.pressed_at)
-                    ),
-                    (None, None) => ", ещё не восстановлена".into(),
-                };
-                s.push_str(&format!(
-                    ", последний раз в {}{elapsed}",
-                    moment(last.lost_ms, input.pressed_at)
-                ));
-            }
-            s
-        });
-    }
-}
-
-/// The saved page records individual outages, without continuous coverage or a total.
-fn previous_links(out: &mut Notes, run: &runs::RunRecord, click: i64) {
-    for fact in &run.facts.entries {
-        if let runs::Fact::LinkDrop {
-            uid,
-            from,
-            to,
-            observation_ended,
-        } = fact
-        {
-            let subject = format!("Ядро {uid}");
-            if *observation_ended == Some(true) {
-                out.push("!", &subject, || {
-                    format!(
-                        "связь прервалась в {}, наблюдение остановлено в {}",
-                        moment(*from, click),
-                        to.map_or_else(|| UNKNOWN.into(), |at| moment(at, click))
-                    )
-                });
-                continue;
-            }
-            match to {
-                None => out.push("!!", &subject, || {
-                    format!(
-                        "связь прервалась в {}, восстановление не записано",
-                        moment(*from, click)
-                    )
-                }),
-                Some(end) => out.push("!", &subject, || {
-                    format!(
-                        "связь прервалась в {} на {}",
-                        moment(*from, click),
-                        duration(end.saturating_sub(*from))
-                    )
-                }),
-            }
-        }
-    }
-    if run.facts.omitted {
-        out.push("!", "Терминал", || {
-            "часть наблюдений запуска со сбоем утрачена".into()
-        });
     }
 }
 
@@ -372,6 +357,7 @@ pub(super) fn render(
             );
         }
         connections(&mut out, input);
+        outage::order_gaps(&mut out, input);
         missing_rows(&mut out, input);
         network(&mut out, input);
     }
@@ -398,30 +384,31 @@ pub(super) fn render(
     if failure(input).is_none() {
         orders(&mut out, input, cleaner);
         for (index, panel) in other_panels.iter().enumerate() {
+            let mut filters = Filters::default();
             for row in &panel.table.rows {
                 if let Some(n) = row.hidden.filter(|n| *n > 0) {
-                    out.push("!!", &format!("Ядро {}", row.uid), || {
-                        let by = row
-                            .hidden_by
-                            .map(orders::hidden_by)
-                            .unwrap_or_else(|| "несколько фильтров".into());
-                        let label = panel.table.copy.map_or_else(
-                            || format!("таблица {}", index + 2),
-                            |n| orders::caption(PanelCopy::Orders(n)),
-                        );
-                        format!(
-                            "{label}{}: скрыто {n} ({by})",
-                            orders::location(panel.table.in_press_window)
-                        )
-                    });
+                    filters.add(row.uid, row.hidden_by, n);
                 }
             }
+            for (subject, text) in filters.lines(Place::Other) {
+                let label = panel.table.copy.map_or_else(
+                    || format!("таблица {}", index + 2),
+                    |n| orders::caption(PanelCopy::Orders(n)),
+                );
+                out.push("!!", &subject, || {
+                    format!(
+                        "{label}{}: {text}",
+                        orders::location(panel.table.in_press_window)
+                    )
+                });
+            }
         }
+        interrupted_waits(&mut out, input, cleaner);
         for c in &input.cores {
             history_notes(&mut out, c, click, cleaner);
         }
     } else if let Some(run) = previous {
-        previous_links(&mut out, run, click);
+        outage::previous_links(&mut out, input, run);
     }
     if let Some((a, b)) = input
         .memory

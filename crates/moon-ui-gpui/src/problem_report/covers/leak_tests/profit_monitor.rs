@@ -63,6 +63,13 @@ fn monitor_masks_results_but_preserves_dates_and_counts() {
                             Surface::Hosted(monitor(scene, suffix, backend, window, cx))
                         }))
                     });
+                    if matches!(scene, Scene::Core | Scene::Days | Scene::Percent) {
+                        let long = without_clock(draw_scene(1.5, width, None, |window, cx| {
+                            let backend = super::super::tests::dock_backend(false, cx);
+                            Surface::Hosted(monitor(scene, 'L', backend, window, cx))
+                        }));
+                        tools::check_pair(&format!("{scene:?} long amounts"), &a, &long, &[], &[]);
+                    }
                     let (private, public): (&[&str], &[&str]) = match scene {
                         Scene::Core => (
                             &[

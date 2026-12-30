@@ -117,6 +117,27 @@ impl ReportText {
     }
 }
 
+/// Reserve the same glyph advance in the fit, placement and draw passes, before clipping.
+/// The live client also paints this run. Geist Mono gives each middle dot one digit of advance.
+pub(super) const SLOT: &str = "········";
+
+/// Keep a public order tag at its original anchor. A bare tag needs no amount slot.
+pub(super) fn order_text(text: &str, priority: u8, aged: bool) -> std::borrow::Cow<'_, str> {
+    if order(priority, aged).is_none() {
+        return text.into();
+    }
+    if priority == PRIO_BUY
+        && let Some(at) = text.find('[')
+    {
+        return if text[..at].trim().is_empty() {
+            text.into()
+        } else {
+            format!("{SLOT} {}", &text[at..]).into()
+        };
+    }
+    SLOT.into()
+}
+
 /// A buy caption can contain a size until filled. A position age is safe to show.
 pub(super) fn order(priority: u8, aged: bool) -> Option<Kind> {
     (priority == PRIO_SELL_SIZE || (priority == PRIO_BUY && !aged)).then_some(Kind::Sum)

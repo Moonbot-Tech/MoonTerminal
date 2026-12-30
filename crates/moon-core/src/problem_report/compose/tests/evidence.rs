@@ -122,19 +122,62 @@ fn current_outage_outranks_an_older_crash() {
     assert!(older.find("!!  Ядро 3").unwrap() < older.find("!   Падение").unwrap());
 }
 
-/// A queue explains only its own rows. Unknown queues still leave the remainder unexplained.
+/// Waiting orders are outside the seven attached orders, even when their count fits the loss.
 #[test]
 fn waiting_rows_are_accounted_once() {
     let mut i = case("hidden");
-    i.cores[0].waiting = case("waiting").cores.remove(0).waiting;
+    i.cores[0].history.waiting = case("waiting").cores.remove(0).history.waiting;
     let report = text(&i, &[]);
     assert!(report.contains("два ждут рынок"));
     assert!(report.contains("2 ордера скрыты"));
-    assert!(!report.contains("про остальные"));
+    assert!(report.contains("про остальные 2 неизвестно"));
+    i.cores[0].open = Some(6);
+    assert!(
+        text(&i, &[])
+            .contains("у терминала 6, в таблице 3, скрыто 2, про оставшийся ордер неизвестно")
+    );
     i.cores[0].open = Some(8);
-    assert!(text(&i, &[]).contains("ждут рынок: 2, про оставшийся ордер неизвестно"));
-    i.cores[0].waiting = None;
     assert!(text(&i, &[]).contains("про остальные 3 неизвестно"));
+    i.cores[0].history.waiting = None;
+    assert!(text(&i, &[]).contains("про остальные 3 неизвестно"));
+}
+
+/// The warning names the observation interval, without implying that recovery proves completeness.
+#[test]
+fn queue_and_gap_evidence_reaches_the_preview_and_export() {
+    use crate::problem_report::history::OrderGap;
+    let mut i = case("waiting");
+    let before = text(&i, &[]);
+    assert!(!before.contains("часть ордеров"));
+    let h = &mut i.cores[0].history;
+    h.waiting.as_mut().unwrap().emulator = 1;
+    h.order_gaps = vec![
+        OrderGap {
+            since_ms: at(11, 10, 0),
+            until_ms: Some(at(11, 11, 0)),
+        },
+        OrderGap {
+            since_ms: at(11, 20, 0),
+            until_ms: None,
+        },
+    ];
+    let report = file("waiting", &i);
+    let preview = report
+        .sections
+        .iter()
+        .map(|s| &report.text[s.range.clone()])
+        .collect::<Vec<_>>()
+        .join("\n\n\n");
+    assert_eq!(preview, report.text);
+    let notes = preview.split_once("\nЯДРА").unwrap().0;
+    let active = notes
+        .find("с 11:20:00 терминал знает, что часть ордеров могла не дойти или устареть")
+        .unwrap();
+    let ended = notes.find("с 11:10:00 до 11:11:00 терминал знал").unwrap();
+    assert!(active < ended);
+    assert!(preview.contains("7, из них эмулятор 2  2, из них эмулятор 1"));
+    assert!(preview.contains("больше не ждёт рынок  1   SUIUSDT (48201)"));
+    assert!(!preview.contains("пришёл новый рынок"));
 }
 
 /// Grace alone warrants a section, even across midnight and with no observed lateness.

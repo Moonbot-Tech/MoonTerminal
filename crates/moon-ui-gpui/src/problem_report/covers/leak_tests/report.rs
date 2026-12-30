@@ -26,7 +26,16 @@ pub(super) fn seed(view: Entity<ReportPanel>, suffix: char, cx: &mut App) {
         "channelname",
         "comment",
     ];
-    let amount = |whole: f64| Value::Real(whole + if suffix == 'A' { 0.25 } else { 0.75 });
+    let amount = |whole: f64| {
+        Value::Real(
+            whole
+                + match suffix {
+                    'L' => 123_456.78,
+                    'A' => 0.25,
+                    _ => 0.75,
+                },
+        )
+    };
     let row = vec![
         Value::Integer(1),
         Value::Text("XALPHA".into()),

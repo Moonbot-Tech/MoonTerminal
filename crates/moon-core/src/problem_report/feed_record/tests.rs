@@ -18,6 +18,60 @@ fn turn(now_ms: i64) -> Turn {
     }
 }
 
+/// A resumed transport keeps the wait. Replacing the observer ends it with an unknown outcome.
+#[test]
+fn replacing_client_interrupts_wait_once_and_same_uid_can_wait_again() {
+    use crate::problem_report::history::EventKind;
+    let registry = Registry::default();
+    let first = register(&registry, 1, ("A", "A"), 0).unwrap();
+    let rows = [moonproto::state::ParkedOrder {
+        uid: 12,
+        market_name: "XBETA".into(),
+        is_terminal: false,
+        emulator_mode: false,
+    }];
+    let sample = || Some(Observation::new(&rows, Some(false)));
+    first.observe(turn(100), &[], sample());
+    first.lifecycle(&LifecycleEvent::Reconnecting);
+    first.lifecycle(&LifecycleEvent::Connected { fresh: false });
+    first.observe(turn(200), &[], sample());
+    let soft = first.read_orders(201).unwrap();
+    assert_eq!(soft.waiting.unwrap().count, 1);
+    assert_eq!(soft.events.len(), 1);
+    let next = register(&registry, 1, ("A", "A"), 300).unwrap();
+    assert!(next.read_orders(299).unwrap().waiting.is_some());
+    let ended = next.read_orders(300).unwrap();
+    assert!(ended.waiting.is_none());
+    assert_eq!(ended.events.len(), 2);
+    assert!(
+        matches!(&ended.events[1].kind, EventKind::WaitInterrupted { uid: 12, since_ms: 100, coin } if coin.as_ref() == "XBETA")
+    );
+    next.observe(turn(400), &[], sample());
+    let again = next.read_orders(401).unwrap();
+    assert!(matches!(
+        again.events[2].kind,
+        EventKind::Waiting { uid: 12, .. }
+    ));
+    assert_eq!(again.events[2].at_ms, 400);
+    next.retire_at(500);
+    let last = next.read_orders(501).unwrap();
+    assert_eq!(last.events.len(), 4);
+    assert!(matches!(
+        last.events[3].kind,
+        EventKind::WaitInterrupted {
+            uid: 12,
+            since_ms: 400,
+            ..
+        }
+    ));
+    assert!(
+        !last
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Released { .. }))
+    );
+}
+
 /// A disabled feed is neither losing its link nor proving uninterrupted coverage.
 #[test]
 fn disabled_endpoint_excludes_unwatched_time_with_or_without_a_loss() {
@@ -66,6 +120,41 @@ fn disabled_endpoint_excludes_unwatched_time_with_or_without_a_loss() {
         let other = register(&registry, 1, ("B", "A"), now).unwrap();
         assert!(other.read_orders(now).unwrap().unwatched.is_empty());
     }
+}
+
+/// MoonProto retains a soft reconnect and publishes both changes when the order world ends.
+#[test]
+fn reconnect_keeps_waiting_but_a_new_order_world_releases_it() {
+    let registry = Registry::default();
+    let feed = register(&registry, 1, ("A", "A"), 0).unwrap();
+    let rows = [moonproto::state::ParkedOrder {
+        uid: 12,
+        market_name: "XBETA".into(),
+        is_terminal: false,
+        emulator_mode: true,
+    }];
+    assert!(feed.read_orders(90).unwrap().waiting.is_none());
+    feed.observe(turn(100), &[], Some(Observation::new(&rows, Some(true))));
+    feed.lifecycle(&LifecycleEvent::Reconnecting);
+    feed.lifecycle(&LifecycleEvent::Connected { fresh: false });
+    feed.observe(turn(200), &[], None);
+    feed.lifecycle(&LifecycleEvent::ServerRestart);
+    feed.observe(
+        turn(300),
+        &[
+            Event::Order(OrderEvent::ParkedChanged),
+            Event::Order(OrderEvent::GapsChanged { has_gaps: false }),
+        ],
+        Some(Observation::new(&[], None)),
+    );
+    let kept = feed.read_orders(200).unwrap();
+    assert_eq!(kept.waiting.unwrap().orders[0].uid, 12);
+    assert_eq!(kept.order_gaps[0].until_ms, None);
+    let reset = feed.read_orders(300).unwrap();
+    assert_eq!(reset.waiting.unwrap().count, 0);
+    assert_eq!(reset.order_gaps[0].until_ms, Some(300));
+    feed.retire_at(400);
+    assert!(feed.read_orders(401).unwrap().waiting.is_none());
 }
 
 /// A retiring feed must not stamp its successor or undo its current epoch on drop.

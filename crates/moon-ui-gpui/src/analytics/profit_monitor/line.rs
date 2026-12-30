@@ -22,7 +22,7 @@ use super::{
 use crate::controls::core_run::RunSlots;
 use crate::design;
 use crate::design::{moon, moon_alpha};
-use crate::problem_report::covers::{Alias, Kind, covered, covered_sum};
+use crate::problem_report::covers::{Alias, Kind, covered, covered_cell};
 
 /// Space between a group's boundary rail and its heading.
 const SECTION_LABEL_GAP: f32 = 8.0;
@@ -307,12 +307,12 @@ pub(super) fn table_row(
     );
     let role = chrome.role;
     let win_rate = win_rate.map(|(width, text)| {
-        covered_sum(
+        covered_cell(
             numeric_cell(text, width, cx).debug_selector(|| format!("{}-win-rate", chrome.id)),
         )
     });
     let profit_factor = profit_factor.map(|text| {
-        covered_sum(
+        covered_cell(
             numeric_cell(text, PROFIT_FACTOR_COLUMN_WIDTH, cx)
                 .debug_selector(|| format!("{}-profit-factor", chrome.id)),
         )
@@ -381,8 +381,10 @@ pub(super) fn table_row(
                         })
                         .child(name)
                         .map(|label| match chrome.name_cover {
-                            Some(kind) => covered(kind, label),
-                            None => label.into_any_element(),
+                            Some(kind) if crate::problem_report::covers::active() => {
+                                covered(kind, label.flex_1())
+                            }
+                            _ => label.into_any_element(),
                         }),
                 )
                 // After the truncating name, `flex_none`, so the name gives way first and the
@@ -398,7 +400,7 @@ pub(super) fn table_row(
         .child(
             numeric_cell(profit, chrome.profit_width, cx)
                 .text_color(moon(profit_color))
-                .map(covered_sum),
+                .map(covered_cell),
         )
         .when(show_trades, |element| {
             element.child(numeric_cell(trades, trade_width, cx))
@@ -406,7 +408,7 @@ pub(super) fn table_row(
         .children(win_rate)
         .children(profit_factor)
         .when(show_average, |element| {
-            element.child(covered_sum(numeric_cell(
+            element.child(covered_cell(numeric_cell(
                 average_order.unwrap_or_default(),
                 AVERAGE_ORDER_COLUMN_WIDTH,
                 cx,

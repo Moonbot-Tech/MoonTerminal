@@ -353,7 +353,10 @@ pub(super) fn case(name: &str) -> ReportInput {
                 },
                 HistoryEvent {
                     at_ms: at(11, 19, 40),
-                    kind: EventKind::Released { uid: 48201 },
+                    kind: EventKind::Released {
+                        uid: 48201,
+                        coin: "SUIUSDT".into(),
+                    },
                 },
             ]);
             let mut waiting = vec![];
@@ -371,7 +374,11 @@ pub(super) fn case(name: &str) -> ReportInput {
                     },
                 });
             }
-            c.waiting = Some(waiting);
+            c.history.waiting = Some(Waiting {
+                count: 2,
+                emulator: 0,
+                orders: waiting,
+            });
         }
         "hidden" | "second" => {
             let detached = name == "second";

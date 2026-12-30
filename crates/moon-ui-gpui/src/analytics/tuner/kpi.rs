@@ -687,6 +687,9 @@ pub(super) fn kpi_matrix_body_with(
             if let Some(sub) = &headings[i].sub {
                 width = width.max(design::ui_body_text_width(cx, sub, 400.0).min(status_budget));
             }
+            if crate::problem_report::covers::active() {
+                return px(width.max(design::ui_value(cx, 88.0)).ceil() + 2.0);
+            }
             for (_, kind) in &rows {
                 let figure = match (kind, stats.get(i)) {
                     (_, None) => continue,

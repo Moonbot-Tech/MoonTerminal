@@ -144,8 +144,9 @@ moon-core/src/moonbot_windows.rs | "read {}",dir.display() | Installer window de
 moon-core/src/moonbot_windows.rs | "the archive entry {name:?} points outside its folder" | Installer archive entry or extraction error for the setup dialog.
 moon-core/src/moonbot_windows.rs | "write {}",path.display() | Installer window detail. The diagnostic sink logs only the failed step and I/O kind.
 moon-core/src/problem_report/clean/labels.rs | "пресет «{name}»" | Shipped preset name in the finished report.
+moon-core/src/problem_report/compose/group.rs | "фильтр «{r}» скрыл {n}" | Public filter enum and per-core row count. The filter label contains only fixed names and presence flags.
+moon-core/src/problem_report/compose/group.rs | "фильтром «{r}»" | Fixed filter names from hidden_by, without the entered masks.
 moon-core/src/problem_report/compose/orders.rs | "  Таблица «{label}» {place}, с учётом фильтров, а не то, что влезло на экран" | Fixed Russian Orders caption and optional public dock ordinal from caption(PanelCopy), never the saved panel name.
-moon-core/src/problem_report/compose/orders.rs | "  Ядро {uid}, фильтр «{}» скрыл {count}",hidden_by(filter) | Public filter enum and presence flags only, without the entered masks.
 moon-core/src/problem_report/compose/origin.rs | "отдельное окно «{}»",system::window(window,cleaner) | Public window kind with a cleaned market symbol for deals, never the window title.
 moon-core/src/session/commands.rs | "the core already trades on deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.
 moon-core/src/session/commands.rs | "the core does not list deployer {deployer:?}" | Deployer selection error retained for the toast. The switch log omits the error.

@@ -362,6 +362,10 @@ impl LogBlock {
                 || n.protected.is_some())
         {
             self.state = CoverageState::Cut;
+            n.size_only = true;
+        }
+        if n.cleaner_drops != 0 {
+            n.size_only = false;
         }
     }
 }

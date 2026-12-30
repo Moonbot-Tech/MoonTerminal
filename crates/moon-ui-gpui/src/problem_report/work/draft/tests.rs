@@ -258,6 +258,14 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
 
     // Simulate a returning prefix whose last memory row no longer passes inspection.
     let mut prefix = retained;
+    prefix.state = CoverageState::Cut;
+    prefix.notes.size_only = true;
+    draft.accept_logs(vec![prefix.clone()], &mut cleaner);
+    draft.compose(&mut cleaner, &[]).expect("limited preview");
+    assert!(matches!(
+        draft.preview.as_ref().unwrap().incomplete.as_slice(),
+        [(Source::Terminal, LogIssue::Limited)]
+    ));
     prefix.notes.memory_lines = 1;
     prefix.notes.memory_is_tail = true;
     prefix.notes.receipt_rows = 1;
@@ -276,6 +284,10 @@ pub(in crate::problem_report::work) fn partial_file(snapshot: Snapshot) {
     let block = &draft.logs[0];
     assert_eq!(block.state, CoverageState::Cut);
     assert_eq!(block.notes.cleaner_drops, 1);
+    assert!(matches!(
+        draft.preview.as_ref().unwrap().incomplete.as_slice(),
+        [(Source::Terminal, LogIssue::Warning(CoverageState::Cut))]
+    ));
     assert_eq!((block.notes.memory_lines, block.notes.receipt_rows), (0, 0));
     assert!(!block.notes.memory_is_tail);
     assert_eq!(block.notes.last_ms, Some(at + 1));

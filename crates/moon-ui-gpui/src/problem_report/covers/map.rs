@@ -372,5 +372,19 @@ pub(crate) fn record(window: &Window, bounds: Bounds<Pixels>, kind: Kind) {
     }
 }
 
+/// Preserve the production union for a cached panel, or split the draws when a region
+/// must register fresh plates even at identical coordinates. Neither path refreshes the window.
+#[cfg(test)]
+pub(super) fn frame_plates(keep_for_replay: bool) -> Vec<Plate> {
+    MAP.with_borrow_mut(|state| {
+        let recording = state.as_mut().expect("active capture");
+        if keep_for_replay {
+            return recording.map.plates.clone();
+        }
+        recording.seen.clear();
+        std::mem::take(&mut recording.map.plates)
+    })
+}
+
 #[cfg(test)]
 mod tests;

@@ -37,7 +37,7 @@ pub(super) fn window(
     window: &gpui::Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
-    let mut trade = record(if suffix == 'A' { 101. } else { 102. });
+    let mut trade = record(quantity(suffix));
     trade.coin = format!("CORE_{suffix}");
     trade.strategy_id = Some(17);
     trade.profit = Some(if suffix == 'A' { 71.25 } else { 72.25 });
@@ -84,9 +84,18 @@ pub(super) fn check_mutations(here: &super::Draw, private: &[&super::Glyph]) {
     }
 }
 
+/// Keep the percentage fixed while pushing the private value past the original digit count.
+fn quantity(suffix: char) -> f64 {
+    match suffix {
+        'L' => 123_456.78,
+        'A' => 101.,
+        _ => 102.,
+    }
+}
+
 /// Both amounts and both fills change, keeping the shares at 50 percent.
 pub(super) fn card(suffix: char, cx: &gpui::App) -> gpui::Div {
-    let qty = if suffix == 'A' { 101. } else { 102. };
+    let qty = quantity(suffix);
     let record = record(qty);
     let exits = [30, 60].map(|s| ExitFill {
         t_ms: (record.buy_date + s) * 1000,

@@ -1,6 +1,6 @@
 //! Synthetic report states shared by the layout and native pixel checks.
 use super::super::{
-    model::{CoreName, Offer, Picture, Press, Preview, Update, Work},
+    model::{CoreName, LogIssue, Offer, Picture, Press, Preview, Update, Work},
     state::State,
 };
 use super::{
@@ -52,6 +52,8 @@ const STATES: &[&str] = &[
     "crash_nolog",
     "freeze_nolog",
     "cores60",
+    "logs",
+    "minimized",
     "one_core",
     "long",
     "es",
@@ -248,6 +250,11 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
     let mut offers = vec![offer(0)];
     match name {
         "wins" => offers.extend((1..10).map(offer)),
+        "minimized" => offers.push(Offer {
+            title: t!("toolbar.screener").to_string(),
+            picture: Err(NoPicture::NotReadable),
+            ..offer(1)
+        }),
         "two" | "dropped" => offers.push(offer(1)),
         "macold" => {
             offers[0].picture = Err(NoPicture::Unproven);
@@ -285,6 +292,7 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
     }
     let count = match name {
         "cores60" => 60,
+        "logs" => 57,
         "one_core" => 1,
         "nocores" | "no_sources" => 0,
         _ => 4,
@@ -364,8 +372,16 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
         0,
         Preview {
             file_name: "MoonTerminal-27-12-1122.txt".into(),
-            cores_total: if count == 0 { 0 } else { 2 },
-            cores_done: if count == 0 {
+            cores_total: if name == "logs" {
+                7
+            } else if count == 0 {
+                0
+            } else {
+                2
+            },
+            cores_done: if name == "logs" {
+                7
+            } else if count == 0 {
                 0
             } else if matches!(name, "collect" | "wait" | "team") {
                 1
@@ -380,9 +396,13 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
                 vec![]
             },
             incomplete: match name {
-                "fail" => vec![(Source::Core(3), CoverageState::Busy)],
+                "logs" => (1..=6)
+                    .map(|n| (Source::Core(n), LogIssue::Limited))
+                    .chain([(Source::Core(7), LogIssue::Warning(CoverageState::NoLines))])
+                    .collect(),
+                "fail" => vec![(Source::Core(3), LogIssue::Warning(CoverageState::Busy))],
                 "nolog" | "tail" | "crash_nolog" | "freeze_nolog" => {
-                    vec![(Source::Terminal, CoverageState::DiskOff)]
+                    vec![(Source::Terminal, LogIssue::Warning(CoverageState::DiskOff))]
                 }
                 _ => vec![],
             },
@@ -535,7 +555,7 @@ fn assert_text(name: &str, report: &Report) {
         "missing_logs" => "problem_report.without_logs",
         "no_sources" => "problem_report.version_only",
         "team" | "collect" | "wait" => "problem_report.preparing",
-        "tail" | "fail" => "problem_report.partial",
+        "tail" | "fail" | "logs" => "problem_report.partial",
         "nolog" => "problem_report.no_log",
         _ => "problem_report.inside",
     };
@@ -648,6 +668,37 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                     title.left() >= header.left() && title.right() <= header.right(),
                     "{context}"
                 );
+                if case == "minimized" {
+                    edit(handle, cx, |report, _, _| {
+                        let mut state = report.session.borrow_mut();
+                        let d = &mut state.draft;
+                        assert!(matches!(d.offers[1].picture, Err(NoPicture::NotReadable)));
+                        assert_eq!(d.offers[1].title, t!("toolbar.screener").to_string());
+                        d.select(Shot(1));
+                        assert_eq!(d.current, Some(Shot(0)));
+                        assert_eq!(d.included, [Shot(0)]);
+                    })
+                    .unwrap();
+                }
+                if case == "logs" {
+                    edit(handle, cx, |report, _, app| {
+                        let state = report.session.borrow();
+                        let preview = state.draft.preview.as_ref().unwrap();
+                        let rows = super::log_notices(preview).collect::<Vec<_>>();
+                        assert!(matches!(rows.as_slice(), [(false, _), (true, _)]));
+                        for (_, line) in rows {
+                            let ink = design::ui_text_width_zoomed(
+                                app,
+                                &line,
+                                design::BODY_TEXT - 1.5,
+                                500.,
+                                false,
+                            );
+                            assert!(ink <= width - 72., "{context}: {line} ({ink})");
+                        }
+                    })
+                    .unwrap();
+                }
                 if case == "one_core" {
                     assert!(
                         visual.debug_bounds("report-names-trigger").is_none(),
@@ -763,7 +814,7 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                             let preview = state.draft.preview.as_mut().expect("logs");
                             preview.incomplete = std::iter::once(Source::Terminal)
                                 .chain((1..=60).map(Source::Core))
-                                .map(|source| (source, CoverageState::DiskOff))
+                                .map(|source| (source, LogIssue::Warning(CoverageState::DiskOff)))
                                 .collect();
                             // Only the third core, not the first listed source, has retained rows.
                             preview.sections = vec![Section {
@@ -772,7 +823,9 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                             }]
                             .into();
                             assert_eq!(
-                                super::log_notices(preview).collect::<Vec<_>>(),
+                                super::log_notices(preview)
+                                    .map(|(_, text)| text)
+                                    .collect::<Vec<_>>(),
                                 [format!(
                                     "{}, {}",
                                     t!("problem_report.disk_off"),
@@ -783,7 +836,9 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                             let preview = state.draft.preview.as_mut().unwrap();
                             preview.sections = Arc::from([]);
                             assert_eq!(
-                                super::log_notices(preview).collect::<Vec<_>>(),
+                                super::log_notices(preview)
+                                    .map(|(_, text)| text)
+                                    .collect::<Vec<_>>(),
                                 [t!("problem_report.disk_off").to_string()]
                             );
                         })
@@ -1100,4 +1155,86 @@ fn progress_counts_only_completed_cores(cx: &mut TestAppContext) {
         w.remove_window();
     })
     .expect("report");
+}
+
+/// Single-core notices name the source. Plural notices count sources and keep fault severity.
+#[test]
+fn log_folding_and_severity() {
+    crate::test_locale::warm();
+    let mut preview = Preview {
+        file_name: "test.txt".into(),
+        cores_total: 57,
+        cores_done: 57,
+        text: "".into(),
+        sections: Arc::from([]),
+        pending: vec![],
+        incomplete: vec![],
+    };
+    for (lang, expected) in [
+        (
+            "ru",
+            [
+                "Лог ядра 9 вошёл частично",
+                "Логи 2 ядер вошли частично",
+                "Логи 5 ядер вошли частично",
+                "Логи 21 ядра вошли частично",
+            ],
+        ),
+        (
+            "uk",
+            [
+                "Журнал ядра 9 додано частково",
+                "Журнали 2 ядер додано частково",
+                "Журнали 5 ядер додано частково",
+                "Журнали 21 ядра додано частково",
+            ],
+        ),
+        (
+            "en",
+            [
+                "Core 9 log partially included",
+                "Logs from 2 cores partially included",
+                "Logs from 5 cores partially included",
+                "Logs from 21 cores partially included",
+            ],
+        ),
+    ] {
+        let _locale = crate::test_locale::force(lang);
+        for (n, line) in [1, 2, 5, 21].into_iter().zip(expected) {
+            preview.incomplete = (9..9 + n)
+                .map(|uid| (Source::Core(uid), LogIssue::Limited))
+                .collect();
+            assert_eq!(
+                super::log_notices(&preview).collect::<Vec<_>>(),
+                [(false, line.to_owned())]
+            );
+            for (_, issue) in &mut preview.incomplete {
+                *issue = LogIssue::Warning(CoverageState::Cut);
+            }
+            assert_eq!(
+                super::log_notices(&preview).collect::<Vec<_>>(),
+                [(true, line.to_owned())]
+            );
+        }
+        preview.incomplete = [
+            CoverageState::Busy,
+            CoverageState::StreamOff,
+            CoverageState::NoLines,
+            CoverageState::NotTaken(moon_core::problem_report::logs::Reason::ReadError),
+        ]
+        .into_iter()
+        .cycle()
+        .take(57)
+        .enumerate()
+        .map(|(i, issue)| (Source::Core(i as u64 + 1), LogIssue::Warning(issue)))
+        .collect();
+        let lines = super::log_notices(&preview).collect::<Vec<_>>();
+        assert_eq!(lines.len(), 3);
+        assert!(
+            lines
+                .iter()
+                .all(|(warning, text)| *warning && !text.contains("%{"))
+        );
+        assert!(lines[2].1.contains("28"));
+    }
 }
