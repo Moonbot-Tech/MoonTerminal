@@ -10,6 +10,9 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
+#[cfg(test)]
+mod tests;
+
 /// Keep actions intact when the footer wraps at the group window's resize floor.
 fn button(
     id: &'static str,
