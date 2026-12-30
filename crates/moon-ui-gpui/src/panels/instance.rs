@@ -61,6 +61,7 @@ pub(crate) struct BlockCx {
 pub(crate) fn editor_header(name: &str, bare: bool, choice: Option<bool>) -> bool {
     match kind_of(name) {
         Some(BlockKind::Chart | BlockKind::DetectsStrip) => false,
+        Some(BlockKind::Buttons) => choice.unwrap_or(false),
         kind => choice.unwrap_or(
             !bare
                 && !matches!(

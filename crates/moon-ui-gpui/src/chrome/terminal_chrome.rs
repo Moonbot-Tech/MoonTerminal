@@ -14,23 +14,24 @@ use moon_ui::{
 use rust_i18n::t;
 
 use moon_core::config::WorkspaceMode;
+use moon_core::config::presets::sections::bars::BarId;
 use moon_core::feed::ConnStatus;
 use moon_core::session::BalanceState;
 use moon_core::util::fmt;
 
+use crate::chrome::controls::{self as placements, ControlHost, Drawn};
 use crate::chrome::lite::{LiteControl, LiteView};
-use crate::shell::{Shell, lite_popup::picker::Room};
+use crate::shell::{Shell, header::Place, lite_popup::picker::Room};
 use crate::{Backend, design};
 
 mod fit;
 mod header_row;
-mod preview;
+mod ordered;
 pub(super) mod update_button;
 
 pub(super) use fit::fixed_faces;
 pub(crate) use fit::{HeaderFit, HeaderNeeds, ScaleProbe};
 pub(super) use header_row::HeaderRow;
-pub(crate) use preview::{lite_preview, preview_balance_tip};
 
 /// The header gear's trigger, built once for both faces it can open.
 ///
@@ -55,186 +56,120 @@ pub(crate) struct HeaderPreset {
     pub draft_private: Option<bool>,
 }
 
-/// Compose the terminal header for one group from the current backend and shell state.
-///
-/// `chrome_width` is the window width and controls priority-based ticker collapse on narrow windows.
-///
-/// The row fills itself, because the group window's root paints nothing: `shell_high` under the
-/// Flat skin, and under Facet the upper half of a top-lit band that the toolbar row completes.
-///
-/// Args:
-///     group: Group whose header is being rendered.
-///     backend: Backend providing core, balance, and ticker state.
-///     updater: Process-wide stable update state.
-///     shell: Shell owning controlled header popovers and window actions.
-///     ticker_sel: Optional core and market selected for the ticker readout.
-///     preset: Label and ownership of the preset shown in this window.
-///     core_selector_open: Whether the active-core selector is open.
-///     market_open: Whether the market badge's picker (currency or deployer) is open.
-///     core_settings_content: Lazily built content for the open core-settings popover.
-///     quiet_settings_content: Lazily built content for the open quiet-mode popover.
-///     lite_settings_content: Lazily built content for the open preset popover.
-///     lite: This frame's Lite view: which controls are drawn and which one flashes.
-///     strat_room: Width the previous frame laid the manual-strategy stretch out at
-///         ([`strat_room_row`]), `None` before the first layout.
-///     chrome_width: Content width available for the row.
-///     window: Measures the natural widths of this frame's controls.
-///     p: Active palette.
-///     cx: Application context used to read state and build elements.
-///
-/// Returns:
-///     The header, its widths for Lite previews, and its popup anchor visibility.
-#[allow(clippy::too_many_arguments)]
+/// Context owned by the header region. It can be measured eagerly or on a cached-view miss.
+pub(crate) struct Header<'a> {
+    pub group: &'a str,
+    pub backend: &'a Entity<Backend>,
+    pub updater: &'a Entity<crate::update::UpdateController>,
+    pub shell: Entity<Shell>,
+    pub size_edit: Option<&'a crate::controls::toolbar::PresetCell>,
+    pub size_origins: std::collections::HashMap<String, Entity<std::cell::Cell<usize>>>,
+    pub selected: Option<(u64, String)>,
+    pub preset: HeaderPreset,
+    pub lite: &'a LiteView,
+    /// A shortcut could not find a mounted gear in any row of this window.
+    pub pin_gear: bool,
+    pub strat_room: Option<f32>,
+    pub width: f32,
+}
+
+/// Passive samples and the corresponding data for the native header's mounted faces.
+pub(super) struct Native<'a> {
+    pub width: f32,
+    pub preset: &'a HeaderPreset,
+    pub selected: &'a Option<(u64, String)>,
+    pub ticker: &'a Ticker,
+    pub needs: HeaderNeeds,
+    pub edited: bool,
+    pub strategy_rooms: Vec<f32>,
+    pub core: f32,
+    pub update: f32,
+    pub room: Option<f32>,
+}
+
+/// Keep both in-flow drag handles and the window frame outside the list. A row without an
+/// explicit edit uses its original width ladder and divider rhythm.
 pub fn header(
-    group: &str,
-    backend: Entity<Backend>,
-    updater: Entity<crate::update::UpdateController>,
-    shell: Entity<Shell>,
-    ticker_sel: Option<(moon_core::session::CoreId, String)>,
-    preset: HeaderPreset,
-    workspace_mode_open: bool,
-    core_selector_open: bool,
-    market_open: bool,
-    core_settings_content: Option<AnyElement>,
-    quiet_settings_content: Option<AnyElement>,
-    lite_settings_content: Option<AnyElement>,
-    lite: &LiteView,
-    strat_slot_menu: Option<(moon_core::session::CoreId, usize)>,
-    strat_slots_open: bool,
-    strat_room: Option<f32>,
-    chrome_width: f32,
+    request: Header<'_>,
     p: MoonPalette,
     window: &mut Window,
     cx: &mut App,
-) -> (AnyElement, HeaderNeeds, HeaderFit) {
-    // Balance of the group's active trade core (server-side USDT figures). Rendered only when
-    // the store classifies it as usable: no core, no snapshot yet, an invalid valuation, or a
-    // scope that names no single account all mean the amount is unknown, and printing 0.00 there
-    // would state an empty account as fact.
-    //
-    // The scope check comes FIRST and is not a privacy nicety: `active_trade_core` falls through
-    // to the group's first core in the Auto workspace Overview, so without it this row prints ONE
-    // arbitrary server's money directly beside a pill that reads "the whole group".
-    //
-    // `overview` is resolved ONCE here and threaded to every per-core element of this row —
-    // the balance figure, the manual-strategy cluster and the core-settings gear — because all
-    // three describe ONE account and mean nothing for the whole group. In Overview the row drops
-    // them outright, separators included, rather than drawing a dash and a switch that address a
-    // server the pill beside them does not name; the Assets panel owns the real cross-core total,
-    // on a surface that says so, and stays reachable through its dock tab. Re-reading the backend
-    // per element would let the three drift apart.
-    //
-    // The emulator/real tag shares this same `scoped_core`: fetching `emu_mode` through a
-    // helper that calls `active_trade_core` first would read that arbitrary core even when the
-    // helper then discards it.
-    // `expert_settings` — which face the gear opens — is resolved in the SAME borrow as `overview`
-    // because both decide that one element: read apart, one repaint could draw the popover trigger
-    // over a state the other half no longer agrees with.
-    let (overview, scoped, balance, trade_emu, expert_settings) = {
-        let b = backend.read(cx);
-        let (overview, scoped_core) = header_scope(b, group);
-        let (balance, trade_emu) = scoped_readouts(b, scoped_core);
-        (
-            overview,
-            scoped_core,
-            balance,
-            trade_emu,
-            b.core_settings_expert(),
-        )
-    };
-    // The manual-strategy cluster is absent when the group has no active trade core or that core
-    // has no Manual-kind strategies; its separator goes with it rather than fencing off empty space.
-    //
-    // Overview is gated HERE rather than inside the control, so the function keeps its one meaning
-    // — "this core's manual strategies" — and every caller decides for itself whether it has a
-    // core to speak for. It cannot answer `None` on its own: it resolves through
-    // `Backend::active_trade_core`, whose Overview fallback returns the group's FIRST core.
-    let manual = (!overview)
-        .then(|| {
-            crate::controls::manual_strategy_controls(
-                group,
-                &backend,
-                &shell,
-                strat_slot_menu,
-                strat_slots_open,
-                strat_room,
-                p,
-                cx,
-            )
-        })
-        .flatten();
-    let manual_width = manual.as_ref().map_or(0., |(_, width)| *width);
-    let room_shell = shell.clone();
-    let show_gear = lite.shows(LiteControl::CoreGear);
-    let base = h_flex()
-        .w_full()
-        // The native frame controls must retain one full row even in stacked mode.
-        .h(design::header_height_px(cx))
-        .flex_none();
-    let selectors = design::chrome_section(cx)
-        .child(lite.mark(
-            LiteControl::WorkspaceMode,
-            workspace_mode_selector(
-                group,
-                &backend,
-                shell.clone(),
-                workspace_mode_open.then(|| Room::new(chrome_width, window)),
-                cx,
-            ),
-            cx,
-        ))
-        .child(lite.mark_target(
-            crate::tour::TourTarget::Presets,
-            crate::problem_report::covers::preset(
-                &backend,
-                group,
-                preset.draft_private,
-                crate::chrome::lite::header_preset_picker(
-                    shell.clone(),
-                    preset.name.clone(),
-                    preset.highlight,
-                    lite_settings_content,
-                    chrome_width,
-                    cx,
-                ),
-                cx,
-            ),
-            cx,
-        ));
-    let (core, core_face) = core_selector(
+) -> (AnyElement, HeaderNeeds, usize) {
+    let Header {
         group,
-        &backend,
-        shell.clone(),
-        core_selector_open,
-        chrome_width,
-        p,
-        cx,
-    );
-    let ticker = Ticker::read(ticker_sel.as_ref(), backend.read(cx));
-    let mode = backend.read(cx).workspace_mode(group);
+        backend,
+        updater,
+        ref shell,
+        size_edit: _,
+        size_origins: _,
+        ref selected,
+        ref preset,
+        lite,
+        pin_gear,
+        strat_room,
+        width,
+    } = request;
+    let b = backend.read(cx);
+    let (overview, scoped_core) = header_scope(b, group);
+    let (balance, trade_emu) = scoped_readouts(b, scoped_core);
+    let account = (!overview).then_some(balance);
+    let manual = b.manual_strategy_width(group, cx).unwrap_or_default();
+    let edited = pin_gear || !lite.is_native(&BarId::Header);
+    let strategy_rooms = if edited && manual > 0. {
+        b.manual_strategy_rooms(group, manual, cx)
+    } else {
+        Vec::new()
+    };
+    let ticker = Ticker::read(selected.as_ref(), b);
+    let mode = b.workspace_mode(group);
+    let market = crate::chrome::market_badge::badge_face(scoped_core, b, cx);
+    let state = updater.read(cx).state();
+    let core = CoreSelector::read(b, group, p).face;
     let fixed = fixed_faces(
-        (mode_label(mode), preset.name),
-        core_face,
+        (mode_label(mode), preset.name.clone()),
+        core.render(width, p, cx),
         trade_emu,
-        &updater.read(cx).state(),
-        chrome_width,
+        &state,
+        width,
         cx,
     );
-    let market = crate::chrome::market_badge::badge_face(scoped, backend.read(cx), cx);
-    let mut needs = HeaderNeeds::measure(
-        fixed,
-        market,
-        (!overview).then_some(balance),
-        &ticker,
-        crate::chrome::clock::header_clock_width(&backend, cx),
-        window,
-        cx,
-    );
-    needs.manual = manual_width;
-    let fit = needs.fit(chrome_width, lite, cx);
-    let manual = manual
-        .filter(|_| fit.manual)
-        .map(|(ms, _)| lite.mark(LiteControl::ManualStrategy, ms, cx));
+    let clock = crate::chrome::clock::header_clock_width(backend, cx);
+    let mut needs = HeaderNeeds::measure(fixed, market, account, &ticker, clock, window, cx);
+    needs.manual = manual;
+    let mut native = Native {
+        width,
+        preset,
+        selected,
+        ticker: &ticker,
+        needs,
+        edited,
+        strategy_rooms,
+        core: 0.,
+        update: 0.,
+        room: (!edited).then_some(strat_room).flatten(),
+    };
+    // These have a combined width on the original row. A moved or doubled core needs its own.
+    if edited {
+        let core = core.render(width, p, cx);
+        native.core = fit::natural_width("measure-core", core, window, cx);
+        if let Some(label) = update_button::update_button_label(&state) {
+            let sample =
+                update_button::cluster(label, &state, String::new(), p, cx, width, |_, _, _| {});
+            native.update = fit::natural_width("measure-update", sample, window, cx);
+        }
+    }
+    let ordered::Controls {
+        selectors,
+        trading,
+        manual,
+        update,
+        ambient,
+        continuation,
+        fit,
+    } = ordered::compose(&request, &native, p, window, cx);
+    if !edited && fit.ticker {
+        needs.ticker_corner = Some(fit.ticker_corner(width, clock, cx));
+    }
     let edit_frame = crate::shell::editor::gate::frame(backend.read(cx), window);
     let brand = header_brand(
         MoonWindowFrame::main("terminal-header-brand-drag", 0.0).drag_handle(),
@@ -242,148 +177,36 @@ pub fn header(
         p,
         cx,
     );
-    let trading = design::chrome_section(cx)
-        .child(core)
-        // The core's book and settlement token, as MoonBot's button beside the exchange
-        // name names them (#855); a picker on a core that offers several quote currencies
-        // (MoonBot 7.73 N11) or a Hyperliquid futures core listing several deployers
-        // (N13). It reads the same `scoped_core` as the balance, so Overview draws none.
-        .children(
-            fit.badges
-                .then(|| {
-                    crate::chrome::market_badge::market_badge(
-                        scoped,
-                        &backend,
-                        shell.clone(),
-                        market_open,
-                        p,
-                        cx,
-                    )
-                })
-                .flatten()
-                .map(|badge| lite.mark(LiteControl::MarketBadge, badge, cx)),
-        )
-        // Never hidden by Lite either: whether this core trades real money.
-        .children(header_trade_mode_tag(trade_emu))
-        // The gear edits ONE core's `CoreConfig`, so it goes with the rest of the
-        // per-core cluster in Overview. `Shell::reconcile_core_settings_popup` closes an
-        // already-open popup on the same predicate: without that, the state would stay
-        // open behind a button that is no longer drawn and the popup would reappear the
-        // moment a core is selected again.
-        // Expert mode replaces the popover with a plain button opening the full Moonbot
-        // settings window (`crate::core_expert`). The two faces cannot both be live: the
-        // expert window owns its own draft of the same page, and a popup staged beside it
-        // would give one core two pending pages with no rule for which OK wins.
-        .children(
-            (!overview && expert_settings && show_gear)
-                .then(|| {
-                    let backend = backend.clone();
-                    let group = group.to_string();
-                    gear_trigger()
-                        .on_click(move |_, window, cx| {
-                            let owner_display =
-                                crate::window::windowing::window_display_id(window, cx);
-                            crate::core_expert::open(
-                                backend.clone(),
-                                Some(window.window_handle()),
-                                owner_display,
-                                group.clone(),
-                                cx,
-                            );
-                        })
-                        .render()
-                })
-                .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
-        )
-        .children(
-            (!overview && !expert_settings && show_gear)
-                .then(|| {
-                    let shell = shell.clone();
-                    header_gear_popover(
-                        "core-gear",
-                        MoonPopoverPlacement::BottomStart,
-                        crate::shell::core_settings_popup::CONTENT_W,
-                        core_settings_content,
-                        gear_trigger().render(),
-                        move |open, window, cx| {
-                            shell.update(cx, |s, cx| s.set_core_settings_open(open, window, cx));
-                        },
-                    )
-                    // The alert-sound pickers on the General tab are `MoonDropdown`s, whose menus
-                    // paint in their OWN deferred layers outside this popover's box; the bounds-
-                    // based `on_mouse_down_out` runs in the CAPTURE phase, so the click that picks
-                    // a sound would read as "outside" and shut the popup before the pick landed.
-                    // Until MoonUI suppresses that (the Popover entry in docs-internal/FORK_BUGS.md)
-                    // outside-click dismissal has to be off here — the same trade the detects,
-                    // core-status, tuner and chart-label popups already make. Cancel, OK and the
-                    // gear itself are the dismissal paths, and this popup has all three.
-                    .close_on_content_click(false)
-                    .overlay_closable(false)
-                })
-                .map(|gear| lite.mark(LiteControl::CoreGear, gear, cx)),
-        );
-    let trading = trading
-        // The figure names ONE account, so the divider is gated with it rather than separately —
-        // hiding the label alone would leave a rule fencing off nothing, the same coupling the
-        // manual cluster below already makes.
-        .when(fit.balance, |row| {
-            row.child(design::chrome_divider(cx, p)).child(lite.mark(
-                LiteControl::Balance,
-                balance_trigger(
-                    group.to_string(),
-                    backend.clone(),
-                    balance,
-                    fit.total,
-                    p,
-                    cx,
-                ),
-                cx,
-            ))
-        });
-    let room = strategy_stretch(&needs, &fit).child(strat_room_row(
-        manual.map(|ms| {
-            h_flex()
-                .min_w_0()
-                .gap(design::ui_px(cx, design::CHROME_GAP))
-                .items_center()
-                .child(design::chrome_divider(cx, p))
-                .child(ms)
-                .into_any_element()
-        }),
-        // A dual role, both required: this is BOTH the `flex_1` spacer that pins the cluster
-        // after it (ticker, clock, window buttons) to the right edge, AND the region that
-        // drags the window by the empty part of the header. Swapping it for a plain
-        // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
-        crate::shell::editor::gate::mark(
-            MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
-                .drag_handle()
-                .h_full()
-                .flex_1()
-                .min_w_0()
-                .flex(),
-            &edit_frame,
-        ),
-        move |room, window, cx| {
-            if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
-                let shell = room_shell.clone();
-                window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
-            }
-        },
-        cx,
-    ));
-    let update = update_button::update_cluster(&backend, &updater, p, cx, chrome_width);
-    let ambient = ambient_readouts(
-        group,
-        ticker_sel,
-        &backend,
-        shell,
-        quiet_settings_content,
-        lite,
-        fit,
-        &ticker,
-        p,
-        cx,
+    let spacer = crate::shell::editor::gate::mark(
+        MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
+            .drag_handle()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .flex(),
+        &edit_frame,
     );
+    let room_shell = shell.clone();
+    let room = if edited {
+        h_flex().flex_1().min_w_0().h_full().child(spacer)
+    } else {
+        strategy_stretch(&needs, &fit).child(strat_room_row(
+            manual,
+            spacer,
+            move |room, window, cx| {
+                if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
+                    let shell = room_shell.clone();
+                    window.on_next_frame(move |_, cx| shell.update(cx, |_, cx| cx.notify()));
+                }
+            },
+            cx,
+        ))
+    };
+    let base = h_flex()
+        .w_full()
+        // The native frame controls must retain one full row even in stacked mode.
+        .h(design::header_height_px(cx))
+        .flex_none();
     let row = HeaderRow {
         brand: crate::shell::editor::gate::mark(
             brand.debug_selector(|| "edit-title".into()),
@@ -398,9 +221,20 @@ pub fn header(
         ambient,
     }
     .render(base, fit.stacked, p, cx);
+    let lines = if fit.stacked { 2 } else { 1 } + continuation.len();
+    let row = if continuation.is_empty() {
+        row
+    } else {
+        moon_ui::v_flex()
+            .flex_none()
+            .w_full()
+            .child(row)
+            .children(continuation)
+            .into_any_element()
+    };
     #[cfg(test)]
     let row = super::tests::record::header(row);
-    (row, needs, fit)
+    (row, needs, lines)
 }
 
 /// Keep a drag handle even where only the plane fits.
@@ -423,13 +257,12 @@ pub(super) fn header_brand(handle: Div, wordmark: bool, p: MoonPalette, cx: &App
 
 /// The balance figure and the emulator/real flag of the header's scoped core.
 ///
-/// Shared by the header and the Lite popup's previews, so a preview prints the very figure the
-/// header does. `scoped_core` must already be Overview-gated by the caller (see `header`).
+/// The caller supplies the core after resolving Overview and the window's scope.
 ///
 /// Returns:
 ///     The balance only when the store classifies it as usable, and the trade mode only when a
 ///     settings snapshot exists — `None` must not render as Real.
-fn scoped_readouts(
+pub(super) fn scoped_readouts(
     b: &Backend,
     scoped_core: Option<moon_core::session::CoreId>,
 ) -> (Option<(BalanceState, f64, f64)>, Option<bool>) {
@@ -447,92 +280,6 @@ fn scoped_readouts(
         .and_then(|cd| cd.client_settings.as_ref())
         .map(|cs| cs.emu_mode);
     (balance, trade_emu)
-}
-
-/// Join the visible ticker, sleep cluster and clock with one rule between neighbours.
-///
-/// Args:
-///     group: Group whose header is drawn.
-///     ticker_sel: Core and market the ticker reads.
-///     backend: Shared terminal state.
-///     shell: Shell owning the popups.
-///     quiet_settings_content: Its lazily built content.
-///     lite: This frame's Lite view.
-///     shown: The fit shared with the popup.
-///     ticker: The quote measured for this frame.
-///     p: Active palette.
-///     cx: Application context.
-///
-/// Returns:
-///     The readouts and their rules, in order.
-#[allow(clippy::too_many_arguments)]
-fn ambient_readouts(
-    group: &str,
-    ticker_sel: Option<(moon_core::session::CoreId, String)>,
-    backend: &Entity<Backend>,
-    shell: Entity<Shell>,
-    quiet_settings_content: Option<AnyElement>,
-    lite: &LiteView,
-    shown: HeaderFit,
-    ticker: &Ticker,
-    p: MoonPalette,
-    cx: &App,
-) -> Vec<AnyElement> {
-    let mut readouts: Vec<AnyElement> = Vec::with_capacity(3);
-    // Rate ticker (configurable): "1 BTC = 61 333$ 1h +0.1% 24h +2.0%". Its popup is positioned
-    // by hand in `shell::ticker` from the window's right edge inward, so it has to account for
-    // EVERYTHING standing to the ticker's right — the rules, the sleep cluster, the clock,
-    // the gaps, and the window controls. Move or resize anything in this cluster and that offset must
-    // follow; both read `HeaderFit`.
-    if shown.ticker {
-        readouts.push(lite.mark(
-            LiteControl::Ticker,
-            ticker_trigger(
-                group.to_string(),
-                ticker_sel,
-                ticker_readout(ticker, shown.deltas, p, cx),
-                backend,
-                shell.clone(),
-            ),
-            cx,
-        ));
-    }
-    // Quiet mode ("sleep"): the toggle plus its settings gear, between the rate and the clock. It
-    // renders at an explicit width (`chrome::quiet::header_quiet_width`) that the ticker popup's
-    // offset reuses, so the two cannot drift.
-    if shown.quiet {
-        readouts.push(lite.mark(
-            LiteControl::Quiet,
-            crate::chrome::quiet::header_quiet_cluster(
-                backend,
-                shell.clone(),
-                quiet_settings_content,
-                p,
-                cx,
-            ),
-            cx,
-        ));
-    }
-    // The selected zone's clock with a city code or system abbreviation; clicking opens the
-    // picker. Its MoonPopover is anchored to this trigger, so unlike the ticker it needs no offset
-    // arithmetic. Last of the ambient readouts to yield space — by the width it goes, the ticker
-    // whose popup offset counts it is already gone. Rules are joined only BETWEEN readouts, so
-    // none ever ends the row or fences off a hidden one.
-    if shown.clock {
-        readouts.push(lite.mark(
-            LiteControl::Clock,
-            crate::chrome::clock::header_clock(backend, p, cx),
-            cx,
-        ));
-    }
-    let mut row: Vec<AnyElement> = Vec::with_capacity(readouts.len() * 2);
-    for (index, readout) in readouts.into_iter().enumerate() {
-        if index > 0 {
-            row.push(design::chrome_divider(cx, p).into_any_element());
-        }
-        row.push(readout);
-    }
-    row
 }
 
 /// Protect the strategy floor in layout too. Rounding the two edges of the flex space
@@ -674,7 +421,7 @@ pub(super) fn workspace_pill(id: &'static str, label: String, p: MoonPalette, cx
 }
 
 /// Keep the group and the backend authority paired for the lifetime of the picker.
-fn workspace_mode_selector(
+pub(super) fn workspace_mode_selector(
     group: &str,
     backend: &Entity<Backend>,
     shell: Entity<Shell>,
@@ -836,6 +583,7 @@ fn workspace_mode_picker(
 }
 
 /// The selected quote is read once so a feed tick cannot change its width after fitting.
+#[derive(Clone, PartialEq)]
 pub(super) struct Ticker {
     pub(super) base: String,
     /// The currency the price is in, empty while the market's label is unknown.
@@ -845,7 +593,7 @@ pub(super) struct Ticker {
 
 impl Ticker {
     /// Resolve the selected pair or the placeholder shown before the first tick.
-    fn read(sel: Option<&(moon_core::session::CoreId, String)>, b: &Backend) -> Self {
+    pub(super) fn read(sel: Option<&(moon_core::session::CoreId, String)>, b: &Backend) -> Self {
         let source = b.session.market_source();
         let (base, currency) = sel.map_or_else(
             || ("BTC".to_owned(), String::new()),
@@ -854,13 +602,25 @@ impl Ticker {
                 (label.coin, label.quote)
             },
         );
+        let quote = sel.and_then(|(core, market)| source.market_ticker(*core, market));
+        #[cfg(test)]
+        let quote = TEST_QUOTE
+            .get()
+            .map(|last| moon_core::market::MarketTickerReadout {
+                last,
+                ..Default::default()
+            })
+            .or(quote);
         Self {
             base,
             currency,
-            quote: sel.and_then(|(core, market)| source.market_ticker(*core, market)),
+            quote,
         }
     }
 }
+
+pub(super) const TICKER_GAP: f32 = 10.;
+pub(super) const DELTA_GAP: f32 = 3.;
 
 /// Draw the full or price-only face from the same data used to budget it.
 pub(super) fn ticker_readout(
@@ -880,7 +640,7 @@ pub(super) fn ticker_readout(
             None => ("—".to_string(), p.text_muted),
         };
         h_flex()
-            .gap(design::ui_px(cx, 3.0))
+            .gap(design::ui_px(cx, DELTA_GAP))
             .items_center()
             .child(
                 div()
@@ -898,7 +658,7 @@ pub(super) fn ticker_readout(
         .items_center()
         // Wider than the U+0020 inside a grouped price ("61 333"): with a narrower gap the eye
         // binds "333$" to the next token and reads the thousands group as a separate number.
-        .gap(design::ui_px(cx, 10.0))
+        .gap(design::ui_px(cx, TICKER_GAP))
         .font_family(design::mono())
         .text_size(design::t_body(cx))
         .cursor_pointer()
@@ -914,6 +674,7 @@ pub(super) fn ticker_readout(
                     div()
                         .text_color(rgb(p.text))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .debug_selector(move || format!("header-quote:{}", t.last))
                         .child(ticker_price(t.last, &ticker.currency)),
                 )
                 .children(
@@ -933,28 +694,37 @@ pub(super) fn ticker_readout(
 }
 
 /// Single-click opens the chart, double-click picks a rate source.
-fn ticker_trigger(
+pub(super) fn ticker_trigger(
     group: String,
     sel: Option<(moon_core::session::CoreId, String)>,
     row: Stateful<Div>,
     backend: &Entity<Backend>,
-    shell: Entity<Shell>,
+    shell: Place,
 ) -> impl IntoElement {
     let backend = backend.clone();
-    row.tooltip(move |window, cx| {
-        crate::panels::common::text_tooltip(t!("header.ticker_tip").to_string())(window, cx)
+    let detached = shell.disabled();
+    row.when(detached && sel.is_none(), |row| {
+        row.opacity(0.5).cursor(CursorStyle::Arrow)
+    })
+    .tooltip(move |window, cx| {
+        let tip = if detached {
+            t!("toolbar.edit_in_group")
+        } else {
+            t!("header.ticker_tip")
+        };
+        crate::panels::common::text_tooltip(tip.to_string())(window, cx)
     })
     // A single click opens the ticker coin's chart on Main, matching ticker clicks in Orders and
     // Assets; a double-click opens the coin/core picker. The first click of a double-click may
     // already queue a chart request, but it does not raise the window because `activate` is false.
     .on_click(move |ev: &ClickEvent, window, cx| {
         if ev.click_count() >= 2 {
-            shell.update(cx, |s, cx| s.toggle_ticker_popup(window, cx));
+            shell.update(true, cx, |s, cx| s.toggle_ticker_popup(window, cx));
             return;
         }
         let Some((core, market)) = sel.clone() else {
             // An unresolved source has no core or market to open, so show the picker instead.
-            shell.update(cx, |s, cx| s.toggle_ticker_popup(window, cx));
+            shell.update(true, cx, |s, cx| s.toggle_ticker_popup(window, cx));
             return;
         };
         backend.update(cx, |b, bcx| {
@@ -1009,15 +779,8 @@ pub(super) fn header_label_cap(width: f32, max: f32, cx: &App) -> f32 {
         .min(design::font_w(cx, max))
 }
 
-/// Render the measured core pill independently of the menu's session data.
-pub(super) fn header_core_pill(
-    raw_active_name: &str,
-    dot_color: u32,
-    auto: bool,
-    chrome_width: f32,
-    p: MoonPalette,
-    cx: &App,
-) -> Div {
+/// The pill and every host reserve the same width even for a long core name.
+pub(super) fn core_geometry(raw_active_name: &str, chrome_width: f32, cx: &App) -> (String, f32) {
     // Chrome outside the label: left/right padding, status dot, gap, and borders. The absolute
     // caret occupies the right-padding reservation instead of adding another flex child.
     let label_cap = header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx);
@@ -1029,6 +792,19 @@ pub(super) fn header_core_pill(
     // The middle cut keeps the last eight characters even when they are wider than the cap.
     // Layout stays inside the cap; the clip hides the extra instead of pushing the next control.
     let trigger_w = measured_w.min((label_cap + chrome_w).ceil());
+    (active_name, trigger_w)
+}
+
+/// Render the measured core pill independently of the menu's session data.
+pub(super) fn header_core_pill(
+    raw_active_name: &str,
+    dot_color: u32,
+    auto: bool,
+    chrome_width: f32,
+    p: MoonPalette,
+    cx: &App,
+) -> Div {
+    let (active_name, trigger_w) = core_geometry(raw_active_name, chrome_width, cx);
     let trigger_h = design::action_control_h_value(cx);
     // `MoonSelectorPill` takes `height` and `radius` in DESIGN units and scales them by
     // `tokens.ui()` itself, while `bounds` takes final pixels. `trigger_h` is already scaled, so
@@ -1083,13 +859,7 @@ pub(super) fn header_core_pill(
 
 /// The trade badge and gear describe a single account only outside Overview.
 fn header_scope(b: &Backend, group: &str) -> (bool, Option<moon_core::session::CoreId>) {
-    let overview = b.is_auto_overview_scope(group);
-    let scoped_core = if overview {
-        None
-    } else {
-        b.active_trade_core(group)
-    };
-    (overview, scoped_core)
+    (b.is_auto_overview_scope(group), b.scoped_trade_core(group))
 }
 
 /// Label shared by both intrinsic measurements of the workspace selector.
@@ -1216,10 +986,10 @@ impl CoreFace {
 ///
 /// The interactive Classic selector, passive Auto indicator, or a Classic placeholder when the
 /// group has no cores, paired with a passive copy for intrinsic width measurement.
-fn core_selector(
+pub(super) fn core_selector(
     group: &str,
     backend: &Entity<Backend>,
-    shell: Entity<Shell>,
+    shell: Place,
     open: bool,
     chrome_width: f32,
     p: MoonPalette,
@@ -1259,7 +1029,7 @@ fn core_selector(
                                 b.set_active_trade_core(&group, id);
                                 bcx.notify();
                             });
-                            item_shell.update(cx, |shell, cx| {
+                            item_shell.update(false, cx, |shell, cx| {
                                 shell.set_header_core_selector_open(false, cx);
                             });
                         }),
@@ -1292,12 +1062,23 @@ fn core_selector(
         return (pill.into_any_element(), sample);
     }
 
+    if shell.disabled() {
+        let passive = div()
+            .id("header-core-detached")
+            .flex_none()
+            .opacity(0.5)
+            .tooltip(crate::panels::common::text_tooltip(
+                choice.face.name.clone(),
+            ))
+            .child(pill);
+        return (passive.into_any_element(), sample);
+    }
     let picker = MoonPopover::new("header-core-selector")
         .placement(MoonPopoverPlacement::BottomStart)
         .fit_content()
         .open(open)
         .on_open_change(move |open, _, cx| {
-            shell.update(cx, |shell, cx| {
+            shell.update(open, cx, |shell, cx| {
                 shell.set_header_core_selector_open(open, cx);
             });
         })
@@ -1372,7 +1153,7 @@ pub(crate) fn header_gear_popover(
 /// Double-click reveals Assets: Auto requests the existing group-owned surface, Classic opens the
 /// singleton window. A dash is still clickable so a first-time user with no snapshot yet can reach
 /// the same panel.
-fn balance_trigger(
+pub(super) fn balance_trigger(
     group: String,
     backend: Entity<Backend>,
     balance: Option<(BalanceState, f64, f64)>,
@@ -1404,13 +1185,14 @@ fn balance_trigger(
     })
 }
 
-/// Both natural widths and the displayed amount use the same formatting and freshness tag.
-pub(super) fn balance_label(
-    balance: Option<(BalanceState, f64, f64)>,
-    show_total: bool,
-    p: MoonPalette,
-    cx: &App,
-) -> Stateful<Div> {
+/// Share formatted amounts between the label and its compact tooltip.
+struct BalanceText {
+    amounts: Option<(bool, String, String)>,
+    tooltip: String,
+}
+
+/// A compact label retains both figures and the freshness marker on hover.
+fn balance_text(balance: Option<(BalanceState, f64, f64)>, show_total: bool) -> BalanceText {
     // The shared amount format, precision included: the Assets panel renders these same figures,
     // and a locally formatted string drifts from it on trailing zeros. Spaces on BOTH sides of the
     // slash: " /19983" reads as a fraction of the free amount.
@@ -1435,6 +1217,17 @@ pub(super) fn balance_label(
         }
         _ => tip,
     };
+    BalanceText { amounts, tooltip }
+}
+
+/// Both natural widths and the displayed amount use the same formatting and freshness tag.
+pub(super) fn balance_label(
+    balance: Option<(BalanceState, f64, f64)>,
+    show_total: bool,
+    p: MoonPalette,
+    cx: &App,
+) -> Stateful<Div> {
+    let BalanceText { amounts, tooltip } = balance_text(balance, show_total);
     let row = h_flex()
         .id("header-balance")
         .flex_none()
@@ -1472,3 +1265,5 @@ pub(super) fn balance_label(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::TEST_QUOTE;

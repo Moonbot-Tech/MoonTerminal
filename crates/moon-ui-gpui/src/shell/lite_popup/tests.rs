@@ -1,6 +1,7 @@
 //! Exercise the real picker layout at compact content widths.
 
-use super::{LiteControl, MoonPalette, editable, popup_width, presets};
+use super::{MoonPalette, popup_width, presets};
+use crate::chrome::lite::LiteControl;
 use crate::design::COMPACT_HEADER_W;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled,
@@ -12,18 +13,13 @@ use std::rc::Rc;
 /// A small work area can still cap the native minimum on restore.
 const COMPACT_HEIGHT: f32 = 340.;
 
-/// Real picker cells with inert preview slots, at the same width as the popup content.
+/// Real picker cells at the same width as the popup content.
 struct LabelProbe(f32, bool, Rc<std::cell::RefCell<Vec<presets::Action>>>);
 
 impl Render for LabelProbe {
-    /// Keep the group insets and preview breakpoint identical to the settings popup.
+    /// Use the same catalogue and action controls as the preset selector.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = popup_width(self.0, cx) - 26.;
-        let inner = width
-            - f32::from(crate::design::font_w_px(
-                cx,
-                crate::panels::common::POPUP_GROUP_INSET,
-            ));
         let palette = MoonPalette::active(cx);
         let row = presets::Row {
             id: PresetId::builtin("style_moonbot"),
@@ -34,7 +30,7 @@ impl Render for LabelProbe {
             own: false,
         };
         let actions = self.2.clone();
-        let mut body = moon_ui::v_flex()
+        moon_ui::v_flex()
             .w(px(width))
             .font_family(crate::design::ui_font())
             .child(presets::catalogue(
@@ -45,58 +41,8 @@ impl Render for LabelProbe {
                 super::picker::Room::new(width, window),
                 palette,
                 cx,
-            ));
-        for control in [LiteControl::SizeButtons, LiteControl::ChartLayout] {
-            body = body.child(
-                div().w(px(inner)).child(super::lite_columns(
-                    div().w(px(22.)).into_any_element(),
-                    super::control_name(control.key(), palette, cx)
-                        .child(rust_i18n::t!(control.label_key()).to_string())
-                        .into_any_element(),
-                    div().into_any_element(),
-                    super::stack_preview(inner, cx),
-                    cx,
-                )),
-            );
-        }
-        body
+            ))
     }
-}
-
-/// Mount the same disclosure as the popup, with an inert preview instead of a live backend.
-struct ControlsProbe;
-
-impl Render for ControlsProbe {
-    /// Only the heading should take space until the operator asks for previews.
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        super::controls_section(
-            rust_i18n::t!("presets.name.mine").to_string(),
-            &editable(Default::default()),
-            MoonPalette::active(cx),
-            window,
-            cx,
-            |body, _| body.child(div().debug_selector(|| "preview-probe".into()).h(px(32.))),
-        )
-    }
-}
-
-/// Check the first opening separately from toggling an already mounted section.
-fn check_controls_disclosure(cx: &mut gpui::TestAppContext) {
-    let window = cx.open_window(gpui::size(px(COMPACT_HEADER_W / 2.), px(250.)), |_, _| {
-        ControlsProbe
-    });
-    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-    for expanded in [false, true, false] {
-        visual.update(|w, c| {
-            let _ = w.draw(c);
-        });
-        let heading = visual
-            .debug_bounds("preset-controls-heading")
-            .expect("summary");
-        assert_eq!(visual.debug_bounds("preview-probe").is_some(), expanded);
-        visual.simulate_click(heading.center(), gpui::Modifiers::none());
-    }
-    visual.update(|w, _| w.remove_window());
 }
 
 /// Selection and hover share one paint target in both palettes. GPUI test windows
@@ -164,7 +110,6 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
     assert!(cx.update(|app| popup_width(2090., app)) <= 630.);
     for language in Language::ALL {
         let _locale = crate::test_locale::force(language.code());
-        check_controls_disclosure(cx);
         for (viewport, writable) in [
             (COMPACT_HEADER_W / 2., true),
             (COMPACT_HEADER_W, true),
@@ -208,23 +153,11 @@ fn picker_upgrade_labels_fit_every_locale(cx: &mut gpui::TestAppContext) {
             for (id, key) in [
                 ("preset-name-0", "presets.name.style_moonbot"),
                 ("preset-description-0", "presets.description.style_moonbot"),
-                (
-                    "lite-name-toolbar.size_buttons",
-                    LiteControl::SizeButtons.label_key(),
-                ),
-                (
-                    "lite-name-chart.layout",
-                    LiteControl::ChartLayout.label_key(),
-                ),
             ] {
                 let cell = visual.debug_bounds(id).expect("label");
                 let text = rust_i18n::t!(key).to_string();
                 let (width, height) = visual.update(|window, app| {
-                    let size = if id.starts_with("preset") {
-                        design::t_body_lg(app)
-                    } else {
-                        design::t_body(app)
-                    };
+                    let size = design::t_body_lg(app);
                     let runs = [TextRun {
                         len: text.len(),
                         font: Font {
@@ -433,33 +366,6 @@ fn narrow_picker_has_wrapping_rows_and_disjoint_actions(cx: &mut gpui::TestAppCo
     }
 }
 
-/// Shortening either numbered strip must not count as another hidden checkbox.
-#[test]
-fn visibility_summary_counts_only_hidden_toggles() {
-    let mut cfg = editable(Default::default());
-    let total = LiteControl::ALL.len() - 2;
-    assert_eq!(super::hidden_count(&cfg), (0, total));
-    cfg.set_sell_buttons(1);
-    cfg.set_size_buttons(1);
-    for control in [LiteControl::Clock, LiteControl::Balance] {
-        cfg.set_shown(control.key(), control.lite_default(), false);
-    }
-    assert_eq!(super::hidden_count(&cfg), (2, total));
-}
-
-/// Hiding a single Full control cannot silently turn on the newcomer's other restrictions.
-#[test]
-fn editing_full_starts_from_everything_visible() {
-    let cfg = editable(Default::default());
-    assert_eq!(cfg.sell_buttons(), 6);
-    assert_eq!(cfg.size_buttons(), 6);
-    assert!(
-        LiteControl::ALL
-            .iter()
-            .all(|c| !crate::chrome::lite::stored_hides(Some(&cfg), *c))
-    );
-}
-
 /// Inspect the actual picker dispatch boundaries that require a live window to execute.
 fn picker_source() -> &'static str {
     concat!(
@@ -655,9 +561,9 @@ fn p3_fix_delete_undo_is_single_use() {
     assert!(!picker_source().contains("restored && (!switch || self.switch_preset"));
 }
 
-/// A preview must report a narrow window instead of starting an invisible flash.
+/// The header fit predicate must match the renderer even in the narrowest window.
 #[gpui::test]
-fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext) {
+fn compact_header_fit_tracks_rendered_controls(cx: &mut gpui::TestAppContext) {
     crate::test_locale::warm();
     cx.update(|app| {
         moon_ui::MoonTheme::install_config(
@@ -676,6 +582,7 @@ fn compact_header_preview_tracks_rendered_controls(cx: &mut gpui::TestAppContext
             balance: [190., 320.],
             ticker: [130., 300.],
             clock: 110.,
+            ticker_corner: None,
         };
         let narrow = needs.fit(COMPACT_HEADER_W, &Default::default(), app);
         let wide = needs.fit(2090., &Default::default(), app);
@@ -746,46 +653,23 @@ fn p3_fix_aggregate_messages() {
     }
 }
 
-/// Render a real stepper and both notice types in the logical viewport after content zoom.
+/// Render both notice types in the logical viewport after content zoom.
 struct CompactProbe(f32);
 
 impl Render for CompactProbe {
     /// Keep a full-width undo hitbox even with a long collision suffix in another message.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = COMPACT_HEADER_W / self.0;
-        let inner = popup_width(width, cx)
-            - 26.
-            - f32::from(crate::design::font_w_px(
-                cx,
-                crate::panels::common::POPUP_GROUP_INSET,
-            ));
         let undo = div()
             .flex_none()
             .debug_selector(|| "undo-hit".into())
             .child("Undo")
-            .into_any_element();
-        let preview = div()
-            .debug_selector(|| "stepper-hit".into())
-            .flex_none()
-            .child(moon_ui::MoonStepper::new("probe-count").render())
             .into_any_element();
         div()
             .relative()
             .w(px(width))
             .h(px(COMPACT_HEIGHT / self.0))
             .debug_selector(|| "viewport".into())
-            .child(
-                div()
-                    .w(px(inner))
-                    .debug_selector(|| "controls".into())
-                    .child(super::lite_columns(
-                        div().into_any_element(),
-                        div().truncate().child("W".repeat(80)).into_any_element(),
-                        preview,
-                        super::stack_preview(inner, cx),
-                        cx,
-                    )),
-            )
             .child(presets::notices(
                 Some(&format!("{} 2 AUTO", "界".repeat(64))),
                 Some((&"W".repeat(64), undo)),
@@ -807,7 +691,7 @@ fn p3_fix_scaled_picker_overlays(cx: &mut gpui::TestAppContext) {
             .split_once("cx.notify()")
             .expect("repaint")
             .0;
-        assert!(body.contains("self.lite_settings_open = false"));
+        assert!(body.contains("self.preset_picker_open = false"));
     }
     for theme in [
         moon_core::config::UiThemeMode::Light,
@@ -827,7 +711,8 @@ fn p3_fix_scaled_picker_overlays(cx: &mut gpui::TestAppContext) {
                     let _ = w.draw(c);
                 });
             }
-            for (host, control) in [("viewport", "undo-hit"), ("controls", "stepper-hit")] {
+            {
+                let (host, control) = ("viewport", "undo-hit");
                 let parent = visual.debug_bounds(host).expect("host");
                 let child = visual.debug_bounds(control).expect("control");
                 assert!(
@@ -1079,28 +964,6 @@ fn one_key_press_selects_a_row_once(cx: &mut gpui::TestAppContext) {
             actions.borrow().len()
         );
         visual.update(|w, _| w.remove_window());
-    }
-}
-
-/// Acting on both the press and the release opens the controls and closes them again.
-#[gpui::test]
-fn one_key_press_toggles_the_controls_once(cx: &mut gpui::TestAppContext) {
-    let _locale = crate::test_locale::force("en");
-    cx.update(moon_ui::init);
-    let window = cx.open_window(gpui::size(px(COMPACT_HEADER_W / 2.), px(250.)), |_, _| {
-        ControlsProbe
-    });
-    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-    visual.simulate_frame();
-    visual.update(|w, c| w.focus_next(c));
-    visual.simulate_frame();
-    for (key, open) in [("enter", true), ("space", false), ("space", true)] {
-        press_key(&mut visual, key);
-        assert_eq!(
-            visual.debug_bounds("preview-probe").is_some(),
-            open,
-            "{key}"
-        );
     }
 }
 

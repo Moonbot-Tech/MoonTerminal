@@ -22,6 +22,7 @@ use gpui::{AnyView, App, AppContext, Context, Entity, Window};
 use moon_ui::{MoonDataTableState, PanelInfo, PanelView};
 
 use crate::Backend;
+use crate::panels::buttons_panel::ButtonsPanel;
 use crate::panels::instance::BlockCx;
 use crate::panels::instance::own::OwnPanel;
 use crate::panels::{
@@ -319,6 +320,11 @@ pub(crate) fn build_copy(
         BlockKind::Chart | BlockKind::Detects | BlockKind::DetectsStrip => {
             unreachable!("dock-only factory")
         }
+        BlockKind::Buttons => block.mount(
+            cx.new(|cx| ButtonsPanel::new(backend.clone(), block.clone(), detached, cx)),
+            None,
+            ButtonsPanel::set_block,
+        ),
     }
 }
 
@@ -524,6 +530,24 @@ pub(crate) const DOCK_PANELS: &[DockPanelKind] = &[
         mk_detached: |b, g, w, cx| DetachedContent {
             view: cx
                 .new(|cx| ExchangeBooksPanel::new(b.clone(), g.to_string(), None, w, cx))
+                .into(),
+            widths_reset: None,
+        },
+    },
+    DockPanelKind {
+        name: BlockKind::Buttons.panel_name(),
+        home_order: None,
+        tab_counters: false,
+        tab_colour_split: false,
+        mk_docked: |b, g, _info, _w, cx| {
+            let block = BlockCx::first(BlockKind::Buttons, g);
+            Rc::new(cx.new(|cx| ButtonsPanel::new(b.clone(), block, false, cx)))
+        },
+        mk_detached: |b, g, _w, cx| DetachedContent {
+            view: cx
+                .new(|cx| {
+                    ButtonsPanel::new(b.clone(), BlockCx::first(BlockKind::Buttons, g), true, cx)
+                })
                 .into(),
             widths_reset: None,
         },

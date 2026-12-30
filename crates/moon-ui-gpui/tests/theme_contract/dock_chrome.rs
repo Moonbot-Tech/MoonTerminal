@@ -356,6 +356,13 @@ fn dock_layout_reset_changes_only_layout_authorities() {
 fn dock_header_controls_and_reset_labels_keep_localized_tooltips() {
     let init = code_only(&read_src("shell/init.rs"));
     let render = code_only(&read_src("shell/render.rs"));
+    let panel = code_only(&read_src("panels/buttons_panel/layout.rs"));
+    let menu = braced_body(&panel, "fn overflow(");
+    assert!(
+        menu.contains("toolbar.more_launchers") && !menu.contains("dock.ctl.overflow"),
+        "a button panel folds controls, not dock tabs"
+    );
+    assert_locale_key_in_every_language("shell", "toolbar.more_launchers");
     let tooltips = braced_body(&init, "pub(super) fn resolved_dock_control_tooltips()");
     let construction = braced_body(&init, "let dock = cx.new(|cx|");
     let locale_refresh = braced_body(&render, "fn render(");

@@ -61,17 +61,15 @@ pub(super) fn open_window_button(
     } else {
         btn.tooltip(label)
     };
+    let backend = backend.downgrade();
     btn.on_click(move |_, window, cx| {
-        launch_window(workspace_owner.as_deref(), open, &backend, window, cx);
+        if let Some(backend) = backend.upgrade() {
+            launch_window(workspace_owner.as_deref(), open, &backend, window, cx);
+        }
     })
     .render()
     .into_any_element()
 }
-
-/// Width bounds of the overflow menu, in design pixels; the menu fits its rows inside them.
-const OVERFLOW_MENU_MIN_W: f32 = 120.0;
-/// Upper width bound of the overflow menu, in design pixels.
-const OVERFLOW_MENU_MAX_W: f32 = 280.0;
 
 /// The «⋯» button holding the launchers the row could not fit, in the row's left-to-right order.
 ///
@@ -94,14 +92,9 @@ pub(super) fn overflow_button(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let folded = std::rc::Rc::new(folded);
-    MoonButton::new("toolbar-overflow")
-        .width(design::glyph_btn_w(cx))
-        .variant(MoonButtonVariant::Soft)
-        .leading_icon(MoonButtonIconSlot::new("icons/ellipsis.svg").color(p.text_soft))
-        .tooltip(t!("toolbar.more_launchers").to_string())
-        .on_click(move |_, window, cx| {
-            let items = folded
+    crate::chrome::controls::launcher_menu(
+        move || {
+            folded
                 .iter()
                 .map(|target| {
                     let owner = target.workspace_owner.clone();
@@ -114,17 +107,9 @@ pub(super) fn overflow_button(
                         },
                     )
                 })
-                .collect();
-            let at = window.mouse_position();
-            window.open_fitted_moon_context_menu(
-                cx,
-                "toolbar-overflow-menu",
-                at,
-                items,
-                OVERFLOW_MENU_MIN_W,
-                OVERFLOW_MENU_MAX_W,
-            );
-        })
-        .render()
-        .into_any_element()
+                .collect()
+        },
+        p,
+        cx,
+    )
 }

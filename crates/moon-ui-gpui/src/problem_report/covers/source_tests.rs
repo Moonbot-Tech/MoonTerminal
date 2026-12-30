@@ -230,6 +230,21 @@ fn every_reviewed_sink_rejects_a_missing_cover() {
 /// Each distinct private value has its own check, including both update row factories.
 const REQUIRED: &[(&str, &str, usize)] = &[
     (
+        "shell/editor/buttons/marks.rs",
+        "covers::covered_if(item.library_id().is_some(),",
+        1,
+    ),
+    (
+        "shell/editor/pane/spare.rs",
+        "covers::covered_if(self.private,button)",
+        1,
+    ),
+    (
+        "shell/editor/pane/spare.rs",
+        "private:item.library_id().is_some(),",
+        1,
+    ),
+    (
         "shell/editor/float.rs",
         "covers::covered(covers::Kind::Name(covers::Alias::Preset),label)",
         1,
@@ -287,7 +302,7 @@ const REQUIRED: &[(&str, &str, usize)] = &[
     ),
     (
         "shell/editor/pane/form.rs",
-        "covered(cover(&value),MoonButton::new(",
+        "covered(cover(&value),choice_row(",
         1,
     ),
     (
@@ -457,19 +472,26 @@ const REQUIRED: &[(&str, &str, usize)] = &[
         1,
     ),
     ("panels/report/columns.rs", "_=>covered_whole(display)", 1),
+    // Both chart windows must keep routing their search box through the covered placement.
     (
-        "chart_tabs/strip.rs",
-        "covered_input(self.coin_field(),MoonInput::new(\"tabs-coin-search\").state(self.coin_field())",
+        "chart_tabs/placed.rs",
+        "place.field(host,id(\"tabs-coin-search\",\"detached-coin-search\"),cx)",
         1,
     ),
     (
-        "chart_tabs/lite.rs",
-        "covered_input(ctx.search_input,MoonInput::new(\"tabs-coin-search\").state(ctx.search_input)",
+        "chart_tabs/strip_fit/row.rs",
+        "host.chart_face(key,self.owner.clone(),form,p,cx)",
         1,
     ),
     (
-        "chart_tabs/detached_host/render.rs",
-        "covered_input(self.coin_field(),MoonInput::new(\"detached-coin-search\").state(self.coin_field())",
+        "chart_tabs/placed/lifetime.rs",
+        "covered_input(&input,MoonInput::new(id).state(&input)",
+        1,
+    ),
+    // A locked target can only show a public, non-focusable placeholder.
+    (
+        "chart_tabs/placed/buttons.rs",
+        "MoonButton::new(\"chart-disabled-search\").small().full_width().label(t!(\"chart.coin.search\").to_string()).tab_stop(false).disabled(true)",
         1,
     ),
     (
@@ -499,9 +521,10 @@ const REQUIRED: &[(&str, &str, usize)] = &[
     ),
     (
         "controls/strips.rs",
-        "covered_input(input,MoonInput::new(\"toolbar-sell-edit\").state(input)",
+        "covered_input(&input,MoonInput::new(\"toolbar-sell-edit\").state(&input)",
         1,
     ),
+    ("controls/strips.rs", "covered_cell(segment.render())", 1),
     (
         "shell/ticker.rs",
         "covered_input(&self.ticker_input,MoonInput::new(\"header-ticker-query\").state(&self.ticker_input)",

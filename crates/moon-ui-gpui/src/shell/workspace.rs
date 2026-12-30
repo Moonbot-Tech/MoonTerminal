@@ -171,6 +171,9 @@ impl Shell {
         if mode == self.applied_workspace_mode {
             return;
         }
+        // A retained dock can change the active rows without changing a single Lite field.
+        // Detached headers observe this channel separately from the group's own shell.
+        crate::chrome::lite::publish_change(cx);
         match mode {
             WorkspaceMode::AutoTrading => {
                 self.start_exchange_logo_prewarm(cx);
@@ -847,6 +850,7 @@ impl Shell {
             let revision = crate::controls::core_run::run_scope_rev(&self.backend, cores, cx);
             (
                 super::regions::Snapshot(roster.clone()),
+                backend.bars(&self.group).revision,
                 revision,
                 density,
                 prefs,

@@ -164,6 +164,9 @@ pub(in crate::shell) fn stored_manual(
     }
     let mode = PresetMode::Manual;
     let mut captured = Sections::new();
+    if let Some(rows) = &entry.live_manual.bars {
+        captured.insert("bars".into(), json!(rows));
+    }
     if !entry.live_manual.blocks.is_empty() || entry.live_manual.engine.is_some() {
         captured.insert("blocks".into(), json!(&entry.live_manual.blocks));
     }

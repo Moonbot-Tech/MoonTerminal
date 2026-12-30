@@ -200,11 +200,8 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
     );
 }
 
-/// `terminal_chrome.rs::header` and `controls/toolbar.rs::toolbar` must keep their Overview gates
-/// around `active_trade_core`: restoring a raw read would present one arbitrary server's balance
-/// or leverage as the Auto Overview group's figure. Collapsing `header`'s
-/// `let manual = (!overview).then(...)` gate would also restore the manual-strategy toggle and
-/// quick-select buttons for an arbitrary core, where a left click can fire that core's strategy.
+/// A core-bound face can appear in any strip. Both native and visiting paths must suppress
+/// Overview before a control can read the Classic fallback or offer manual strategy actions.
 #[test]
 fn overview_chrome_and_toolbar_do_not_read_an_arbitrary_trade_core() {
     let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
@@ -212,14 +209,6 @@ fn overview_chrome_and_toolbar_do_not_read_an_arbitrary_trade_core() {
     let scope = braced_body(&chrome, "fn header_scope(");
     let fit = code_only(&read_src("chrome/terminal_chrome/fit.rs"));
     let probe = braced_body(braced_body(&fit, "impl ScaleProbe"), "fn new(");
-    assert!(
-        scope.contains("let overview = b.is_auto_overview_scope(group);")
-            && scope.contains(
-                "let scoped_core = if overview {\n        None\n    } else {\n        b.active_trade_core(group)\n    };"
-            )
-            && scope.contains("(overview, scoped_core)"),
-        "header balance must use no core in Auto Overview before reading active_trade_core"
-    );
     for path in [header, probe] {
         assert!(
             path.contains("let (overview, scoped_core) = header_scope(b, group);")
@@ -228,11 +217,43 @@ fn overview_chrome_and_toolbar_do_not_read_an_arbitrary_trade_core() {
             "both displayed and measured readouts must use the Overview gate"
         );
     }
+    let placed = code_only(braced_body(
+        &read_src("chrome/controls/header.rs"),
+        "fn header_control(",
+    ));
+    let manual = code_only(braced_body(
+        &read_src("controls/manual_strat.rs"),
+        "fn manual_strategy_controls(",
+    ));
+    for body in [scope, &placed, &manual] {
+        assert!(
+            body.contains("b.scoped_trade_core(group)") && !body.contains("b.active_trade_core("),
+            "header controls must use the scoped core even when relocated"
+        );
+    }
+    let ordered = code_only(braced_body(
+        &read_src("chrome/terminal_chrome/ordered.rs"),
+        "fn compose(",
+    ));
+    // The test-only free functions paint single fixtures. Check the RowControls methods
+    // that own the live dispatch and the corresponding cached-view inputs.
+    let rows = read_src("chrome/controls/mod.rs");
+    let dispatch = code_only(braced_body(&rows, "pub(crate) fn draw(\n        &self,"));
+    let facts = code_only(braced_body(&rows, "pub(crate) fn facts(\n        &self,"));
     assert!(
-        header.contains(
-            "let manual = (!overview)\n        .then(|| {\n            crate::controls::manual_strategy_controls("
-        ),
-        "header must gate manual-strategy controls on Overview before active_trade_core can select an arbitrary core"
+        ordered
+            .find("placements::unavailable(")
+            .expect("native scope check")
+            < ordered
+                .find("host.header_control(")
+                .expect("native header face")
+            && dispatch.find("unavailable(").expect("visitor scope check")
+                < dispatch.find("header::draw").expect("header dispatch")
+            && facts
+                .find("unavailable(")
+                .expect("visitor input scope check")
+                < facts.find("header::facts(").expect("header inputs"),
+        "check Overview before reading or drawing any per-account trigger"
     );
 
     let toolbar = code_only(braced_body(
@@ -263,45 +284,46 @@ fn status_bar_states_no_latency_it_did_not_measure() {
     }
 }
 
+/// A moved ticker follows the actual clicked placement. A clock, preset or another ticker
+/// changing width must never be subtracted from the popup position by hand.
 #[test]
-fn header_ticker_popup_accounts_for_the_clock_beside_it() {
-    // The ticker sits to the LEFT of the clock, while its popup is positioned by hand from the
-    // window's right edge inward — so the offset has to include the clock's width. The plausible
-    // edit this catches is dropping the clock-width term while simplifying the popup offset, which
-    // makes the popup silently open under the wrong element.
-    //
-    // It pins the COUPLING, not the arithmetic: this harness reads source text and has no gpui
-    // `App`, so the actual pixel offset cannot be evaluated here and alignment stays a
-    // confirm-on-a-real-window item. Nor does it endorse the hand-positioning — delete this test
-    // when the popup moves to a MoonUI Root-owned anchored layer and the offset goes away.
-    let text = read_src("shell/ticker.rs");
+fn the_ticker_uses_its_painted_trigger_and_the_clock_keeps_its_precision() {
+    let text = code_only(&read_src("shell/ticker.rs"));
+    let owner = code_only(&read_src("shell/header/placement.rs"));
+    let layers = braced_body(&text, "fn ticker_popup_layers(");
     assert!(
-        text.contains("header_clock_width"),
-        "ticker.rs positions its popup from the window edge, so it must account for the clock's \
-         measured width — see terminal_chrome's header cluster order"
+        text.contains("self.header_places.ticker(cx)")
+            && owner.contains("self.active.get(&Popup::Ticker)")
+            && owner.contains(".bounds.get()")
+            && text.contains(".filter(|_| on_header)")
+            && text.contains("needs.ticker_corner")
+            && layers.contains("native.unwrap_or_else(|| trigger.bottom_right())")
+            && layers.contains(".position(position)")
+            && layers.contains(".snap_to_window()")
+            && !text.contains("header_clock_width")
+            && !text.contains("header_quiet_width")
+            && !text.contains("HeaderFit"),
+        "ticker placement must follow its painted trigger without neighbouring width arithmetic"
     );
-    // Both workspace selectors now precede the core. Neither belongs in the right-edge offset.
-    let chrome = read_src("chrome/terminal_chrome.rs");
-    let header = code_only(braced_body(&chrome, "pub fn header("));
-    let mode = header.find("workspace_mode_selector(").expect("mode");
-    let preset = header.find("header_preset_picker(").expect("preset");
-    let core = header.find("core_selector(").expect("core");
-    let lite = read_src("chrome/lite.rs");
-    let picker = code_only(braced_body(&lite, "fn header_preset_picker("));
+    let ordered = code_only(&read_src("chrome/terminal_chrome/ordered.rs"));
+    let layout = code_only(&read_src("chrome/terminal_chrome/header_row.rs"));
+    let picker = code_only(braced_body(
+        &read_src("chrome/lite.rs"),
+        "fn header_preset_picker(",
+    ));
     assert!(
-        mode < preset
-            && preset < core
-            && header.contains("TourTarget::Presets")
-            && picker.contains("MoonPopoverPlacement::BottomStart")
-            && !braced_body(&chrome, "fn ambient_readouts(").contains("header_preset_picker(")
-            && !text.contains("header_lite_gear_width"),
-        "the preset selector must open below the left cluster and never offset the ticker"
+        ordered.contains("matches!(key, MODE | PRESET)")
+            && ordered.contains("selectors = selectors.child(")
+            && ordered.contains("TourTarget::Presets")
+            && layout
+                .find(".child(self.selectors)")
+                .expect("left selectors")
+                < layout.find(".child(self.trading").expect("core controls")
+            && picker.contains("MoonPopoverPlacement::BottomStart"),
+        "the pinned preset selector belongs to the left cluster and opens below it"
     );
 
-    // And the measurement must still agree with what the FULL clock draws. Asserting on the call
-    // chain, not merely that the functions exist: the width or shared renderer could stop calling
-    // `clock_parts`, or the full wrapper could select minute precision while the width keeps seconds.
-    // Either drift puts the popup off its trigger while a name-only check stays green.
+    // A compact clock cannot silently replace the seconds face budgeted by the strip.
     let clock = read_src("chrome/clock.rs");
     let width = fn_body(&clock, "fn header_clock_width");
     let full = fn_body(&clock, "fn header_clock(");
@@ -505,6 +527,21 @@ fn orders_pinned_scope_selector_fits_its_own_label() {
         .split_once("};")
         .map(|(body, _)| body)
         .expect("Orders Classic layout branch must end before the table");
+    // Both actions retain their slots while the editor covers the corner of this block.
+    for layout in [auto_layout, classic_layout] {
+        let actions = layout
+            .split_whitespace()
+            .collect::<String>()
+            .replace(",)", ")");
+        assert!(
+            actions
+                .contains(".child(crate::shell::editor::corner_control(self.columns_menu(cx),cx))")
+                && actions.contains(
+                    ".child(crate::shell::editor::corner_control(self.sort_menu(cx),cx))"
+                ),
+            "both Orders layouts must reserve the columns and sort menus at the corner"
+        );
+    }
     assert!(
         render_body.contains("let scope = self.effective_scope(self.backend.read(cx));")
             && render_body.split_whitespace().collect::<String>().contains(
@@ -513,8 +550,6 @@ fn orders_pinned_scope_selector_fits_its_own_label() {
             && combo.contains("let scope = self.block.header_scope(b, self.effective_scope(b));")
             && auto_layout.contains("controls.flex_wrap()")
             && auto_layout.contains(".ml_auto()")
-            && auto_layout.contains(".child(self.columns_menu(cx))")
-            && auto_layout.contains(".child(self.sort_menu(cx))")
             && classic_layout.contains(".child(div().flex_1())")
             && !classic_layout.contains(".flex_wrap()")
             && !classic_layout.contains(".ml_auto()")
@@ -1238,8 +1273,7 @@ fn leverage_presets_only_stage_values_until_apply() {
 fn toolbar_budget_includes_every_singleton_launcher() {
     let text = read_unsplit("controls/toolbar.rs");
     let budget = fn_body(&text, "fn row_fit(");
-    // Each launcher is described once, as a `LaunchTarget`, in `launch_target` — shared by the row,
-    // the overflow menu and the Lite popup's preview — and drawn or folded from there.
+    // The native row, overflow menu and placed launcher faces all use `launch_target`.
     let toolbar = fn_body(&text, "pub(super) fn launch_target(");
     let drawn = toolbar.matches("=> LaunchTarget {").count();
     assert_eq!(
@@ -1722,8 +1756,8 @@ fn chart_tab_strips_are_in_flow_and_yield_to_chrome() {
     let flat = strip.split_whitespace().collect::<Vec<_>>().join(" ");
     let tab_row = chain_between(
         &flat,
-        "h_flex() .h(px(strip_h))",
-        ".child(right_cluster),",
+        "lite.editor_lane( BarId::Chart, h_flex() .h(px(strip_h))",
+        ".child(right_cluster) .into_any_element(),",
         "the shared chart tab row",
     );
     let flat_fill = ".when(!facet, |row| row.bg(rgb(p_strip.shell_high)))";
@@ -1854,7 +1888,8 @@ fn the_multi_select_hint_clips_instead_of_wrapping() {
 /// restyling the row. The popup would still show the correct Auto context above the list, but every
 /// row would regain the redundant `@server` suffix and recreate the clutter this context removes.
 /// Restoring a tooltip to the result row would cover that row, so the server remains visible only in
-/// the popup context.
+/// the popup context. A detached Buttons panel and the native strip share the same search
+/// builder because the owner determines the search scope in both windows.
 #[test]
 fn single_server_auto_search_names_the_server_once() {
     let coin_search = read_unsplit("controls/coin_search.rs");
@@ -1903,15 +1938,29 @@ fn single_server_auto_search_names_the_server_once() {
         "the grouped coin result row must not attach a tooltip that can cover it"
     );
 
-    let strip = code_only(braced_body(
-        &read_src("chart_tabs/strip.rs"),
+    let source = read_src("chart_tabs/strip.rs");
+    let render = code_only(braced_body(
+        &source,
         "fn render(&mut self, window: &mut Window",
     ));
+    let trigger = code_only(braced_body(
+        &read_src("chart_tabs/placed.rs"),
+        "fn render(self, window: &mut Window",
+    ));
     assert!(
-        strip.contains("auto_workspace_chart_core")
-            && strip.contains("coin_search_bucket")
-            && strip.contains("single_server_context")
-            && strip.contains("server_context,"),
+        render.contains(".market_list("),
+        "the chart strip must use the shared market list"
+    );
+    assert!(
+        trigger.contains(".market_list("),
+        "a detached panel must draw the same market list for its owner"
+    );
+    let list = code_only(braced_body(&source, "fn market_list("));
+    assert!(
+        list.contains("auto_workspace_chart_core")
+            && list.contains("coin_search_bucket")
+            && list.contains("single_server_context")
+            && list.contains("server_context,"),
         "ChartTabs must Auto-gate the context and derive it from the active search bucket"
     );
 }

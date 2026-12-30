@@ -16,13 +16,16 @@ use crate::{
 };
 
 mod bars;
+mod buttons;
 mod charts;
 mod columns;
+mod live_rows;
 mod look;
 mod own;
 mod own_base;
 mod own_live;
 mod peers;
+mod walk;
 mod windows;
 
 const GROUP: &str = "UNIT_01";

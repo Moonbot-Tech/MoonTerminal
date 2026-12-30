@@ -49,7 +49,7 @@ fn minimum(t: &mut Terminal, v: &mut VisualTestContext) {
 }
 
 /// A long list must be scrollable all the way to its last real control.
-fn press(v: &mut VisualTestContext, id: &'static str) {
+pub(super) fn press(v: &mut VisualTestContext, id: &'static str) {
     let area = rect(v, "editor-page");
     if id.starts_with("editor-action-") {
         action_row(v, area, id);

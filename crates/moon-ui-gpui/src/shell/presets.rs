@@ -160,13 +160,19 @@ pub(super) fn reset_dock(
     Some(result)
 }
 
-/// A mode flip already exchanges the two retained dock layouts.
+/// A mode flip already exchanges both retained dock layouts and their button panels.
 fn included(key: &str, mode: PresetMode, with_dock: bool) -> bool {
     codec(key).is_some_and(|c| c.modes().contains(&mode))
         && (with_dock
             || !matches!(
                 key,
-                "mode" | "manual_dock" | "auto_dock" | "auto_blocks" | "auto_look"
+                "mode"
+                    | "manual_dock"
+                    | "auto_dock"
+                    | "auto_blocks"
+                    | "bars"
+                    | "auto_bars"
+                    | "auto_look"
             ))
 }
 
@@ -263,6 +269,8 @@ impl PresetCx<'_, '_> {
         local
     }
 
+    /// Apply all controls before bounding a selection. The Lite fallback may be narrower
+    /// than the explicit rows in the same switch, or belong to the previous AUTO choice.
     /// Only the selection owner can clear an omitted look. A sibling receives just
     /// its own local controls, never the shared AUTO appearance or dock.
     pub(super) fn apply(
@@ -381,7 +389,7 @@ impl PresetCx<'_, '_> {
         self.apply_auto_groups(state, &id, others);
     }
 
-    /// Apply only the current marked dock and its block layers after a deletion elsewhere.
+    /// Apply only the current marked dock, block and row links after a deletion elsewhere.
     /// A splitter drag or Lite edit can still be newer than the remembered preset.
     fn prune_dock(&mut self, state: &PresetState, mode: PresetMode) {
         let id = state.active(&self.group, mode);
@@ -390,7 +398,7 @@ impl PresetCx<'_, '_> {
             .filter(|glue| {
                 matches!(
                     glue.key(),
-                    "manual_dock" | "auto_dock" | "blocks" | "auto_blocks"
+                    "manual_dock" | "auto_dock" | "blocks" | "auto_blocks" | "bars" | "auto_bars"
                 ) && included(glue.key(), mode, true)
             })
             .filter_map(|glue| glue.capture(self).map(|v| (glue.key().to_owned(), v)))
@@ -775,9 +783,14 @@ impl Shell {
         let id = state.active(&ctx.group, mode);
         ctx.apply_sections(mode, &id, &sections, true);
         ctx.publish(state);
-        ctx.shell.backend.update(ctx.app, |b, _| {
+        ctx.shell.backend.update(ctx.app, |b, cx| {
+            let before = b.stored_bars(&ctx.group, mode).cloned();
             b.presets
                 .reconcile_dock_rows(&ctx.group, mode, &sections, |id| factory(mode, id));
+            if before.as_ref() != b.stored_bars(&ctx.group, mode) {
+                b.bars_changed(&ctx.group, mode, cx);
+                b.bound_lite_selection();
+            }
         });
         DockReset::Done
     }
@@ -899,11 +912,14 @@ impl Shell {
         let removed = delete
             .then(|| state.remove_user(&moon_core::config::paths::user_presets_dir(), &leaving))
             .transpose()?;
-        let appearing = crate::chrome::lite::hidden_mask(
-            ctx.shell.backend.read(ctx.app).layout.lite_for(&group),
-        );
+        let appearing =
+            crate::chrome::lite::hidden_mask(&ctx.shell.backend.read(ctx.app).bars(&group));
         ctx.apply(mode, id, &plan, true);
-        if appearing != 0 && !ctx.shell.backend.read(ctx.app).lite_cfg(&group).on {
+        let b = ctx.shell.backend.read(ctx.app);
+        if appearing != 0
+            && !b.bars(&group).effective.stored
+            && !b.layout.lite_for(&group).is_some_and(|cfg| cfg.on)
+        {
             crate::chrome::lite::start_reveal_mask(appearing, ctx.window.window_handle(), ctx.app);
         }
         if mode == PresetMode::Manual {

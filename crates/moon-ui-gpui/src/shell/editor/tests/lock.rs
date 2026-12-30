@@ -165,6 +165,8 @@ fn live(b: &Backend) -> Value {
         .collect();
     json!({
         "orders": orders,
+        "stored_groups": b.config.groups.iter().map(|group|&group.trade).collect::<Vec<_>>(),
+        "stored_cores": b.config.servers.iter().map(|core|&core.trade).collect::<Vec<_>>(),
         "sizes": b.write_aligned_order_sizes(GROUP),
         "exit": b.write_aligned_group_exit(GROUP),
         "toolbar": b.order_size_rev,
@@ -190,6 +192,33 @@ fn inert(t: &mut Terminal, drive: impl FnOnce(&mut Terminal)) {
     assert!(sent.is_empty(), "unexpected commands: {sent:?}");
     assert_eq!(t.backend.read_with(&t.cx, |b, _| live(b)), before);
     assert_eq!(profile(), files);
+}
+
+impl Terminal {
+    /// Spend the live hit even before the first locked repaint removes an open menu.
+    /// The file and command checks also see deferred handlers, after the next frame.
+    pub(in crate::shell) fn check_locked_control(
+        &mut self,
+        view: &mut VisualTestContext,
+        at: gpui::Point<gpui::Pixels>,
+        label: &str,
+    ) {
+        let own = self.window;
+        inert(self, |t| {
+            view.update(|w, cx| gate::begin(&t.backend, w, cx, None));
+            pointer::gestures(view, at, label);
+            for stroke in ["f6", "space", "enter"] {
+                assert!(key(t, own, stroke, false), "{label} leaked {stroke}");
+                view.simulate_event(gpui::KeyUpEvent {
+                    keystroke: Keystroke::parse(stroke).unwrap(),
+                });
+            }
+            assert!(route(t, HotkeyAction::OrderSize(5)));
+            assert!(route(t, HotkeyAction::SellPreset(4)));
+        });
+        view.update(|w, cx| gate::end(&self.backend, w, cx));
+        self.settle();
+    }
 }
 
 /// Check the recipient and the wire request, including the selected coin.

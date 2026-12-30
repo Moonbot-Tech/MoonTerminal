@@ -1,51 +1,28 @@
 //! Lite mode in the main window: the control registry, what one frame shows, and the flash.
 //!
-//! The persisted half lives in `moon_core::config::lite` (`WindowLayout::lite_for`);
-//! this module is everything the UI needs on top of it.
+//! The backend resolves a preset's rows or its inherited Lite settings on change.
+//! This module adds only frame-local reveals and popover pins to that shared projection.
 //!
 //! # The registry
 //!
-//! [`LiteControl`] is one table of every control Lite can hide or count, in the order the
-//! "Controls display" popup lists them. Each entry answers five questions — its screen strip
-//! ([`LiteSection`]), its label key, its newcomer default, whether it is a whole control or a
-//! counted strip ([`LiteKind`]), and how to draw its live preview ([`LiteControl::preview`]). The
-//! popup, the click on a preview and every renderer read the table; none of them keeps a list of
-//! its own. A control Lite never hides is not in the table at all (see [`LiteControl::kind`]).
-//!
-//! ADDING A SECTION touches the registry and the strip's own renderer; the popup, the preview
-//! click and the flash need nothing new. The steps, none of which the compiler forces beyond the
-//! `match` arms:
-//!
-//! 1. a [`LiteSection`] variant with its title key, listed in [`LiteSection::ALL`];
-//! 2. the controls as [`LiteControl`] variants, listed in [`LiteControl::ALL`], with an arm in each
-//!    of `key`, `section`, `label_key`, `kind` and `lite_default`;
-//! 3. a preview arm: a `lite_preview(control, ctx, cx)` function beside the strip's own renderer,
-//!    called from [`LiteControl::preview`];
-//! 4. in the renderer, gate the control on [`LiteView::shows`] and wrap it in [`LiteView::mark`];
-//!    a view that is not the Shell observes [`LiteBus`] and hands each notification to
-//!    [`LiteHost::on_bus`], which repaints it only when its own controls changed and drives its
-//!    flash ([`arm_reveal_repaint`]);
-//! 5. a control that owns a popup: close it when hidden, in `Shell::reconcile_lite_hidden_popups`
-//!    (or the owning view's twin), or the popup springs back open at the next flash;
-//! 6. a control the window WIDTH can drop: its predicate in `LiteControl::fits`, so a click on its
-//!    preview says "too narrow" instead of flashing nothing;
-//! 7. the label and section keys in `locales/<lang>/lite.<lang>.yml`, all eight languages.
+//! [`LiteControl`] describes each control with a legacy visibility setting or count.
+//! The editor groups unplaced controls by [`LiteSection`] and reuses the same label and
+//! numeric bounds as the row renderers. Each real placement supplies its own preview.
+//! Register a new entry in [`LiteControl::ALL`], the section and label mappings, and all
+//! eight dictionaries. A host must also release any popup when its trigger disappears.
 //!
 //! Stable ids (`key`) are persisted: never rename one, only add.
 //!
 //! # One frame's answer
 //!
-//! [`LiteView`] is resolved once per render from the layout and the reveal state, and handed to
-//! every renderer of that frame, so the header, the toolbar and the ticker popup's offset cannot
-//! disagree about what is on screen.
+//! [`LiteView`] is resolved once per render from the cached rows and the reveal state, and handed to
+//! every renderer of that frame so all hosts agree which controls to show.
 //!
 //! # The flash
 //!
 //! A reveal is GENERIC: [`LiteBus`] (a GPUI global) holds which controls flash, in which windows
-//! ([`RevealScope`]) and since when. Two things start one: a click on a control's picture in the
-//! popup — «Show», as the views' comments call it — flashes that control in the popup's window;
-//! the switch from Lite to Full when selecting a preset flashes every control Lite kept off screen, in
-//! the initiating window. Any view can read it through
+//! ([`RevealScope`]) and since when. The tour drives its blink here. A switch from Lite to
+//! Full also flashes every newly visible control in the initiating window. Views read
 //! [`LiteView`], observe it with `cx.observe_global::<LiteBus>()`, and drive its repaint for the
 //! flash with [`arm_reveal_repaint`] — the 10 Hz [`crate::pulse::PULSE_TICK`] chain, never a vblank
 //! animation, and nothing at all once the flash is over. A control hidden in Lite is drawn while
@@ -56,26 +33,29 @@
 //!
 //! # The tour's hold
 //!
-//! The newcomer tour (`crate::tour`) points at one control per step for as long as the step is
-//! open. [`LiteView`] reads that hold ([`crate::tour::hold_in`]) with the reveal: a held control is
-//! drawn even when Lite hides it, and [`LiteView::mark_target`] frames it — the flash ring blinking
-//! for the flash, then lit steadily until the step moves on — and reports where it was painted. The
-//! tour publishes every step change on [`LiteBus`], so the same observers repaint.
+//! The newcomer tour skips hidden controls. [`LiteView::mark_target`] records the painted
+//! target and frames it until the step changes. The ring blinks during a reveal, then
+//! stays lit. Each change of step wakes observers through [`LiteBus`].
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use moon_core::config::WindowLayout;
 use moon_core::config::lite::{SELL_BUTTONS_MAX, SIZE_BUTTONS_MAX};
-use moon_core::config::{LiteCfg, WindowLayout};
-use moon_ui::{MoonInputState, MoonPalette, MoonPopoverChrome, MoonPopoverPlacement};
+use moon_core::config::presets::sections::bars::{BarId, Item, controls};
+use moon_ui::{MoonPalette, MoonPopoverChrome, MoonPopoverPlacement};
 use rust_i18n::t;
 
+use crate::backend::bars::BarLayout;
 use crate::shell::Shell;
 use crate::tour::{TourHold, TourTarget};
 use crate::{Backend, design};
 
-/// One screen strip of controls, a group in the popup.
+/// Home strip of a control on the editor shelf.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LiteSection {
     /// The window header (title bar row).
@@ -89,7 +69,7 @@ pub(crate) enum LiteSection {
 }
 
 impl LiteSection {
-    /// Every section, in popup order.
+    /// Every section, in shelf order.
     pub(crate) const ALL: [LiteSection; 4] = [
         LiteSection::Header,
         LiteSection::Toolbar,
@@ -97,7 +77,7 @@ impl LiteSection {
         LiteSection::Panels,
     ];
 
-    /// Locale key of the popup group title.
+    /// Locale key of the shelf group title.
     pub(crate) fn title_key(self) -> &'static str {
         match self {
             LiteSection::Header => "lite.section.header",
@@ -189,7 +169,7 @@ pub(crate) enum LiteControl {
 }
 
 impl LiteControl {
-    /// Share responsive visibility with the popup that reveals a chosen control.
+    /// Filter the native header by the space left at this window width.
     pub(crate) fn fits(self, fit: &crate::chrome::terminal_chrome::HeaderFit) -> bool {
         match self {
             Self::ManualStrategy => fit.manual,
@@ -202,7 +182,7 @@ impl LiteControl {
         }
     }
 
-    /// Every control, in the order the popup lists them (by section, then left to right).
+    /// The registry order also assigns each control its bit in the reveal mask.
     pub(crate) const ALL: [LiteControl; 32] = [
         LiteControl::WorkspaceMode,
         LiteControl::MarketBadge,
@@ -263,6 +243,11 @@ impl LiteControl {
         LiteControl::ChartVolumes,
         LiteControl::ChartLayout,
     ];
+
+    /// Resolve a managed control, leaving fixed and newer faces to their own renderers.
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|control| control.key() == key)
+    }
 
     /// Stable persisted id. Never rename: a saved choice is keyed by it.
     pub(crate) fn key(self) -> &'static str {
@@ -340,7 +325,7 @@ impl LiteControl {
         }
     }
 
-    /// Locale key of the control's name in the popup.
+    /// Locale key for the control's caption in the preset editor.
     pub(crate) fn label_key(self) -> &'static str {
         match self {
             LiteControl::WorkspaceMode => "lite.control.workspace_mode",
@@ -378,13 +363,8 @@ impl LiteControl {
         }
     }
 
-    /// How the control takes part in Lite.
-    ///
-    /// What Lite never hides is not in the registry at all, so no stored choice can address it and
-    /// the popup has no row for it: the developer's list — the core selector a newcomer trades on,
-    /// the emulator/real tag that says whether it trades real money, and the stop loss ("the stop
-    /// is always there") — plus the logo, the preset selector, the update button and the window buttons.
-    /// The order-size strip is listed, but as a count that never drops below one.
+    /// Inherited visibility uses a toggle or a bounded count. The core selector, trade mode
+    /// and stop loss have no overrides. The size strip always retains at least one slot.
     pub(crate) fn kind(self) -> LiteKind {
         match self {
             LiteControl::SizeButtons => LiteKind::Count {
@@ -436,48 +416,14 @@ impl LiteControl {
             | LiteControl::DetectsGear => false,
         }
     }
-
-    /// The control's live preview for the popup row: the SAME component the strip draws, at the
-    /// current values, theme and locale. The popup makes it non-interactive.
-    ///
-    /// Returns:
-    ///     `None` when the control has nothing to draw right now (no core, Overview scope, a core
-    ///     with no manual strategies, ...).
-    pub(crate) fn preview(self, ctx: &LitePreviewCtx<'_>, cx: &App) -> Option<AnyElement> {
-        match self.section() {
-            LiteSection::Header => crate::chrome::terminal_chrome::lite_preview(self, ctx, cx),
-            LiteSection::Toolbar => crate::controls::toolbar::lite_preview(self, ctx, cx),
-            LiteSection::ChartStrip => crate::chart_tabs::lite_preview(self, ctx, cx),
-            // The Detects gear is the section's one control.
-            LiteSection::Panels => Some(crate::panels::detects_lite_gear_preview()),
-        }
-    }
 }
 
-/// Everything a preview builder may need, gathered once by the popup.
-pub(crate) struct LitePreviewCtx<'a> {
-    /// Window group the popup belongs to.
-    pub group: &'a str,
-    /// Shared terminal state.
-    pub backend: &'a Entity<Backend>,
-    /// The popup's Shell, for builders whose real control takes one.
-    pub shell: Entity<Shell>,
-    /// A never-focused input state for the market-search picture.
-    pub search_input: &'a Entity<MoonInputState>,
-    /// The toolbar's exchange MAX readout for the current target.
-    pub max_order: crate::controls::MaxCeiling,
-    /// Quote token the MAX readout is denominated in.
-    pub quote: &'a str,
-    /// Active palette.
-    pub p: MoonPalette,
-}
-
-/// One render's answer to "what does the main window show": Full, or Lite with its choices, plus
-/// the controls flashing in THIS window right now.
-#[derive(Clone, Debug, Default)]
+/// Cloning a frame shares its ordered rows without copying the maps or individual controls.
+#[derive(Clone, Debug)]
 pub(crate) struct LiteView {
-    /// The configuration while Lite is on; `None` is Full mode.
-    cfg: Option<LiteCfg>,
+    bars: Rc<BarLayout>,
+    /// Only a mounted editor owns hit rectangles. Width probes never update them.
+    pub(crate) editor: Option<crate::shell::editor::buttons::Tracking>,
     /// The controls flashing in this window ([`LiteControl::bit`] each) and when their flash
     /// started.
     reveal: Option<(u64, Instant)>,
@@ -492,11 +438,124 @@ pub(crate) struct LiteView {
 }
 
 impl LiteView {
-    /// Resolve persisted controls before adding window-specific highlights.
+    /// Resolve a standalone inherited layout, without writing the projection to its journal.
     pub(crate) fn for_group(layout: &WindowLayout, group: &str) -> Self {
+        Self::from_rows(Rc::new(BarLayout::inherited(layout.lite_for(group), 0)))
+    }
+
+    /// The draft and its previews do not inherit an active window's temporary reveals.
+    pub(crate) fn from_rows(bars: Rc<BarLayout>) -> Self {
         Self {
-            cfg: layout.lite_for(group).filter(|cfg| cfg.on).cloned(),
-            ..Self::default()
+            bars,
+            editor: None,
+            pinned: 0,
+            tour: None,
+            reveal: None,
+        }
+    }
+
+    /// Borrow the configured order, keeping repeated controls and their individual slot counts.
+    pub(crate) fn row(&self, bar: &BarId) -> &[Item] {
+        self.bars.row(bar)
+    }
+
+    /// Only a typed row button can address a reusable definition.
+    pub(crate) fn link(
+        &self,
+        row: &BarId,
+        place: &str,
+    ) -> Option<moon_core::config::presets::library::LibraryId> {
+        self.bars.link(row, place)
+    }
+
+    /// Keep a placement's identity across wrapping and folding without introducing a layout node.
+    pub(crate) fn editor_button(&self, place: &str, body: AnyElement) -> AnyElement {
+        match &self.editor {
+            Some(marks) => marks.button(place, body),
+            None => body,
+        }
+    }
+
+    /// A legacy toolbar has one implicit placement of each of its keys.
+    pub(crate) fn toolbar_button(
+        &self,
+        control: LiteControl,
+        el: impl IntoElement,
+        cx: &App,
+    ) -> AnyElement {
+        let body = self.mark(control, el, cx);
+        self.native_trading(control.key(), body)
+    }
+
+    /// The stop field is a tour target in its own right and has no LiteControl.
+    pub(crate) fn native_trading(&self, key: &str, body: AnyElement) -> AnyElement {
+        if let Some(editor) = &self.editor
+            && let Some(item) = self
+                .row(&BarId::Trading)
+                .iter()
+                .find(|item| item.key() == key)
+        {
+            return editor.button(item.place().as_str(), body);
+        }
+        body
+    }
+
+    /// The whitespace of an empty row is still a valid destination.
+    pub(crate) fn editor_lane(&self, row: BarId, body: AnyElement) -> AnyElement {
+        match &self.editor {
+            Some(marks) => marks.lane(row, body),
+            None => body,
+        }
+    }
+
+    /// Return the effective placements, including controls on covered tabs and disabled strips.
+    pub(crate) fn placements(&self) -> &moon_core::config::presets::sections::bars::BarsSection {
+        &self.bars.effective.rows
+    }
+
+    /// Live rows and draft previews use the same per-row fit decision.
+    pub(crate) fn is_native(&self, bar: &BarId) -> bool {
+        self.bars.is_native(bar)
+    }
+
+    /// Drafts use the same zero revision for inherited and edited rows. Fit the actual snapshot.
+    pub(crate) fn stored(&self) -> bool {
+        self.bars.effective.stored
+    }
+
+    /// A temporary reveal can add a missing button, never a second copy of a relocated one.
+    pub(super) fn revealed_only(&self, control: LiteControl) -> bool {
+        !self.bars.shows(control) && self.shows(control)
+    }
+
+    /// A replayed panel only needs placement marks during a tour or an active reveal.
+    pub(crate) fn marking(&self) -> bool {
+        self.tour.is_some() || self.reveal.is_some()
+    }
+
+    /// A closed More button must point to the same target as its folded contents.
+    pub(crate) fn pointing_at(&self, key: &str) -> Option<LiteControl> {
+        LiteControl::from_key(key).filter(|&control| self.flashing(control) || self.held(control))
+    }
+
+    /// A temporary reveal can restore a missing control, but must follow a moved one.
+    pub(crate) fn moved(&self, control: LiteControl) -> bool {
+        self.bars.only_elsewhere(control)
+    }
+
+    /// Reordering two visible places can change the drawing without changing the visible set.
+    pub(crate) fn revision(&self) -> u64 {
+        self.bars.revision
+    }
+
+    /// Legacy candles carry their timeframe row through a reveal. An explicit row can move either.
+    pub(crate) fn timeframes(&self) -> bool {
+        if self.stored() {
+            self.row(&BarId::Chart)
+                .iter()
+                .any(|item| item.key() == controls::TIMEFRAMES)
+        } else {
+            self.shows(LiteControl::ChartCandles)
         }
     }
 
@@ -513,16 +572,24 @@ impl LiteView {
         window: AnyWindowHandle,
         cx: &App,
     ) -> Self {
+        if let Some(view) = crate::shell::editor::drawing_lite(window, cx) {
+            return view;
+        }
         Self {
             reveal: reveal_in(window, cx).map(|r| (r.controls, r.at)),
             tour: crate::tour::hold_in(window, cx),
-            ..Self::for_group(&backend.layout, group)
+            ..Self::from_rows(backend.bars(group))
         }
     }
 
     /// Draw `control` this frame whatever Lite says, because a popup of its is open.
     pub(crate) fn pin(&mut self, control: LiteControl) {
         self.pinned |= control.bit();
+    }
+
+    /// An external request can pin a control whose configured row is currently covered.
+    pub(crate) fn pinned(&self, control: LiteControl) -> bool {
+        self.pinned & control.bit() != 0
     }
 
     /// Whether the newcomer tour's open step points at `control` in this window.
@@ -534,48 +601,46 @@ impl LiteView {
 
     /// Whether `control` is drawn in this frame.
     ///
-    /// Full mode draws everything. Lite draws a control it shows, a control currently flashing
-    /// after a click on its picture in the popup, a control whose popup is open, and the control
-    /// the tour's open step points at.
+    /// A reveal or an open popup may temporarily expose a hidden face.
     pub(crate) fn shows(&self, control: LiteControl) -> bool {
         match control.kind() {
             LiteKind::Count { .. } => match control {
                 LiteControl::SellButtons => self.sell_buttons() > 0,
                 _ => true,
             },
-            LiteKind::Toggle => match &self.cfg {
-                None => true,
-                Some(cfg) => {
-                    !stored_hides(Some(cfg), control)
-                        || self.flashing(control)
-                        || self.pinned & control.bit() != 0
-                        || self.held(control)
+            LiteKind::Toggle => {
+                // A popup opened from another surface needs its anchor even if the preset
+                // moved the normal trigger. A flash or tour alone must not duplicate it.
+                if self.pinned(control) {
+                    return true;
                 }
-            },
+                if self.bars.only_elsewhere(control) {
+                    return false;
+                }
+                self.bars.shows(control) || self.flashing(control)
+            }
         }
     }
 
     /// Order-size buttons drawn this frame: all six in Full or while the strip flashes.
     pub(crate) fn size_buttons(&self) -> usize {
-        match &self.cfg {
-            Some(cfg) if !self.flashing(LiteControl::SizeButtons) => cfg.size_buttons(),
-            _ => SIZE_BUTTONS_MAX,
+        if self.flashing(LiteControl::SizeButtons) {
+            SIZE_BUTTONS_MAX
+        } else {
+            self.bars.toolbar_slots.0
         }
     }
 
     /// Sell-preset buttons drawn this frame: all six in Full or while the strip flashes.
-    ///
-    /// A Lite set with no sell button at all also draws all six while the tour's step points at
-    /// the strip, so the step has something to point at; a set that shows some keeps its count.
     pub(crate) fn sell_buttons(&self) -> usize {
-        match &self.cfg {
-            Some(cfg)
-                if !self.flashing(LiteControl::SellButtons)
-                    && !(self.held(LiteControl::SellButtons) && cfg.sell_buttons() == 0) =>
-            {
-                cfg.sell_buttons()
-            }
-            _ => SELL_BUTTONS_MAX,
+        if self.bars.only_elsewhere(LiteControl::SellButtons) {
+            return 0;
+        }
+        let count = self.bars.toolbar_slots.1;
+        if self.flashing(LiteControl::SellButtons) {
+            SELL_BUTTONS_MAX
+        } else {
+            count
         }
     }
 
@@ -607,8 +672,8 @@ impl LiteView {
     ) -> AnyElement {
         #[cfg(test)]
         let el = super::tests::record::target(target, el);
-        if let Some(hold) = self.tour.as_ref().filter(|hold| hold.target == target) {
-            return crate::tour::frame(hold, el, cx);
+        if let Some(hold) = &self.tour {
+            return crate::tour::frame(hold, target, el, cx);
         }
         let TourTarget::Lite(control) = target else {
             return el.into_any_element();
@@ -683,7 +748,7 @@ pub(crate) fn header_preset_picker(
         content,
         preset_trigger(name, highlight, open, width, cx),
         move |open, window, cx| {
-            shell.update(cx, |s, cx| s.set_lite_settings_open(open, window, cx))
+            shell.update(cx, |s, cx| s.set_preset_picker_open(open, window, cx))
         },
     )
     .chrome(MoonPopoverChrome::Picker)
@@ -692,19 +757,15 @@ pub(crate) fn header_preset_picker(
     .into_any_element()
 }
 
-/// The registry controls the stored section keeps off screen, one [`LiteControl::bit`] each: a
-/// toggle it hides, and a count strip it cuts below its full length. `0` in Full mode.
-pub(crate) fn hidden_mask(stored: Option<&LiteCfg>) -> u64 {
-    let Some(cfg) = stored.filter(|cfg| cfg.on) else {
-        return 0;
-    };
+/// Controls revealed by switching to Full, including partially shortened slot strips.
+pub(crate) fn hidden_mask(rows: &BarLayout) -> u64 {
     LiteControl::ALL
         .into_iter()
         .filter(|&control| match control.kind() {
-            LiteKind::Toggle => stored_hides(stored, control),
+            LiteKind::Toggle => !rows.shows(control),
             LiteKind::Count { max, .. } => match control {
-                LiteControl::SellButtons => cfg.sell_buttons() < max,
-                _ => cfg.size_buttons() < max,
+                LiteControl::SellButtons => rows.slots.1 < max,
+                _ => rows.slots.0 < max,
             },
         })
         .fold(0, |mask, control| mask | control.bit())
@@ -730,6 +791,7 @@ pub(crate) fn ring(lit: bool, cx: &App) -> Div {
     let p = MoonPalette::active(cx);
     let pad = design::ui_px(cx, 3.0);
     div()
+        .debug_selector(|| "lite-reveal-ring".into())
         .absolute()
         .top(-pad)
         .left(-pad)
@@ -745,7 +807,7 @@ pub(crate) fn ring(lit: bool, cx: &App) -> Div {
 /// Which windows a reveal flashes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RevealScope {
-    /// The window whose popup asked: a click on one control's picture.
+    /// Only the originating window receives this reveal.
     Window(AnyWindowHandle),
 }
 
@@ -777,8 +839,7 @@ impl Reveal {
 /// The Lite publication channel, observed with `cx.observe_global::<LiteBus>()`: every touch of
 /// it notifies its observers — a configuration change and a reveal starting or ending alike.
 ///
-/// It carries the reveal and nothing else. The configuration is NOT copied here: it lives in
-/// `WindowLayout::lite_for`, and observers read it from there on the notification.
+/// Observers read the window's current projection on notification. Only the reveal lives here.
 #[derive(Default)]
 pub(crate) struct LiteBus {
     /// The reveal in flight, if any.
@@ -794,11 +855,6 @@ impl Global for LiteBus {}
 /// publication, so there is no counter to advance.
 pub(crate) fn publish_change(cx: &mut App) {
     cx.default_global::<LiteBus>();
-}
-
-/// Start flashing `control` in `window`, replacing any reveal in flight.
-pub(crate) fn start_reveal(control: LiteControl, window: AnyWindowHandle, cx: &mut App) {
-    start_reveal_mask(control.bit(), window, cx);
 }
 
 /// Start a reveal of the `controls` mask ([`LiteControl::bit`] each) in `window`, replacing any in
@@ -820,18 +876,6 @@ pub(crate) fn reveal_in(window: AnyWindowHandle, cx: &App) -> Option<Reveal> {
     cx.try_global::<LiteBus>()?
         .reveal
         .filter(|r| r.aims_at(window) && r.live())
-}
-
-/// Resolve visibility independently of a temporary flash or the group's shortcut policy.
-pub(crate) fn config_hides(backend: &Backend, group: &str, control: LiteControl) -> bool {
-    stored_hides(backend.layout.lite_for(group), control)
-}
-
-/// A legacy override must never strand a window in its current workspace mode.
-pub(crate) fn stored_hides(stored: Option<&LiteCfg>, control: LiteControl) -> bool {
-    control != LiteControl::WorkspaceMode
-        && matches!(control.kind(), LiteKind::Toggle)
-        && stored.is_some_and(|cfg| cfg.on && !cfg.shows(control.key(), control.lite_default()))
 }
 
 /// Clear a finished reveal and report whether one is still running.
@@ -876,7 +920,7 @@ pub(crate) fn arm_reveal_repaint<T: 'static>(
 /// chart tab strip, a detached chart window, the Detects panel.
 ///
 /// Such a view observes [`LiteBus`] and hands each notification to [`LiteHost::on_bus`], which
-/// repaints it only when what IT draws changed — a header checkbox flipped in the popup does not
+/// repaints it only when what IT draws changed — a header placement change does not
 /// re-render the chart strip — and drives its flash while a reveal points into it.
 #[derive(Debug, Default)]
 pub(crate) struct LiteHost {
@@ -884,10 +928,29 @@ pub(crate) struct LiteHost {
     pub armed: bool,
     /// Which of the view's controls the last notification found drawn, and which of them the tour
     /// held, one bit each; `None` until the first notification, which therefore always repaints.
-    shown: Option<(u64, u64)>,
+    shown: Option<(u64, u64, u64)>,
 }
 
 impl LiteHost {
+    /// Add each visitor once, even when a panel has more copies than there are mask bits.
+    /// Retain the native registry so a reveal can temporarily restore a missing control.
+    pub(crate) fn controls(
+        backend: &Backend,
+        group: &str,
+        row: &BarId,
+        mut native: Vec<LiteControl>,
+    ) -> Vec<LiteControl> {
+        for item in backend.bars(group).row(row) {
+            if item.shown()
+                && let Some(control) = LiteControl::from_key(item.key())
+                && !native.contains(&control)
+            {
+                native.push(control);
+            }
+        }
+        native
+    }
+
     /// React to one [`LiteBus`] notification.
     ///
     /// Args:
@@ -917,9 +980,15 @@ impl LiteHost {
         };
         // The hold counts apart from `shows`: a control the tour points at may be drawn already,
         // and its frame still has to appear and go.
-        let shown = (mask_of(&|c| view.shows(c)), mask_of(&|c| view.held(c)));
+        let shown = (
+            view.revision(),
+            mask_of(&|c| view.shows(c)),
+            mask_of(&|c| view.held(c)),
+        );
         let flashing = controls.iter().any(|&control| view.flashing(control));
-        if host(this).shown.replace(shown) != Some(shown) || flashing {
+        // The first paint of each step inventories all targets, including the ones in this
+        // host if a different strip currently owns the highlight.
+        if host(this).shown.replace(shown) != Some(shown) || flashing || view.tour.is_some() {
             cx.notify();
         }
         if flashing {

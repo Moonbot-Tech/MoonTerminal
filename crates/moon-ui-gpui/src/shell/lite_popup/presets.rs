@@ -18,8 +18,8 @@ use gpui::*;
 use moon_core::config::{
     Language, paths,
     presets::{
-        DockId, MINE_AUTO, MINE_MANUAL, Preset, PresetError, PresetId, PresetMode, PresetState,
-        Sections, mode_default, sections::windows::WorkspaceDocks, user,
+        MINE_AUTO, MINE_MANUAL, Preset, PresetError, PresetId, PresetMode, PresetState, Sections,
+        mode_default, sections::windows::WorkspaceDocks, user,
     },
 };
 use moon_ui::{MoonInputState, MoonPalette};
@@ -298,36 +298,6 @@ pub(super) enum Action {
 
 type Dispatch = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 
-/// Count the snapshot that actually went to disk. A disabled window reserves its
-/// block names, but contributes neither a visible block nor a window to the export line.
-fn export_notice(preset: &Preset) -> String {
-    use crate::display_text::plural_key;
-    let workspace = imported_docks(preset);
-    let blocks = workspace.enabled_count();
-    let count = workspace
-        .iter()
-        .filter(|d| d.enabled && d.id != DockId::Main)
-        .count();
-    let mut parts = vec![
-        t!("presets.exported", name = label(&preset.name)).to_string(),
-        t!(
-            &plural_key("presets.export_blocks", blocks as u64),
-            n = blocks
-        )
-        .to_string(),
-    ];
-    if count > 0 {
-        parts.push(
-            t!(
-                &plural_key("presets.export_windows", count as u64),
-                n = count
-            )
-            .to_string(),
-        );
-    }
-    parts.join(" · ")
-}
-
 /// Read panel order before filtering out unavailable panels or installing the import.
 fn imported_docks(preset: &Preset) -> WorkspaceDocks {
     WorkspaceDocks::read(&preset.sections, preset.mode).unwrap_or_default()
@@ -385,6 +355,54 @@ fn skipped(preset: &Preset) -> Vec<String> {
     skipped
 }
 
+/// Use only counts from the sanitized file. Omitted blocks and disabled windows
+/// cannot contribute a visible placement, even when their settings survive.
+fn export_line(name: &str, facts: moon_core::config::presets::library::Transfer) -> String {
+    use crate::display_text::plural_key;
+
+    let mut parts = if facts.own > 0 {
+        vec![
+            t!(
+                "editor.export_own",
+                name = name,
+                blocks = facts.blocks,
+                buttons = facts.buttons,
+                count = facts.own
+            )
+            .to_string(),
+        ]
+    } else if facts.buttons > 0 {
+        vec![
+            t!(
+                "editor.export_rows",
+                name = name,
+                blocks = facts.blocks,
+                buttons = facts.buttons
+            )
+            .to_string(),
+        ]
+    } else {
+        vec![
+            t!("presets.exported", name = name).to_string(),
+            t!(
+                &plural_key("presets.export_blocks", facts.blocks as u64),
+                n = facts.blocks
+            )
+            .to_string(),
+        ]
+    };
+    if facts.windows > 0 {
+        parts.push(
+            t!(
+                &plural_key("presets.export_windows", facts.windows as u64),
+                n = facts.windows
+            )
+            .to_string(),
+        );
+    }
+    parts.join(" · ")
+}
+
 impl Shell {
     /// Capture into a disposable state for the edited marker. Rendering never consumes a crash guard.
     pub(super) fn preset_picker(
@@ -392,7 +410,7 @@ impl Shell {
         p: MoonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, String) {
+    ) -> AnyElement {
         let mode = self.applied_workspace_mode.into();
         let revision = self.backend.read(cx).presets.revision;
         let blocked = self.preset_blocked(mode, cx);
@@ -420,7 +438,6 @@ impl Shell {
             self.picker.cached = Some((key, list));
         }
         let list = self.picker.rows_for(key).unwrap_or_default();
-        let name = active_name(self.backend.read(cx), &self.group);
         let shell = cx.entity().downgrade();
         let send = Rc::new(move |action, w: &mut Window, c: &mut App| {
             let _ = shell.update(c, |this, cx| {
@@ -435,23 +452,20 @@ impl Shell {
                 }
             });
         });
-        (
-            catalogue(
-                list,
-                &self.picker,
-                self.picker.problem(
-                    self.backend.read(cx).presets_writable && self.backend.read(cx).persist_allowed,
-                    blocked,
-                ),
-                send,
-                super::picker::Room::new(
-                    super::picker::content_limit(window.viewport_size().width.into(), cx),
-                    window,
-                ),
-                p,
-                cx,
+        catalogue(
+            list,
+            &self.picker,
+            self.picker.problem(
+                self.backend.read(cx).presets_writable && self.backend.read(cx).persist_allowed,
+                blocked,
             ),
-            name,
+            send,
+            super::picker::Room::new(
+                super::picker::content_limit(window.viewport_size().width.into(), cx),
+                window,
+            ),
+            p,
+            cx,
         )
     }
 
@@ -490,7 +504,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let problem = reason.map_or(Problem::Write, Problem::Unavailable);
-        if self.lite_settings_open {
+        if self.preset_picker_open {
             self.picker.error = Some(problem);
             self.picker.invalidate();
             cx.notify();
@@ -548,7 +562,7 @@ impl Shell {
             }
             Action::Cancel => self.picker.close_editor(),
             Action::Tour => {
-                self.set_lite_settings_open(false, window, cx);
+                self.set_preset_picker_open(false, window, cx);
                 crate::tour::start(&self.backend, window, cx);
             }
             Action::Save => {
@@ -760,7 +774,7 @@ impl Shell {
                 Ok(Err(err)) => Err(PresetError::Malformed(err.to_string())),
             };
             let _ = view.update_in(cx, |this, window, cx| {
-                this.set_lite_settings_open(true, window, cx);
+                this.set_preset_picker_open(true, window, cx);
                 match result {
                     Ok((preset, widened)) => this.register_import(preset, widened, cx),
                     Err(error) => this.picker.error = Some(Problem::import(error)),
@@ -776,7 +790,6 @@ impl Shell {
         let library = self.backend.read(cx).presets.library.clone();
         let name = label(&preset.name);
         let home = paths::preset_export_home().unwrap_or_default();
-        let notice = export_notice(&preset);
         let destination = cx.prompt_for_new_path(&home, Some("preset.json"));
         cx.spawn_in(window, async move |view, cx| {
             let result = match destination.await {
@@ -795,24 +808,14 @@ impl Shell {
                 _ => return,
             };
             let _ = view.update_in(cx, |this, w, cx| match result {
-                Ok(facts) if facts.own > 0 => this.picker_notice(
-                    t!(
-                        "editor.export_own",
-                        name = name,
-                        blocks = facts.blocks,
-                        count = facts.own
-                    )
-                    .to_string(),
-                    cx,
-                ),
-                Ok(_) => this.picker_notice(notice, cx),
+                Ok(facts) => this.picker_notice(export_line(&name, facts), cx),
                 Err(PresetError::Library(issue)) => {
-                    this.set_lite_settings_open(true, w, cx);
+                    this.set_preset_picker_open(true, w, cx);
                     this.picker.error = Some(Problem::Library(issue));
                     cx.notify();
                 }
                 Err(_) => {
-                    this.set_lite_settings_open(true, w, cx);
+                    this.set_preset_picker_open(true, w, cx);
                     this.picker.error = Some(Problem::Write);
                     cx.notify();
                 }

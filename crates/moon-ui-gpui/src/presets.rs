@@ -35,5 +35,7 @@ pub(crate) static GLUES: &[&dyn SectionGlue] = &[
     &sections::chart_view::View,
     &sections::columns::Columns,
     &sections::lite::Lite,
+    &sections::bars::BARS,
+    &sections::bars::AUTO_BARS,
     &sections::detects::Detects,
 ];

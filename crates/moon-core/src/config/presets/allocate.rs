@@ -14,12 +14,14 @@ pub struct Need {
     pub preferred: [Option<f32>; 2],
 }
 
-/// Only the chart asks for extra room before flexible neighbours grow.
+/// Only the chart asks for extra room before flexible neighbours grow. A button
+/// panel's preferred size is an initial wish, never a constraint on its divider.
 pub const fn need(kind: BlockKind) -> Need {
     let min = match kind {
         BlockKind::Chart => [320., 180.],
         BlockKind::Books => [254., 150.],
         BlockKind::DetectsStrip => [220., 26.],
+        BlockKind::Buttons => [110., 34.],
         BlockKind::Tile => [120., 60.],
         BlockKind::Button => [90., 36.],
         _ => [220., 112.],
@@ -33,10 +35,21 @@ pub const fn need(kind: BlockKind) -> Need {
         },
         preferred: match kind {
             BlockKind::DetectsStrip => [None, Some(26.)],
+            BlockKind::Buttons => [Some(180.), Some(44.)],
             BlockKind::Tile => [Some(210.), Some(92.)],
             BlockKind::Button => [Some(170.), Some(52.)],
             _ => [None, None],
         },
+    }
+}
+
+/// Only a one-line strip recovers a fixed extent when its saved length is absent.
+pub(super) fn strip_extent(name: &str, axis: usize) -> Option<f32> {
+    let kind = kind_of(name)?;
+    if kind == BlockKind::DetectsStrip {
+        need(kind).preferred[axis]
+    } else {
+        None
     }
 }
 
@@ -96,7 +109,7 @@ fn wish(node: &PresetNode, fraction: Option<f32>, d: usize, room: f32) -> Option
     fixed
         .or_else(|| fraction.map(|f| f * room))
         .or_else(|| match node {
-            PresetNode::Panel { name, .. } => need(kind_of(name)?).preferred[d],
+            PresetNode::Panel { name, .. } => strip_extent(name, d),
             _ => None,
         })
 }

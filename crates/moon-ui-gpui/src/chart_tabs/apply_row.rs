@@ -171,6 +171,10 @@ pub(super) fn render_apply_row<T: LayoutPopupHost>(
         MoonButtonVariant::Soft,
         pressed,
     );
+    #[cfg(test)]
+    let go = div()
+        .debug_selector(|| format!("{id_prefix}-apply-go"))
+        .child(go);
     // Offered only where the values HAVE a default: the ⚙ popup's settings are per-tab, and a
     // button to reset a default they do not have would name nothing.
     let reset = as_default.then(|| {

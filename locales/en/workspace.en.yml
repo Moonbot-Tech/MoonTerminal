@@ -13,7 +13,7 @@ workspace.mode.title: "Window mode"
 workspace.mode.auto_description: "Trades, orders and auto-trading status across all cores."
 workspace.mode.classic_description: "One chart and manual trading on the selected core."
 workspace.mode.classic_tip: "Manual mode: the layout is per-server and editable, and windows can be detached"
-workspace.mode.auto_tip: "Auto-trading workspace; layout is shared across servers and window detachment is disabled"
+workspace.mode.auto_tip: "AUTO uses a shared layout and lets you detach panels in layouts from the preset editor."
 workspace.summary: "Cores: %{configured} · ready: %{ready} · problems: %{problem}"
 # The three segments of the rail summary, rendered separately so the problem count can carry its
 # own colour. `workspace.summary` above stays byte-identical and remains the tooltip / tour string.

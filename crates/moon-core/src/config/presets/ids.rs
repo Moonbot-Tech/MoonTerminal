@@ -16,6 +16,7 @@ pub enum BlockKind {
     Detects,
     DetectsStrip,
     News,
+    Buttons,
     Tile,
     Button,
 }
@@ -36,6 +37,7 @@ impl BlockKind {
         Self::Detects,
         Self::DetectsStrip,
         Self::News,
+        Self::Buttons,
     ];
 
     /// A library kind cannot be placed without a definition.
@@ -62,6 +64,7 @@ impl BlockKind {
             Self::Detects => "Detects",
             Self::DetectsStrip => "DetectsStrip",
             Self::News => "News",
+            Self::Buttons => "Buttons",
             Self::Tile => "Tile",
             Self::Button => "Button",
         }

@@ -107,6 +107,11 @@ pub(crate) trait FigureSetHost: Sized + 'static {
     /// Put the popup up or take it down.
     fn show_figure_popup(&mut self, show: bool, cx: &mut Context<Self>);
 
+    /// A screener owns its set for the whole dialog. Charts additionally check the placement.
+    fn after_editor(&self, owner: Entity<Self>) -> impl Fn(&mut App) + 'static {
+        move |app| owner.update(app, |host, cx| host.resume_auto_figures_popup(cx))
+    }
+
     /// One status mark per row, for a host whose rows ran on charts it can ask.
     fn figure_statuses(&self, rows: &[AutoFigureRow], _cx: &App) -> Vec<Option<RowStatus>> {
         vec![None; rows.len()]
@@ -164,6 +169,16 @@ pub(crate) trait FigureSetHost: Sized + 'static {
 }
 
 impl<T: AutoFiguresPopupHost> FigureSetHost for T {
+    /// Returning from a figure dialog must not open another tab's settings.
+    fn after_editor(&self, owner: Entity<Self>) -> impl Fn(&mut App) + 'static {
+        let target = super::placed::Pending::new(self);
+        move |app| {
+            if target.accepts(&owner, app) {
+                owner.update(app, |host, cx| host.resume_auto_figures_popup(cx));
+            }
+        }
+    }
+
     /// Both detached and attached charts carry their workspace in the popup target.
     fn figure_theme(&self, cx: &App) -> ChartTheme {
         self.backend()
@@ -570,6 +585,27 @@ pub(crate) fn auto_figures_popup_host<T: FigureSetHost>(
     cx: &mut Context<T>,
 ) -> MoonPopover {
     let open_entity = cx.entity();
+    figure_popover(
+        this,
+        id_prefix,
+        trigger,
+        this.figure_popup_open(),
+        move |open, app| {
+            open_entity.update(app, |this, cx| this.report_figure_popup(open, cx));
+        },
+        cx,
+    )
+}
+
+/// A chart supplies a placement-checked callback. The screener owns its single trigger directly.
+pub(super) fn figure_popover<T: FigureSetHost>(
+    this: &T,
+    id_prefix: &'static str,
+    trigger: impl IntoElement,
+    visible: bool,
+    report: impl Fn(bool, &mut App) + 'static,
+    cx: &mut Context<T>,
+) -> MoonPopover {
     let mut popover = MoonPopover::new(SharedString::from(format!("{id_prefix}-popover")))
         .placement(MoonPopoverPlacement::BottomEnd)
         .content_width(f32::from(content_width(this.figure_set(cx), cx)))
@@ -579,12 +615,10 @@ pub(crate) fn auto_figures_popup_host<T: FigureSetHost>(
         // popup's trade (docs-internal/FORK_BUGS.md, the Popover entry). The ✕, the toolbar button
         // and any neighbouring popup button close it instead.
         .overlay_closable(false)
-        .open(this.figure_popup_open())
-        .on_open_change(move |open, _window, app| {
-            open_entity.update(app, |this, cx| this.report_figure_popup(open, cx));
-        })
+        .open(visible)
+        .on_open_change(move |open, _window, app| report(open, app))
         .trigger(trigger);
-    if !this.figure_popup_open() {
+    if !visible {
         return popover;
     }
     let p = MoonPalette::active(cx);

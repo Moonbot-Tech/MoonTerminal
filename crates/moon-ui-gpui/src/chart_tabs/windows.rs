@@ -1,7 +1,6 @@
-//! Detached chart tabs: OS-window lifecycle, including Classic-mode creation, restoration,
-//! repinning, geometry and scale persistence, plus the `DetachedChartHost` window view. Auto
-//! refuses new detachment before any lifecycle or persistence work. The tab strip interacts with
-//! this subsystem through a small set of `pub(super)` methods called from event and observe paths.
+//! Native chart windows, restoration, repinning, saved geometry and scale.
+//! Classic and editor-managed Auto layouts can detach Add and Custom tabs.
+//! Other Auto layouts reject detachment before creating a window or writing its state.
 
 use gpui::*;
 use moon_ui::{MoonBackgroundPolicy, Root};
@@ -50,27 +49,6 @@ pub(super) struct ChartWindowPlacement {
 }
 
 impl ChartTabs {
-    /// Gather this group's detached chart windows from the Main window's tab-strip control.
-    /// Every platform activates them; Windows additionally restores, shows, and cascades them onto
-    /// the primary display, while the position reset is a no-op elsewhere.
-    pub(super) fn gather_windows(&mut self, cx: &mut Context<Self>) {
-        let group = self.group.clone();
-        let handles: Vec<_> = self
-            .backend
-            .read(cx)
-            .detached_chart_windows
-            .iter()
-            .filter(|(g, _)| *g == group)
-            .map(|(_, h)| *h)
-            .collect();
-        for (i, handle) in handles.into_iter().enumerate() {
-            let _ = handle.update(cx, |_, window, _| {
-                crate::window::windowing::reset_window_onscreen(window, i);
-                window.activate_window();
-            });
-        }
-    }
-
     /// Detach an AddToChart or Custom tab into a separate OS window and remove it from the strip.
     /// Custom tabs live in `self.custom`, regular tabs in `self.add`, and both use `AddChartStack`.
     ///

@@ -1,7 +1,7 @@
 //! Atomic button gestures. The caller supplies the same seed for a preview and its drop.
 
 use super::super::sections::bars::{
-    BarId, BarsSection, ControlKey, Item, PlaceId,
+    BarId, BarsSection, ControlKey, Item, OWN_BUTTON, PlaceId,
     controls::{PINNED, REQUIRED, SELLS, SIZES, home},
     panel_name,
 };
@@ -18,6 +18,8 @@ pub enum Source {
     Return(Item),
     /// A control absent from the preset, selected in the spare list.
     Add(ControlKey),
+    /// A checked link, never a command copied into a preset.
+    Button(super::super::library::LibraryId),
 }
 
 /// One step for a future EditOp. Indices address the result after removing a moved source.
@@ -76,8 +78,8 @@ fn take(section: &mut BarsSection, id: &PlaceId) -> Result<Item, Refusal> {
 /// Copy the count but never the placement address.
 fn copy(section: &BarsSection, item: &Item, seed: u64) -> Result<Item, Refusal> {
     let mut copy = item.clone();
-    let Item::Control { place, key, .. } = &mut copy;
-    *place = section.issue(key, seed)?;
+    let (Item::Control { place, .. } | Item::Button { place, .. }) = &mut copy;
+    *place = section.issue(item.key(), seed)?;
     Ok(copy)
 }
 
@@ -95,6 +97,10 @@ fn materialize(
             copy(section, original, seed)?
         }
         Source::Return(item) => item.clone(),
+        Source::Button(library) => Item::Button {
+            place: section.issue(OWN_BUTTON, seed)?,
+            library: *library,
+        },
         Source::Add(key) => Item::Control {
             place: section.issue(key, seed)?,
             key: (*key).into(),
@@ -106,7 +112,7 @@ fn materialize(
         },
     };
     let key = item.key();
-    if home(key).is_none() {
+    if item.library_id().is_none() && home(key).is_none() {
         return Err(Refusal::UnknownControl);
     }
     if (PINNED.contains(&key) || REQUIRED.contains(&key))
@@ -120,8 +126,9 @@ fn materialize(
     // Dropping a disabled sell strip back onto a row restores all six slots.
     // Copying a placement preserves its own count, including zero.
     if key == SELLS && item.count() == Some(0) && !matches!(source, Source::Duplicate(_)) {
-        let Item::Control { count, .. } = &mut item;
-        *count = Some(SELL_BUTTONS_MAX);
+        if let Item::Control { count, .. } = &mut item {
+            *count = Some(SELL_BUTTONS_MAX);
+        }
     }
     Ok(item)
 }
@@ -157,10 +164,26 @@ fn insert(
 
 /// Simulate one whole gesture before replacing the draft value. Every refusal leaves it intact.
 pub fn apply(section: &mut BarsSection, op: &BarOp, seed: u64) -> Result<Change, Refusal> {
-    let mut next = section.clone();
+    let (next, place) = apply_owned(section.clone(), op, seed)?;
+    Ok(Change {
+        undo: std::mem::replace(section, next),
+        place,
+    })
+}
+
+/// The draft already decoded a private working copy. A refusal drops it without
+/// duplicating the entire map for an undo record the draft never uses.
+pub(super) fn apply_owned(
+    mut next: BarsSection,
+    op: &BarOp,
+    seed: u64,
+) -> Result<(BarsSection, Option<PlaceId>), Refusal> {
+    let mut unchanged = false;
     let place = match op {
         BarOp::Place { source, row, index } => {
+            let original = next.row(row).and_then(|items| items.get(*index)).cloned();
             let item = materialize(&mut next, source, row, seed)?;
+            unchanged = original.as_ref() == Some(&item);
             Some(insert(&mut next, row, *index, item)?)
         }
         BarOp::Remove(id) => {
@@ -180,7 +203,10 @@ pub fn apply(section: &mut BarsSection, op: &BarOp, seed: u64) -> Result<Change,
             if !matches!(item.key(), SIZES | SELLS) {
                 return Err(Refusal::NotCounted);
             }
-            let Item::Control { count: current, .. } = item;
+            let Item::Control { count: current, .. } = item else {
+                return Err(Refusal::NotCounted);
+            };
+            unchanged = *current == Some(*count);
             *current = Some(*count);
             Some(place.clone())
         }
@@ -194,11 +220,14 @@ pub fn apply(section: &mut BarsSection, op: &BarOp, seed: u64) -> Result<Change,
             }
         }
         BarOp::DuplicatePanel { source, name } => {
-            let original = section
+            let original = next
                 .row(&BarId::Panel(source.clone()))
-                .ok_or(Refusal::MissingRow)?;
+                .ok_or(Refusal::MissingRow)?
+                .to_vec();
             let row = new_panel(&mut next, name)?;
-            let known = original.iter().filter(|item| home(item.key()).is_some());
+            let known = original
+                .iter()
+                .filter(|item| item.library_id().is_some() || home(item.key()).is_some());
             next.check_room(known.clone().count())?;
             for (index, item) in known.enumerate() {
                 let item = copy(&next, item, seed.wrapping_add(index as u64))?;
@@ -214,13 +243,10 @@ pub fn apply(section: &mut BarsSection, op: &BarOp, seed: u64) -> Result<Change,
         }
     };
     next.check()?;
-    if next == *section {
+    if unchanged {
         return Err(Refusal::SamePlace);
     }
-    Ok(Change {
-        undo: std::mem::replace(section, next),
-        place,
-    })
+    Ok((next, place))
 }
 
 #[cfg(test)]

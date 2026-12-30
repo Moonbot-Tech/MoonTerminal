@@ -9,7 +9,7 @@ use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ScrollDelta, ScrollWheelEvent, point, px,
     size,
 };
-use moon_core::config::LiteCfg;
+use moon_core::config::{KeySlot, LiteCfg};
 
 /// The amount a click would submit, resolved by the order path without sending an order.
 fn next(t: &Terminal) -> f64 {
@@ -42,6 +42,7 @@ fn shifted_double_click(t: &mut Terminal, cell: usize, scale: Option<f32>) {
             .entry(GROUP.into())
             .or_default()
             .set(WorkspaceMode::Classic, Look::new(None, scale));
+        b.bar_cache.invalidate(GROUP);
         b.layout.lite_by_group.insert(
             GROUP.into(),
             LiteCfg {
@@ -61,6 +62,7 @@ fn shifted_double_click(t: &mut Terminal, cell: usize, scale: Option<f32>) {
     t.settle();
     let pair = v.debug_bounds("toolbar-size-caption").expect("two sizes");
     t.backend.update(&mut t.cx, |b, c| {
+        b.bar_cache.invalidate(GROUP);
         b.layout
             .lite_by_group
             .get_mut(GROUP)
@@ -103,7 +105,7 @@ fn shifted_double_click(t: &mut Terminal, cell: usize, scale: Option<f32>) {
         t.settle();
         assert_eq!(next(t), values[slot], "cell {cell} at {zoom}x");
     }
-    let target = t.with_shell(|s, _, _| s.size_edit.map(|(_, index)| index));
+    let target = t.with_shell(|s, _, _| s.size_edit.as_ref().map(|(_, cell)| cell.index));
     assert!(v.update(|w, _| w.is_text_input_active()));
     v.simulate_keystrokes("ctrl-a");
     v.simulate_input("725");
@@ -189,6 +191,7 @@ fn preset_look_size_hotkey_during_input_keeps_the_edited_slot() {
                     .entry(GROUP.into())
                     .or_default()
                     .set(WorkspaceMode::Classic, Look::new(None, Some(1.25)));
+                b.bar_cache.invalidate(GROUP);
                 b.layout.lite_by_group.insert(
                     GROUP.into(),
                     LiteCfg {
@@ -241,8 +244,8 @@ fn preset_look_size_hotkey_during_input_keeps_the_edited_slot() {
     );
 }
 
-/// Every contraction has a distinct last address. Use real clicks, Ctrl+wheel and typed
-/// replacement text while checking that all other slots and the next order remain aligned.
+/// Exercise all 36 last-cell mappings both unrestricted and with only the exact
+/// extra slots granted. Check the next order through clicks, wheel and text input.
 #[test]
 fn preset_look_size_click_wheel_and_inline_use_the_painted_slot() {
     run(
@@ -266,83 +269,109 @@ fn preset_look_size_click_wheel_and_inline_use_the_painted_slot() {
                 c.notify();
             });
             t.settle();
-            for selected in 0..6 {
-                for count in 1..=6 {
-                    t.backend.update(&mut t.cx, |b, c| {
-                        b.layout.lite_by_group.insert(
-                            GROUP.into(),
-                            LiteCfg {
-                                on: true,
-                                size_buttons: count,
-                                sell_buttons: 0,
+            for silence in [false, true] {
+                for selected in 0..6 {
+                    for count in 1..=6 {
+                        // Start with just the selected cell, then widen to its right.
+                        let slot = (selected + count - 1).min(5);
+                        t.backend.update(&mut t.cx, |b, c| {
+                            b.layout.lite_silence_by_group.insert(GROUP.into(), silence);
+                            b.set_own_button_slots(
+                                GROUP,
+                                [selected, slot]
+                                    .into_iter()
+                                    .filter(|&i| silence && i >= count)
+                                    .map(KeySlot::OrderSize),
+                            );
+                            b.bar_cache.invalidate(GROUP);
+                            b.layout.lite_by_group.insert(
+                                GROUP.into(),
+                                LiteCfg {
+                                    on: true,
+                                    size_buttons: count,
+                                    sell_buttons: 0,
+                                    ..Default::default()
+                                },
+                            );
+                            for (i, amount) in values.into_iter().enumerate() {
+                                b.set_order_size_value(GROUP, i, amount);
+                            }
+                            b.set_order_size_sel(GROUP, selected);
+                            c.notify();
+                        });
+                        t.settle();
+                        t.backend.read_with(&t.cx, |b, _| {
+                            for i in 0..6 {
+                                assert_eq!(
+                                    b.hotkey_silenced(GROUP, HotkeyAction::OrderSize(i)),
+                                    silence && i >= count && i != selected && i != slot,
+                                    "count={count} selected={selected} slot={slot} key={i}"
+                                );
+                            }
+                        });
+                        assert_eq!(next(t), values[selected]);
+                        let position = last_cell(&mut v);
+                        v.simulate_mouse_move(position, None, Modifiers::none());
+                        v.simulate_click(position, Modifiers::none());
+                        t.settle();
+                        assert_eq!(read(t), (values, slot), "count={count} selected={selected}");
+                        assert_eq!(next(t), values[slot]);
+                        let position = last_cell(&mut v);
+                        v.simulate_event(ScrollWheelEvent {
+                            position,
+                            modifiers: Modifiers {
+                                control: true,
                                 ..Default::default()
                             },
-                        );
-                        for (i, amount) in values.into_iter().enumerate() {
-                            b.set_order_size_value(GROUP, i, amount);
-                        }
-                        b.set_order_size_sel(GROUP, selected);
-                        c.notify();
-                    });
-                    t.settle();
-                    // This sweep starts each selected slot alone and widens the
-                    // strip to its right until the sixth slot meets the edge.
-                    let slot = (selected + count - 1).min(5);
-                    assert_eq!(next(t), values[selected]);
-                    let position = last_cell(&mut v);
-                    v.simulate_mouse_move(position, None, Modifiers::none());
-                    v.simulate_click(position, Modifiers::none());
-                    t.settle();
-                    assert_eq!(read(t), (values, slot), "count={count} selected={selected}");
-                    assert_eq!(next(t), values[slot]);
-                    let position = last_cell(&mut v);
-                    v.simulate_event(ScrollWheelEvent {
-                        position,
-                        modifiers: Modifiers {
-                            control: true,
+                            delta: ScrollDelta::Lines(point(0., 1.)),
                             ..Default::default()
-                        },
-                        delta: ScrollDelta::Lines(point(0., 1.)),
-                        ..Default::default()
-                    });
-                    t.settle();
-                    let mut stepped = values;
-                    stepped[slot] += 100.;
-                    assert_eq!(read(t), (stepped, slot));
-                    assert_eq!(next(t), stepped[slot]);
-                    let position = last_cell(&mut v);
-                    v.simulate_event(MouseDownEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 2,
-                        ..Default::default()
-                    });
-                    v.simulate_event(MouseUpEvent {
-                        position,
-                        button: MouseButton::Left,
-                        click_count: 2,
-                        ..Default::default()
-                    });
-                    t.settle();
-                    t.with_shell(|s, _, cx| {
-                        assert_eq!(s.size_edit.map(|(_, i)| i), Some(slot));
-                        assert_eq!(
-                            s.size_input.read(cx).value().to_string(),
-                            stepped[slot].to_string()
-                        );
-                    });
-                    v.simulate_keystrokes("ctrl-a");
-                    v.simulate_input("875");
-                    v.simulate_keystrokes("enter");
-                    t.settle();
-                    stepped[slot] = 875.;
-                    assert_eq!(read(t), (stepped, slot));
-                    assert_eq!(next(t), 875.);
+                        });
+                        t.settle();
+                        let mut stepped = values;
+                        stepped[slot] += 100.;
+                        assert_eq!(read(t), (stepped, slot));
+                        assert_eq!(next(t), stepped[slot]);
+                        let position = last_cell(&mut v);
+                        v.simulate_event(MouseDownEvent {
+                            position,
+                            button: MouseButton::Left,
+                            click_count: 2,
+                            ..Default::default()
+                        });
+                        v.simulate_event(MouseUpEvent {
+                            position,
+                            button: MouseButton::Left,
+                            click_count: 2,
+                            ..Default::default()
+                        });
+                        t.settle();
+                        t.with_shell(|s, _, cx| {
+                            assert_eq!(
+                                s.size_edit.as_ref().map(|(_, cell)| cell.index),
+                                Some(slot)
+                            );
+                            assert_eq!(
+                                s.size_input.read(cx).value().to_string(),
+                                stepped[slot].to_string()
+                            );
+                        });
+                        v.simulate_keystrokes("ctrl-a");
+                        v.simulate_input("875");
+                        v.simulate_keystrokes("enter");
+                        t.settle();
+                        stepped[slot] = 875.;
+                        assert_eq!(read(t), (stepped, slot));
+                        assert_eq!(next(t), 875.);
+                    }
                 }
             }
+            t.backend.update(&mut t.cx, |b, _| {
+                b.set_own_button_slots(GROUP, std::iter::empty())
+            });
             // Full mode has no hidden key bindings. No visual mapping may renumber an F-key.
             for slot in 0..6 {
                 t.backend.update(&mut t.cx, |b, c| {
+                    b.bar_cache.invalidate(GROUP);
                     b.layout
                         .lite_by_group
                         .insert(GROUP.into(), LiteCfg::default());
@@ -377,6 +406,7 @@ fn common_size_window_follows_the_shortcut_and_keeps_a_late_input() {
             let mut v = VisualTestContext::from_window(t.window.into(), &t.cx);
             v.simulate_resize(size(px(1900.), px(900.)));
             t.backend.update(&mut t.cx, |b, c| {
+                b.bar_cache.invalidate(GROUP);
                 b.layout.lite_by_group.insert(
                     GROUP.into(),
                     LiteCfg {
@@ -412,7 +442,7 @@ fn common_size_window_follows_the_shortcut_and_keeps_a_late_input() {
             });
             t.settle();
             t.with_shell(|s, _, cx| {
-                assert_eq!(s.size_edit.map(|(_, i)| i), Some(5));
+                assert_eq!(s.size_edit.as_ref().map(|(_, cell)| cell.index), Some(5));
                 assert_eq!(s.size_input.read(cx).value().to_string(), "600");
             });
             v.simulate_keystrokes("f1");

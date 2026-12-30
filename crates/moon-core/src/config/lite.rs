@@ -1,9 +1,8 @@
-//! Each window's active preset chooses the visible controls and button counts.
+//! Inherited visibility and button counts for workspaces without explicit rows.
 //!
-//! Full mode is the terminal exactly as it always was. Lite shows only the header and toolbar
-//! controls the operator ticked in the "Controls display" popup, plus a chosen number of order-size
-//! and sell-preset buttons. The configuration describes LITE ONLY: nothing here can hide anything
-//! in Full mode.
+//! The preset editor stores placements in `bars` or `auto_bars`. When the row section
+//! is absent, Lite supplies the visibility overrides and size and sell counts. Full
+//! uses the complete inherited rows.
 //!
 //! Visibility is stored as OVERRIDES over a per-control default the UI registry owns
 //! (`moon-ui-gpui` `chrome::lite`), keyed by a stable control id. A control added in a later build

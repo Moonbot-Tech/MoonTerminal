@@ -1,4 +1,4 @@
-//! Detection-feed display configurator: the panel toolbar's ⚙ button triggers a [`MoonPopover`].
+//! Detection-feed display configurator shared by the panel toolbar and relocated gears.
 //! Its moonui overlay layer is not clipped by the panel. Outside-click dismissal is off to protect
 //! the nested field menus; the close button or the gear dismisses it. The size
 //! tab selects the ACTIVE feed size, so switching tabs updates the feed immediately as a live
@@ -153,8 +153,8 @@ impl DetectsPanel {
     }
 }
 
-/// The gear as the toolbar draws it, closed, for the Lite "Controls display" popup's preview.
-pub(crate) fn lite_gear_preview() -> AnyElement {
+/// Keep the disabled face aligned with its enabled neighbour.
+fn closed_gear() -> AnyElement {
     crate::panels::popup_gear_trigger(
         "detects-view-gear",
         t!("detects.cfg.title").to_string(),
@@ -163,27 +163,150 @@ pub(crate) fn lite_gear_preview() -> AnyElement {
     .into_any_element()
 }
 
-/// Builds the panel toolbar whose gear button triggers the configurator's overlay popover.
-///
-/// The gear is wrapped in Lite's flash ring while «Show» points at it (`lite`); whether it is
-/// drawn at all is the caller's decision, since the band holds nothing else.
+/// Preserve the ordinary gear's width when no single feed can answer. A separate hitbox
+/// keeps its explanation available while intercepting presses on the disabled face.
+pub(super) fn disabled_gear() -> AnyElement {
+    h_flex()
+        .relative()
+        .flex_none()
+        .opacity(0.5)
+        .child(closed_gear())
+        .child(
+            div()
+                .id("detects-disabled-gear")
+                .debug_selector(|| "detects-disabled-gear".into())
+                .absolute()
+                .inset_0()
+                .occlude()
+                .tooltip(crate::panels::common::text_tooltip_with_detail(
+                    t!("detects.cfg.title").to_string(),
+                    t!("workspace.status.unavailable").to_string(),
+                )),
+        )
+        .into_any_element()
+}
+
+/// An empty gear band is still a destination in the editor when this feed has a header.
 pub(super) fn toolbar(
     this: &DetectsPanel,
-    cfg: &DetectViewCfg,
-    lite: &crate::chrome::lite::LiteView,
+    window: &Window,
     p: MoonPalette,
     cx: &mut Context<DetectsPanel>,
-) -> Div {
-    let entity = cx.entity();
+) -> Option<Div> {
+    use crate::chrome::{
+        controls::{self, ControlHost, Drawn},
+        lite::{LiteControl, LiteView},
+    };
+    use moon_core::config::presets::sections::bars::{BarId, controls::DETECTS_GEAR};
+    let backend = this.backend.read(cx);
+    let lite = LiteView::resolve(backend, &this.group, window.window_handle(), cx);
+    let row = lite.row(&BarId::Detects);
+    let mut places: Vec<_> = row
+        .iter()
+        .filter(|item| item.key() == DETECTS_GEAR)
+        .map(|item| item.place().as_str())
+        .collect();
+    if places.is_empty()
+        && !lite.moved(LiteControl::DetectsGear)
+        && (lite.flashing(LiteControl::DetectsGear) || lite.held(LiteControl::DetectsGear))
+    {
+        places.push(DETECTS_GEAR);
+    }
+    if (places.is_empty() && lite.editor.is_none()) || !this.block.dock_header(backend) {
+        return None;
+    }
+    let mut band = crate::panels::panel_band(cx)
+        .relative()
+        .debug_selector(|| "detects-gear-band".into());
+    let mut count = places.len();
+    if count > 1 {
+        let gap = f32::from(window.rem_size()) / 2.;
+        let step = design::action_control_h_value(cx) + gap;
+        let width = this.gear_width.clone();
+        let limit = move |w: f32| ((w - gap) / step).max(0.) as usize;
+        let slots = limit(width.get().unwrap_or_default());
+        if slots < count {
+            count = slots.saturating_sub(1);
+        }
+        let panel = cx.weak_entity();
+        band = band.child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, _, app| {
+                    let measured = f32::from(bounds.size.width);
+                    width.set(Some(measured));
+                    if limit(measured) != slots {
+                        app.defer(move |app| {
+                            let _ = panel.update(app, |_, cx| cx.notify());
+                        });
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+    }
+    let mut overflow = Vec::new();
+    let mut ids = Vec::new();
+    let visitors = controls::RowControls::default();
+    for (index, place) in places.into_iter().enumerate() {
+        let host = ControlHost {
+            window: window.window_handle(),
+            group: &this.group,
+            row: &BarId::Detects,
+            host: &this.block.name,
+            place,
+            count: None,
+            tab: None,
+        };
+        let face = visitors.draw(DETECTS_GEAR, host, &this.backend, None, p, cx)?;
+        if index < count {
+            let child = lite.mark(LiteControl::DetectsGear, face.mount(false)?, cx);
+            band = band.child(lite.editor_button(place, child));
+        } else {
+            if lite.editor.is_some() {
+                ids.push(moon_core::config::presets::sections::bars::PlaceId(
+                    place.into(),
+                ));
+            }
+            overflow.push(face);
+        }
+    }
+    if !overflow.is_empty() {
+        let key = this.block.element_id("detects-more");
+        band = band.child(if let Some(editor) = &lite.editor {
+            editor.more(&lite, key, ids, Drawn::more_trigger(), window, cx)
+        } else {
+            Drawn::overflow(key, overflow, window.viewport_size().height, cx)
+        });
+    }
+    if let Some(editor) = &lite.editor {
+        Some(
+            div()
+                .w_full()
+                .flex_none()
+                .child(editor.lane(BarId::Detects, band.into_any_element())),
+        )
+    } else {
+        Some(band)
+    }
+}
+
+/// Build the existing configurator only for the placement that opened it.
+pub(super) fn placed(
+    this: &DetectsPanel,
+    state: Entity<bool>,
+    p: MoonPalette,
+    cx: &mut Context<DetectsPanel>,
+) -> MoonPopover {
+    let panel = cx.weak_entity();
+    let open = *state.read(cx);
     let gear = crate::panels::popup_gear_trigger(
         this.block.element_id("detects-view-gear"),
         t!("detects.cfg.title").to_string(),
-        this.popup_open,
+        open,
     );
-    // Built ONLY while open: `MoonPopover` takes its content eagerly, so a shut popover would
-    // otherwise rebuild three group boxes, three sliders and the whole slot grid with its per-slot
-    // dropdowns on every render of the panel, and throw the tree away.
-    let body = this.popup_open.then(|| content(this, cfg, p, cx));
+    let body = open.then(|| content(this, &this.view_cfg(cx), state.clone(), p, cx));
     let mut popover = MoonPopover::new(this.block.element_id("detects-view-popover"))
         .placement(MoonPopoverPlacement::BottomStart)
         .content_width_ui(popup_w(cx))
@@ -195,10 +318,23 @@ pub(super) fn toolbar(
         // docs-internal/FORK_BUGS.md), outside-click dismissal has to be off here; the ✕ and the
         // gear are the dismissal paths.
         .overlay_closable(false)
-        .open(this.popup_open)
+        .open(open)
         .on_open_change(move |open, _, app| {
-            entity.update(app, |this, cx| {
-                this.popup_open = open;
+            if open {
+                let Some(feed) = panel.upgrade() else { return };
+                let previous = feed.update(app, |p, _| p.open_gear.replace(state.downgrade()));
+                if let Some(other) = previous.and_then(|weak| weak.upgrade())
+                    && other != state
+                    && *other.read(app)
+                {
+                    other.update(app, |value, cx| {
+                        *value = false;
+                        cx.notify();
+                    });
+                }
+            }
+            state.update(app, |value, cx| {
+                *value = open;
                 cx.notify();
             });
         })
@@ -206,11 +342,7 @@ pub(super) fn toolbar(
     if let Some(body) = body {
         popover = popover.content(body);
     }
-    crate::panels::panel_band(cx).child(lite.mark(
-        crate::chrome::lite::LiteControl::DetectsGear,
-        popover,
-        cx,
-    ))
+    popover
 }
 
 /// Builds a slider row with a left caption and a right value label.
@@ -398,11 +530,11 @@ fn slot_cell(
     row
 }
 
-/// Builds popup content from configuration values read on every render; slider entities are seeded
-/// separately when the popup or active size changes.
+/// Close the originating placement without changing another gear that edits the same feed.
 fn content(
     this: &DetectsPanel,
     cfg: &DetectViewCfg,
+    state: Entity<bool>,
     p: MoonPalette,
     cx: &mut Context<DetectsPanel>,
 ) -> AnyElement {
@@ -429,13 +561,12 @@ fn content(
                 .on_click(cx.listener(|this, _, window, cx| this.paste_view(window, cx)))
                 .render(),
         )
-        .child(popup_close_button(
-            "det-view-close",
-            cx.listener(|this, _, _w, cx| {
-                this.popup_open = false;
+        .child(popup_close_button("det-view-close", move |_, _, app| {
+            state.update(app, |open, cx| {
+                *open = false;
                 cx.notify();
-            }),
-        ));
+            })
+        }));
 
     // Size tabs select the active feed size, making the feed itself the live preview.
     let entity_tab = entity.clone();
@@ -494,17 +625,20 @@ fn content(
     let entity_atc = entity.clone();
     // The row is what keeps the checkbox at its own width: a checkbox placed straight into the
     // popup's column would be stretched across all 560 px, and every pixel of that is a click.
-    let atc_row = h_flex().w_full().child(
-        MoonCheckbox::new("det-view-add-to-chart")
-            .label(t!("detects.cfg.show_add_to_chart").to_string())
-            .checked(cfg.show_add_to_chart)
-            .on_change(move |checked: &bool, _w, app| {
-                let checked = *checked;
-                entity_atc.update(app, |this, cx| {
-                    this.write_view(cx, |c| c.show_add_to_chart = checked);
-                });
-            }),
-    );
+    let atc_row = h_flex()
+        .w_full()
+        .debug_selector(|| "detects-routed-setting".into())
+        .child(
+            MoonCheckbox::new("det-view-add-to-chart")
+                .label(t!("detects.cfg.show_add_to_chart").to_string())
+                .checked(cfg.show_add_to_chart)
+                .on_change(move |checked: &bool, _w, app| {
+                    let checked = *checked;
+                    entity_atc.update(app, |this, cx| {
+                        this.write_view(cx, |c| c.show_add_to_chart = checked);
+                    });
+                }),
+        );
 
     // Card dimensions and chart type.
     let w_row = slider_row(

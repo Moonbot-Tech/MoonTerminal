@@ -99,10 +99,17 @@ fn actions(form: &mut Form<'_>, button: &Button, command: &str) {
                 div()
                     .w_full()
                     .flex_none()
-                    .my(px(5.))
+                    .pt(px(7.))
+                    .pb(px(3.))
+                    .px(design::ui_px(form.cx, 8.))
                     .text_size(design::t_caption(form.cx))
                     .text_color(rgb(form.p.text_muted))
-                    .child(group.clone()),
+                    .child(
+                        div()
+                            .w_full()
+                            .debug_selector(move || format!("editor-action-group-{index}"))
+                            .child(group.clone()),
+                    ),
             );
         }
         let text = info.command_name(false);
@@ -118,27 +125,24 @@ fn actions(form: &mut Form<'_>, button: &Button, command: &str) {
                     div()
                         .size_full()
                         .debug_selector(|| format!("editor-choice-{text}"))
-                        .child(
-                            MoonButton::new(("own-action", index))
-                                .small()
-                                .ghost()
-                                .full_width()
-                                .selected(button.action == Some(action))
-                                .disabled(form.editor.saving)
-                                .label(form.button_text(&text, false))
-                                .tooltip(text)
-                                .on_click(move |_, w, cx| {
-                                    w.blur();
-                                    let _ = screen.update(cx, |s, cx| {
-                                        s.pane.dismiss();
-                                        s.pane.form.set_offset(Point::default());
-                                        form::update(&s.editor, &name, cx, |e, n, cx| {
-                                            edit_button(e, n, |b| b.action = Some(action), cx)
-                                        });
-                                        cx.notify();
+                        .child(form::choice_row(
+                            ("own-action", index),
+                            text,
+                            button.action == Some(action),
+                            form.editor.saving,
+                            form.cx,
+                            move |_, w, cx| {
+                                w.blur();
+                                let _ = screen.update(cx, |s, cx| {
+                                    s.pane.dismiss();
+                                    s.pane.form.set_offset(Point::default());
+                                    form::update(&s.editor, &name, cx, |e, n, cx| {
+                                        edit_button(e, n, |b| b.action = Some(action), cx)
                                     });
-                                }),
-                        ),
+                                    cx.notify();
+                                });
+                            },
+                        )),
                 ),
         );
     }

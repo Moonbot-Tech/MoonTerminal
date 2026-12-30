@@ -6,18 +6,21 @@ use moon_core::config::presets::sections::windows::{DockPlacement, WorkspaceDock
 use moon_core::config::{
     KeySlot,
     presets::{
-        PresetId, PresetMode, PresetTopology, Sections,
+        DockId, PresetId, PresetMode, PresetTopology, Sections,
         actions::ButtonAction,
         ids::{BlockKind, kind_of},
         library::OwnBlock,
-        sections::blocks::{BlocksSection, effective},
+        sections::{
+            bars::BarId,
+            blocks::{BlocksSection, effective},
+        },
     },
 };
 use serde::Deserialize;
 use std::collections::HashSet;
 
 use super::super::BlockCx;
-use crate::Backend;
+use crate::{Backend, backend::bars::RowHosts};
 
 /// Live hit targets have a shorter lifetime than a persisted placement or its active tab.
 #[derive(Default)]
@@ -49,23 +52,43 @@ fn collect<'a>(
     docks: impl Iterator<Item = DockPlacement<'a>>,
     local: &BlocksSection,
     shared: Option<&BlocksSection>,
-) -> Vec<KeySlot> {
-    let mut keys = Vec::new();
+    placed: &mut Placements,
+) {
     // A placed button grants its slot even when another tab covers it. Only hit
     // testing depends on visibility. Tab navigation must never change order size.
-    for name in docks
-        .filter(|d| d.enabled && d.tree.engine.is_some())
-        .flat_map(|d| d.tree.panel_names())
-    {
-        if kind_of(&name) == Some(BlockKind::Button)
-            && let Some(id) = effective(shared, local, &name).and_then(|entry| entry.library_id())
-            && let Some(OwnBlock::Button(button)) = b.presets.library.get(id)
-            && let Some(ButtonAction::Key(key)) = button.action
-        {
-            keys.push(key);
+    for dock in docks.filter(|d| d.enabled && d.tree.engine.is_some()) {
+        for name in dock.tree.panel_names() {
+            placed.hosts.closed.remove(&name);
+            let kind = kind_of(&name);
+            if kind == Some(BlockKind::Chart) && dock.id != DockId::Main {
+                placed.hosts.secondary_charts.push(name);
+            } else if kind == Some(BlockKind::Button)
+                && let Some(id) =
+                    effective(shared, local, &name).and_then(|entry| entry.library_id())
+                && let Some(OwnBlock::Button(button)) = b.presets.library.get(id)
+                && let Some(ButtonAction::Key(key)) = button.action
+            {
+                placed.keys.push(key);
+            }
         }
     }
-    keys
+}
+
+/// Real buttons and reachable rows belong to one publication. A disabled or unelected
+/// secondary panel retains its configuration but grants neither shortcuts nor slots.
+#[derive(Default)]
+struct Placements {
+    keys: Vec<KeySlot>,
+    hosts: RowHosts,
+}
+
+impl Placements {
+    /// Install both halves before the first selection check, including an empty desktop.
+    fn publish(self, b: &mut Backend, group: &str) {
+        let mode = b.workspace_mode(group).into();
+        b.bar_cache.publish_hosts(group, mode, self.hosts);
+        b.set_own_button_slots(group, self.keys.into_iter());
+    }
 }
 
 /// Resolve the requested definition even when a mode switch keeps the retained dock and the
@@ -76,11 +99,15 @@ fn resolved(
     id: &PresetId,
     incoming: &Sections,
     boot: bool,
-) -> Vec<KeySlot> {
-    if b.presets.library.entries().next().is_none() {
-        return Vec::new();
-    }
+) -> Placements {
     let mode: PresetMode = b.workspace_mode(group).into();
+    let has_hosts = b.stored_bars(group, mode).is_some_and(|rows| {
+        rows.items()
+            .any(|(row, _)| matches!(row, BarId::Panel(_) | BarId::Chart))
+    });
+    if !has_hosts && b.presets.library.entries().next().is_none() {
+        return Placements::default();
+    }
     let dock = match mode {
         PresetMode::Manual => "manual_dock",
         PresetMode::Auto => "auto_dock",
@@ -93,7 +120,7 @@ fn resolved(
         &fallback
     };
     let Ok(layout) = WorkspaceDocks::read(sections, mode) else {
-        return Vec::new();
+        return Placements::default();
     };
     // Incoming selections precede the election. Afterwards only the elected owner
     // can expose a secondary button, even if a peer is using the same preset.
@@ -102,15 +129,26 @@ fn resolved(
             && s.claim.as_ref().is_some_and(|claim| &claim.preset == id)
     });
     let keys = |local: &BlocksSection, shared: Option<&BlocksSection>| {
+        // A live window can have newer contents than its definition. Subtract the actual
+        // placements, including returned panels on the primary, rather than matching only ids.
+        let mut placed = Placements::default();
+        if has_hosts && let Some(windows) = &layout.windows {
+            placed.hosts.closed.extend(
+                windows
+                    .panel_names()
+                    .filter(|name| kind_of(name) == Some(BlockKind::Buttons)),
+            );
+        }
         if let Some(session) = live {
             let docks = placed_docks(
                 layout.main.as_ref(),
                 session.open.iter().map(|item| &item.window),
             );
-            collect(b, docks, local, shared)
+            collect(b, docks, local, shared, &mut placed);
         } else {
-            collect(b, layout.iter(), local, shared)
+            collect(b, layout.iter(), local, shared, &mut placed);
         }
+        placed
     };
     let group_state = b.presets.groups.get(group);
     let local = group_state.map(|g| match mode {
@@ -154,16 +192,17 @@ pub(crate) fn incoming(
     sections: &Sections,
     cx: &mut Context<Backend>,
 ) {
-    let slots = resolved(b, group, id, sections, false);
-    b.set_own_button_slots(group, slots.into_iter());
-    bound(b, cx);
+    resolved(b, group, id, sections, false).publish(b, group);
+    // Other Auto windows may still be waiting for their local sections in this switch.
+    if b.bound_bar_selection(group) {
+        b.mark_backend_dirty(cx);
+    }
 }
 
 /// A late or renamed group has no startup publication. Read-only windows need one too.
 pub(crate) fn register(b: &mut Backend, group: &str, cx: &mut Context<Backend>) {
     let id = b.presets.active(group, b.workspace_mode(group).into());
-    let keys = resolved(b, group, &id, &Sections::new(), true);
-    b.set_own_button_slots(group, keys.into_iter());
+    resolved(b, group, &id, &Sections::new(), true).publish(b, group);
     bound(b, cx);
 }
 
@@ -182,13 +221,15 @@ pub(crate) fn manual_edit(
             .iter()
             .flat_map(|session| &session.open)
             .map(|item| &item.window);
-        let keys = collect(
+        let mut placed = Placements::default();
+        collect(
             b,
             placed_docks(Some(tree), windows),
             &owner.live_manual.blocks,
             None,
+            &mut placed,
         );
-        b.set_own_button_slots(group, keys.into_iter());
+        b.set_own_button_slots(group, placed.keys.into_iter());
         bound(b, cx);
     }
 }
@@ -205,8 +246,7 @@ pub(crate) fn seed(b: &mut Backend) {
         .collect();
     for group in groups {
         let id = b.presets.active(&group, b.workspace_mode(&group).into());
-        let keys = resolved(b, &group, &id, &Sections::new(), true);
-        b.set_own_button_slots(&group, keys.into_iter());
+        resolved(b, &group, &id, &Sections::new(), true).publish(b, &group);
     }
 }
 

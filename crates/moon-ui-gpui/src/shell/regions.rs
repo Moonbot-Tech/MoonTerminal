@@ -3,8 +3,13 @@
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
-use crate::chrome::terminal_chrome::HeaderPreset;
+use crate::chrome::{
+    controls::{ControlHost, Facts, HeaderInputs, RowControls},
+    lite::LiteView,
+    terminal_chrome::HeaderPreset,
+};
 use gpui::*;
+use moon_core::config::presets::sections::bars::{BarId, controls};
 
 /// Frame-local content can contain arena elements. Only the enclosing element owns
 /// it, so even a cache hit cannot leave an element in a long-lived entity.
@@ -203,66 +208,27 @@ impl<T> PartialEq for Snapshot<T> {
     }
 }
 
-/// A reveal blinks and a tour measures its target on every frame.
+/// Cache the complete order by revision. A reveal blinks and a tour measures every frame.
 pub(super) fn steady_controls(
     lite: &crate::chrome::lite::LiteView,
     window: &Window,
     cx: &App,
-) -> Option<(u64, usize, usize)> {
-    use crate::chrome::lite::{LiteControl, reveal_in};
+) -> Option<u64> {
+    use crate::chrome::lite::reveal_in;
     if reveal_in(window.window_handle(), cx).is_some()
         || crate::tour::hold_in(window.window_handle(), cx).is_some()
     {
         return None;
     }
-    let shown = LiteControl::ALL
-        .into_iter()
-        .filter(|control| lite.shows(*control))
-        .fold(0, |mask, control| mask | control.bit());
-    Some((shown, lite.size_buttons(), lite.sell_buttons()))
+    Some(lite.revision())
 }
 
-/// Keep the instrument identity even when two tickers display the same price.
-#[derive(PartialEq)]
-struct Rate {
-    core: u64,
-    market: String,
-    label: moon_core::market::MarketLabel,
-    quote: Option<moon_core::market::MarketTickerReadout>,
-}
-
-/// The header reads market data and time between backend notifications.
+/// The shell supplies transient presentation alongside the native control facts.
 #[derive(PartialEq)]
 pub(super) struct Header {
-    clock: (i64, Option<String>),
-    ticker: Option<Rate>,
-    mode: moon_core::config::WorkspaceMode,
+    inputs: HeaderInputs,
     preset: HeaderPreset,
-    quiet: bool,
-    expert: bool,
-    update: crate::update::UpdateState,
-    account: Option<Account>,
-    no_cores: bool,
     room: Option<f32>,
-}
-
-/// Inputs only present when the header addresses a single account.
-#[derive(PartialEq)]
-struct Account {
-    core: u64,
-    name: Option<String>,
-    ready: bool,
-    balance: Option<(moon_core::session::BalanceState, f64, f64)>,
-    emulator: Option<bool>,
-    market: Option<moon_core::venue::market::CoreMarket>,
-    base: Option<String>,
-    picker: bool,
-    deployers: bool,
-    strategies: Option<(u64, u64)>,
-    manual: (bool, u64),
-    unresolved: bool,
-    named: bool,
-    slots: Option<[moon_core::config::StratSlot; moon_core::config::MANUAL_STRAT_SLOTS]>,
 }
 
 impl super::Shell {
@@ -288,6 +254,27 @@ impl super::Shell {
         }
     }
 
+    /// A controlled popover may be attached to a header control in any host.
+    fn header_overlay_open(&self) -> bool {
+        self.header_workspace_mode_open
+            || self.header_core_selector_open
+            || self.header_market_open
+            || self.core_settings_open
+            || self.quiet_settings_open
+            || self.preset_picker_open
+            || self.strat_slot_menu.is_some()
+            || self.strat_slots_open
+            || self.ticker_popup_open
+    }
+
+    /// The focused editor and its open state are not part of a closed face's redraw key.
+    fn visiting_editor_open(&self) -> bool {
+        self.header_overlay_open()
+            || self.open_metric_popup.is_some()
+            || self.size_edit.is_some()
+            || self.sell_edit.is_some()
+    }
+
     /// Compare the facts behind a closed header. Keep popovers and their focus
     /// transitions on the regular path, including the first frame after dismissal.
     pub(super) fn header_inputs(
@@ -296,77 +283,64 @@ impl super::Shell {
         preset: HeaderPreset,
         cx: &App,
     ) -> Option<Header> {
-        if self.header_workspace_mode_open
-            || self.header_core_selector_open
-            || self.header_market_open
-            || self.core_settings_open
-            || self.quiet_settings_open
-            || self.lite_settings_open
-            || self.strat_slot_menu.is_some()
-            || self.strat_slots_open
-            || self.ticker_popup_open
-        {
+        if self.header_overlay_open() {
             return None;
         }
-        let b = self.backend.read(cx);
-        let source = b.session.market_source();
-        let scoped = b.scoped_trade_core(&self.group);
-        let mode = b.workspace_mode(&self.group);
-        let cores = || {
-            b.group_cores(&self.group)
-                .into_iter()
-                .filter(|(id, _)| b.core_displayed_in_group(&self.group, *id))
-        };
-        let account = scoped.map(|core| {
-            let data = b.session.store().core(core);
-            Account {
-                core,
-                name: cores().find(|(id, _)| *id == core).map(|(_, name)| name),
-                ready: data.is_some_and(|d| d.status == moon_core::feed::ConnStatus::Ready),
-                balance: data.map(|d| {
-                    (
-                        d.balance_state(),
-                        d.assets.global.free_usdt,
-                        d.assets.global.total_usdt,
-                    )
-                }),
-                emulator: data
-                    .and_then(|d| d.client_settings.as_ref())
-                    .map(|s| s.emu_mode),
-                market: b.session.core_market(core).cloned(),
-                base: b.session.core_base(core).map(str::to_owned),
-                picker: crate::chrome::market_badge::picker_available(
-                    Some(core),
-                    &self.backend,
-                    cx,
-                ),
-                deployers: b.session.core_deployer_choices(core).is_some(),
-                strategies: data.map(|d| (d.strategies_rev, d.schema_rev)),
-                manual: b.manual_strat_state(core),
-                unresolved: b.manual_strat_unresolved(core).is_some(),
-                named: b.selected_manual_strategy_name(core).is_some(),
-                slots: b.strat_slots(core),
-            }
-        });
         Some(Header {
-            clock: (
-                moon_core::util::time::now_unix_ms_i64().div_euclid(1000),
-                b.header_clock_zone().map(str::to_owned),
-            ),
-            ticker: ticker.map(|(id, market)| Rate {
-                core: *id,
-                market: market.clone(),
-                label: source.market_label(*id, market),
-                quote: source.market_ticker(*id, market),
-            }),
-            mode,
+            inputs: HeaderInputs::read(&self.group, &self.backend, ticker, cx),
             preset,
-            quiet: b.quiet_sleeping(),
-            expert: b.core_settings_expert(),
-            update: self.updater.read(cx).state(),
-            account,
-            no_cores: mode == moon_core::config::WorkspaceMode::Classic && cores().next().is_none(),
             room: self.header_strat_room(),
         })
+    }
+
+    /// The native key already covers all controls of the row's owner in one read.
+    /// One visible trading visitor covers its entire owner. The own-sizes switch can be
+    /// hidden independently, so its availability must still be checked in either order.
+    pub(super) fn foreign_facts(
+        &self,
+        row: BarId,
+        lite: &LiteView,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Vec<Facts>> {
+        let mut inputs = Vec::new();
+        let visitors = RowControls::default();
+        let mut trading = false;
+        let mut own_trade = false;
+        for item in lite.row(&row) {
+            let owner = controls::home(item.key());
+            if !item.shown() || owner.as_ref() == Some(&row) {
+                continue;
+            }
+            if item.key() == controls::OWN_TRADE {
+                if own_trade {
+                    continue;
+                }
+                own_trade = true;
+            } else if trading && owner == Some(BarId::Trading) {
+                continue;
+            }
+            if self.visiting_editor_open() {
+                return None;
+            }
+            let host = ControlHost {
+                window: window.window_handle(),
+                group: &self.group,
+                row: &row,
+                host: row.as_str(),
+                place: item.place().as_str(),
+                count: item.count(),
+                tab: None,
+            };
+            let value = visitors.facts(item.key(), &host, &self.backend, cx)?;
+            if matches!(value, Facts::Trading(_)) {
+                if trading {
+                    continue;
+                }
+                trading = true;
+            }
+            inputs.push(value);
+        }
+        Some(inputs)
     }
 }

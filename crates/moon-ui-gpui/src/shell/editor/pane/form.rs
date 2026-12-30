@@ -2,15 +2,16 @@
 
 use std::rc::Rc;
 
-use gpui::*;
+use gpui::{prelude::FluentBuilder, *};
 use moon_core::config::presets::{
     edit::EditOp,
     ids::{BlockKind, kind_of},
     sections::blocks::{BlockEntry, BlockSettings},
 };
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonDisclosureDirection, MoonPalette, MoonSegmentDensity,
-    MoonSegmentItem, MoonSegmentedControl, MoonToggle, h_flex, v_flex,
+    MoonButton, MoonButtonIconSlot, MoonDisclosureDirection, MoonInput, MoonInputEvent,
+    MoonInputState, MoonListItem, MoonPalette, MoonSegmentDensity, MoonSegmentItem,
+    MoonSegmentedControl, MoonToggle, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -30,6 +31,93 @@ pub(super) fn covered(kind: Option<Kind>, child: impl IntoElement) -> AnyElement
     }
 }
 
+/// Keep a common way back from either type of inspector.
+pub(super) fn back_button(screen: &Entity<Screen>, compact: bool, cx: &App) -> Div {
+    let back = screen.read(cx).editor.clone();
+    let button = MoonButton::new("editor-back")
+        .small()
+        .ghost()
+        .icon("icons/chevron-left.svg")
+        .disabled(back.read(cx).saving)
+        .on_click(move |_, w, cx| {
+            w.blur();
+            back.update(cx, |e, cx| e.select(None, cx));
+        });
+    let label = t!("editor.back").to_string();
+    // A block container stretches the Ghost button and centres its content across the pane.
+    h_flex()
+        .flex_none()
+        .mb(design::ui_px(cx, if compact { 0. } else { 6. }))
+        .child(
+            div()
+                .flex_none()
+                .debug_selector(|| "editor-back".into())
+                .child(if compact {
+                    button.tooltip(label)
+                } else {
+                    button.padding_x(4.).label(label)
+                }),
+        )
+}
+
+/// Give expanded options one text edge and a full-width click target. The outer tab stop
+/// routes keyboard activation through the same click. MoonUI paints hover and selection.
+pub(super) fn choice_row(
+    id: (&'static str, usize),
+    label: String,
+    selected: bool,
+    disabled: bool,
+    cx: &App,
+    choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    choice_row_with_inset(id, label, selected, disabled, 8., cx, choose)
+}
+
+/// Keep the whole row clickable when a menu needs more room around the label.
+pub(super) fn choice_row_with_inset(
+    (id, index): (&'static str, usize),
+    label: String,
+    selected: bool,
+    disabled: bool,
+    inset: f32,
+    cx: &App,
+    choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let p = MoonPalette::active(cx);
+    div()
+        .id((id, index))
+        .w_full()
+        .h(design::ui_px(cx, 26.))
+        .flex_none()
+        .rounded(design::ui_px(cx, 4.))
+        .tooltip(text_tooltip(label.clone()))
+        .when(!disabled, |d| {
+            d.tab_index(0)
+                .cursor_pointer()
+                .focus_visible(move |s| s.border_1().border_color(rgb(p.accent)))
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                .on_click(choose)
+        })
+        .child(
+            MoonListItem::new("editor-choice")
+                .size_full()
+                .py_0()
+                .px(design::ui_px(cx, inset))
+                .rounded(design::ui_px(cx, 4.))
+                .selected(selected)
+                .disabled(disabled)
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(design::t_body_step_px(cx, -1.5))
+                        .text_color(rgb(if disabled { p.text_muted } else { p.text }))
+                        .debug_selector(move || format!("editor-option-{id}-{index}"))
+                        .child(label),
+                ),
+        )
+}
+
 /// A render-time projection. Every callback resolves its block again before writing.
 pub(super) struct Form<'a> {
     pub screen: &'a Entity<Screen>,
@@ -42,7 +130,10 @@ pub(super) struct Form<'a> {
     rows: Vec<AnyElement>,
 }
 
-/// Ignore a queued input event if its block has meanwhile gone away.
+/// Arbitrary placement ids and dock names must not share an inspector callback address.
+pub(super) const ROW_PREFIX: &str = "row:";
+
+/// Ignore a queued input event if its block or row placement has meanwhile gone away.
 pub(super) fn update(
     editor: &Entity<Editor>,
     name: &str,
@@ -50,7 +141,14 @@ pub(super) fn update(
     f: impl FnOnce(&mut Editor, &str, &mut Context<Editor>),
 ) {
     editor.update(cx, |e, cx| {
-        if !e.saving && e.selected.as_deref() == Some(name) {
+        let selected = match name.strip_prefix(ROW_PREFIX) {
+            Some(id) => e
+                .buttons
+                .selected()
+                .is_some_and(|place| place.as_str() == id),
+            None => e.selected.as_deref() == Some(name),
+        };
+        if !e.saving && selected {
             f(e, name, cx);
         }
     });
@@ -81,26 +179,7 @@ impl Form<'_> {
     /// Short inspectors can place the same action beside their preview. Its
     /// keyboard target and translated name stay available in the icon-only form.
     pub fn back(&self, compact: bool) -> Div {
-        let back = self.screen.read(self.cx).editor.clone();
-        let button = MoonButton::new("editor-back")
-            .small()
-            .ghost()
-            .icon("icons/chevron-left.svg")
-            .disabled(self.editor.saving)
-            .on_click(move |_, w, cx| {
-                w.blur();
-                back.update(cx, |e, cx| e.select(None, cx));
-            });
-        let label = t!("editor.back").to_string();
-        div()
-            .flex_none()
-            .mb(design::ui_px(self.cx, if compact { 0. } else { 6. }))
-            .debug_selector(|| "editor-back".into())
-            .child(if compact {
-                button.tooltip(label)
-            } else {
-                button.label(label)
-            })
+        back_button(self.screen, compact, self.cx)
     }
 
     /// A field keeps the larger share of a narrow pane.
@@ -110,13 +189,9 @@ impl Form<'_> {
             .floor()
     }
 
-    /// Constrain imported names as well as translations. The button exposes its full tooltip.
-    pub fn button_text(&self, label: &str, field: bool) -> String {
-        let available = if field {
-            self.width - self.label_width() - design::ui_value(self.cx, 44.)
-        } else {
-            self.width - design::ui_value(self.cx, 28.)
-        };
+    /// Reserve the disclosure caret and expose the full field value in its tooltip.
+    fn field_text(&self, label: &str) -> String {
+        let available = self.width - self.label_width() - design::ui_value(self.cx, 44.);
         design::fit_text(label, available, |s| {
             design::ui_body_text_width(self.cx, s, 600.)
         })
@@ -285,15 +360,14 @@ impl Form<'_> {
                         .debug_selector(|| format!("editor-{id}-{i}"))
                         .child(covered(
                             cover(&value),
-                            MoonButton::new((id, i))
-                                .ghost()
-                                .small()
-                                .full_width()
-                                .label(self.button_text(&label, false))
-                                .tooltip(label)
-                                .selected(Some(i) == selected)
-                                .disabled(disabled || taken)
-                                .on_click(move |_, w, cx| pick(value.clone(), w, cx)),
+                            choice_row(
+                                (id, i),
+                                label,
+                                Some(i) == selected,
+                                disabled || taken,
+                                self.cx,
+                                move |_, w, cx| pick(value.clone(), w, cx),
+                            ),
                         )),
                 );
             }
@@ -320,7 +394,7 @@ impl Form<'_> {
                     .small()
                     .full_width()
                     .padding_x(6.)
-                    .label(self.button_text(&label, true))
+                    .label(self.field_text(&label))
                     .tooltip(label)
                     .disabled(disabled)
                     .trailing_icon(
@@ -408,17 +482,95 @@ impl Form<'_> {
     }
 }
 
+/// Give each instance its own input history and resync it after draft undo or redo.
+fn panel_name(
+    editor: &Entity<Editor>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let id = SharedString::from(format!("editor-panel-name-{name}"));
+    let binding = window.use_keyed_state(id, cx, |window, cx| {
+        // A propagated Enter may also arrive as text before the platform drops its input handler.
+        let field = cx.new(|cx| {
+            MoonInputState::new(window, cx).validate(|value, _| !value.contains(['\r', '\n']))
+        });
+        let editor = editor.downgrade();
+        let name = name.to_owned();
+        cx.subscribe_in(
+            &field,
+            window,
+            move |_, field, event: &MoonInputEvent, window, cx| {
+                let Some(editor) = editor.upgrade() else {
+                    return;
+                };
+                match event {
+                    MoonInputEvent::Change => {
+                        let value = field.read(cx).value().to_string();
+                        update(&editor, &name, cx, |e, name, cx| {
+                            e.configure(
+                                name,
+                                |entry| entry.label = (!value.is_empty()).then_some(value),
+                                cx,
+                            );
+                        });
+                    }
+                    MoonInputEvent::Focus | MoonInputEvent::Blur => {
+                        editor.update(cx, |e, _| e.record.draft.finish_rename());
+                    }
+                    MoonInputEvent::PressEnter { .. } => window.blur(),
+                }
+            },
+        )
+        .detach();
+        field
+    });
+    let field = binding.read(cx).clone();
+    let editor = editor.read(cx);
+    let saving = editor.saving;
+    let value = editor
+        .record
+        .draft
+        .view()
+        .blocks
+        .entries
+        .get(name)
+        .and_then(|entry| entry.label.as_deref())
+        .unwrap_or_default();
+    // Imported labels can contain line breaks. Display the same single line as the tab.
+    let value = crate::display_text::flatten_lines(value);
+    if field.read(cx).value().as_ref() != value {
+        field.update(cx, |input, cx| input.set_value(value, window, cx));
+    }
+    covers::covered_input(
+        &field,
+        MoonInput::new("editor-panel-name")
+            .state(&field)
+            .size(design::INPUT_SIZE)
+            .disabled(saving)
+            .placeholder(t!("dock.tab.buttons").to_string()),
+    )
+}
+
 /// Keep navigation and the two block actions equally available on every form.
 pub(super) fn view(
     screen: &Entity<Screen>,
     name: &str,
     width: f32,
     p: MoonPalette,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Div {
-    let handle = &screen.read(cx).editor;
+    let handle = screen.read(cx).editor.clone();
+    let input =
+        (kind_of(name) == Some(BlockKind::Buttons)).then(|| panel_name(&handle, name, window, cx));
     let editor = handle.read(cx);
-    let Some(kind) = kind_of(name) else {
+    let row = name.starts_with(ROW_PREFIX);
+    let Some(kind) = (if row {
+        Some(BlockKind::Button)
+    } else {
+        kind_of(name)
+    }) else {
         return v_flex();
     };
     let mut form = Form {
@@ -478,6 +630,14 @@ pub(super) fn view(
         BlockKind::BtcMini => tables::mini(&mut form),
         BlockKind::Button | BlockKind::Tile => super::own_form::fields(&mut form),
         BlockKind::Detects | BlockKind::DetectsStrip => tables::detects(&mut form),
+        BlockKind::Buttons => {
+            if let Some(input) = input {
+                form.row("panel-name", t!("editor.panel_name").to_string(), input);
+            }
+            if let Some(members) = super::spare::members(screen, name, width, p, cx) {
+                form.add(members);
+            }
+        }
         _ => tables::fields(&mut form),
     }
     let h = handle.clone();
@@ -510,7 +670,11 @@ pub(super) fn view(
                         .on_click(move |_, w, cx| {
                             w.blur();
                             update(&h, &duplicate_name, cx, |e, n, cx| {
-                                e.place(EditOp::Duplicate(n.into()), cx)
+                                if row {
+                                    e.duplicate_row_button(cx);
+                                } else {
+                                    e.place(EditOp::Duplicate(n.into()), cx);
+                                }
                             });
                         }),
                 ),
@@ -525,7 +689,11 @@ pub(super) fn view(
                         .on_click(move |_, w, cx| {
                             w.blur();
                             update(&remove, &remove_name, cx, |e, n, cx| {
-                                let _ = e.apply(EditOp::Remove(n.into()), cx);
+                                if row {
+                                    e.remove_button(cx);
+                                } else {
+                                    let _ = e.apply(EditOp::Remove(n.into()), cx);
+                                }
                             });
                         }),
                 ),

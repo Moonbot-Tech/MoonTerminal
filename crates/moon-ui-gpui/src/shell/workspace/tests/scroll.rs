@@ -18,7 +18,7 @@ use crate::test_support::fixtures;
 
 /// A render count includes actual misses, never a replay of a cached GPUI scene.
 fn wheel(v: &mut VisualTestContext, position: Point<Pixels>, second: i64) -> [bool; 3] {
-    moon_core::util::time::pin_clock(fixtures::EPOCH_MS + second * 1000);
+    let _clock = fixtures::freeze_clock(second * 1000);
     v.update(|_, cx| {
         cx.take_view_render_counts();
     });
@@ -77,6 +77,7 @@ fn wheel_reuses_only_unchanged_shell_regions() {
 
 /// Keep the clock and data directory private to the fixture process.
 fn check_regions() {
+    let _clock = fixtures::freeze_clock(0);
     let mut app = fixtures::visual_app();
     app.update(moon_ui::init);
     app.update(|cx| cx.set_global(ToolbarProbe::default()));
@@ -296,7 +297,7 @@ fn region_replay_tracks_preset_appearance() {
 
                 const GROUP: &str = "UNIT_01";
                 let mode = WorkspaceMode::AutoTrading;
-                moon_core::util::time::pin_clock(fixtures::EPOCH_MS);
+                let _clock = fixtures::freeze_clock(0);
                 let mut app = Terminal::app();
                 let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
                 backend.update(&mut app, |b, _| {

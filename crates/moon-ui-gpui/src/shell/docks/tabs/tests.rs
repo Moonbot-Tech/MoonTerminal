@@ -517,6 +517,21 @@ fn only_an_ordinary_tab_with_company_is_removable() {
     }
 }
 
+/// A custom button tab has no default position to offer through "+".
+#[test]
+fn a_button_panel_can_leave_a_strip_without_expanding_the_add_menu() {
+    let dock = DockTopologyByName {
+        center: DockTopologyNode::Tabs {
+            names: vec!["Buttons".into(), "Report".into()],
+        },
+        ..Default::default()
+    };
+    assert!(removable(Classic, "Buttons", &dock));
+    assert!(!removable(AutoTrading, "Buttons", &dock));
+    assert!(!offers_add(&["Buttons".into()], || vec!["Report"]));
+    assert!(!missing_tabs(Classic, &[], |_| false).contains(&"Buttons"));
+}
+
 /// An added or removed tab counts as an edit, and "Reset" returns the shipped set.
 #[gpui::test]
 fn tab_edits_mark_the_preset_and_reset_returns_the_shipped_set(cx: &mut TestAppContext) {

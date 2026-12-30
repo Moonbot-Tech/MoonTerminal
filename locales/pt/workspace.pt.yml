@@ -13,7 +13,7 @@ workspace.mode.title: "Modo da janela"
 workspace.mode.auto_description: "Todos os núcleos: trades, ordens e status do autotrading."
 workspace.mode.classic_description: "Um gráfico e trading manual no núcleo selecionado."
 workspace.mode.classic_tip: "Modo manual: o layout é por servidor e pode ser editado, e as janelas podem ser destacadas"
-workspace.mode.auto_tip: "Espaço de trading automático; o layout é compartilhado entre os servidores e destacar janelas fica desligado"
+workspace.mode.auto_tip: "O AUTO usa um layout compartilhado e permite destacar painéis nas predefinições criadas no editor."
 workspace.summary: "Núcleos: %{configured} · prontos: %{ready} · problemas: %{problem}"
 # The three segments of the rail summary, rendered separately so the problem count can carry its
 # own colour. `workspace.summary` above stays byte-identical and remains the tooltip / tour string.

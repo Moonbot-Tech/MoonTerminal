@@ -205,7 +205,11 @@ fn row_line<T: LabelsPopupHost>(
         .gap(design::ui_px(cx, ROW_GAP))
         .child(up)
         .child(down)
-        .child(eye)
+        .child(
+            div()
+                .debug_selector(move || format!("chart-label-eye:{ix}"))
+                .child(eye),
+        )
         .child(placement_group)
         .child(name_btn)
         .child(zone_dd)
@@ -420,7 +424,8 @@ fn open_module_editor<T: LabelsPopupHost>(
     title: String,
     apply: impl Fn(&mut ChartLabelsCfg, ChartLabelRow) + 'static,
 ) {
-    let key = entity.read(app).spec_key();
+    let target = super::super::placed::Pending::new(entity.read(app));
+    let resume = target.clone();
     // The popup is a POPOVER: it paints in a deferred layer above the dialog's overlay, so leaving
     // it open would put the list on top of the editor. It closes here and comes back when the
     // editor does, which is also where the user expects to land after editing a module.
@@ -439,14 +444,16 @@ fn open_module_editor<T: LabelsPopupHost>(
         window,
         app,
         move |edited, app| {
-            if apply_entity.read(app).spec_key() != key {
+            if !target.accepts(&apply_entity, app) {
                 log::warn!("подписи чарта: вкладка сменилась, правка модуля не применена");
                 return;
             }
             write_cfg(&apply_entity, app, |cfg| apply(cfg, edited.clone()));
         },
         move |app| {
-            reopen_entity.update(app, |this, cx| this.resume_labels_popup(cx));
+            if resume.accepts(&reopen_entity, app) {
+                reopen_entity.update(app, |this, cx| this.resume_labels_popup(cx));
+            }
         },
         {
             let entity = entity.clone();
@@ -485,6 +492,7 @@ fn open_arb_settings<T: LabelsPopupHost>(entity: &Entity<T>, window: &mut Window
     // for the module editor, and comes back with it.
     entity.update(app, |this, cx| this.suspend_labels_popup(cx));
     let reopen = entity.clone();
+    let resume = super::super::placed::Pending::new(entity.read(app));
     crate::panels::open_arb_edit(
         cfg,
         dex_names,
@@ -501,7 +509,9 @@ fn open_arb_settings<T: LabelsPopupHost>(entity: &Entity<T>, window: &mut Window
         // paints above this window's overlay, so reopening it per click would cover the roster
         // being edited.
         move |app| {
-            reopen.update(app, |this, cx| this.resume_labels_popup(cx));
+            if resume.accepts(&reopen, app) {
+                reopen.update(app, |this, cx| this.resume_labels_popup(cx));
+            }
         },
     );
 }

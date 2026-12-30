@@ -16,8 +16,8 @@ use moon_core::feed::ClientSettingsEdit;
 use moon_core::market::MarketLimits;
 use moon_core::session::CoreId;
 
+use super::toolbar::EditorHost;
 use super::{DASH, LEV_PRESETS, MaxOrderReadout, TP_FINE_MAX, lev_preset_available};
-use crate::shell::Shell;
 use crate::{Backend, design};
 use moon_core::util::fmt;
 
@@ -308,6 +308,8 @@ impl MetricTarget {
 pub struct OpenMetricPopup {
     /// The metric whose editor is on screen.
     pub metric: TradeMetric,
+    /// Only the placement that opened the popup may mount or dismiss it.
+    pub(crate) place: Option<super::toolbar::TradePlace>,
     /// Where this popup's edits are addressed — re-checked before every write.
     pub target: MetricTarget,
     /// Last percentage placed in the input by the popup itself.
@@ -320,6 +322,14 @@ pub struct OpenMetricPopup {
     /// else in the popup — the printed limits and which presets are offered — is read per render
     /// and stays current.
     pub lev_coin_max: i32,
+}
+
+impl OpenMetricPopup {
+    /// A valid target can outlive a button. Recheck both before accepting a delayed gesture.
+    pub(crate) fn is_live(&self, backend: &Backend, group: &str) -> bool {
+        self.target.is_live(self.metric, backend, group)
+            && super::toolbar::TradePlace::matches(self.place.as_ref(), backend, group, None)
+    }
 }
 
 /// One `label ... value` line of the limits readout, with the reason on hover.
@@ -446,14 +456,20 @@ pub(super) fn metric_button(
     enabled: bool,
     tooltip: Option<SharedString>,
     popup: Option<AnyElement>,
-    shell: Entity<Shell>,
+    editor: impl Into<EditorHost>,
     p: MoonPalette,
     _cx: &App,
 ) -> impl IntoElement {
-    // "Lit" = the popup is open OR the metric is engaged (for TP: fixed-sell is off). That is what
-    // makes TP and the S slots mutually exclusive — either TP is lit or exactly one S slot is. A
-    // disabled button (SL with its toggle off) never lights up.
+    let editor = editor.into();
+    let tooltip = if enabled && editor.shell.is_none() {
+        Some(SharedString::from(t!("toolbar.edit_in_group").to_string()))
+    } else {
+        tooltip
+    };
+    // Detached windows have the same active exit but no editor. MoonUI's disabled face
+    // overrides selection, so leave a lit readout selected and disable only its popover.
     let lit = enabled && (open || engaged);
+    let editable = enabled && editor.shell.is_some();
     let mut btn = MoonButton::new(metric.id())
         .width(width)
         .variant(if lit {
@@ -462,7 +478,8 @@ pub(super) fn metric_button(
             MoonButtonVariant::Neutral
         })
         .selected(lit)
-        .disabled(!enabled);
+        .disabled(!editable && !lit)
+        .when(!editable, |button| button.tab_stop(false));
     if metric.shows_label() {
         btn = btn.segment(
             MoonButtonSegment::new(metric.label())
@@ -480,15 +497,24 @@ pub(super) fn metric_button(
         // bare trigger on `disabled` BEFORE it consults the controlled `open`. The case it looked
         // like it covered (the metric goes unavailable while its popup is open) is handled where it
         // can actually be handled: `Shell` drops the open state via [`TradeMetric::target`].
-        .disabled(!enabled)
+        .disabled(!editable)
         .open(open)
         // A click on the CONTENT must not close it: inside are sliders, checkboxes and an Apply
         // button, and closing on the first click would put all of them out of reach.
         .close_on_content_click(false)
         .on_open_change(move |open, window, cx| {
-            shell.update(cx, |s, cx| {
-                s.set_metric_popup_open(metric, open, exit_target.as_ref(), window, cx);
-            });
+            if let Some(shell) = &editor.shell {
+                shell.update(cx, |s, cx| {
+                    s.set_placed_metric_open(
+                        metric,
+                        open,
+                        exit_target.as_ref(),
+                        editor.place.as_ref(),
+                        window,
+                        cx,
+                    );
+                });
+            }
         })
         .trigger(trigger)
         .content(crate::problem_report::covers::guarded_layer(
@@ -575,7 +601,7 @@ pub fn metric_popup_content(
     cx: &App,
 ) -> AnyElement {
     let metric = open.metric;
-    let target = &open.target;
+    let popup = std::rc::Rc::new(open.clone());
     let is_lev = matches!(metric, TradeMetric::Lev);
     // The coin's own maximum, read fresh every render. Only the SLIDER RANGE is frozen at open
     // (`OpenMetricPopup::lev_coin_max`); what the popup STATES and which presets it offers stay
@@ -706,7 +732,7 @@ pub fn metric_popup_content(
             };
             let backend = backend.clone();
             let group = group.to_string();
-            let target = target.clone();
+            let open = popup.clone();
             let slider = slider.clone();
             let input = input.clone();
             row = row.child(
@@ -717,7 +743,7 @@ pub fn metric_popup_content(
                     .tooltip(tip)
                     .on_click(move |_, window, app| {
                         let b = backend.read(app);
-                        if !target.is_live(TradeMetric::Lev, b, &group) {
+                        if !open.is_live(b, &group) {
                             return;
                         }
                         slider.update(app, |st, c| st.set_value(preset as f32, window, c));
@@ -750,11 +776,14 @@ pub fn metric_popup_content(
                 .gap(design::ui_px(cx, 6.0))
                 .items_center()
                 .child(
-                    div().w(px(72.0)).child(
-                        MoonInput::new(SharedString::from(format!("{}-input", metric.id())))
-                            .state(input)
-                            .size(design::INPUT_SIZE),
-                    ),
+                    div()
+                        .debug_selector(move || format!("{}-field", metric.id()))
+                        .w(px(72.0))
+                        .child(
+                            MoonInput::new(SharedString::from(format!("{}-input", metric.id())))
+                                .state(input)
+                                .size(design::INPUT_SIZE),
+                        ),
                 )
                 .child(div().text_color(rgb(p.text_muted)).child(metric.unit())),
         );
@@ -762,7 +791,7 @@ pub fn metric_popup_content(
     if matches!(metric, TradeMetric::Tp) {
         let backend = backend.clone();
         let group = group.to_string();
-        let target = target.clone();
+        let open = popup.clone();
         content = content.child(
             MoonCheckbox::new("toolbar-tp-ext")
                 .label(t!("toolbar.tp_ext").to_string())
@@ -771,7 +800,7 @@ pub fn metric_popup_content(
                     let ext = *ch;
                     let is_live = {
                         let b = backend.read(app);
-                        target.is_live(TradeMetric::Tp, b, &group)
+                        open.is_live(b, &group)
                     };
                     if !is_live {
                         return;
@@ -823,7 +852,7 @@ pub fn metric_popup_content(
         };
         let backend = backend.clone();
         let group = group.to_string();
-        let target = target.clone();
+        let open = popup.clone();
         content = content.child(
             MoonCheckbox::new("toolbar-stop-market")
                 .label(t!("toolbar.stop_market").to_string())
@@ -832,7 +861,7 @@ pub fn metric_popup_content(
                     let on = *ch;
                     let is_live = {
                         let b = backend.read(app);
-                        target.is_live(TradeMetric::Sl, b, &group)
+                        open.is_live(b, &group)
                     };
                     if !is_live {
                         return;
@@ -856,11 +885,11 @@ pub fn metric_popup_content(
                     let shown = backend.read(cx).scoped_trade_core(&group);
                     let backend = backend.clone();
                     let group = group.clone();
-                    let target = target.clone();
+                    let open = popup.clone();
                     move |ch: &bool, _w, app| {
                         let on = *ch;
                         let b = backend.read(app);
-                        if !target.is_live(TradeMetric::Lev, b, &group) {
+                        if !open.is_live(b, &group) {
                             return;
                         }
                         let Some(core) = shown.filter(|_| shown == b.scoped_trade_core(&group))
@@ -883,7 +912,7 @@ pub fn metric_popup_content(
         // here whose address includes a coin, and the Main chart can move to another one while the
         // popup stands open — applying the leverage shown for BTC to ETH is a real exchange write.
         let input = input.clone();
-        let target = target.clone();
+        let open = popup.clone();
         let apply = MoonButton::new("toolbar-lev-apply")
             .label(t!("toolbar.apply").to_string())
             .variant(MoonButtonVariant::Blue)
@@ -900,13 +929,13 @@ pub fn metric_popup_content(
                     return;
                 };
                 let b = backend.read(app);
-                if !target.is_live(TradeMetric::Lev, b, &group) {
+                if !open.is_live(b, &group) {
                     return;
                 }
-                let Some(core) = target.core else {
+                let Some(core) = open.target.core else {
                     return;
                 };
-                let Some(market) = target.market.clone() else {
+                let Some(market) = open.target.market.clone() else {
                     return;
                 };
                 if let Err(error) = b.session.set_leverage(core, market, v) {

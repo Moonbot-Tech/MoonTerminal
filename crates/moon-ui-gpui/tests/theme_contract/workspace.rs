@@ -1129,6 +1129,8 @@ fn delayed_workspace_actions_revalidate_inside_the_dispatch_path() {
 fn auto_header_core_is_a_passive_overview_aware_indicator() {
     let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
     let header = braced_body(&chrome, "pub fn header(");
+    let ordered = code_only(&read_src("chrome/terminal_chrome/ordered.rs"));
+    let controls = code_only(&read_src("chrome/controls/header.rs"));
     let selector = braced_body(&chrome, "fn core_selector(");
     let choice = braced_body(braced_body(&chrome, "impl CoreSelector"), "fn read(");
     let face = braced_body(braced_body(&chrome, "impl CoreFace"), "fn render(");
@@ -1148,14 +1150,22 @@ fn auto_header_core_is_a_passive_overview_aware_indicator() {
         "Auto must render a passive scope pill from its own selected core or Overview"
     );
     assert!(
-        header.contains("let (core, core_face) = core_selector(")
+        header.contains("let core = CoreSelector::read(b, group, p).face;")
+            && header.contains("core.render(width, p, cx)")
+            && header.contains("ordered::compose(&request, &native, p, window, cx)")
+            && braced_body(&ordered, "fn compose(").contains("host.header_control(")
+            && braced_body(braced_body(&controls, "fn header_control("), "CORE =>").contains(
+                "header::core_selector(&group, &backend, place, state.open, available, p, cx)"
+            )
             && selector.contains("let choice = CoreSelector::read(b, group, p);")
             && selector.contains("choice.face.render(chrome_width, p, cx)")
             && selector.contains("let auto = choice.face.auto;")
             && selector.contains("if auto {\n        return (pill.into_any_element(), sample);")
             && braced_body(probe, "fn new(")
                 .contains("core: CoreSelector::read(b, group, MoonPalette::active(cx)).face")
-            && braced_body(probe, "fn measure(").contains("self.core.render(width, p, cx)"),
+            && braced_body(probe, "fn measure(").contains("self.core.render(width, p, cx)")
+            && braced_body(probe, "fn measure(")
+                .contains("ordered.widths(faces, self.core.render(width, p, cx), window, cx)"),
         "the live selector and every candidate zoom must use the same scope and face"
     );
 }

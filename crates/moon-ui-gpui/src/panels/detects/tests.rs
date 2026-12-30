@@ -1,5 +1,8 @@
 //! Regression tests for detection presentation scoping.
 
+pub(super) mod native;
+mod placements;
+
 use super::cards::{self, strategy_chip_text};
 use super::crowd::crowd_chip_text;
 use super::rules::{

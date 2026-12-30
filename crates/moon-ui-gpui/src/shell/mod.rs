@@ -13,8 +13,7 @@
 //! - [`status_bar`] renders connection, license, and diagnostic status;
 //! - [`quiet`] owns the header quiet-mode ("sleep") popup state and its editors, with
 //!   [`quiet_popup`] rendering the content;
-//! - [`lite`] owns the Lite "Controls display" popup state and «Show» (a click on a control's
-//!   picture), with [`lite_popup`] rendering the content;
+//! - [`lite`] owns the preset picker state, with [`lite_popup`] rendering the content,
 //! - [`ticker`] owns the header ticker-source picker.
 //! - [`workspace`] owns independent mode layouts, the all-core rail, and chart reveal.
 
@@ -39,7 +38,7 @@ pub(crate) mod core_settings_popup;
 pub(crate) mod docks;
 pub(crate) mod editor;
 mod fleet_model;
-mod header;
+pub(crate) mod header;
 mod init;
 mod lite;
 pub(crate) mod lite_popup;
@@ -153,19 +152,19 @@ pub(crate) struct Shell {
     /// Input for inline order-size editing after a toolbar button is double-clicked.
     /// One input per Shell is reused for every F button.
     size_input: Entity<MoonInputState>,
-    /// The trading toolbar is this window's single size placement. Keep its
-    /// visible address across region replay without persisting it in the layout.
-    size_first: Rc<std::cell::Cell<usize>>,
-    /// Toolbar order-size editor target as `(optional own core, F1-F6 index)`, or `None` when idle.
-    size_edit: Option<(Option<moon_core::session::CoreId>, usize)>,
+    /// Private generation, if any, and the one size cell that mounted the field.
+    size_edit: Option<(
+        Option<moon_core::session::CoreId>,
+        controls::toolbar::PresetCell,
+    )>,
     /// Input for inline fixed-sell percentage editing after an S button is double-clicked, plus
-    /// its `(write address, S1-S6 index, original text)` target.
+    /// its write address, clicked placement and original text.
     sell_input: Entity<MoonInputState>,
-    sell_edit: Option<(crate::controls::MetricTarget, usize, String)>,
-    /// Never-focused input state behind the Lite popup's picture of the chart strip's market
-    /// search. The strip's own field belongs to `ChartTabs`, out of the Shell's reach, and an input
-    /// drawn twice from one state would hand its caret bounds to whichever copy painted last.
-    lite_search_preview: Entity<MoonInputState>,
+    sell_edit: Option<(
+        controls::MetricTarget,
+        controls::toolbar::PresetCell,
+        String,
+    )>,
     /// One-shot selection of the preset field after the frame mounting its editor is rendered.
     pending_preset_selection: Option<Entity<MoonInputState>>,
     /// Which manual-strategy quick-select slot has its assign menu open, as `(core, slot)`.
@@ -191,6 +190,8 @@ pub(crate) struct Shell {
     header_strat_room: Option<f32>,
     /// Natural widths for testing a requested Lite reveal against the current header.
     header_needs: Option<crate::chrome::terminal_chrome::HeaderNeeds>,
+    /// Keep a popup attached to the particular copy the user pressed, in any row.
+    header_places: header::Places,
     /// Sliders and fields for the TP/SL/leverage popups.
     ///
     /// They persist across renders. TP/SL seed and edit the group-local exit generation; leverage
@@ -278,11 +279,11 @@ pub(crate) struct Shell {
     core_settings_editors: core_settings::editors::EditorStore,
     /// Whether the header quiet-mode ("sleep") settings popover is open.
     quiet_settings_open: bool,
-    /// Whether the header's Lite "Controls display" popover is open.
-    lite_settings_open: bool,
+    /// Whether the header's preset picker is open.
+    preset_picker_open: bool,
     picker: lite_popup::Picker,
-    /// Whether this Shell already runs the repaint chain of a Lite flash — «Show» from the popup
-    /// or the switch to Full (`chrome::lite::arm_reveal_repaint`), so a second reveal cannot stack
+    /// Whether this Shell already runs the repaint chain of a Lite flash for the tour
+    /// or a change of preset (`chrome::lite::arm_reveal_repaint`), so a second reveal cannot stack
     /// a second chain.
     lite_reveal_armed: bool,
     /// Which popup-owning header and toolbar controls Lite's configuration hid last frame

@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 use super::{
     auto_dock::AUTO_DOCK,
-    bars,
     blocks::{AUTO_BLOCKS, BLOCKS, BlockEntry, BlockSettings, BlocksSection},
     chart_tabs::{self, TabKind},
     manual_dock::MANUAL_DOCK,
@@ -51,7 +50,7 @@ pub struct PresetWindow {
     pub dock: PresetTopology,
 }
 
-/// Button panels have their own row codec outside the ordinary block registry.
+/// Button panels retain their distinct title category across window restores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowBlock {
     Panel(BlockKind),
@@ -216,9 +215,10 @@ fn visible_kinds(node: &PresetNode, titles: &mut Vec<WindowBlock>) {
         }
     };
     let Some(name) = panel else { return };
-    let title = kind_of(name)
-        .map(WindowBlock::Panel)
-        .or_else(|| bars::panel_name(name).then_some(WindowBlock::Buttons));
+    let title = kind_of(name).map(|kind| match kind {
+        BlockKind::Buttons => WindowBlock::Buttons,
+        other => WindowBlock::Panel(other),
+    });
     if let Some(title) = title.filter(|title| !titles.contains(title)) {
         titles.push(title);
     }

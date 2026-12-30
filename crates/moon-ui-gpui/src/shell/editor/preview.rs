@@ -197,9 +197,9 @@ impl Previews {
             let (Some(kind), Some(state)) = (kind_of(name), draft.block_state(name)) else {
                 return;
             };
-            // A book's market and style depend on the scene even if its own entry did not change.
+            // A book's market and a panel's buttons can change outside their own block entry.
             let source = if !self.child.contains(name)
-                && kind != BlockKind::Books
+                && !matches!(kind, BlockKind::Books | BlockKind::Buttons)
                 && !kind.is_own()
                 && state == BlockState::Unchanged
                 && let Some(view) = live::active_view(self.dock, name, cx)

@@ -30,7 +30,13 @@ struct Pending {
 fn probe(shell: &Shell, name: &str, lite: &LiteView, window: &Window, cx: &App) -> ScaleProbe {
     let viewport = window.viewport_size();
     let zoom = window.content_zoom();
-    let width = toolbar::fixed_width(&shell.backend, &shell.group, lite, cx);
+    let width = toolbar::fixed_width(
+        &shell.backend,
+        &shell.group,
+        lite,
+        window.window_handle(),
+        cx,
+    );
     let height = 2. * design::header_height(cx) + design::toolbar_height(cx) + design::STATUS_H;
     let room = ScaleRoom {
         available: [
@@ -41,7 +47,7 @@ fn probe(shell: &Shell, name: &str, lite: &LiteView, window: &Window, cx: &App) 
     };
     ScaleProbe::new(
         room,
-        shell.backend.read(cx),
+        (&shell.backend, window.window_handle()),
         &shell.group,
         name,
         shell.updater.read(cx).state(),
@@ -64,14 +70,7 @@ pub(super) fn before_save(
     if draft.look().scale().is_none() {
         return true;
     }
-    let lite = preferences::draft_lite(&shell.group, draft.section("lite")).unwrap_or_else(|| {
-        LiteView::resolve(
-            shell.backend.read(cx),
-            &shell.group,
-            window.window_handle(),
-            cx,
-        )
-    });
+    let lite = preferences::draft_lite(draft, &shell.backend.read(cx).layout, &shell.group);
     let request = probe(shell, name, &lite, window, cx);
     if editor.read(cx).scale.measured.as_deref() == Some(&request) {
         return editor.update(cx, |e, cx| e.commit_scale(cx));

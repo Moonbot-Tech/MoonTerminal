@@ -29,14 +29,33 @@ fn import_describes_all_custom_definitions_without_claiming_captions() {
 #[test]
 fn one_custom_placement_has_no_plural_suffix_on_the_number() {
     test_locale::warm();
-    for (lang, blocks, own) in [
-        ("en", "Blocks", "Custom"),
-        ("es", "Bloques", "Propios"),
-        ("pt", "Blocos", "Personalizados"),
+    for (lang, blocks, own, buttons) in [
+        ("en", "Blocks", "Custom", "Buttons"),
+        ("es", "Bloques", "Propios", "Botones"),
+        ("pt", "Blocos", "Personalizados", "Botões"),
     ] {
         let _locale = test_locale::force(lang);
         for n in [1, 3] {
-            let text = t!("editor.export_own", name = "A", blocks = n, count = 1);
+            let notice = |own| {
+                crate::shell::lite_popup::presets::export_line(
+                    "A",
+                    moon_core::config::presets::library::Transfer {
+                        blocks: n,
+                        windows: 1,
+                        buttons: 5,
+                        own,
+                    },
+                )
+            };
+            let text = notice(1);
+            for line in [&text, &notice(0)] {
+                assert!(line.contains(&format!("{buttons} 5")), "{line}");
+                assert!(!line.contains("%{"));
+                if lang == "en" {
+                    assert!(line.contains("1 window"), "{line}");
+                }
+            }
+            assert!(!notice(0).contains(own));
             assert!(text.contains(&format!("{blocks} {n} · {own} 1")), "{text}");
         }
     }

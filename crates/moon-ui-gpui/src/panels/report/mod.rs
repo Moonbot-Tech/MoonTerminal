@@ -1181,10 +1181,8 @@ impl ReportPanel {
 
     /// Return whether this host draws the manual From/To date fields.
     ///
-    /// A window always draws them. An Auto group dock tab draws them too, because Auto refuses
-    /// detached windows and the tab is the only place those fields could appear — the same split
-    /// the Assets panel uses for its wallets. The tab keeps its own `:dock` storage: only the two
-    /// fields are added, never the window's widths or saved filters, so `detached` stays false.
+    /// Windows and Auto dock tabs show both fields, including in editor-managed Auto
+    /// layouts that allow detaching. A docked tab keeps its own `:dock` widths and filters.
     /// The strategy-scoped standalone window is detached, so it needs no clause of its own.
     ///
     /// Args:

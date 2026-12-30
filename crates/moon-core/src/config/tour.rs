@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TourCfg {
-    /// The operator asked not to be shown the tour again. Only the automatic start obeys it: the
-    /// «Tour» button in the Lite popup starts the tour whatever this says.
+    /// Suppress automatic startup. Button tour in the preset picker always starts the tour.
     pub disabled: bool,
     /// The tour of the Screener window has been shown, however it ended. It starts by itself once,
     /// when the window first opens; its «?» button starts it whatever this says.

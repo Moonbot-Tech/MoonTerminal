@@ -10,7 +10,7 @@ use super::*;
 use crate::persistence::dock_persist;
 use crate::shell::presets::{DockFit, bridge, topology};
 use crate::window::detached;
-use moon_core::config::presets::ids::{is_copy, kind_of};
+use moon_core::config::presets::ids::{BlockKind, is_copy, kind_of};
 
 /// Manual workspaces own their dock and selection per group.
 pub(crate) struct ManualDock;
@@ -27,6 +27,7 @@ pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bo
         } else {
             matches!(name.as_str(), "Detects" | "DetectsStrip" | "ChartTabs")
                 || (!is_copy(&name)
+                    && kind_of(&name) != Some(BlockKind::Buttons)
                     && !kind_of(&name).is_some_and(|kind| kind.is_own())
                     && detached::supports_panel(&name))
         };

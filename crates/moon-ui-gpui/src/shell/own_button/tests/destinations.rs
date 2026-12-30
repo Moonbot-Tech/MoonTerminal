@@ -278,14 +278,15 @@ fn navigation_reaches_the_marked_strip_of_the_owner() {
     );
 }
 
-/// All input paths must emit the same events for the marked strip, once per gesture.
-pub(super) fn check_navigation(
-    t: &mut Terminal,
-    path: &str,
-    mut trigger: impl FnMut(&mut Terminal, K),
-) {
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let _watch = t.cx.update(|app| {
+/// Scale and tab events delivered to a particular strip of a particular native window.
+pub(super) type Events = Rc<RefCell<Vec<(AnyWindowHandle, String, &'static str, bool)>>>;
+
+/// Listen to both routes so an extra, wrong-kind event is also a failure.
+pub(super) fn watch_navigation(
+    t: &Terminal,
+    events: &Events,
+) -> (gpui::Subscription, gpui::Subscription) {
+    t.cx.update(|app| {
         let scale = events.clone();
         let tab = events.clone();
         (
@@ -299,7 +300,17 @@ pub(super) fn check_navigation(
                     .push((step.window, step.host.clone(), "tab", step.forward));
             }),
         )
-    });
+    })
+}
+
+/// All input paths must emit the same events for the marked strip, once per gesture.
+pub(super) fn check_navigation(
+    t: &mut Terminal,
+    path: &str,
+    mut trigger: impl FnMut(&mut Terminal, K),
+) {
+    let events = Events::default();
+    let _watch = watch_navigation(t, &events);
     for (slot, kind, forward) in [
         (K::ScalePlus, "scale", true),
         (K::ScaleMinus, "scale", false),

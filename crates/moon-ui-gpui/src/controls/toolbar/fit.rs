@@ -64,7 +64,7 @@ pub(super) fn sl_toggle_width(cx: &App) -> f32 {
 ///     cx: Application context supplying the active font and UI scales.
 ///
 /// Returns:
-///     Button width in logical pixels, for the row, its budget and the Lite preview alike.
+///     Logical width shared by the native row, its budget and placed Live or Pause buttons.
 pub(super) fn live_button_width(cx: &App) -> f32 {
     let label = [t!("toolbar.live"), t!("toolbar.pause")]
         .iter()
@@ -233,7 +233,7 @@ pub(super) struct TailHide {
     pub(super) max: bool,
     /// The leverage button is omitted, and MAX with it.
     pub(super) lev: bool,
-    /// How many size cells are omitted around the active amount.
+    /// How many size cells are outside the visible interval.
     pub(super) size_drop: usize,
     /// The own-trade switch is omitted.
     pub(super) own: bool,
@@ -673,8 +673,8 @@ pub(super) fn minimum_width(
     shape: RowShape,
 ) -> f32 {
     let compact = moon_ui::MoonSegmentDensity::Compact;
-    let size =
-        strips::FittedCells::fit_density(cx, size_labels, 1, compact).for_size(0, selected, None);
+    let size = strips::FittedCells::fit_density(cx, size_labels, 6, compact)
+        .for_size(1, strips::SizeFocus::selected(selected, None));
     let mut hide = TailHide::none();
     while let Some(next) = hide.omit_optional(shape, 1, 0) {
         hide = next;
@@ -715,11 +715,9 @@ pub(super) fn minimum_width(
 ///     size_labels: The six order-size labels.
 ///     sell_labels: The six sell-percentage labels.
 ///     size_n: How many size cells Lite draws.
-///     first_size: First slot in the last nonempty row, shared by every trial width.
-///     selected_size: The slot the next order will use.
-///     editing_size: The input that must stay mounted across a shortcut or contraction.
 ///     own_scale: A preset-specific scale additionally reserves both stop controls.
 ///     sell_n: How many leading sell cells Lite draws.
+///     focus: The last visible interval's origin, selection and active size input.
 ///     launchers: Localized labels of the four labeled trailing launchers.
 ///     max_order_caption: Localized caption naming the exchange max-order readout.
 ///     max_order_value: The max-order figure as it will be rendered.
@@ -734,11 +732,9 @@ pub(super) fn resolve_row(
     size_labels: [String; 6],
     sell_labels: [String; 6],
     size_n: usize,
-    first_size: usize,
-    selected_size: usize,
-    editing_size: Option<usize>,
     own_scale: bool,
     sell_n: usize,
+    focus: strips::SizeFocus,
     launchers: LauncherLabels<'_>,
     max_order_caption: &str,
     max_order_value: &str,
@@ -784,11 +780,9 @@ pub(super) fn resolve_row(
     };
 
     let full = design::CHROME_GAP;
-    let size = strips::FittedCells::fit(cx, size_labels.clone(), size_n).for_size(
-        first_size,
-        selected_size,
-        editing_size,
-    );
+    // The inherited strip is a viewport over all six addresses. A hidden shortcut
+    // may still select F6 while only the first three cells would otherwise fit.
+    let size = strips::FittedCells::fit(cx, size_labels.clone(), 6).for_size(size_n, focus);
     let sell = strips::FittedCells::fit(cx, sell_labels.clone(), sell_n);
     let fit = measure(&size, &sell, (full, full), TailHide::none());
     if !fit.launchers.pinned {
@@ -796,13 +790,11 @@ pub(super) fn resolve_row(
     }
 
     let compact = moon_ui::MoonSegmentDensity::Compact;
-    let size_c = strips::FittedCells::fit_density(cx, size_labels, size_n, compact);
+    let size_c = strips::FittedCells::fit_density(cx, size_labels, 6, compact);
     let sell_c = strips::FittedCells::fit_density(cx, sell_labels, sell_n, compact);
     let mut hide = TailHide::none();
     loop {
-        let size = size_c
-            .with_count(size_n.saturating_sub(hide.size_drop))
-            .for_size(first_size, selected_size, editing_size);
+        let size = size_c.for_size(size_n.saturating_sub(hide.size_drop), focus);
         let sell = sell_c.with_count(sell_n.saturating_sub(hide.sell_drop));
         let fits =
             |rule: f32, inner: f32| !measure(&size, &sell, (rule, inner), hide).launchers.pinned;
@@ -838,6 +830,6 @@ pub(super) fn resolve_row(
 ///
 /// The unit lives on the caption rather than in all six cells. Narrow layouts retain the compact
 /// `USDT eq.` caption, and every cell tooltip repeats the same unit.
-fn size_caption_text() -> SharedString {
+pub(super) fn size_caption_text() -> SharedString {
     SharedString::from("Size, USDT eq.")
 }

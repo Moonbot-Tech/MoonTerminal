@@ -29,7 +29,7 @@ fn settings(t: &Terminal, ed: &Entity<Editor>, name: &str) -> BlockSettings {
 }
 
 /// A switch starts at the left of the field column.
-fn switch(v: &mut VisualTestContext, id: &'static str) {
+pub(super) fn switch(v: &mut VisualTestContext, id: &'static str) {
     let cell = rect(v, id);
     let at = point(cell.left() + px(12.), cell.center().y);
     v.simulate_mouse_move(at, None, Modifiers::none());
@@ -220,6 +220,9 @@ fn twin_form_preserves_both_tabs_and_uses_the_different_core() {
             t.settle();
             click(&mut v, "editor-field-cores");
             t.settle();
+            let row = rect(&mut v, "editor-core-3");
+            let label = rect(&mut v, "editor-option-editor-core-3");
+            assert_eq!(label.left(), row.left() + px(8.));
             click(&mut v, "editor-core-3");
             t.settle();
             let BlockSettings::Table(orders) = settings(t, &ed, "Orders~copy") else {

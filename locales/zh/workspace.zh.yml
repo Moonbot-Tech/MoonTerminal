@@ -13,7 +13,7 @@ workspace.mode.title: "窗口模式"
 workspace.mode.auto_description: "所有内核的成交、订单和自动交易状态概览。"
 workspace.mode.classic_description: "在所选内核上查看单张图表并手动交易。"
 workspace.mode.classic_tip: "手动模式：每台服务器有各自的布局，可以编辑，窗口可以分离"
-workspace.mode.auto_tip: "自动交易工作区；所有服务器共用同一布局，窗口分离已停用"
+workspace.mode.auto_tip: "AUTO 在所有服务器间共享布局，使用预设编辑器创建的布局支持分离面板。"
 workspace.summary: "内核：%{configured} · 就绪：%{ready} · 问题：%{problem}"
 # The three segments of the rail summary, rendered separately so the problem count can carry its
 # own colour. `workspace.summary` above stays byte-identical and remains the tooltip / tour string.

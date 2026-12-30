@@ -333,7 +333,7 @@ fn main_chart_stack_rmb_toggle_uses_full_chart_area_not_plot_only() {
 /// silently narrows the real content below the width its own constant declares — the drift this
 /// pins shipped in two of these popups at once, so prose in the module header did not hold it.
 ///
-/// Checked on the root builder chain only (from the root's `.id(..)` to its first `.child(..)`),
+/// Checked on the root builder chain only (up to its first child or the end of its binding),
 /// because nested cards and banners inside these popups legitimately paint their own fills.
 ///
 /// Known blind spots, all deliberate rather than overlooked: chrome chained onto the root AFTER its
@@ -342,15 +342,39 @@ fn main_chart_stack_rmb_toggle_uses_full_chart_area_not_plot_only() {
 /// second frame to invalidate, which is what makes this rule bite.
 #[test]
 fn popover_contents_do_not_paint_a_second_surface() {
+    const FOLDED: &str = "shell/editor/buttons/marks.rs";
     // (file declaring the popover, file building its content, the anchor that starts the content
     // root's builder chain). The first two differ where a popup's content lives apart from its
     // trigger; the anchor is spelled out because the chart popups build their id with `format!`.
     const ROOTS: &[(&str, &str, &str)] = &[
+        // All rows use the same More shell. Its vertical list and the drawing gear's
+        // nested popover must leave their framing to MoonUI.
+        (
+            "chrome/controls/overflow.rs",
+            "chrome/controls/overflow.rs",
+            r#".id("placed-controls")"#,
+        ),
+        (FOLDED, FOLDED, "let mut list = v_flex()"),
+        (
+            "chart_tabs/fig_tools.rs",
+            "figstyle/mod.rs",
+            r#".id("figstyle-tool-panel")"#,
+        ),
         // The Triggers tab's key popup over a matrix cell.
         (
             "strategies/triggers/popup.rs",
             "strategies/triggers/popup.rs",
             r#".id("trig-key-popup")"#,
+        ),
+        (
+            "chrome/controls/header.rs",
+            "shell/core_settings_popup.rs",
+            r#".id("core-settings-popup")"#,
+        ),
+        (
+            "chrome/terminal_chrome/ordered.rs",
+            "chrome/terminal_chrome/ordered.rs",
+            r#".id("header-overflow-controls")"#,
         ),
         (
             "chrome/terminal_chrome.rs",
@@ -420,6 +444,11 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "controls/metric.rs",
             "controls/metric.rs",
             r#".id("metric-popup-content")"#,
+        ),
+        (
+            "controls/toolbar/ordered.rs",
+            "controls/toolbar/ordered.rs",
+            r#".id("trade-overflow-controls")"#,
         ),
         (
             "chart_tabs/common.rs",
@@ -566,7 +595,15 @@ fn popover_contents_do_not_paint_a_second_surface() {
 
     for (_, rel, anchor) in ROOTS {
         let source = read_src(rel);
-        let chain = chain_between(&source, anchor, ".child(", rel);
+        // The editor appends children in a loop. The first child call belongs to the member
+        // row, which has padding of its own. Inspect the complete list binding before the loop.
+        let stop = if *rel == FOLDED {
+            assert!(source.contains("self.scrollable(&frame.scroll, list.into_any_element())"));
+            ";"
+        } else {
+            ".child("
+        };
+        let chain = chain_between(&source, anchor, stop, rel);
         for banned in BANNED {
             assert!(
                 !chain.contains(banned),

@@ -292,6 +292,33 @@ fn reset_preserves_library_edits_and_clears_only_the_layout() {
     assert_eq!(draft.own(&library, key), Some(&button("Before")));
 }
 
+/// A JSON round trip can change the last bit of a fractional divider. Integer fields,
+/// array order, membership and every other part of the dock must survive exactly.
+fn assert_same_dock(actual: &serde_json::Value, expected: &serde_json::Value) {
+    use serde_json::Value;
+    match (actual, expected) {
+        (Value::Number(a), Value::Number(b)) if a.is_f64() && b.is_f64() => {
+            assert!(
+                (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() <= 1e-12,
+                "{a} vs {b}"
+            );
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len());
+            for (a, b) in a.iter().zip(b) {
+                assert_same_dock(a, b);
+            }
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            assert_eq!(a.len(), b.len());
+            for (key, value) in b {
+                assert_same_dock(&a[key], value);
+            }
+        }
+        _ => assert_eq!(actual, expected),
+    }
+}
+
 /// Mixing place removal, duplication, edits and deletion must preserve each historical id.
 #[test]
 fn seeded_library_history_replays_both_branches_after_restart() {
@@ -304,6 +331,19 @@ fn seeded_library_history_replays_both_branches_after_restart() {
                 d.snapshot(),
                 d.library(&library).unwrap().to_json().unwrap(),
             )
+        };
+        let check = |draft: &Draft, expected: &(Sections, String)| {
+            let (current, library) = snapshot(draft);
+            let dock = super::super::view::keys(mode).0;
+            assert_eq!(library, expected.1);
+            assert_eq!(current.len(), expected.0.len());
+            for (key, value) in &expected.0 {
+                if key == dock {
+                    assert_same_dock(&current[key], value);
+                } else {
+                    assert_eq!(&current[key], value);
+                }
+            }
         };
         let mut history = vec![snapshot(&draft)];
         for step in 0..52 {
@@ -328,14 +368,235 @@ fn seeded_library_history_replays_both_branches_after_restart() {
         let mut draft = restart(&draft);
         for expected in history.iter().rev().skip(1) {
             assert!(draft.undo());
-            assert_eq!(snapshot(&draft), *expected);
+            check(&draft, expected);
         }
         assert!(!draft.undo());
         let mut draft = restart(&draft);
         for expected in history.iter().skip(1) {
             assert!(draft.redo());
-            assert_eq!(snapshot(&draft), *expected);
+            check(&draft, expected);
         }
         assert!(!draft.redo());
+    }
+}
+
+/// A link, a move out of the dock, a fork and a return to the dock each own one undo step.
+#[test]
+fn own_row_and_block_gestures_keep_library_and_history_together() {
+    use crate::config::presets::{
+        edit::{
+            Source,
+            bars::{BarOp, Source as RowSource},
+        },
+        sections::bars::{BarId, BarsSection, PlaceId},
+    };
+    let mut library = Library::default();
+    let key = library.add(button("Shared")).unwrap();
+    let mut draft = open(PresetMode::Manual, Sections::new(), &[]).unwrap();
+    let first = draft
+        .apply_in(&library, EditOp::Link(K::Button, key), AREA, |_| None)
+        .unwrap()
+        .name;
+    let op = EditOp::ButtonToRow {
+        source: Source::Existing(first.clone()),
+        row: BarId::Trading,
+        index: 0,
+    };
+    let preview = draft.preview(&op, AREA).unwrap();
+    assert_eq!(id(&draft, &first), key);
+    let landed = draft.apply_in(&library, op, AREA, |_| None).unwrap();
+    assert_eq!(preview, landed);
+    let place = PlaceId(landed.name);
+    let rows = |draft: &Draft| {
+        serde_json::from_value::<BarsSection>(draft.section("bars").unwrap().clone()).unwrap()
+    };
+    assert!(draft.block_state(&first).is_none());
+    assert_eq!(rows(&draft).find(&place).unwrap().1.library_id(), Some(key));
+    let state = crate::config::presets::PresetState::default();
+    assert_eq!(state.library_uses(key, Some(&draft)), 1);
+    let mut draft = restart(&draft);
+    let copy = draft
+        .apply_in(
+            &library,
+            EditOp::Bars(BarOp::Place {
+                source: RowSource::Duplicate(place.clone()),
+                row: BarId::Trading,
+                index: 1,
+            }),
+            AREA,
+            |_| None,
+        )
+        .unwrap();
+    let copy = PlaceId(copy.name);
+    let new_id = rows(&draft).find(&copy).unwrap().1.library_id().unwrap();
+    assert_ne!(new_id, key);
+    assert_eq!(draft.own(&library, new_id), Some(&button("Shared")));
+    draft
+        .change_own(&library, new_id, button("Independent"))
+        .unwrap();
+    draft.delete_own(&library, key).unwrap();
+    assert!(rows(&draft).find(&place).is_none());
+    assert_eq!(
+        rows(&draft).find(&copy).unwrap().1.library_id(),
+        Some(new_id)
+    );
+    let mut draft = restart(&draft);
+    assert!(draft.undo());
+    assert_eq!(rows(&draft).find(&place).unwrap().1.library_id(), Some(key));
+    let op = EditOp::ButtonToBlock {
+        place: place.clone(),
+        target: Target::Only,
+    };
+    let to = draft.apply_in(&library, op, AREA, |_| None).unwrap();
+    assert_eq!(id(&draft, &to.name), key);
+    assert!(rows(&draft).find(&place).is_none());
+    assert!(draft.undo());
+    assert!(draft.undo());
+    assert!(draft.undo());
+    assert!(draft.own(&library, new_id).is_none());
+    assert!(draft.undo());
+    assert_eq!(id(&draft, &first), key);
+    assert!(draft.section("bars").is_none());
+    assert!(draft.undo());
+    assert!(!draft.can_undo());
+    assert_eq!(library.get(key), Some(&button("Shared")));
+}
+
+/// Previewing a blank card issues nothing. A staged button lives exactly as long as
+/// its placement unless it has an assigned action, including after a draft restart.
+#[test]
+fn a_new_row_button_is_staged_on_drop_and_a_peer_removal_masks_existing_links() {
+    use crate::config::presets::{
+        edit::bars::BarOp,
+        sections::bars::{BarId, BarsSection, PlaceId},
+    };
+    let mut library = Library::default();
+    let id = library.add(button("Shared")).unwrap();
+    for mode in [PresetMode::Manual, PresetMode::Auto] {
+        let layer = if mode == PresetMode::Manual {
+            "bars"
+        } else {
+            "auto_bars"
+        };
+        let mut draft = open(mode, Sections::new(), &[]).unwrap();
+        let drop = |source| EditOp::ButtonToRow {
+            source,
+            row: BarId::Header,
+            index: 3,
+        };
+        let op = drop(Source::New(K::Button));
+        let answer = draft.preview(&op, AREA).unwrap();
+        assert_eq!(draft.own_entries(&library).count(), 1);
+        assert!(!draft.can_undo());
+        let land = draft.apply_in(&library, op, AREA, |_| None).unwrap();
+        assert_eq!(land, answer);
+        assert_eq!(draft.own_entries(&library).count(), 2);
+        let mut draft = restart(&draft);
+        draft
+            .apply_in(
+                &library,
+                EditOp::Bars(BarOp::Remove(PlaceId(land.name))),
+                AREA,
+                |_| None,
+            )
+            .unwrap();
+        assert_eq!(draft.own_entries(&library).count(), 1);
+        assert!(!draft.library_changed());
+        draft
+            .apply_in(&library, drop(Source::Library(K::Button, id)), AREA, |_| {
+                None
+            })
+            .unwrap();
+        let deleted = library.delete(id).unwrap();
+        draft.refresh_library(&library).unwrap();
+        let visible = |draft: &Draft| {
+            let mut rows =
+                serde_json::from_value::<BarsSection>(draft.section(layer).unwrap().clone())
+                    .unwrap();
+            draft.filter_buttons(&mut rows);
+            rows.buttons().collect::<Vec<_>>()
+        };
+        assert!(visible(&draft).is_empty());
+        assert!(draft.undo() && draft.redo());
+        assert!(visible(&draft).is_empty());
+        library.restore(deleted).unwrap();
+        draft.refresh_library(&library).unwrap();
+        assert_eq!(visible(&draft), [id]);
+    }
+}
+
+/// A narrow lower dock can be beside a much wider flexible column. An initial
+/// placement may borrow that slack without imposing a new floor on future resizes.
+#[test]
+fn fresh_own_columns_borrow_spare_width_for_their_first_label() {
+    for (kind, old_width, preferred) in [(K::Button, 318., 170.), (K::Tile, 348., 210.)] {
+        for side in [Side::Left, Side::Right] {
+            let area = Area {
+                size: [1400., 900.],
+                gap: 8.,
+            };
+            let lower = Node::Tabs {
+                panels: vec!["Orders".into(), "Report".into()],
+                active: Some("Orders".into()),
+            };
+            let column = Node::Split {
+                axis: Axis::Vertical,
+                children: vec![(fold::panel("Log", None), None), (lower, Some(0.4))],
+                fixed_px: Some(old_width),
+            };
+            let root = Node::Split {
+                axis: Axis::Horizontal,
+                children: vec![(column, Some(0.)), (fold::panel("ChartTabs", None), None)],
+                fixed_px: None,
+            };
+            let mut draft = open(PresetMode::Manual, sections(root), &[]).unwrap();
+            let original = draft.snapshot();
+            let placement = EditOp::Place {
+                source: Source::New(kind),
+                target: Target::Edge {
+                    path: vec![0, 1],
+                    side,
+                },
+            };
+            let landed = drop_at(&mut draft, placement, area);
+            assert!((landed.rect[3] - 360.).abs() < 0.1, "{landed:?}");
+            assert!((landed.rect[2] - preferred).abs() < 0.1, "{landed:?}");
+            let slots = draft.slots(area);
+            let width = |path: &[u16]| slots.iter().find(|s| s.path == path).unwrap().rect[2];
+            assert!((width(&[0]) - (220. + 8. + preferred)).abs() < 0.1);
+            assert!((width(&[0]) + width(&[1]) + 8. - 1400.).abs() < 0.1);
+            assert!(draft.undo());
+            assert_eq!(draft.snapshot(), original);
+            assert!(draft.redo());
+            assert_eq!(draft.slots(area), slots);
+            let divider = draft
+                .dividers(area)
+                .into_iter()
+                .find(|d| d.path == [0, 1])
+                .unwrap();
+            assert!(divider.movable());
+        }
+    }
+}
+
+/// A fresh card may take up to half of a small slot when a full label will not fit.
+#[test]
+fn a_new_own_column_does_not_take_more_than_half_a_small_split() {
+    let area = Area {
+        size: [288., 360.],
+        gap: 8.,
+    };
+    for kind in K::OWN {
+        let mut d = open(PresetMode::Manual, Sections::new(), &[]).unwrap();
+        d.apply(EditOp::Add(K::Tile), area).unwrap();
+        let landing = drop_at(
+            &mut d,
+            EditOp::Place {
+                source: Source::New(*kind),
+                target: Target::Window { side: Side::Right },
+            },
+            area,
+        );
+        assert!((landing.rect[2] - 140.).abs() < 0.1, "{landing:?}");
     }
 }

@@ -4,7 +4,30 @@ use gpui::Context;
 
 use super::Shell;
 
+mod placement;
+pub(super) use placement::Places;
+pub(crate) use placement::{Place, Popup, State};
+
+#[cfg(test)]
+mod tests;
+
 impl Shell {
+    /// Only the two immovable selectors can use window-wide state without a placement.
+    pub(crate) fn workspace_menu_open(&self) -> bool {
+        self.header_workspace_mode_open
+    }
+
+    /// Construct the editor after the shell's own render lease has ended.
+    pub(crate) fn preset_menu(
+        &mut self,
+        p: moon_ui::MoonPalette,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        self.preset_picker_open
+            .then(|| self.preset_picker_content(p, window, cx))
+    }
+
     /// Open or close the active-core selector without coupling dismissal to every content click.
     ///
     /// Args:
@@ -49,11 +72,7 @@ impl Shell {
             return;
         }
         let b = self.backend.read(cx);
-        let core = if b.is_auto_overview_scope(&self.group) {
-            None
-        } else {
-            b.active_trade_core(&self.group)
-        };
+        let core = b.scoped_trade_core(&self.group);
         if !crate::chrome::market_badge::picker_available(core, &self.backend, cx) {
             self.header_market_open = false;
         }

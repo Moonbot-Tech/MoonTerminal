@@ -2,6 +2,7 @@ use moon_core::config::tour::TourCfg;
 
 use super::steps::STEPS;
 use super::{Dir, Tour, skip, starts_after_wizard};
+use crate::backend::bars::BarLayout;
 use crate::connect_wizard::WizardOrigin;
 
 /// The startup wizard of a profile that never had a core starts the tour on close, until «Don't
@@ -80,17 +81,19 @@ fn preset_skips_hidden_controls_in_both_directions() {
     };
     cfg.set_shown(mode.key(), mode.lite_default(), false);
     cfg.set_shown(search.key(), search.lite_default(), false);
+    let rows = BarLayout::inherited(Some(&cfg), 0);
     assert_eq!(
-        super::visible_step(&STEPS, step, Dir::Back, Some(&cfg)),
+        super::visible_step(&STEPS, step, Dir::Back, Some(&rows), None),
         Some((step - 1, Dir::Back))
     );
     assert_eq!(
-        super::visible_step(&STEPS, step, Dir::Forward, Some(&cfg)),
+        super::visible_step(&STEPS, step, Dir::Forward, Some(&rows), None),
         Some((step + 1, Dir::Forward))
     );
     cfg.set_shown(search.key(), search.lite_default(), true);
+    let rows = BarLayout::inherited(Some(&cfg), 0);
     assert_eq!(
-        super::visible_step(&STEPS, step, Dir::Forward, Some(&cfg)),
+        super::visible_step(&STEPS, step, Dir::Forward, Some(&rows), None),
         Some((step, Dir::Forward))
     );
 }
@@ -113,14 +116,24 @@ fn p3_fix_progress_uses_visible_steps() {
         LiteControl::Screener.lite_default(),
         true,
     );
-    let (n, total) = super::progress(&STEPS, STEPS.len() - 2, Some(&cfg));
+    let rows = BarLayout::inherited(Some(&cfg), 0);
+    let (n, total) = super::progress(&STEPS, STEPS.len() - 2, Some(&rows), None);
     assert_eq!(n, total);
     assert!(total < STEPS.len());
-    let first = super::visible_step(&STEPS, 1, Dir::Forward, Some(&cfg))
+    let first = super::visible_step(&STEPS, 1, Dir::Forward, Some(&rows), None)
         .expect("second visible")
         .0;
-    assert_eq!(super::progress(&STEPS, first, Some(&cfg)).0, 2);
+    assert_eq!(super::progress(&STEPS, first, Some(&rows), None).0, 2);
     let view = include_str!("view.rs");
     assert!(!view.contains("step + 1 == STEPS.len()"));
     assert!(!view.contains("m = STEPS.len()"));
+}
+
+/// Read the overlay's published geometry and progress without disturbing any cached child.
+pub(crate) fn anchor(
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> (Option<gpui::Bounds<gpui::Pixels>>, (usize, usize)) {
+    let shown = super::shown(window, cx).expect("open tour");
+    (shown.bounds, shown.progress)
 }

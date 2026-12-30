@@ -1,6 +1,69 @@
 //! Group and server selection limits under mixed shortcut policies.
 
 use super::*;
+use moon_core::config::{LiteCfg, WindowLayout, lite};
+
+/// A legacy fixture has the normal projection cache, with no installed preset or chart hosts.
+#[derive(Default)]
+struct Legacy {
+    cache: crate::backend::bars::BarCache,
+    presets: moon_core::config::presets::PresetState,
+    charts: std::collections::HashMap<String, crate::chart_tabs::hosts::ChartHosts>,
+}
+
+impl Legacy {
+    /// Wire the fixture to the same group and inheritance rules as a coordination tick.
+    fn rows<'a>(&'a self, layout: &'a WindowLayout) -> BarSource<'a> {
+        BarSource {
+            layout,
+            cache: &self.cache,
+            presets: &self.presets,
+            charts: &self.charts,
+            detached: &[],
+        }
+    }
+}
+
+impl Backend {
+    /// Fixture access to an inherited section, independent of any installed ordered rows.
+    pub(crate) fn lite_cfg(&self, group: &str) -> LiteCfg {
+        lite::resolve(self.layout.lite_for(group))
+    }
+
+    /// Simulate a persisted legacy override entering through a profile update.
+    pub(crate) fn edit_lite(
+        &mut self,
+        group: &str,
+        edit: impl FnOnce(&mut LiteCfg),
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut cfg = lite::resolve(self.layout.lite_for(group));
+        edit(&mut cfg);
+        if self.layout.lite_for(group) == Some(&cfg) {
+            return;
+        }
+        self.layout.lite_by_group.insert(group.to_owned(), cfg);
+        self.bar_cache.invalidate(group);
+        self.layout_dirty = true;
+        // Bounded BEFORE the publication, so the first frame that draws fewer buttons already draws
+        // the selection that the next order will use.
+        if self.bound_lite_selection() {
+            self.mark_backend_dirty(cx);
+        }
+        crate::chrome::lite::publish_change(cx);
+    }
+
+    /// Tests of a standalone layout must use the live policy without fabricating a full terminal.
+    pub(crate) fn layout_hotkey_silenced(
+        layout: &WindowLayout,
+        group: &str,
+        action: HotkeyAction,
+    ) -> bool {
+        Legacy::default()
+            .rows(layout)
+            .silenced(group, action, &installed(layout, &[group]))
+    }
+}
 
 /// These legacy rows are fully installed and have no custom buttons.
 fn installed(layout: &WindowLayout, groups: &[&str]) -> VisibleSlots {
@@ -40,7 +103,8 @@ fn server_keeps_slot_five_until_its_owner_silences() {
     layout.lite_silence_by_group.insert("GROUP_B".into(), false);
     let known = installed(&layout, &["GROUP_A", "GROUP_B"]);
     assert!(bound_selections(
-        &layout,
+        &Legacy::default().rows(&layout),
+        None,
         &known,
         &mut groups,
         std::iter::once(("GROUP_B", &mut server))
@@ -52,7 +116,8 @@ fn server_keeps_slot_five_until_its_owner_silences() {
 
     layout.lite_silence_by_group.insert("GROUP_B".into(), true);
     assert!(bound_selections(
-        &layout,
+        &Legacy::default().rows(&layout),
+        None,
         &known,
         &mut groups,
         std::iter::once(("GROUP_B", &mut server))
@@ -61,7 +126,8 @@ fn server_keeps_slot_five_until_its_owner_silences() {
     assert_eq!(server.order_size_sel, 1);
     assert_eq!(server.exit.fixed_sell_slot, None);
     assert!(!bound_selections(
-        &layout,
+        &Legacy::default().rows(&layout),
+        None,
         &known,
         &mut groups,
         std::iter::once(("GROUP_B", &mut server))
@@ -88,7 +154,8 @@ fn phase_one_regression_unrelated_full_group() {
     };
     server.exit.fixed_sell_slot = Some(5);
     bound_selections(
-        &layout,
+        &Legacy::default().rows(&layout),
+        None,
         &installed(&layout, &["A", "B"]),
         &mut groups,
         std::iter::once(("A", &mut server)),
@@ -115,7 +182,7 @@ fn preset_flag_controls_hidden_slot_dispatch_and_clamping() {
         let mut groups = [GroupConfig::new("A")];
         groups[0].trade.order_size_sel = 0;
         for action in [HotkeyAction::OrderSize(4), HotkeyAction::SellPreset(4)] {
-            if !Backend::hotkey_silenced(&layout, "A", action) {
+            if !Backend::layout_hotkey_silenced(&layout, "A", action) {
                 match action {
                     HotkeyAction::OrderSize(index) => groups[0].trade.order_size_sel = index,
                     HotkeyAction::SellPreset(index) => {
@@ -126,7 +193,8 @@ fn preset_flag_controls_hidden_slot_dispatch_and_clamping() {
             }
         }
         assert!(!bound_selections(
-            &layout,
+            &Legacy::default().rows(&layout),
+            None,
             &installed(&layout, &["A"]),
             &mut groups,
             std::iter::empty()

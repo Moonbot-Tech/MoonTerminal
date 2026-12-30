@@ -98,6 +98,8 @@ pub(crate) struct DetachedChartHost {
     fig_seen: super::fig_tools::FigState,
     /// What the last frame measured for the header's foldable buttons.
     strip_room: super::strip_fit::StripRoom,
+    /// Popup ownership follows the button even inside a folded row.
+    placement: Option<super::placed::Placement>,
 }
 
 #[cfg(test)]
@@ -407,6 +409,7 @@ impl DetachedChartHost {
             cx,
             |this, _| {
                 this.popup = Default::default();
+                this.placement = None;
                 this.apply_press.open = false;
                 this.modifier_watch.interrupt();
             },
@@ -417,13 +420,19 @@ impl DetachedChartHost {
         let lite_window = window.window_handle();
         cx.observe_global::<crate::chrome::lite::LiteBus>(move |this, cx| {
             let backend = this.backend.clone();
+            let controls = crate::chrome::lite::LiteHost::controls(
+                backend.read(cx),
+                &this.group,
+                &moon_core::config::presets::sections::bars::BarId::Chart,
+                super::lite::detached_strip(),
+            );
             crate::chrome::lite::LiteHost::on_bus(
                 this,
                 cx,
                 &backend,
                 |this| &this.group,
                 lite_window,
-                &super::lite::detached_strip(),
+                &controls,
                 |this| &mut this.lite,
             );
         })
@@ -460,6 +469,7 @@ impl DetachedChartHost {
             lite: crate::chrome::lite::LiteHost::default(),
             fig_seen,
             strip_room: super::strip_fit::StripRoom::default(),
+            placement: None,
         }
     }
 
@@ -753,6 +763,12 @@ impl DetachedChartHost {
             .any(|s| s.matches(group, &self.host, num, bucket) && s.custom_coins.is_some())
     }
 
+    /// Read the actual stack's selection for this window's scale menu.
+    pub(super) fn active_scale_value(&self, cx: &App) -> Option<f32> {
+        self.panel.read(cx).scale()
+    }
+
+    /// Apply the choice through the same persistence path as the layout editor.
     pub(crate) fn pick_scale(&mut self, pct: Option<f32>, cx: &mut Context<Self>) {
         self.apply_tab_setting(StackSetting::Scale(pct), cx);
     }
@@ -878,6 +894,16 @@ impl LayoutPopupHost for DetachedChartHost {
     /// A detached window uses its own stack and kind defaults.
     fn block_view(&self, cx: &App) -> moon_core::config::presets::sections::chart_view::KindView {
         super::presets::stack_view(self.panel.read(cx), &self.backend.read(cx).layout)
+    }
+
+    /// Identify the particular copy whose button owns the open popup.
+    fn placement(&self) -> Option<&super::placed::Placement> {
+        self.placement.as_ref()
+    }
+
+    /// Retire the last trigger when it leaves this window's element tree.
+    fn set_placement(&mut self, place: Option<super::placed::Placement>) {
+        self.placement = place;
     }
 
     fn popup_slot(&self) -> super::popup_slot::PopupSlot {

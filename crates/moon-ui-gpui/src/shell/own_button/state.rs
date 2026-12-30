@@ -65,6 +65,10 @@ impl CoinLabels {
 pub(crate) struct ButtonState {
     /// Custom caption or the next command's name, without the reach suffix.
     pub caption: String,
+    /// A toggle can change its default caption without changing its layout.
+    pub alternate_caption: Option<String>,
+    /// A market, account or changing status can arrive after this frame.
+    pub variable_reach: bool,
     /// The separate suffix on the face. Empty for an unaddressed action.
     pub reach: String,
     pub pressed: bool,
@@ -407,6 +411,8 @@ impl ButtonState {
                 tooltip: caption.clone(),
                 reason: Some(caption.clone()),
                 caption,
+                alternate_caption: None,
+                variable_reach: false,
                 reach: String::new(),
                 pressed: false,
                 activation: None,
@@ -428,12 +434,15 @@ impl ButtonState {
                 .and_then(|t| t.pressed(b, group, market))
                 .unwrap_or(false);
         let command = info.command_name(pressed);
-        let caption = button
+        let label = button
             .label
             .as_deref()
-            .filter(|label| !label.trim().is_empty())
-            .map(flatten_lines)
-            .unwrap_or_else(|| command.clone());
+            .filter(|label| !label.trim().is_empty());
+        let caption = label.map(flatten_lines).unwrap_or_else(|| command.clone());
+        let alternate_caption = (label.is_none() && info.toggle == Some(Toggle::Panic))
+            .then(|| info.command_name(!pressed));
+        let variable_reach = matches!(info.reach, Reach::Coin | Reach::Core)
+            || (info.reach == Reach::Terminal && info.toggle.is_some());
         let reach = match info.reach {
             Reach::Coin => market
                 .map(|(core, market)| {
@@ -504,6 +513,8 @@ impl ButtonState {
         };
         Self {
             caption,
+            alternate_caption,
+            variable_reach,
             reach,
             pressed,
             reason,

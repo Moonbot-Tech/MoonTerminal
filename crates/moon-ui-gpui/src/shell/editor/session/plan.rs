@@ -604,7 +604,15 @@ impl Plan {
             let current =
                 capture::live(shell, mode, window, cx).map_err(|e| anyhow::anyhow!("{e:?}"))?;
             let mut merged = original.sections.clone();
-            if !empty(&item) && item.previous.as_ref().unwrap_or(&original.id) == &leaving {
+            // Older unfinished empty drafts had neither Lite nor rows. Their preview
+            // derives from the group, so still request a reset without copying its placements.
+            if empty(&item) {
+                if let Some(policy) = current.get("lite") {
+                    merged
+                        .entry("lite".into())
+                        .or_insert_with(|| policy.clone());
+                }
+            } else if item.previous.as_ref().unwrap_or(&original.id) == &leaving {
                 merged.extend(current.clone());
                 if is_new {
                     preserve_capture(&item, &mut merged)?;

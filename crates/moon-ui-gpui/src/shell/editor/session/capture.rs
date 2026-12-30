@@ -136,8 +136,9 @@ fn fill_slots(
     Ok(())
 }
 
-/// Empty starts with no panel memberships or copied settings. The AUTO rail is independent.
-fn empty(mode: PresetMode) -> Sections {
+/// Empty drops all panel memberships and explicit placements. Capture the policy the
+/// preview derives its rows from so applying it clears any outgoing row override.
+fn empty(mode: PresetMode, shell: &Shell, cx: &App) -> Sections {
     let key = match mode {
         PresetMode::Manual => "manual_dock",
         PresetMode::Auto => "auto_dock",
@@ -149,6 +150,13 @@ fn empty(mode: PresetMode) -> Sections {
     let mut sections = Sections::from([
         ("mode".into(), serde_json::json!(mode)),
         (key.into(), serde_json::json!(dock)),
+        (
+            "lite".into(),
+            serde_json::json!(presets::sections::lite::saved(
+                &shell.backend.read(cx).layout,
+                &shell.group
+            )),
+        ),
         ("blocks".into(), serde_json::json!({})),
     ]);
     if mode == PresetMode::Auto {
@@ -252,7 +260,7 @@ pub(super) fn start(
 ) -> Result<KeptDraft, EditError> {
     let empty_start = matches!(entry, Entry::New { empty: true });
     let mut captured = if empty_start {
-        empty(mode)
+        empty(mode, shell, cx)
     } else {
         live(shell, mode, window, cx)?
     };

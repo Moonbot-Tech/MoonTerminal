@@ -10,9 +10,17 @@ use super::{Backend, CoreId, MaxCeiling, RowState, core_config_rejection_caption
 pub(crate) struct ToolbarProbe {
     pub limits: Cell<Option<(CoreId, &'static str, moon_core::market::MarketLimits)>>,
     pub drawn: Cell<Option<ToolbarDraw>>,
+    pub reads: Cell<usize>,
 }
 
 impl gpui::Global for ToolbarProbe {}
+
+/// The real segment items carry the formatted amounts, selection, enabled state and fitted widths.
+type SizeStrip = (std::ops::Range<usize>, Vec<moon_ui::MoonSegmentItem>);
+
+thread_local! {
+    static SIZES: std::cell::RefCell<Option<SizeStrip>> = const { std::cell::RefCell::new(None) };
+}
 
 /// Visible values and command destinations in one build of the trading row.
 pub(crate) struct ToolbarDraw {
@@ -28,6 +36,28 @@ pub(crate) struct ToolbarDraw {
 }
 
 impl ToolbarProbe {
+    /// Begin sampling on demand. A test with one size strip can then read its last mounted items.
+    pub(crate) fn sizes() -> SizeStrip {
+        SIZES.with_borrow_mut(|sample| sample.get_or_insert_with(|| (0..0, Vec::new())).clone())
+    }
+
+    /// Observe the items passed into MoonUI itself so a stale frame cannot hide behind new settings.
+    pub(in crate::controls) fn observe_items(
+        id: &str,
+        slots: std::ops::Range<usize>,
+        items: impl Iterator<Item = moon_ui::MoonSegmentItem>,
+    ) -> impl Iterator<Item = moon_ui::MoonSegmentItem> {
+        let record = id == "toolbar-size-presets" && SIZES.with_borrow(Option::is_some);
+        if record {
+            SIZES.replace(Some((slots, Vec::new())));
+        }
+        items.inspect(move |item| {
+            if record {
+                SIZES.with_borrow_mut(|sample| sample.as_mut().unwrap().1.push(item.clone()));
+            }
+        })
+    }
+
     /// Snapshot the resolved row before its values are moved into controls.
     pub(super) fn record(&self, core: Option<CoreId>, row: &RowState, max: MaxCeiling) {
         self.drawn.set(Some(ToolbarDraw {

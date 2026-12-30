@@ -176,7 +176,7 @@ impl MainChartStack {
     ///     cx: Stack context, used to read each panel and to build the click handlers.
     ///
     /// Returns:
-    ///     The row, or `None` when fewer than two charts are open.
+    ///     The row, with the editor's reserved corner, or `None` below two charts.
     pub(super) fn render_tab_row(
         &self,
         window: &mut Window,
@@ -255,14 +255,15 @@ impl MainChartStack {
         // and would drop the user's font delta, shrinking these labels away from `strip_h`.
         let strip_palette = moon_ui::MoonPalette::active(cx);
         let strip = crate::design::chrome_tab_strip(strip, strip_palette, window, cx);
-        Some(
-            div()
-                .id("main-chart-tab-row")
-                .flex_none()
-                .w_full()
-                .h(px(strip_h))
-                .child(strip)
-                .into_any_element(),
-        )
+        let mut row = div()
+            .id("main-chart-tab-row")
+            .debug_selector(|| "main-coin-row".into())
+            .flex_none()
+            .w_full()
+            .h(px(strip_h));
+        if let Some(width) = crate::shell::editor::coin_row_width(&self.host, window, cx) {
+            row = row.w(width);
+        }
+        Some(row.child(strip).into_any_element())
     }
 }

@@ -2,7 +2,7 @@
 
 use super::super::{
     Axis, DockId, PresetNode as Node,
-    allocate::{minimum, need, set_lengths},
+    allocate::{Slot, minimum, need, set_lengths, strip_extent},
     ids::{BlockKind, issue, kind_of},
     sections::blocks::{BlockEntry, BlockSettings, BooksBlock, CoinRef},
     sections::windows::MAX_BLOCKS,
@@ -53,12 +53,13 @@ pub(super) fn landing(root: &Node, name: &str, area: Layout<'_>) -> Result<Landi
     })
 }
 
-/// Choose the largest free dimension, keeping dock order for equal candidates.
+/// Start a new button row below a block if possible. Copies divide their own
+/// source slot along its largest free dimension like other dock panels.
 fn automatic(
     root: &Node,
-    source: &Source,
+    copy_from: Option<&str>,
     layout: Layout<'_>,
-    kind: BlockKind,
+    name: &str,
 ) -> Result<Target, Refusal> {
     if matches!(root, Node::Empty) {
         return Ok(Target::Only);
@@ -68,6 +69,10 @@ fn automatic(
     let mut largest = -1.;
     let mut space = f32::NEG_INFINITY;
     let area = layout.area;
+    let new = minimum(&fold::panel(name, None), area.gap);
+    let strip_only = kind_of(name) == Some(BlockKind::DetectsStrip);
+    let prefer_row = copy_from.is_none() && kind_of(name) == Some(BlockKind::Buttons);
+    let mut row = false;
     for slot in layout.slots(root) {
         let Some(node) = fold::at(root, &slot.path) else {
             continue;
@@ -76,8 +81,8 @@ fn automatic(
             continue;
         }
         let panels = fold::names(node);
-        let index = match source {
-            Source::Copy(name) => {
+        let index = match copy_from {
+            Some(name) => {
                 let Some(i) = panels.iter().position(|p| p == name) else {
                     continue;
                 };
@@ -90,18 +95,19 @@ fn automatic(
         };
         let have = [slot.rect[2], slot.rect[3]];
         let min = minimum(node, area.gap);
-        let new = need(kind).min;
         for (d, side) in [Side::Right, Side::Bottom].into_iter().enumerate() {
-            if d == 0 && kind == BlockKind::DetectsStrip {
+            if d == 0 && strip_only {
                 continue;
             }
             let free = have[d] - min[d] - area.gap;
-            if free >= new[d] && have[1 - d] >= new[1 - d] && free > space {
+            let preferred = prefer_row && d == 1;
+            if free >= new[d] && have[1 - d] >= new[1 - d] && (preferred, free) > (row, space) {
                 best = Some(Target::Edge {
                     path: slot.path.clone(),
                     side,
                 });
                 space = free;
+                row = preferred;
             }
         }
         let surface = have[0] * have[1];
@@ -199,6 +205,74 @@ fn shrink(lengths: &mut [f32], floors: &[f32], mut cost: f32) {
     }
 }
 
+/// Update explicit pixel wishes alongside the relative shares of a split.
+fn save_fixed(children: &mut [fold::Child], lengths: &[f32]) {
+    for ((n, _), length) in children.iter_mut().zip(lengths) {
+        if let Node::Panel {
+            fixed_px: Some(px), ..
+        }
+        | Node::Split {
+            fixed_px: Some(px), ..
+        } = n
+        {
+            *px = length.min(Node::MAX_FIXED_PX);
+        }
+    }
+}
+
+/// A lower tab group may be in a column just wide enough for a panel and a
+/// collapsed button. Borrow slack from the nearest enclosing row first. The
+/// new widths are wishes, so an explicit divider gesture can still shrink them.
+fn widen(
+    root: &mut Node,
+    path: &[u16],
+    slots: &[Slot],
+    gap: f32,
+    extra: f32,
+) -> Result<f32, Refusal> {
+    let Some((&child, parent)) = path.split_last() else {
+        return Ok(0.);
+    };
+    let Some(Node::Split { children, axis, .. }) = fold::at(root, parent) else {
+        return Err(Refusal::Invalid);
+    };
+    if *axis == Axis::Vertical {
+        return widen(root, parent, slots, gap, extra);
+    }
+    let index = usize::from(child);
+    let extent = slots
+        .iter()
+        .find(|s| s.path == parent)
+        .ok_or(Refusal::Invalid)?
+        .rect[2];
+    let mut widths: Vec<_> = direct(slots, parent).map(|s| s.rect[2]).collect();
+    let mut floors: Vec<_> = children.iter().map(|(n, _)| minimum(n, gap)[0]).collect();
+    // The target cannot fund its own growth.
+    *floors.get_mut(index).ok_or(Refusal::Invalid)? = *widths.get(index).ok_or(Refusal::Invalid)?;
+    let spare: f32 = widths
+        .iter()
+        .zip(&floors)
+        .map(|(a, b)| (a - b).max(0.))
+        .sum();
+    let local = spare.min(extra);
+    let outer = if extra > local {
+        widen(root, parent, slots, gap, extra - local)?
+    } else {
+        0.
+    };
+    let gained = local + outer;
+    if gained > 0. {
+        shrink(&mut widths, &floors, local);
+        widths[index] += gained;
+        let Some(Node::Split { children, .. }) = fold::at_mut(root, parent) else {
+            return Err(Refusal::Invalid);
+        };
+        save_fixed(children, &widths);
+        set_lengths(children, 0, extent + outer, gap, &widths);
+    }
+    Ok(gained)
+}
+
 /// Keep an existing split flat so its dividers still have the same neighbours.
 fn extend(
     node: &mut Node,
@@ -231,29 +305,21 @@ fn extend(
         size
     };
     shrink(&mut lengths, &floors, px + area.gap);
-    for ((n, _), length) in children.iter_mut().zip(&lengths) {
-        if let Node::Panel {
-            fixed_px: Some(px), ..
-        }
-        | Node::Split {
-            fixed_px: Some(px), ..
-        } = n
-        {
-            *px = length.min(Node::MAX_FIXED_PX);
-        }
-    }
+    save_fixed(children, &lengths);
     let at = if before { 0 } else { children.len() };
     children.insert(at, (fresh, Some(0.)));
     lengths.insert(at, px);
     set_lengths(children, d, extent, area.gap, &lengths);
 }
 
-/// Subdivide only the target. Its outer wish stays with the slot in its parent.
+/// Subdivide only the target. New panels start at their natural size while
+/// duplicates share the old slot equally. Its outer wish stays with the parent.
 fn split(
     node: &mut Node,
     name: &str,
     side: Side,
     window: bool,
+    duplicate: bool,
     area: Area,
     lengths: Vec<f32>,
 ) -> Result<(), Refusal> {
@@ -267,7 +333,13 @@ fn split(
     let mut demand = [old[0].max(new[0]), old[1].max(new[1])];
     demand[d] = old[d] + new[d] + area.gap;
     fits(demand, area.size)?;
-    let desired = if window { extent / 3. } else { room / 2. };
+    let preferred = kind_of(name)
+        .filter(|_| !duplicate)
+        .and_then(|kind| need(kind).preferred[d]);
+    let desired = preferred.map_or_else(
+        || if window { extent / 3. } else { room / 2. },
+        |px| px.min(room / 2.),
+    );
     let size = desired.max(new[d]).min(room - old[d]);
     if matches!(node,Node::Split{axis:own,..} if *own==axis) {
         extend(node, fresh, before, size, area, lengths);
@@ -276,7 +348,7 @@ fn split(
     let fixed_px = fold::take_fixed(node);
     let mut original = std::mem::take(node);
     if let Node::Panel { fixed_px, name, .. } = &mut original {
-        *fixed_px = kind_of(name).and_then(|k| need(k).preferred[d]);
+        *fixed_px = strip_extent(name, d);
     }
     let (a, b) = if locked(&original, d) {
         (Some(0.), None)
@@ -313,12 +385,17 @@ pub(super) struct Names<'a> {
 }
 
 impl EditView {
+    /// Hidden and detached instances count against the same dock limit as visible ones.
+    pub(super) fn check_space(&self, detached: &[String]) -> Result<(), Refusal> {
+        let taken = self.panel_names();
+        if taken.len() + detached.iter().filter(|p| !taken.contains(p)).count() >= MAX_BLOCKS {
+            return Err(Refusal::Limit);
+        }
+        Ok(())
+    }
+
     /// Resolve a source and reserve every hidden name before issuing a new one.
-    fn source(
-        &mut self,
-        source: &Source,
-        names: &Names<'_>,
-    ) -> Result<(BlockKind, String), Refusal> {
+    fn source(&mut self, source: &Source, names: &Names<'_>) -> Result<String, Refusal> {
         let (kind, origin) = match source {
             Source::New(k) | Source::Library(k, _) => (*k, None),
             Source::Existing(p) | Source::Copy(p) => {
@@ -330,14 +407,11 @@ impl EditView {
             }
         };
         if let Source::Existing(p) = source {
-            return Ok((kind, p.clone()));
+            return Ok(p.clone());
         }
         let book_style = origin.and_then(|dock| dock.exchange_books);
+        self.check_space(names.detached)?;
         let taken = self.panel_names();
-        if taken.len() + names.detached.iter().filter(|p| !taken.contains(p)).count() >= MAX_BLOCKS
-        {
-            return Err(Refusal::Limit);
-        }
         let name = issue(kind, names.seed, &|p| {
             names.reserved.contains(p) || taken.iter().chain(names.detached).any(|s| s == p)
         });
@@ -364,7 +438,7 @@ impl EditView {
                     .insert(name.clone(), copy_entry(entry, &name));
             }
         }
-        Ok((kind, name))
+        Ok(name)
     }
 
     /// Take out a moving name, resolve surviving anchors, then allocate exactly once for the result.
@@ -376,9 +450,22 @@ impl EditView {
         layout: Layout<'_>,
         names: &Names<'_>,
     ) -> Result<String, Refusal> {
+        let name = self.source(source, names)?;
+        self.place_issued(dock, name, Some(source), target, layout)
+    }
+
+    /// A button panel arrives with the name already reserved by the same placement step.
+    /// Reuse the ordinary allocator, including its tab fallback when no split will fit.
+    pub(super) fn place_issued(
+        &mut self,
+        dock: DockId,
+        name: String,
+        source: Option<&Source>,
+        target: Option<&Target>,
+        layout: Layout<'_>,
+    ) -> Result<String, Refusal> {
         let area = layout.area;
-        let (kind, name) = self.source(source, names)?;
-        let moving = matches!(source, Source::Existing(_)).then_some(&name);
+        let moving = matches!(source, Some(Source::Existing(_))).then_some(&name);
         if let Some(p) = moving {
             let origin = self.owner_of(p).ok_or(Refusal::UnknownBlock)?;
             if origin != dock {
@@ -396,7 +483,11 @@ impl EditView {
         let target = match target {
             Some(t) => t,
             None => {
-                picked = automatic(root, source, layout, kind)?;
+                let copy_from = match source {
+                    Some(Source::Copy(from)) => Some(from.as_str()),
+                    _ => None,
+                };
+                picked = automatic(root, copy_from, layout, &name)?;
                 &picked
             }
         };
@@ -411,11 +502,30 @@ impl EditView {
             fold::enclosing(root, &anchors)
         };
         let slots = layout.slots(root);
-        let rect = slots
+        let mut rect = slots
             .iter()
             .find(|s| s.path == path)
             .ok_or(Refusal::Invalid)?
             .rect;
+        // Only a new card asks for more width. A move, a copy and a resize
+        // retain their existing placement rules. The split still caps it at half.
+        let initial_width = match (source, target) {
+            (
+                Some(Source::New(kind) | Source::Library(kind, _)),
+                Target::Edge {
+                    side: Side::Left | Side::Right,
+                    ..
+                },
+            ) if kind.is_own() => need(*kind).preferred[0],
+            _ => None,
+        };
+        if let Some(width) = initial_width {
+            let neighbor = fold::at(root, &path).ok_or(Refusal::Invalid)?;
+            let missing = minimum(neighbor, area.gap)[0] + area.gap + width - rect[2];
+            if missing > 0. {
+                rect[2] += widen(root, &path, &slots, area.gap, missing)?;
+            }
+        }
         let node = fold::at_mut(root, &path).ok_or(Refusal::Invalid)?;
         match target {
             Target::Only if matches!(node, Node::Empty) => *node = fold::panel(&name, None),
@@ -431,6 +541,7 @@ impl EditView {
                     &name,
                     *side,
                     matches!(target, Target::Window { .. }),
+                    matches!(source, Some(Source::Copy(_))),
                     Area {
                         size: [rect[2], rect[3]],
                         ..area

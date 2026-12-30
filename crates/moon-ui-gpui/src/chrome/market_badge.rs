@@ -34,7 +34,7 @@ use moon_core::feed::ConnStatus;
 use moon_core::session::{CoreId, SessionManager};
 use moon_core::venue::market::{CoreMarket, Deployer, SpotBook};
 
-use crate::shell::Shell;
+use crate::shell::header::Place;
 use crate::{Backend, design};
 
 /// The caption of a book: MoonBot's `crypto` for the main perp book, whose wire name is empty, the
@@ -136,14 +136,31 @@ pub(crate) fn picker_available(core: Option<CoreId>, backend: &Entity<Backend>, 
     core.is_some_and(|core| picker(core, &backend.read(cx).session).is_some())
 }
 
+/// Keep the shelf, measurement and the rendered badge on the same book and base data.
+pub(super) fn caption(core: CoreId, session: &SessionManager) -> Option<String> {
+    badge_text(
+        session.core_market(core).map(book_label),
+        session.core_base(core),
+    )
+}
+
+/// Width of a relocated badge. The static MoonTag and the interactive pill have different chrome.
+pub(super) fn width(core: Option<CoreId>, b: &Backend, cx: &App) -> Option<f32> {
+    let core = core?;
+    let session = &b.session;
+    let text = caption(core, session)?;
+    Some(if picker(core, session).is_some() {
+        picker_width(&text, cx)
+    } else {
+        design::tag_width(cx, &text)
+    })
+}
+
 /// Passive face for measuring the market without building or opening a menu.
 pub(super) fn badge_face(core: Option<CoreId>, backend: &Backend, cx: &App) -> Option<AnyElement> {
     let core = core?;
     let session = &backend.session;
-    let text = badge_text(
-        session.core_market(core).map(book_label),
-        session.core_base(core),
-    )?;
+    let text = caption(core, session)?;
     Some(if picker(core, session).is_some() {
         div()
             .flex_none()
@@ -168,7 +185,7 @@ fn picker_width(text: &str, cx: &App) -> f32 {
 /// Args:
 ///     core: The active trade core, `None` in the Auto Overview, which names no single core.
 ///     backend: Shared terminal state.
-///     shell: Shell that owns the picker's open state.
+///     shell: Placement that owns the picker's open state.
 ///     open: Whether the badge's picker, currency or deployer, is open.
 ///     p: Active palette for the picker's label.
 ///     cx: Application context.
@@ -178,7 +195,7 @@ fn picker_width(text: &str, cx: &App) -> f32 {
 pub(crate) fn market_badge(
     core: Option<CoreId>,
     backend: &Entity<Backend>,
-    shell: Entity<Shell>,
+    shell: Place,
     open: bool,
     p: moon_ui::MoonPalette,
     cx: &App,
@@ -186,7 +203,7 @@ pub(crate) fn market_badge(
     let core = core?;
     let session = &backend.read(cx).session;
     let base = session.core_base(core);
-    let text = badge_text(session.core_market(core).map(book_label), base)?;
+    let text = caption(core, session)?;
     let Some(picker) = picker(core, session) else {
         return Some(
             div()
@@ -256,6 +273,19 @@ pub(crate) fn market_badge(
                 )
                 .render(),
         );
+    if shell.disabled() {
+        return Some(
+            div()
+                .id("header-market")
+                .flex_none()
+                .opacity(0.5)
+                .tooltip(crate::panels::common::text_tooltip(
+                    t!("toolbar.edit_in_group").to_string(),
+                ))
+                .child(pill)
+                .into_any_element(),
+        );
+    }
     Some(
         div()
             .id("header-market")
@@ -267,7 +297,7 @@ pub(crate) fn market_badge(
                     .fit_content()
                     .open(open)
                     .on_open_change(move |open, _, cx| {
-                        shell.update(cx, |shell, cx| shell.set_header_market_open(open, cx));
+                        shell.update(open, cx, |shell, cx| shell.set_header_market_open(open, cx));
                     })
                     .trigger(pill)
                     .content(
@@ -292,14 +322,14 @@ pub(crate) fn market_badge(
 ///     core: Core the picker belongs to.
 ///     core_name: The core's display name, for the question.
 ///     backend: Shared terminal state.
-///     shell: Shell that owns the picker's open state.
+///     shell: Placement that owns the picker's open state.
 fn currency_items(
     choices: &[String],
     base: Option<&str>,
     core: CoreId,
     core_name: &str,
     backend: &Entity<Backend>,
-    shell: &Entity<Shell>,
+    shell: &Place,
 ) -> Vec<MoonMenuItem> {
     choices
         .iter()
@@ -313,7 +343,9 @@ fn currency_items(
             MoonMenuItem::with_key(format!("header-market-{currency}"), currency.clone())
                 .checked(current)
                 .on_click(move |_, window, app| {
-                    shell.update(app, |shell, cx| shell.set_header_market_open(false, cx));
+                    shell.update(false, app, |shell, cx| {
+                        shell.set_header_market_open(false, cx)
+                    });
                     if !current {
                         confirm_switch(
                             backend.clone(),
@@ -340,7 +372,7 @@ fn currency_items(
 ///     core: Core the picker belongs to.
 ///     core_name: The core's display name, for the question.
 ///     backend: Shared terminal state.
-///     shell: Shell that owns the picker's open state.
+///     shell: Placement that owns the picker's open state.
 fn deployer_items(
     deployers: &[Deployer],
     market: Option<&CoreMarket>,
@@ -348,7 +380,7 @@ fn deployer_items(
     core: CoreId,
     core_name: &str,
     backend: &Entity<Backend>,
-    shell: &Entity<Shell>,
+    shell: &Place,
 ) -> Vec<MoonMenuItem> {
     deployers
         .iter()
@@ -367,7 +399,9 @@ fn deployer_items(
             MoonMenuItem::with_key(format!("header-market-dex-{}", deployer.name), label)
                 .checked(current)
                 .on_click(move |_, window, app| {
-                    shell.update(app, |shell, cx| shell.set_header_market_open(false, cx));
+                    shell.update(false, app, |shell, cx| {
+                        shell.set_header_market_open(false, cx)
+                    });
                     if !current {
                         confirm_dex_switch(backend.clone(), request.clone(), window, app);
                     }

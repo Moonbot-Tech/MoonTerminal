@@ -51,6 +51,7 @@
 //!    and its renderer wraps it in `LiteView::mark_target` with that variant, or in [`mark`] where
 //!    no `LiteView` is resolved.
 
+mod paint;
 mod steps;
 mod view;
 
@@ -62,6 +63,7 @@ use gpui::*;
 use moon_core::config::tour::TourCfg;
 use moon_ui::Root;
 
+use paint::Painted;
 use steps::{Tour, TourStep};
 
 use crate::Backend;
@@ -73,7 +75,7 @@ use crate::connect_wizard::WizardOrigin;
 pub(crate) enum TourTarget {
     /// A control of the Lite registry, framed through `LiteView::mark`.
     Lite(LiteControl),
-    /// The preset selector stays available even when Lite hides the mode selector.
+    /// The preset selector is pinned beside the workspace mode selector.
     Presets,
     /// The toolbar's stop loss: its switch and its value. Not in the registry: Lite never hides it.
     StopLoss,
@@ -123,8 +125,8 @@ pub(crate) struct TourHold {
     /// When the step opened, for the flash's blink; `None` for a ring that is lit from the start.
     /// The Screener's is: a blink would redraw its whole table ten times a second.
     since: Option<Instant>,
-    /// Where the control was last painted, written by [`frame`] and read by the popup.
-    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The controls published together by the owning window's last paint.
+    painted: Rc<Painted>,
 }
 
 /// Which way the operator is walking, for skipping a step that has nothing to point at.
@@ -151,6 +153,8 @@ struct Active {
     /// Where this step's control was painted; a fresh cell per step, so a frame drawn for the
     /// previous step can never answer for this one.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Recorded only while this tour is running, across the host's actual mounted controls.
+    painted: Rc<Painted>,
     /// Whether the presence check of this step is queued already.
     probed: Rc<Cell<bool>>,
     /// Watch on the window's MoonUI Root: a dialog or a sheet empties Root's overlay slot, and the
@@ -177,38 +181,35 @@ pub(crate) fn hold_in(window: AnyWindowHandle, cx: &App) -> Option<TourHold> {
     Some(TourHold {
         target: active.tour.steps().get(active.step)?.target,
         since: (active.tour == Tour::Newcomer).then_some(active.since),
-        bounds: active.bounds.clone(),
+        painted: active.painted.clone(),
     })
 }
 
-/// Frame the control the open step points at, and record where it was painted.
-///
-/// The ring is the Lite flash ring, laid over the control so nothing moves: blinking for the length
-/// of the flash, then lit. A changed position asks for one more frame of the view that drew it, and
-/// that repaint reaches MoonUI's Root, which re-anchors the popup.
-pub(crate) fn frame(hold: &TourHold, el: impl IntoElement, cx: &App) -> AnyElement {
-    let lit = hold.since.is_none_or(|since| {
-        let elapsed = since.elapsed();
-        elapsed >= crate::pulse::FLASH || lite::blink_lit(elapsed)
-    });
-    let sink = hold.bounds.clone();
-    div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .on_children_prepainted(move |children, window, _| {
-            let Some(&painted) = children.first() else {
-                return;
-            };
-            if sink.get() != Some(painted) {
-                sink.set(Some(painted));
-                window.request_animation_frame();
-            }
-        })
-        .child(el)
-        .child(lite::ring(lit, cx))
-        .into_any_element()
+/// Measure every mounted face for navigation, and frame only the active target.
+/// The absolute ring never changes the space the control can occupy.
+pub(crate) fn frame(
+    hold: &TourHold,
+    target: TourTarget,
+    el: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    let child = if hold.target == target {
+        let lit = hold.since.is_none_or(|since| {
+            let elapsed = since.elapsed();
+            elapsed >= crate::pulse::FLASH || lite::blink_lit(elapsed)
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(el)
+            .child(lite::ring(lit, cx))
+            .into_any_element()
+    } else {
+        el.into_any_element()
+    };
+    hold.observe(target, child)
 }
 
 /// `el` framed when the open step of this window points at `target`, untouched otherwise: what
@@ -219,8 +220,8 @@ pub(crate) fn mark(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    match hold_in(window.window_handle(), cx).filter(|hold| hold.target == target) {
-        Some(hold) => frame(&hold, el, cx),
+    match hold_in(window.window_handle(), cx) {
+        Some(hold) => frame(&hold, target, el, cx),
         None => el.into_any_element(),
     }
 }
@@ -305,13 +306,17 @@ fn starts_after_wizard(origin: WizardOrigin, stored: Option<&TourCfg>) -> bool {
     origin == WizardOrigin::Startup && moon_core::config::tour::auto_start(stored)
 }
 
-/// Count and navigation use the same stored visibility even while the tour highlights a control.
-fn visible(target: TourTarget, stored: Option<&moon_core::config::LiteCfg>) -> bool {
+/// Count and navigation use the same placements even while a reveal highlights another control.
+fn visible(
+    target: TourTarget,
+    stored: Option<&crate::backend::bars::BarLayout>,
+    painted: Option<&Painted>,
+) -> bool {
+    if painted.is_some_and(|faces| !faces.contains(target)) {
+        return false;
+    }
     match target {
-        TourTarget::Lite(LiteControl::SellButtons) => {
-            !stored.is_some_and(|cfg| cfg.on && cfg.sell_buttons() == 0)
-        }
-        TourTarget::Lite(control) => !lite::stored_hides(stored, control),
+        TourTarget::Lite(control) => stored.is_none_or(|rows| rows.shows(control)),
         _ => true,
     }
 }
@@ -320,12 +325,13 @@ fn visible(target: TourTarget, stored: Option<&moon_core::config::LiteCfg>) -> b
 fn progress(
     steps: &[TourStep],
     step: usize,
-    stored: Option<&moon_core::config::LiteCfg>,
+    stored: Option<&crate::backend::bars::BarLayout>,
+    painted: Option<&Painted>,
 ) -> (usize, usize) {
     let mut ordinal = 0;
     let mut total = 0;
     for (i, item) in steps.iter().enumerate() {
-        if i == step || visible(item.target, stored) {
+        if i == step || visible(item.target, stored, painted) {
             total += 1;
             if i <= step {
                 ordinal += 1;
@@ -340,10 +346,11 @@ fn visible_step(
     steps: &[TourStep],
     mut step: usize,
     mut dir: Dir,
-    stored: Option<&moon_core::config::LiteCfg>,
+    stored: Option<&crate::backend::bars::BarLayout>,
+    painted: Option<&Painted>,
 ) -> Option<(usize, Dir)> {
     loop {
-        if visible(steps.get(step)?.target, stored) {
+        if visible(steps.get(step)?.target, stored, painted) {
             return Some((step, dir));
         }
         (step, dir) = skip(step, dir, steps.len())?;
@@ -365,8 +372,13 @@ fn open_step(
         .group_windows
         .iter()
         .find(|(_, h)| h.window_id() == window.window_handle().window_id())
-        .and_then(|(group, _)| b.layout.lite_for(group));
-    let Some((step, dir)) = visible_step(steps, step, dir, stored) else {
+        .map(|(group, _)| b.bars(group));
+    let painted = cx
+        .try_global::<TourState>()
+        .and_then(|state| state.active.as_ref())
+        .filter(|active| active.tour == tour && active.window == window.window_handle())
+        .map(|active| active.painted.as_ref());
+    let Some((step, dir)) = visible_step(steps, step, dir, stored.as_deref(), painted) else {
         close(window, cx);
         return;
     };
@@ -399,6 +411,7 @@ fn open_step(
         dir,
         since: Instant::now(),
         bounds: Rc::default(),
+        painted: Rc::default(),
         probed: Rc::default(),
         _root_watch: root_watch,
     });
@@ -504,9 +517,14 @@ fn shown(window: &Window, cx: &App) -> Option<Shown> {
         .group_windows
         .iter()
         .find(|(_, handle)| handle.window_id() == active.window.window_id())
-        .and_then(|(group, _)| b.layout.lite_for(group));
+        .map(|(group, _)| b.bars(group));
     Some(Shown {
-        progress: progress(active.tour.steps(), active.step, stored),
+        progress: progress(
+            active.tour.steps(),
+            active.step,
+            stored.as_deref(),
+            Some(&active.painted),
+        ),
         step: active.tour.steps().get(active.step)?,
         bounds: active.bounds.get(),
         probed: active.probed.clone(),
@@ -571,4 +589,4 @@ fn set_disabled(disabled: bool, window: &mut Window, cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

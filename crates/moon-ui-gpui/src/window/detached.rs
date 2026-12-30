@@ -35,6 +35,7 @@ use rust_i18n::t;
 
 use crate::Backend;
 use crate::panels::StubPanel;
+use crate::panels::instance::PanelSubscription as _;
 use crate::panels::registry;
 use crate::persistence::panel_meta::base;
 use moon_core::config::paths;
@@ -275,7 +276,7 @@ pub(crate) fn raise_existing(
 ///
 /// The single expression of the rule stated on [`Backend::detached_panel_windows`]: a window acts
 /// on the panel's behalf — repinning it, saving its geometry — only while it IS the panel's window.
-fn owns_panel(b: &Backend, key: &(String, String), window_id: WindowId) -> bool {
+pub(crate) fn owns_panel(b: &Backend, key: &(String, String), window_id: WindowId) -> bool {
     b.detached_panel_windows
         .get(key)
         .is_some_and(|h| h.window_id() == window_id)
@@ -472,6 +473,27 @@ impl DetachedWindow {
             view: content,
             widths_reset,
         } = build(window, cx);
+        if base(&panel) == "Buttons" {
+            // A live label can change without reopening the panel or switching locale.
+            let key = (group.clone(), panel.clone());
+            let id = window.window_handle().window_id();
+            let mut label = backend
+                .read(cx)
+                .block(&group, &panel)
+                .and_then(|b| b.label.clone());
+            cx.observe(&backend, move |_, backend, cx| {
+                let b = backend.read(cx);
+                let next = b
+                    .block(&key.0, &key.1)
+                    .and_then(|entry| entry.label.as_deref());
+                if label.as_deref() != next && owns_panel(b, &key, id) {
+                    label = next.map(str::to_owned);
+                    crate::window::titles::rewrite(cx);
+                    cx.notify();
+                }
+            })
+            .until_release(cx);
+        }
         // Persist geometry from causal bounds events instead of polling during render or backend pulses.
         cx.observe_window_bounds(window, |this, window, cx| {
             let _stall = crate::diag::stall::span(
@@ -680,7 +702,10 @@ impl Render for DetachedWindow {
         } else {
             format!(
                 "{} · {}",
-                crate::persistence::panel_meta::panel_title(&self.panel),
+                crate::persistence::panel_meta::instance_title(
+                    &self.panel,
+                    self.backend.read(cx).block(&self.group, &self.panel),
+                ),
                 self.group
             )
         };
@@ -881,10 +906,16 @@ pub fn spawn(
     spec.display_uuid =
         crate::window::windowing::display_identity(display_id, app).or(spec.display_uuid);
     let panel_name = spec.panel.clone();
-    let title = move |_: &App| {
+    let group = spec.group.clone();
+    let source = backend.downgrade();
+    let title = move |cx: &App| {
+        let backend = source.upgrade();
+        let entry = backend
+            .as_ref()
+            .and_then(|b| b.read(cx).block(&group, &panel_name));
         format!(
             "{} — MoonTerminal",
-            crate::persistence::panel_meta::panel_title(&panel_name)
+            crate::persistence::panel_meta::instance_title(&panel_name, entry)
         )
     };
     let opts = crate::window::windowing::detached_panel_window_options(
@@ -920,9 +951,15 @@ pub fn spawn(
     // reads as "every live detached window" while quietly missing the ones nobody remembered. The
     // entry is cleared either by this window's own `on_release` or by a deliberate teardown, which
     // removes it first precisely to keep that release silent.
+    let buttons = base(&key.1) == "Buttons";
     record.update(app, |b, _| {
         b.detached_panel_windows.insert(key, handle);
     });
+    if buttons {
+        // GPUI draws once inside open_window, before a button can verify its owner above.
+        // Request the first usable frame even when the group has no traffic.
+        handle.update(app, |_, window, _| window.refresh())?;
+    }
     crate::window::titles::track(handle.into(), owner.is_some(), title, app);
     Ok(handle)
 }

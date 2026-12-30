@@ -16,6 +16,7 @@ mod commands;
 mod destinations;
 mod failures;
 mod refusals;
+pub(in crate::shell) mod rows;
 
 const GROUP: &str = "UNIT_01";
 const A_MARKET: &str = "XALPHAUSDT";

@@ -479,12 +479,8 @@ pub(crate) fn render<V: 'static>(
     )
 }
 
-/// Renders the panel under the toolbar button that opened it, for the tool's own defaults.
-///
-/// Positioned by its trigger rather than by the window: it hangs from a button in the tab strip,
-/// which never moves out from under it. The height is a fixed cap and the content scrolls inside
-/// it, which is what keeps a ratio scale's eleven switches reachable in a short window.
-/// `authority` is explicit even though the toolbar currently supplies `Unscoped` tool defaults.
+/// Scroll the same default rows inside the toolbar's MoonPopover. The popover owns the
+/// surface and hit testing. The height cap keeps every switch reachable in a short window.
 pub(crate) fn render_tool_defaults<V: 'static>(
     backend: &Entity<Backend>,
     tool: FigureTool,
@@ -500,12 +496,9 @@ pub(crate) fn render_tool_defaults<V: 'static>(
         cx,
     )?;
     Some(
-        shell("figstyle-tool-panel", cx)
-            .top_full()
-            .left_0()
-            .mt(design::ui_px(cx, 4.0))
-            // Grow with font size; otherwise labels and values wrap at +6.
-            .w(design::font_w_px(cx, 232.0))
+        div()
+            .id("figstyle-tool-panel")
+            .text_size(design::t_body(cx))
             .max_h(design::ui_px(cx, 420.0))
             .overflow_y_scroll()
             .child(content)

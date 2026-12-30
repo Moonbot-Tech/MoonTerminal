@@ -1,4 +1,4 @@
-//! Each window owns its Lite edits and hidden-control shortcut policy.
+//! Window-local shortcut policy and selection limits over the effective button rows.
 //! Changes wake chrome through [`crate::chrome::lite::LiteBus`].
 //!
 //! # Why the selection is bounded on a tick as well
@@ -16,82 +16,117 @@
 //! changed, and orders already went out with it, so Full shows the selection in force rather than
 //! restoring the one Lite displaced.
 
-use moon_core::config::lite::{self, bound_trade_selection};
-use moon_core::config::{GroupConfig, GroupTradeSettings, KeySlot, LiteCfg, WindowLayout};
+use moon_core::config::lite::bound_trade_selection;
+use moon_core::config::presets::sections::bars::{self, BarId, RowState, controls};
+use moon_core::config::{GroupConfig, GroupTradeSettings};
 
+use super::bars::{BarLayout, BarSource, TradeSlots};
 use crate::Backend;
-use crate::chrome::lite::{LiteControl, stored_hides};
 use crate::hotkeys::HotkeyAction;
 use crate::shell::own_button::VisibleSlots;
+use std::rc::Rc;
 
-impl Backend {
-    /// Resolve this group's stored section or the legacy terminal-wide choice.
-    pub(crate) fn lite_cfg(&self, group: &str) -> LiteCfg {
-        lite::resolve(self.layout.lite_for(group))
+impl BarSource<'_> {
+    /// Only explicit rows can assign slots or drawing actions to a disabled chart strip.
+    fn restricted(&self, group: &str) -> Option<(Rc<BarLayout>, bool)> {
+        if !self.layout.lite_silences(group) {
+            return None;
+        }
+        let rows = self.bars(group);
+        if !rows.effective.stored && !self.layout.lite_for(group).is_some_and(|cfg| cfg.on) {
+            return None;
+        }
+        let chart = !rows.effective.stored || self.chart_enabled(group);
+        Some((rows, chart))
     }
 
-    /// Only a silencing preset consumes a hidden action. Slot limits use the exact
-    /// counts used by the toolbar, independently of temporary control reveals.
-    pub(crate) fn hotkey_silenced(
-        layout: &WindowLayout,
-        group: &str,
-        action: HotkeyAction,
-    ) -> bool {
-        if !layout.lite_silences(group) {
-            return false;
-        }
-        let stored = layout.lite_for(group);
-        match action {
+    /// Unrestricted layouts admit every slot even when only a short strip fits.
+    fn trade_slots(&self, group: &str, own: &VisibleSlots) -> TradeSlots {
+        let Some((rows, chart)) = self.restricted(group) else {
+            return TradeSlots::ALL;
+        };
+        let blocks = own.for_group(
+            group,
+            super::workspace_scope::group_mode(self.layout, group),
+        );
+        rows.trade_slots(blocks, &self.presets.library, chart)
+    }
+
+    /// Local strategies cannot be assigned to portable buttons.
+    fn silenced(&self, group: &str, action: HotkeyAction, own: &VisibleSlots) -> bool {
+        let key = match action {
             HotkeyAction::OrderSize(i) => {
-                stored.is_some_and(|cfg| cfg.on && i >= cfg.size_buttons())
+                return self.trade_slots(group, own).sizes.get(i) != Some(&true);
             }
             HotkeyAction::SellPreset(i) => {
-                stored.is_some_and(|cfg| cfg.on && i >= cfg.sell_buttons())
+                return self.trade_slots(group, own).sells.get(i) != Some(&true);
             }
-            HotkeyAction::ManualStrategy(_) => stored_hides(stored, LiteControl::ManualStrategy),
+            HotkeyAction::ManualStrategy(_) => controls::STRATEGY,
             HotkeyAction::FigTool(_) | HotkeyAction::SwitchFigure | HotkeyAction::SellsToRect => {
-                stored_hides(stored, LiteControl::ChartFigTools)
+                controls::FIGURES
             }
-            _ => false,
+            _ => return false,
+        };
+        self.restricted(group)
+            .is_some_and(|(rows, chart)| hidden(&rows, chart, key))
+    }
+}
+
+/// A custom drawing button needs to know whether the picker is available even
+/// when the group has opted into hidden shortcuts.
+fn hidden(rows: &BarLayout, chart: bool, key: &str) -> bool {
+    bars::hotkey_silenced(&rows.effective, true, key, 0, &|row| {
+        if !chart && *row == BarId::Chart {
+            RowState::Off
+        } else {
+            RowState::Shown
         }
+    })
+}
+
+impl Backend {
+    /// Keep a visible way to disarm drawing if all copies of the picker are unreachable.
+    pub(crate) fn figure_picker_hidden(&self, group: &str) -> bool {
+        let rows = self.bars(group);
+        let chart = !rows.effective.stored || self.bar_source().chart_enabled(group);
+        hidden(&rows, chart, controls::FIGURES)
     }
 
-    /// Apply one edit to the Lite configuration, persist it and publish it.
-    ///
-    /// Args:
-    ///     group: Window that owns the edited configuration.
-    ///     edit: The change, applied to the configuration in force.
-    ///     cx: Backend context, for the publication and a repaint when a selection had to move.
-    ///
-    /// Returns:
-    ///     Nothing; an edit that changes nothing writes and publishes nothing.
-    pub(crate) fn edit_lite(
-        &mut self,
-        group: &str,
-        edit: impl FnOnce(&mut LiteCfg),
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let mut cfg = self.lite_cfg(group);
-        edit(&mut cfg);
-        if self.layout.lite_for(group) == Some(&cfg) {
-            return;
-        }
-        self.layout.lite_by_group.insert(group.to_owned(), cfg);
-        self.layout_dirty = true;
-        // Bounded BEFORE the publication, so the first frame that draws fewer buttons already draws
-        // the selection that the next order will use.
-        if self.bound_lite_selection() {
-            self.mark_backend_dirty(cx);
-        }
-        crate::chrome::lite::publish_change(cx);
+    /// Snapshot the actual grants in the toolbar comparison key, including peer edits.
+    pub(crate) fn trade_slots(&self, group: &str) -> TradeSlots {
+        self.bar_source().trade_slots(group, &self.own_button_slots)
     }
 
-    /// Limit both live and Settings selections according to each owner's visible slots.
+    /// Resolve a live keyboard shortcut against the same rows as the coordination tick.
+    pub(crate) fn hotkey_silenced(&self, group: &str, action: HotkeyAction) -> bool {
+        self.bar_source()
+            .silenced(group, action, &self.own_button_slots)
+    }
+
+    /// Check all groups when an external update may have replaced either configuration.
     pub(crate) fn bound_lite_selection(&mut self) -> bool {
+        self.bound_groups(None)
+    }
+
+    /// Other AUTO groups may still be receiving their local settings during a switch.
+    pub(crate) fn bound_bar_selection(&mut self, group: &str) -> bool {
+        self.bound_groups(Some(group))
+    }
+
+    /// Bound both live and Settings-preview selections, never the editor's draft.
+    fn bound_groups(&mut self, group: Option<&str>) -> bool {
+        let source = BarSource {
+            layout: &self.layout,
+            presets: &self.presets,
+            cache: &self.bar_cache,
+            charts: &self.preset_charts,
+            detached: &self.detached_chart_windows,
+        };
         let mut changed = false;
         for config in std::iter::once(&mut self.config).chain(self.preview.as_mut()) {
             changed |= bound_selections(
-                &self.layout,
+                &source,
+                group,
                 &self.own_button_slots,
                 &mut config.groups,
                 config.servers.iter_mut().filter_map(|server| {
@@ -114,7 +149,8 @@ impl Backend {
 /// Wait for the owner's first publication in this mode, then extend each built-in
 /// range only for the exact selection the owner can still see.
 fn bound_selections<'a>(
-    layout: &WindowLayout,
+    source: &BarSource<'_>,
+    owner: Option<&str>,
     own: &VisibleSlots,
     groups: &'a mut [GroupConfig],
     servers: impl Iterator<Item = (&'a str, &'a mut GroupTradeSettings)>,
@@ -125,19 +161,27 @@ fn bound_selections<'a>(
         .map(|group| (group.name.as_str(), &mut group.trade))
         .chain(servers)
     {
-        if layout.lite_silences(group)
-            && let Some((mut sizes, mut sells)) = lite::lite_limits(layout.lite_for(group))
-            && let Some(slots) =
-                own.for_group(group, super::workspace_scope::group_mode(layout, group))
+        if owner.is_none_or(|selected| selected == group)
+            && let Some((rows, chart)) = source.restricted(group)
+            && let Some(slots) = own.for_group(
+                group,
+                super::workspace_scope::group_mode(source.layout, group),
+            )
         {
-            if slots.contains(&KeySlot::OrderSize(trade.order_size_sel)) {
-                sizes = sizes.max(trade.order_size_sel + 1);
+            let (mut sizes, mut sells) = rows.slot_counts(chart);
+            let selected = trade.order_size_sel;
+            let fixed = trade.exit.fixed_sell_slot.unwrap_or_default();
+            if selected < sizes && fixed <= sells {
+                continue;
             }
-            if let Some(slot) = trade.exit.fixed_sell_slot
-                && slot > 0
-                && slots.contains(&KeySlot::SellPreset(slot - 1))
-            {
-                sells = sells.max(slot);
+            // Only extend the limit for the exact selection. A refused B4 returns to
+            // the last built-in size even when B5 is granted by another command.
+            let allowed = rows.trade_slots(Some(slots), &source.presets.library, chart);
+            if allowed.sizes.get(selected) == Some(&true) {
+                sizes = sizes.max(selected + 1);
+            }
+            if fixed > sells && allowed.sells.get(fixed - 1) == Some(&true) {
+                sells = fixed;
             }
             changed |= bound_trade_selection(trade, sizes, sells);
         }

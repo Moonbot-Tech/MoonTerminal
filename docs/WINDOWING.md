@@ -103,10 +103,12 @@ sizes, and tab order, and `shares` keeps a sized slot's fraction of its parent b
 Panel payload, group IDs, zoom, and `Rc` identities never cross windows; active tabs cross only when
 an Auto preset is applied, which activates its tabs in every open Auto window. Each Shell
 applies the topology to its own live panels and fits the sizes to its own window; Backend revisions
-propagate user topology edits to other Auto windows without feedback. `ChartTabs` is drag-pinned
-and stays first in its tab strip and in horizontal splits; a panel may still be split above it.
-Other operational panels may be reordered, split, and resized. Detaching an ordinary panel or chart tab is rejected before window
-creation or persistence changes.
+propagate user topology edits to other Auto windows without feedback. In an unmarked Auto layout,
+`ChartTabs` stays first in its tab strip and horizontal splits. A panel may still be split above it.
+Other operational panels may be reordered, split and resized. An unmarked layout rejects detaching
+before creating a window or saving state. An editor-marked layout allows the owner to detach
+panels and Add or Custom chart tabs. Main stays attached. A standby window cannot create a
+second copy of the owner's desktop.
 
 Classic keeps a separate local `DockNamedLayout` containing stable-name topology plus active-tab,
 zoom, and split-size metadata. It does not hold opaque panel `Rc` identities; ordinary exact
@@ -156,11 +158,10 @@ its exact live handle, then notifies Shell so Auto can restore the tab without a
 Classic return, temporary instances are removed and detached windows respawn from their original
 specs after a real timer yield and renewed mode/ownership/shutdown checks.
 
-Closing an Auto dock panel returns it to its home place (the `ChartTabs` strip, or the lower slot
-for `Orders`) instead of removing it; the docked operational surfaces other than the pinned
-`ChartTabs` can be reordered, split and resized. Existing detached chart windows remain open, but Auto cannot create new ones. `docks.json` and `detached.json` remain the
-Classic layout authorities and Auto events never change the layout they hold; the Orders column
-order set in Auto is saved into `docks.json`.
+In an unmarked Auto layout, closing a dock panel returns it to its home place (the `ChartTabs`
+strip or the lower slot for `Orders`). Existing detached chart windows remain open. New Auto
+detachments require the editor mark and belong to the preset. Classic keeps its layout in
+`docks.json` and `detached.json`. The Orders column order set in Auto is saved into `docks.json`.
 
 An existing detached chart may stay on another monitor as context, but every one of its
 trading actions and every go-to-Main re-checks the group's current rail-scope. The old core's

@@ -523,19 +523,21 @@ impl SectionCodec for BlocksCodec {
         .then(super::default_value::<BlocksSection>)
     }
 
-    /// Navigation alone also requires an instance-aware reader.
+    /// Even a partial capture carrying only a panel caption or tab choice needs its reader.
     fn format(&self, v: &Value) -> u32 {
-        let Ok(section) = BlocksSection::deserialize(v) else {
+        let Ok(s) = BlocksSection::deserialize(v) else {
             return 2;
         };
-        if section.uses_library() {
+        if s.uses_library() {
             crate::config::presets::format::OWN_FORMAT
-        } else if section.shown.is_empty()
-            && section
-                .entries
-                .values()
-                .all(|e| *e == BlockEntry::default())
+        } else if s
+            .entries
+            .keys()
+            .chain(&s.shown)
+            .any(|name| super::bars::panel_name(name))
         {
+            super::bars::FORMAT
+        } else if s.shown.is_empty() && s.entries.values().all(|e| *e == BlockEntry::default()) {
             1
         } else {
             2

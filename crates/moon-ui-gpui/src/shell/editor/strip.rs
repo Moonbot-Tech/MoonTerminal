@@ -3,7 +3,7 @@
 use gpui::{prelude::FluentBuilder, *};
 use moon_core::config::{
     Language,
-    presets::{PresetMode, edit::Refusal, library::LibraryIssue, user::NameCheck},
+    presets::{PresetMode, edit::Refusal, library::LibraryIssue, sections::bars, user::NameCheck},
 };
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonInput, MoonInputEvent, MoonInputState, MoonPalette,
@@ -231,9 +231,26 @@ impl Action {
     }
 }
 
+/// The carried button and the inspector use the same checked placement operations.
+fn bar_refusal(reason: bars::Refusal) -> String {
+    match reason {
+        bars::Refusal::PlacementLimit => {
+            t!("editor.placement_limit", limit = bars::MAX_PLACEMENTS).to_string()
+        }
+        bars::Refusal::AlwaysVisible | bars::Refusal::Pinned => {
+            t!("editor.buttons.required").to_string()
+        }
+        bars::Refusal::HeaderOrTradingOnly => t!("editor.buttons.rows_only").to_string(),
+        bars::Refusal::PanelLimit => t!("editor.limit").to_string(),
+        bars::Refusal::SamePlace => String::new(),
+        _ => t!("presets.blocked").to_string(),
+    }
+}
+
 /// Include both sides of a failed fit so users can choose a different target.
 pub(super) fn refusal(reason: Refusal) -> String {
     match reason {
+        Refusal::Bars(reason) => bar_refusal(reason),
         Refusal::NoRoom {
             need: [w, h],
             have: [a, b],

@@ -3,13 +3,17 @@
 
 use gpui::{prelude::FluentBuilder, *};
 use moon_core::config::presets::{
+    edit::bars::Source,
     ids::BlockKind,
     library::{Button, LibraryId, OwnBlock, Tile},
 };
 use moon_ui::{MoonButton, MoonPalette, MoonSelectableCard, h_flex, v_flex};
 use rust_i18n::t;
 
-use super::super::{Editor, Screen, drag};
+use super::{
+    super::{Screen, drag},
+    look,
+};
 use crate::{
     design,
     panels::{common::LiveTip, own_button_block, tile},
@@ -18,12 +22,18 @@ use crate::{
 };
 
 /// Never use a filtered row index as authority for a keyboard placement.
-type Address = (BlockKind, Option<LibraryId>);
+#[derive(Clone, PartialEq, Eq)]
+enum Address {
+    Card(BlockKind, Option<LibraryId>),
+    Restore(Source),
+    Look(look::Choice),
+    Choose(moon_core::config::presets::sections::bars::PlaceId),
+}
 
 /// The editor owns Tab while the trading keyboard is locked. The focused card
 /// follows its identity across paints and only mounted choices can receive Enter.
 pub(super) struct Navigation {
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     selected: Option<Address>,
     choices: std::cell::RefCell<Vec<(Address, ScrollAnchor)>>,
 }
@@ -36,6 +46,17 @@ impl Navigation {
             selected: None,
             choices: Default::default(),
         }
+    }
+
+    /// Shelf entries share keyboard navigation with the library in visual order.
+    pub(super) fn button(&self, source: &Source, spare: bool, anchor: ScrollAnchor) -> bool {
+        let address = match source {
+            Source::Move(id) if !spare => Address::Choose(id.clone()),
+            _ => Address::Restore(source.clone()),
+        };
+        let selected = self.selected.as_ref() == Some(&address);
+        self.choices.borrow_mut().push((address, anchor));
+        selected
     }
 
     /// A filter change can drop the selected card without changing the draft.
@@ -51,6 +72,51 @@ impl Navigation {
 }
 
 impl super::Pane {
+    /// Keep a keyboard outline out of the measured control. The pane owns Tab because
+    /// the trading key interceptor never forwards workspace shortcuts while editing.
+    pub(super) fn look_target(
+        &self,
+        choice: look::Choice,
+        control: Div,
+        p: MoonPalette,
+    ) -> Stateful<Div> {
+        let address = Address::Look(choice);
+        let selected = self.cards.selected.as_ref() == Some(&address);
+        let anchor = ScrollAnchor::for_handle(self.look.scroll.clone());
+        let mut choices = self.cards.choices.borrow_mut();
+        let index = choices.len();
+        choices.push((address, anchor.clone()));
+        control
+            .id(("editor-look-target", index))
+            .relative()
+            .anchor_scroll(Some(anchor))
+            .when(selected, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(6.))
+                        .track_focus(&self.cards.focus)
+                        .focus_visible(move |style| style.border_2().border_color(rgb(p.accent))),
+                )
+            })
+    }
+
+    /// Arrow keys can only move the slider while its focus belongs to this editor.
+    pub(in crate::shell::editor) fn step_focused(
+        &self,
+        state: &Screen,
+        direction: i8,
+        w: &Window,
+        cx: &mut App,
+    ) {
+        if self.cards.focus.is_focused(w)
+            && self.cards.selected == Some(Address::Look(look::Choice::Scale))
+        {
+            look::key_scale(state, direction, cx);
+        }
+    }
+
     /// Tab and Shift-Tab cycle in display order, revealing the destination in a long list.
     pub(in crate::shell::editor) fn move_card_focus(
         &mut self,
@@ -66,15 +132,16 @@ impl super::Pane {
         let previous = self
             .cards
             .selected
+            .as_ref()
             .filter(|_| self.cards.focus.is_focused(w))
-            .and_then(|current| choices.iter().position(|(key, _)| *key == current));
+            .and_then(|current| choices.iter().position(|(key, _)| key == current));
         let index = if back {
             previous.unwrap_or(0).checked_sub(1).unwrap_or(n - 1)
         } else {
             previous.map_or(0, |i| (i + 1) % n)
         };
         let (key, anchor) = &choices[index];
-        self.cards.selected = Some(*key);
+        self.cards.selected = Some(key.clone());
         w.focus(&self.cards.focus, cx);
         anchor.scroll_to(w, cx);
         cx.notify();
@@ -83,11 +150,11 @@ impl super::Pane {
     /// Keep the same admission and selection path as a short pointer press.
     pub(in crate::shell::editor) fn place_focused(
         &self,
-        editor: &Entity<Editor>,
+        state: &Screen,
         w: &mut Window,
         cx: &mut App,
     ) {
-        let Some(address) = self.cards.selected else {
+        let Some(address) = &self.cards.selected else {
             return;
         };
         if !self.cards.focus.is_focused(w)
@@ -96,13 +163,24 @@ impl super::Pane {
                 .choices
                 .borrow()
                 .iter()
-                .any(|(key, _)| *key == address)
-            || editor.read(cx).backend.read(cx).presets.library.read_only()
+                .any(|(key, _)| key == address)
         {
             return;
         }
-        w.blur();
-        editor.update(cx, |e, cx| e.place_card(address.0, address.1, cx));
+        if !matches!(address, Address::Look(_)) {
+            w.blur();
+        }
+        let editor = &state.editor;
+        match address {
+            Address::Look(choice) => choice.activate(state, cx),
+            Address::Card(kind, link) => {
+                if !editor.read(cx).backend.read(cx).presets.library.read_only() {
+                    editor.update(cx, |e, cx| e.place_card(*kind, *link, cx));
+                }
+            }
+            Address::Choose(place) => editor.update(cx, |e, cx| e.choose_button(place.clone(), cx)),
+            Address::Restore(source) => state.add_spare(source.clone(), cx),
+        }
     }
 }
 
@@ -231,7 +309,7 @@ impl Card<'_> {
                 pane.cards
                     .choices
                     .borrow_mut()
-                    .push(((kind, link), anchor.clone()));
+                    .push((Address::Card(kind, link), anchor.clone()));
                 d.cursor_grab()
                     .anchor_scroll(Some(anchor))
                     .on_mouse_down(MouseButton::Left, move |ev, w, cx| {
@@ -246,11 +324,14 @@ impl Card<'_> {
                             .border_1()
                             .rounded(px(6.))
                             .border_color(transparent_black())
-                            .when(pane.cards.selected == Some((kind, link)), |d| {
-                                d.track_focus(&pane.cards.focus).focus_visible(move |s| {
-                                    s.border_2().border_color(rgb(p.accent))
-                                })
-                            })
+                            .when(
+                                pane.cards.selected == Some(Address::Card(kind, link)),
+                                |d| {
+                                    d.track_focus(&pane.cards.focus).focus_visible(move |s| {
+                                        s.border_2().border_color(rgb(p.accent))
+                                    })
+                                },
+                            )
                             .hover(move |d| d.border_color(rgb(p.accent))),
                     )
             });

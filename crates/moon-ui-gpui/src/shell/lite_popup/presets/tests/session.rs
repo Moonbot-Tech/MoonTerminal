@@ -68,7 +68,7 @@ fn staged_card_import_preserves_selection_and_explains_the_transfer() {
             t.with_shell(|s, _, c| {
                 let state = &s.backend.read(c).presets;
                 assert_eq!(state.active(GROUP, PresetMode::Manual), before);
-                assert!(s.lite_settings_open);
+                assert!(s.preset_picker_open);
                 assert_eq!(state.users.len(), 1);
                 assert!(state.library.get(foreign).is_none());
                 let local = state.library.entries().next().unwrap();
@@ -106,7 +106,7 @@ fn run(test: &str, check: fn(&mut Terminal)) {
                 b.persist_allowed = true;
             });
             let mut t = Terminal::open(cx, backend, GROUP, [1094., 606.], None);
-            t.act(|shell, w, c| shell.set_lite_settings_open(true, w, c));
+            t.act(|shell, w, c| shell.set_preset_picker_open(true, w, c));
             check(&mut t);
         });
     });
@@ -189,7 +189,7 @@ fn imported_scope_notice_includes_only_affected_tables_and_skips() {
                 }
                 assert!(!text.contains("Assets") && !text.contains("9988"));
                 assert!(text.find("all cores").unwrap() < text.find("unavailable_view").unwrap());
-                assert!(s.lite_settings_open);
+                assert!(s.preset_picker_open);
                 let end = text.find("Report").unwrap() + "Report".len();
                 crate::design::ui_body_text_width(c, &text[..end], 400.)
                     + crate::design::ui_value(c, 22.)
@@ -225,7 +225,7 @@ fn session_regression_import_stays_open_and_reports_mode_and_skips() {
                 )]);
                 let p = user::snapshot("One", PresetMode::Auto, fields).expect("definition");
                 s.register_import(p, Vec::new(), c);
-                assert!(s.lite_settings_open && s.picker.editor.is_none());
+                assert!(s.preset_picker_open && s.picker.editor.is_none());
                 let text = s.picker.notices.info.as_deref().expect("notice");
                 assert!(
                     text.contains("AUTO")
@@ -425,7 +425,7 @@ fn clicking_edit_opens_the_current_preset_without_switching_it() {
                 let state = &s.backend.read(c).presets;
                 assert_eq!(state.active(GROUP, PresetMode::Manual), original);
                 assert!(state.drafts.get(&original, PresetMode::Manual).is_some());
-                assert!(!s.lite_settings_open);
+                assert!(!s.preset_picker_open);
             });
         },
     );
@@ -586,7 +586,7 @@ fn refused_resume_explains_the_order_guard_next_to_the_retry_link() {
                 .unwrap();
             t.settle();
             let hold = t.act(|s, w, c| {
-                assert!(s.editing.take().is_some() && !s.lite_settings_open);
+                assert!(s.editing.take().is_some() && !s.preset_picker_open);
                 gate::end(&s.backend, w, c);
                 s.backend.update(c, |b, bc| {
                     b.presets.drafts.open.remove(GROUP);
@@ -602,7 +602,7 @@ fn refused_resume_explains_the_order_guard_next_to_the_retry_link() {
             let link = v.debug_bounds("preset-resume").expect("retry link");
             assert!(info.bottom() <= link.top());
             t.with_shell(|s, _, _| {
-                assert!(!s.lite_settings_open && s.editing.is_none());
+                assert!(!s.preset_picker_open && s.editing.is_none());
                 assert!(
                     s.picker
                         .notices
@@ -631,7 +631,7 @@ fn picker_reveals_the_active_row_then_the_new_import() {
         ),
         |t| {
             let mode = PresetMode::Manual;
-            t.act(|s, w, c| s.set_lite_settings_open(false, w, c));
+            t.act(|s, w, c| s.set_preset_picker_open(false, w, c));
             let active = t.backend.update(&mut t.cx, |b, _| {
                 for i in 0..24 {
                     let p = user::snapshot(&format!("Row {i:02}"), mode, Sections::new()).unwrap();
@@ -641,7 +641,7 @@ fn picker_reveals_the_active_row_then_the_new_import() {
                 b.presets.group_mut(GROUP).active_manual = id.clone();
                 id
             });
-            t.act(|s, w, c| s.set_lite_settings_open(true, w, c));
+            t.act(|s, w, c| s.set_preset_picker_open(true, w, c));
             let mut v = VisualTestContext::from_window(t.window.into(), &t.cx);
             let shown = |v: &mut VisualTestContext, id: &'static str| {
                 let list = v
@@ -659,6 +659,11 @@ fn picker_reveals_the_active_row_then_the_new_import() {
                 item
             };
             shown(&mut v, "preset-edit");
+            assert!(
+                v.debug_bounds("preset-controls-heading").is_none(),
+                "placement edits belong to the draft, never to the live preset list"
+            );
+            assert!(v.debug_bounds("lite-tour").is_some());
             let preset = user::snapshot("A new row", mode, Sections::new()).unwrap();
             t.act(|s, _, c| s.register_import(preset, Vec::new(), c));
             shown(&mut v, "preset-fresh");
@@ -667,8 +672,8 @@ fn picker_reveals_the_active_row_then_the_new_import() {
                     .read_with(&t.cx, |b, _| b.presets.active(GROUP, mode)),
                 active
             );
-            t.act(|s, w, c| s.set_lite_settings_open(false, w, c));
-            t.act(|s, w, c| s.set_lite_settings_open(true, w, c));
+            t.act(|s, w, c| s.set_preset_picker_open(false, w, c));
+            t.act(|s, w, c| s.set_preset_picker_open(true, w, c));
             assert!(v.debug_bounds("preset-fresh").is_none());
             let edit = shown(&mut v, "preset-edit");
             v.simulate_click(edit.center(), Modifiers::none());
@@ -692,7 +697,7 @@ fn zoomed_picker_edits_the_revealed_personal_row() {
         ),
         |t| {
             let mode = PresetMode::Manual;
-            t.act(|s, w, c| s.set_lite_settings_open(false, w, c));
+            t.act(|s, w, c| s.set_preset_picker_open(false, w, c));
             let active = t.backend.update(&mut t.cx, |b, _| {
                 for i in 0..15 {
                     let row =
@@ -713,7 +718,7 @@ fn zoomed_picker_edits_the_revealed_personal_row() {
                 id
             });
             t.choose(&active);
-            t.act(|s, w, c| s.set_lite_settings_open(true, w, c));
+            t.act(|s, w, c| s.set_preset_picker_open(true, w, c));
             let mut v = VisualTestContext::from_window(t.window.into(), &t.cx);
             let (zoom, viewport) = v.update(|w, cx| {
                 assert_eq!(MoonPalette::active(cx), MoonPalette::OBSIDIAN);
@@ -735,7 +740,7 @@ fn zoomed_picker_edits_the_revealed_personal_row() {
                 let editor = s.editing.as_ref().expect("entered the editor").read(cx);
                 assert_eq!(editor.record.draft.preset().id, active);
                 assert_eq!(editor.record.draft.look().scale(), Some(200));
-                assert!(!s.lite_settings_open);
+                assert!(!s.preset_picker_open);
             });
         },
     );
@@ -770,7 +775,7 @@ fn picker_refusals_are_scoped_to_the_current_gesture() {
                 ));
                 let p = user::snapshot("Later", PresetMode::Manual, Sections::new()).unwrap();
                 s.register_import(p, Vec::new(), c);
-                assert!(s.lite_settings_open && s.backend.read(c).presets.users.len() == 1);
+                assert!(s.preset_picker_open && s.backend.read(c).presets.users.len() == 1);
                 drop(hold);
                 let group = s
                     .backend
@@ -836,7 +841,7 @@ fn notices_expire_independently_and_restore_the_assigned_name() {
             t.cx.executor()
                 .advance_clock(std::time::Duration::from_secs(3));
             t.act(|s, w, c| {
-                s.set_lite_settings_open(true, w, c);
+                s.set_preset_picker_open(true, w, c);
                 s.register_import(p.clone(), Vec::new(), c);
                 assert!(s.picker.notices.undo.is_some() && s.picker.notices.info.is_some());
             });

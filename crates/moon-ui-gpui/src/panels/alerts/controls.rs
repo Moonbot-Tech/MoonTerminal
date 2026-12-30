@@ -15,7 +15,7 @@ use crate::panels::{RadioMark, radio_items};
 const CTRL_H: f32 = 26.0;
 
 impl AlertsPanel {
-    /// Builds the filter row: cores, scope, coin search, and the visible-column menu.
+    /// Build the filter row and reserve the menu's slot while the editor covers it.
     ///
     /// Laid out like the Report toolbar, in the order those panels read left to right — who
     /// (cores), what (scope), which instrument (coin) — so the two panels are not two different
@@ -33,8 +33,14 @@ impl AlertsPanel {
             .items_center()
             .px_2()
             .py_1()
-            .child(self.core_combo(cx))
-            .child(self.scope_combo(cx))
+            .child(crate::shell::editor::corner_control(
+                self.core_combo(cx),
+                cx,
+            ))
+            .child(crate::shell::editor::corner_control(
+                self.scope_combo(cx),
+                cx,
+            ))
             // No caption beside the field; the placeholder carries the word. See the Report's row.
             .child(
                 div()
@@ -52,7 +58,10 @@ impl AlertsPanel {
                     )),
             )
             .child(div().flex_1())
-            .child(self.columns_menu(cx))
+            .child(crate::shell::editor::corner_control(
+                self.columns_menu(cx),
+                cx,
+            ))
     }
 
     /// Build the shared core dropdown from the effective Classic or Auto scope.

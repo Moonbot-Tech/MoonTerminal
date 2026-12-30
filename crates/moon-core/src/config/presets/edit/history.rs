@@ -203,9 +203,10 @@ pub(super) struct Journal {
 /// Validate names independently of whether a detached panel has a known home.
 pub(super) fn check_detached(detached: &[String]) -> Result<(), EditError> {
     if detached.len() > 64
-        || detached.iter().enumerate().any(|(i, n)| {
-            (kind_of(n).is_none() && !bars::panel_name(n)) || detached[..i].contains(n)
-        })
+        || detached
+            .iter()
+            .enumerate()
+            .any(|(i, n)| kind_of(n).is_none() || detached[..i].contains(n))
     {
         return Err(EditError::InvalidDetached);
     }

@@ -1,5 +1,6 @@
 //! Workspace editing owns input independently of the live dock and its stores.
 
+pub(crate) mod buttons;
 mod dividers;
 mod drag;
 mod empty;
@@ -27,8 +28,8 @@ use super::Shell;
 use crate::{Backend, chart_tabs};
 use gpui::{App, Bounds, Pixels, WeakEntity, Window};
 use preview::Previews;
-pub(crate) use scene::chart_strip;
 pub(super) use scene::mount;
+pub(crate) use scene::{chart_strip, coin_row_width, corner_control, drawing_lite};
 
 /// One frame is measured in content pixels, including the eight-pixel drag targets.
 pub(in crate::shell) const GAP: f32 = 8.;
@@ -59,6 +60,7 @@ impl Screen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        editor.read(cx).buttons.bind(&editor);
         cx.subscribe_in(
             &editor,
             window,
@@ -66,7 +68,7 @@ impl Screen {
                 match event {
                     EditorEvent::Selected => this
                         .pane
-                        .selection_changed(this.editor.read(cx).selected.is_some()),
+                        .selection_changed(this.editor.read(cx).has_selection()),
                     EditorEvent::Changed => {
                         this.pane.invalidate_uses();
                         this.dirty = true;
@@ -176,13 +178,14 @@ impl Screen {
         }
         match shortcut {
             Shortcut::Card(back) => {
-                if self.editor.read(cx).selected.is_none() {
+                if !self.editor.read(cx).has_selection() {
                     self.pane.move_card_focus(back, window, cx);
                 }
             }
+            Shortcut::Scale(direction) => self.pane.step_focused(self, direction, window, cx),
             Shortcut::Place => {
-                if self.editor.read(cx).selected.is_none() {
-                    self.pane.place_focused(&self.editor, window, cx);
+                if !self.editor.read(cx).has_selection() {
+                    self.pane.place_focused(self, window, cx);
                 }
             }
             Shortcut::Undo => self.editor.update(cx, Editor::undo),
@@ -194,7 +197,9 @@ impl Screen {
             }
             Shortcut::Delete => {
                 self.editor.update(cx, |editor, cx| {
-                    if let Some(name) = editor.selected.clone() {
+                    if editor.buttons.selected().is_some() {
+                        editor.remove_button(cx);
+                    } else if let Some(name) = editor.selected.clone() {
                         let _ = editor.apply(EditOp::Remove(name), cx);
                     }
                 });
@@ -205,14 +210,15 @@ impl Screen {
                     self.sync_fields(cx);
                 }
                 window.blur();
-                if self.adding_tab.take().is_some()
+                if self.editor.read(cx).buttons.dismiss()
+                    || self.adding_tab.take().is_some()
                     || self.pane.dismiss()
                     || self.strip.close_copy(&self.editor, cx)
                 {
                     cx.notify();
                 } else {
                     self.editor.update(cx, |editor, cx| {
-                        if editor.selected.is_some() {
+                        if editor.has_selection() {
                             editor.select(None, cx);
                         }
                     });
@@ -250,6 +256,8 @@ pub(crate) struct Editor {
     /// Size and gap of the scene, written by the scene when its bounds change.
     pub area: Area,
     pub selected: Option<String>,
+    /// The inspector follows a placement id even as the containing row refits.
+    pub(super) buttons: buttons::Tracking,
     /// The one line of trouble in the strip, gone with its cause.
     pub issue: Option<Issue>,
     /// Scale admission and its local explanation are independent of save failures.
@@ -290,6 +298,7 @@ pub(crate) enum NameIssue {
 #[derive(Clone, Copy)]
 enum Shortcut {
     Card(bool),
+    Scale(i8),
     Place,
     Escape,
     Delete,
@@ -336,6 +345,8 @@ fn key_hook_with_layout(
             "tab" => return false,
             "escape" if !event.is_held => Shortcut::Escape,
             _ if window.is_text_input_active() => return key != "escape",
+            "left" | "down" if !mods.modified() => Shortcut::Scale(-1),
+            "right" | "up" if !mods.modified() => Shortcut::Scale(1),
             "enter" | "space" if !mods.modified() && !event.is_held => Shortcut::Place,
             "delete" if !mods.modified() && !event.is_held => Shortcut::Delete,
             "z" if mods == command => Shortcut::Undo,
@@ -440,6 +451,7 @@ impl Editor {
             self.selected = None;
             cx.emit(EditorEvent::Selected);
         }
+        self.reconcile_button(cx);
         cx.emit(EditorEvent::Changed);
         self.remember(cx);
     }
@@ -610,7 +622,7 @@ impl Editor {
         } else {
             false
         };
-        if self.selected != name {
+        if self.buttons.clear_selection() || self.selected != name {
             self.selected = name;
             cx.emit(EditorEvent::Selected);
         }
@@ -624,6 +636,7 @@ impl Editor {
     /// Select newly placed blocks so that their settings are immediately accessible.
     fn place(&mut self, op: EditOp, cx: &mut Context<Self>) {
         if let Ok(landing) = self.apply(op, cx) {
+            self.buttons.clear_selection();
             self.selected = Some(landing.name);
             cx.emit(EditorEvent::Selected);
         }

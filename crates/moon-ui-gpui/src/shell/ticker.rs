@@ -1,4 +1,4 @@
-//! Header ticker-source popup hosted beside the right-aligned clock.
+//! Ticker-source popup attached to the active placement in window coordinates.
 //!
 //! The popup reuses [`crate::chart_tabs::coin_search`] and persists the selected market and stable
 //! core ID through `Backend::set_header_ticker`. Its overlay and dismiss layers follow the other
@@ -7,13 +7,17 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
-use moon_ui::{MoonInput, MoonPalette, MoonWindowFrame, v_flex};
+use moon_ui::{MoonInput, MoonPalette, v_flex};
 use rust_i18n::t;
 
 use crate::chart_tabs::coin_search;
 use crate::design;
 
 use super::Shell;
+
+/// Match MoonUI's private LAYER_MOON_POPOVER_MENU band. A picker opened in the overflow
+/// must sit above the parent popover and below managed tooltips.
+const TICKER_MENU_LAYER: usize = 31_000;
 
 impl Shell {
     /// Toggle the ticker-source popup and clear its search query when opening it.
@@ -32,6 +36,7 @@ impl Shell {
         cx.notify();
     }
 
+    /// Stop the list and forget any expansion choices from this opening.
     pub(super) fn close_ticker_popup(&mut self, cx: &mut Context<Self>) {
         if self.ticker_popup_open {
             self.ticker_popup_open = false;
@@ -53,34 +58,45 @@ impl Shell {
         cx.notify();
     }
 
-    /// Build the right-anchored ticker popup and the full-window layer that sees the pointer leave it.
-    ///
-    /// The box is a flat `panel_high` frame under the Flat skin and MoonUI's popup surface under
-    /// Facet, where the result list inside it gives up its own frame.
-    ///
-    /// Both elements are `None` when the popup is closed or the header does not draw the ticker
-    /// trigger — the row ran out of room or Lite hid it.
-    pub(super) fn ticker_popup_layers(
+    /// A programmatic open can precede the first paint. Give a mounted ticker one frame to
+    /// claim it, then drop the request if every host hid or folded its trigger.
+    pub(super) fn ticker_layers(
         &mut self,
-        shown: crate::chrome::terminal_chrome::HeaderFit,
         p: MoonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
-        // Narrowing past the threshold takes the trigger away, so the open state has to go with it:
-        // returning the layers as `None` while leaving the flag set means widening the window later
-        // resurrects the popup with no user action.
-        // No `notify` needed: this frame renders nothing either way, and the flag only decides
-        // subsequent frames.
-        // Lite hiding the ticker (or a flash that drew it ending) takes the trigger away the same
-        // way.
-        if !shown.ticker {
-            self.ticker_popup_open = false;
-            return (None, None);
-        }
         if !self.ticker_popup_open {
             return (None, None);
         }
+        let Some((anchor, on_header)) = self.header_places.ticker(cx) else {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |window, cx| {
+                let _ = weak.update(cx, |s, cx| {
+                    if s.ticker_popup_open && s.header_places.ticker(cx).is_none() {
+                        s.close_ticker_popup(cx);
+                        crate::hotkeys::release_field_focus(&s.ticker_input, window, cx);
+                    }
+                });
+            });
+            return (None, None);
+        };
+        let native = self
+            .header_needs
+            .filter(|_| on_header)
+            .and_then(|needs| needs.ticker_corner);
+        self.ticker_popup_layers(anchor, native, p, window, cx)
+    }
+
+    /// Keep the full-window dismiss layer below the fitted popup of the mounted trigger.
+    pub(super) fn ticker_popup_layers(
+        &mut self,
+        trigger: Bounds<Pixels>,
+        native: Option<Point<Pixels>>,
+        p: MoonPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
         let query = self.ticker_input.read(cx).value().to_string();
         let results = {
             let b = self.backend.read(cx);
@@ -134,57 +150,10 @@ impl Shell {
         }
         .debug_selector(|| "header-ticker-list".into());
 
-        // Anchored to the window's RIGHT edge and offset inward past everything that stands to the
-        // ticker's right in the header cluster (see `terminal_chrome`): the dividers, the gaps, the
-        // sleep cluster, the clock and the window controls when they are shown.
-        //
-        // TEMPORARY, and deliberately so: hand-summing a chain of layout terms is fragile — every
-        // one of them is a place a future header tweak can silently desync the popup from its
-        // trigger, and nothing here can fail at compile time. The right shape is a MoonUI
-        // Root-owned anchored layer that follows the trigger, which would delete this arithmetic
-        // outright. `MoonPopover` alone does not fit: it cannot preserve this popup's
-        // double-click-only opening, so that migration needs a MoonUI-side API first.
-        let cluster_gap = f32::from(design::ui_px(cx, design::CHROME_GAP));
-        let controls_w = if design::show_custom_window_controls() {
-            // The controls themselves, plus the cluster gap after the last readout. That
-            // gap exists only when the controls do — adding it unconditionally shifted the popup a
-            // full gap left on builds that hide them.
-            cluster_gap
-                + f32::from(design::ui_px(
-                    cx,
-                    MoonWindowFrame::main("header-ticker-popup-metrics", 0.0)
-                        .show_controls(true)
-                        .controls_width(),
-                ))
-        } else {
-            0.0
-        };
-        // The clock's rendered width floats with the Font slider, so it is measured rather than
-        // assumed — and measured through the clock's own model, so a change to what it draws
-        // cannot leave this arithmetic behind. `vline` is a fixed `px(1.0)` and is deliberately
-        // NOT font-scaled, so the divider term stays raw.
-        // Each visible readout after the ticker adds one rule and two gaps.
-        let joined = |width: f32| width + cluster_gap + 1.0 + cluster_gap;
-        let clock_w = if shown.clock {
-            joined(crate::chrome::clock::header_clock_width(&self.backend, cx))
-        } else {
-            0.0
-        };
-        let quiet_w = if shown.quiet {
-            joined(crate::chrome::quiet::header_quiet_width(cx))
-        } else {
-            0.0
-        };
-        let right =
-            f32::from(design::ui_px(cx, design::HEADER_PAD_X)) + controls_w + clock_w + quiet_w;
-        // Start below the drawn header, whatever height the font delta gives it, so the popup
-        // never overlaps chrome.
-        let top = design::header_height(cx);
         let overlay = div()
             .id("header-ticker-popup-box")
-            .absolute()
-            .right(px(right))
-            .top(px(top))
+            .max_h(window.viewport_size().height)
+            .overflow_y_scroll()
             .on_mouse_down(MouseButton::Left, |_, _w, app| app.stop_propagation())
             // The results list inside occludes on its own, but this box extends above it — over
             // the caption and the query input — and that band would otherwise pass the wheel
@@ -213,7 +182,7 @@ impl Shell {
                     // directly over the header and toolbar, and `chrome`/`tabbar` are literally the
                     // same value as `shell_high`, so that token would leave only a 1px border to
                     // separate the popup from the strip behind it. The anchored popovers survive it
-                    // because they drop a shadow, which this hand-positioned box has no way to draw.
+                    // because they drop a shadow, which this box has no way to draw.
                     //
                     // Facet skin: MoonUI's popup surface — gradient fill, lit edge and the cast
                     // shadow that sets it off the chrome — at the same radius.
@@ -254,6 +223,16 @@ impl Shell {
                 });
             },
         )
+        .into_any_element();
+        let position = native.unwrap_or_else(|| trigger.bottom_right());
+        let overlay = deferred(
+            anchored()
+                .anchor(Anchor::TopRight)
+                .position(position)
+                .snap_to_window()
+                .child(overlay),
+        )
+        .with_priority(TICKER_MENU_LAYER)
         .into_any_element();
         // The dismiss layer spans the window beneath the popup, and both the popup box and its
         // result list occlude it, so this layer is hovered exactly when the pointer is over neither:

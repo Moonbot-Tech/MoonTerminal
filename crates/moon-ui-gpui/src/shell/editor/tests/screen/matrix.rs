@@ -36,14 +36,16 @@ fn catalogue(t: &mut Terminal, v: &mut VisualTestContext, window: Bounds<Pixels>
             .add_user(&paths::user_presets_dir(), preset, &[], false)
             .unwrap()
     });
-    t.act(|s, w, c| s.set_lite_settings_open(true, w, c));
+    t.act(|s, w, c| s.set_preset_picker_open(true, w, c));
     // The chosen row is revealed on open. Return through the gutter before sweeping from the top.
     let active = rect(v, "preset-edit");
     inside(window, active);
     let gutter = point(rect(v, "picker-title").left() + px(1.), active.center().y);
     scroll(v, gutter, -window.size.height.as_f32() * 5.);
-    separate(v, window, &["picker-title", "header-lite-close"]);
+    separate(v, window, &["picker-title", "header-preset-close"]);
     let heading = rect(v, "picker-title");
+    let popup = rect(v, "preset-picker-body");
+    inside(window, popup);
     let left = point(heading.left() + px(1.), heading.center().y);
     let actions = [
         "preset-edit",
@@ -58,10 +60,10 @@ fn catalogue(t: &mut Terminal, v: &mut VisualTestContext, window: Bounds<Pixels>
     for _ in 0..10 {
         for (i, &id) in actions.iter().enumerate() {
             if let Some(b) = v.debug_bounds(id)
-                && b.top() >= heading.top() - px(2.)
-                && b.bottom() <= heading.top() + px(205.)
+                && b.top() >= popup.top()
+                && b.bottom() <= popup.bottom()
             {
-                inside(window, b);
+                inside(popup, b);
                 assert!(
                     b.size.height >= px(16.) && b.size.width >= px(16.),
                     "{id}: {b:?}"
@@ -77,13 +79,14 @@ fn catalogue(t: &mut Terminal, v: &mut VisualTestContext, window: Bounds<Pixels>
     for (action, reached) in actions.into_iter().zip(reached) {
         assert!(
             reached,
-            "{action} cannot be reached in {}",
-            &*rust_i18n::locale()
+            "{action} cannot be reached in {} at {:?} inside {popup:?}",
+            &*rust_i18n::locale(),
+            v.debug_bounds(action)
         );
     }
     separate(
         v,
-        window,
+        popup,
         &[
             "preset-save-as",
             "preset-import",
@@ -91,7 +94,7 @@ fn catalogue(t: &mut Terminal, v: &mut VisualTestContext, window: Bounds<Pixels>
             "lite-tour",
         ],
     );
-    t.act(|s, w, c| s.set_lite_settings_open(false, w, c));
+    t.act(|s, w, c| s.set_preset_picker_open(false, w, c));
     let removed = t.backend.update(&mut t.cx, |b, _| {
         b.presets
             .remove_user(&paths::user_presets_dir(), &id)
@@ -228,6 +231,7 @@ fn fields(v: &mut VisualTestContext, expected: &str, list: bool) {
         ("editor-label-detect-chart", "editor-field-detect-chart"),
         ("editor-label-decimals", "editor-field-decimals"),
         ("editor-label-detect-add", "editor-field-detect-add"),
+        ("editor-label-panel-name", "editor-field-panel-name"),
     ] {
         let Some(b) = v.debug_bounds(control) else {
             continue;
@@ -391,6 +395,13 @@ fn minimum_window_in_every_language() {
                     false,
                 ),
                 (
+                    "Buttons",
+                    "editor-block-Buttons",
+                    "editor-preview-Buttons",
+                    "panel-name",
+                    false,
+                ),
+                (
                     "News",
                     "editor-block-News",
                     "editor-preview-News",
@@ -448,7 +459,11 @@ fn minimum_window_in_every_language() {
                     let leaf = rect(&mut v, block);
                     inside(outer, leaf);
                     inside(leaf, rect(&mut v, preview));
-                    inside(leaf, rect(&mut v, "editor-quick"));
+                    if name == "Buttons" {
+                        assert!(v.debug_bounds("editor-quick").is_none());
+                    } else {
+                        inside(leaf, rect(&mut v, "editor-quick"));
+                    }
                     fields(&mut v, expected, list);
                 }
             }

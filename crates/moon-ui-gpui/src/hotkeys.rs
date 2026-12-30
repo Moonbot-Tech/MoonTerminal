@@ -1342,7 +1342,7 @@ fn lite_silences_drawing(b: &Backend, group: &str, action: HotkeyAction) -> bool
         HotkeyAction::SellsToRect => b.sells_zone_armed(),
         _ => false,
     };
-    !turns_off && Backend::hotkey_silenced(&b.layout, group, action)
+    !turns_off && Backend::hotkey_silenced(b, group, action)
 }
 
 /// Keys can resolve a pointer market independently of the window's whole-core address.
@@ -1442,7 +1442,7 @@ pub(crate) fn apply(
         // `fig_delete_or_cancel`.
         A::FigDelete => false,
         // A silenced key must not propagate to another binding.
-        A::OrderSize(_) if key && Backend::hotkey_silenced(&b.layout, group, action) => true,
+        A::OrderSize(_) if key && Backend::hotkey_silenced(b, group, action) => true,
         A::OrderSize(i) => {
             b.set_order_size_sel(group, i);
             b.order_size_rev = b.order_size_rev.wrapping_add(1);
@@ -1456,7 +1456,7 @@ pub(crate) fn apply(
         // would go out under it. Refusing lets the key propagate, exactly like the no-core arm.
         A::ManualStrategy(_) if b.is_auto_overview_scope(group) => false,
         // Manual-strategy keys only enable or switch, so the hidden cluster has no exit key.
-        A::ManualStrategy(_) if Backend::hotkey_silenced(&b.layout, group, action) => true,
+        A::ManualStrategy(_) if Backend::hotkey_silenced(b, group, action) => true,
         // Clippy's suggested collapsible_match rewrite does not compile: folding
         // the inner `if` into this match leaves `Some(_)` uncovered because the
         // previous `ManualStrategy` arm is a guard.
@@ -1474,7 +1474,7 @@ pub(crate) fn apply(
             None => false,
         },
         // Lite: the sell-preset twin of the size gate above.
-        A::SellPreset(_) if key && Backend::hotkey_silenced(&b.layout, group, action) => true,
+        A::SellPreset(_) if key && Backend::hotkey_silenced(b, group, action) => true,
         A::SellPreset(i) => {
             if b.edit_group_exit(group, ClientSettingsEdit::SelectFixedSellSlot(i + 1)) {
                 b.order_size_rev = b.order_size_rev.wrapping_add(1);

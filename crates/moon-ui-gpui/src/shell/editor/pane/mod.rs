@@ -10,6 +10,7 @@ mod look;
 pub(super) mod monitor_map;
 mod own_cards;
 mod own_form;
+mod spare;
 pub(super) mod tables;
 pub(super) mod windows;
 
@@ -183,7 +184,8 @@ pub(super) fn view(
 ) -> Div {
     let state = screen.read(cx);
     let bounds = state.pane.bounds.clone();
-    let editor = state.editor.read(cx);
+    let saving = state.editor.read(cx).saving;
+    let selected = state.editor.read(cx).selected.clone();
     state.pane.cards.clear();
     let inner = width - design::ui_value(cx, 2. * PAGE_INSET + 1.);
     let (body, scroll) = if state.pane.page == Page::Windows {
@@ -196,11 +198,12 @@ pub(super) fn view(
             look::view(screen, inner, p, cx),
             state.pane.look.scroll.clone(),
         )
-    } else if let Some(name) = &editor.selected {
-        (
-            form::view(screen, name, inner, p, cx),
-            state.pane.form.clone(),
-        )
+    } else if let Some(place) = state.editor.read(cx).buttons.selected() {
+        let scroll = state.pane.form.clone();
+        (spare::inspect(screen, &place, inner, p, window, cx), scroll)
+    } else if let Some(name) = &selected {
+        let scroll = state.pane.form.clone();
+        (form::view(screen, name, inner, p, window, cx), scroll)
     } else {
         (
             cards::library(screen, inner, p, cx),
@@ -208,6 +211,8 @@ pub(super) fn view(
         )
     };
     let body = body.p(design::ui_px(cx, PAGE_INSET)).w_full();
+    // The form can mount a text input and needs exclusive access to the app.
+    let state = screen.read(cx);
     let body = match &state.gesture {
         Some(Gesture::Scale(hold)) if state.pane.appearance_open() => {
             hold.anchor(body, scroll.clone(), cx)
@@ -255,7 +260,7 @@ pub(super) fn view(
                         .items(pages.into_iter().map(|(page, label)| {
                             MoonTabItem::new(label)
                                 .selected(state.pane.page == page)
-                                .disabled(editor.saving)
+                                .disabled(saving)
                         }))
                         .on_click(move |index, _, w, c| {
                             if let Some(&page) = order.get(index) {

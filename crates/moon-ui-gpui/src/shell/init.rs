@@ -16,7 +16,7 @@ use moon_core::feed::ClientSettingsEdit;
 use moon_core::session::CoreId;
 
 use super::Shell;
-use crate::chart_tabs::ChartTabs;
+use crate::chart_tabs::{ChartTabs, active::ActiveChartChanged};
 use crate::panels::DetectsPanel;
 use crate::persistence::dock_persist::{DOCK_VERSION, is_compatible_version};
 use crate::shell::core_settings_popup;
@@ -67,8 +67,9 @@ impl Shell {
                 this.header_workspace_mode_open = false;
                 this.header_market_open = false;
                 this.close_ticker_popup(cx);
+                this.header_places = Default::default();
                 this.ticker_popup_hovered = false;
-                this.lite_settings_open = false;
+                this.preset_picker_open = false;
                 this.picker.close_editor();
                 this.rail_settings_open = false;
                 this.quiet_settings_open = false;
@@ -210,6 +211,15 @@ impl Shell {
         )
         .detach();
 
+        // A change between two other windows does not repaint either shell row here.
+        // Only a moved chart control or library command depends on the new target.
+        cx.subscribe(&backend, |this, backend, event: &ActiveChartChanged, cx| {
+            if event.0 == this.group && backend.read(cx).bars(&this.group).shell_follows_chart() {
+                cx.notify();
+            }
+        })
+        .detach();
+
         // Header and status bar read Backend, but a top-down GPUI repaint also pulls in the heavy
         // Orders view. Throttle ordinary notifications to at most 4 Hz; book/CPU/FPS updates need
         // no faster visual cadence even if their source changes up to 10 Hz.
@@ -258,8 +268,16 @@ impl Shell {
         })
         .detach();
 
+        // A popup can live inside a cached panel whose own inputs have not changed.
+        let mut previous = [None; 3];
+        cx.observe_self(move |shell, cx| {
+            shell.header_places.repaint_active(cx);
+            shell.repaint_trade_editors(&mut previous, cx);
+        })
+        .detach();
+
         // Lite mode publishes on its own channel (`chrome::lite::LiteBus`): a flipped visibility
-        // flag or a «Show» flash repaints the chrome rows that draw it, without a backend notify
+        // change or a tour flash repaints the chrome rows that draw it, without a backend notify
         // waking every panel that observes the backend.
         cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| this.on_lite_bus(cx))
             .detach();
@@ -526,13 +544,11 @@ impl Shell {
         })
         .detach();
 
-        // Never focused: the state behind the Lite popup's picture of the strip's market search.
-        let lite_search_preview = cx.new(|cx| MoonInputState::new(window, cx));
-
         // Inline order-size editor opened by double-clicking an F1-F6 button. Every valid positive
         // Change updates the group's USD-equivalent preset immediately and schedules a
         // background save, so a hotkey or click before Enter uses the text already typed. Blur or
         // Enter only closes the editor. Rewriting a rounded label would change the size.
+        controls::toolbar::PresetField::install(cx);
         let size_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(&size_input, |this, inp, ev: &MoonInputEvent, cx| {
             if crate::shell::editor::gate::is_edited(this.backend.read(cx), this.window_handle) {
@@ -540,9 +556,10 @@ impl Shell {
             }
             if matches!(ev, MoonInputEvent::Change) {
                 this.reconcile_presets(cx);
-                let Some((owner, ix)) = this.size_edit else {
+                let Some((owner, cell)) = &this.size_edit else {
                     return;
                 };
+                let (owner, ix) = (*owner, cell.index);
                 if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f64>()
                     && v > 0.0
                 {
@@ -563,40 +580,12 @@ impl Shell {
         })
         .detach();
 
-        // Inline fixed-sell percentage editor opened by double-clicking an S button. Blur or Enter
-        // updates the captured group; empty, nonnumeric, or negative input is
-        // ignored.
+        // A deliberate dismissal of More must finish the same edit before the trigger unmounts.
         let sell_input = cx.new(|cx| MoonInputState::new(window, cx));
-        cx.subscribe(&sell_input, |this, inp, ev: &MoonInputEvent, cx| {
-            if crate::shell::editor::gate::is_edited(this.backend.read(cx), this.window_handle) {
-                return;
+        cx.subscribe(&sell_input, |this, _, ev: &MoonInputEvent, cx| {
+            if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
+                this.finish_sell_edit(None, cx);
             }
-            if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
-                return;
-            }
-            this.reconcile_presets(cx);
-            let Some((_, ix, original)) = this.sell_edit.take() else {
-                return;
-            };
-            let raw = inp.read(cx).value();
-            if raw.as_ref() != original
-                && let Ok(v) = raw.trim().replace(',', ".").parse::<f64>()
-                && v.is_finite()
-                && v >= 0.0
-            {
-                this.backend.update(cx, |b, bcx| {
-                    b.edit_group_exit(
-                        &this.group,
-                        ClientSettingsEdit::SetFixedSellPct {
-                            slot: ix + 1,
-                            pct: v,
-                        },
-                    );
-                    b.order_size_rev = b.order_size_rev.wrapping_add(1);
-                    bcx.notify();
-                });
-            }
-            cx.notify();
         })
         .detach();
 
@@ -729,16 +718,15 @@ impl Shell {
             dock_control_tooltips_locale,
             window_handle,
             size_input,
-            size_first: Default::default(),
             size_edit: None,
             sell_input,
             sell_edit: None,
-            lite_search_preview,
             pending_preset_selection: None,
             strat_slot_menu: None,
             strat_slots_open: false,
             header_strat_room: None,
             header_needs: None,
+            header_places: Default::default(),
             tp_slider_normal,
             tp_slider_ext,
             tp_fine_slider,
@@ -765,7 +753,7 @@ impl Shell {
             core_settings_bl_expanded: false,
             core_settings_bl_highlight: None,
             quiet_settings_open: false,
-            lite_settings_open: false,
+            preset_picker_open: false,
             picker: Default::default(),
             lite_reveal_armed: false,
             // All set: the first frame sees no edge, so a popup a request opened before it stays.

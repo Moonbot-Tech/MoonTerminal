@@ -430,10 +430,11 @@ pub(super) struct LayoutPopupSnapshot {
 /// default methods contain the SHARED popup and setting-application logic formerly duplicated.
 pub(super) trait LayoutPopupHost: super::apply_row::ApplyRowHost + Sized + 'static {
     // --- Host popup state and inputs ---
-    /// The host's ONE overlay slot, shared by every popup on its toolbar row.
-    ///
-    /// Every popup on a host goes through this, which is what makes them mutually exclusive; see
-    /// [`super::popup_slot`] for why a slot rather than a flag each.
+    /// The pressed placement may be outside the chart or one of several identical controls.
+    fn placement(&self) -> Option<&super::placed::Placement>;
+    /// Save a weak claim. The mounted element controls its lifetime.
+    fn set_placement(&mut self, place: Option<super::placed::Placement>);
+    /// All chart overlays share a single slot so opening one dismisses its predecessor.
     fn popup_slot(&self) -> PopupSlot;
     fn popup_slot_mut(&mut self) -> &mut PopupSlot;
     fn fit_input(&self) -> &Entity<MoonInputState>;
@@ -545,14 +546,6 @@ pub(super) trait LayoutPopupHost: super::apply_row::ApplyRowHost + Sized + 'stat
         match open {
             true => self.open_chart_popup(popup, cx),
             false => self.close_chart_popup(popup, cx),
-        }
-    }
-
-    /// Show `popup` if it is not up, hide it if it is — for a button that is its own dismissal.
-    fn toggle_chart_popup(&mut self, popup: ChartPopup, cx: &mut Context<Self>) {
-        match self.popup_shows(popup) {
-            true => self.close_chart_popup(popup, cx),
-            false => self.open_chart_popup(popup, cx),
         }
     }
 
@@ -995,8 +988,11 @@ pub(super) fn layout_popup_host<T: LayoutPopupHost>(
     id_prefix: &'static str,
     trigger: impl IntoElement,
     apply_all_label: String,
+    place: &super::placed::Placement,
     cx: &mut Context<T>,
 ) -> MoonPopover {
+    let visible = place.owns(this) && this.popup_shows(ChartPopup::Layout);
+    let place = place.clone();
     let open_entity = cx.entity();
     let mut popover = MoonPopover::new(SharedString::from(format!("{id_prefix}-popover")))
         // Anchored bottom-right of the gear, which sits at the right edge of the tab strip: growing
@@ -1007,9 +1003,9 @@ pub(super) fn layout_popup_host<T: LayoutPopupHost>(
         // Outside-click dismissal stays ON: nothing in here opens a deferred overlay of its own
         // (the segmented controls render inline), so there is no menu whose click could be mistaken
         // for an outside click. Dismissal is the ✕, a click outside, Escape, or the gear.
-        .open(this.popup_shows(ChartPopup::Layout))
+        .open(visible)
         .on_open_change(move |open, window, app| {
-            open_entity.update(app, |this, cx| {
+            place.report(&open_entity, open, app, |this, cx| {
                 if open {
                     this.seed_layout_popup_inputs(window, cx);
                 }
@@ -1026,7 +1022,7 @@ pub(super) fn layout_popup_host<T: LayoutPopupHost>(
             });
         })
         .trigger(trigger);
-    if !this.popup_shows(ChartPopup::Layout) {
+    if !visible {
         return popover;
     }
     let p = MoonPalette::active(cx);
@@ -1196,6 +1192,8 @@ pub(super) fn layout_popup_host<T: LayoutPopupHost>(
 /// Owned by a single search field. The input itself is the query for both
 /// painting and Enter. Movers live as long as the open popup.
 pub(super) struct CoinSearch {
+    /// The tab shortcut always focuses the primary field, even after using a second copy.
+    pub(super) original: Entity<MoonInputState>,
     pub(super) input: Entity<MoonInputState>,
     pub(super) tab: coin_search::CoinTab,
     pub(super) expanded: std::collections::HashSet<coin_search::CoinGroupKey>,
@@ -1203,6 +1201,7 @@ pub(super) struct CoinSearch {
 }
 
 impl CoinSearch {
+    /// Bind one field's events to this chart's market-search controller.
     pub(super) fn new<T: CoinPopupHost>(window: &mut Window, cx: &mut Context<T>) -> Self {
         let input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe_in(
@@ -1210,7 +1209,15 @@ impl CoinSearch {
             window,
             |this, input, event: &MoonInputEvent, window, cx| {
                 match event {
-                    MoonInputEvent::Focus => this.open_coin_popup(cx),
+                    MoonInputEvent::Focus => {
+                        // Keyboard traversal can choose another copy without a mouse press.
+                        // The focused copy claims the list during its next layout.
+                        if this.coin_field() != input || !this.popup_shows(ChartPopup::Coin) {
+                            this.set_placement(None);
+                            this.coin_search_mut().input = input.clone();
+                        }
+                        this.open_coin_popup(cx);
+                    }
                     MoonInputEvent::PressEnter { .. } => coin_enter_handler(this, window, cx),
                     MoonInputEvent::Change => {
                         let value = input.read(cx).value();
@@ -1233,6 +1240,7 @@ impl CoinSearch {
         )
         .detach();
         Self {
+            original: input.clone(),
             input,
             tab: Default::default(),
             expanded: Default::default(),
@@ -1247,6 +1255,19 @@ pub(super) trait CoinPopupHost: LayoutPopupHost {
     fn coin_search_mut(&mut self) -> &mut CoinSearch;
     fn coin_bucket(&self, b: &Backend) -> Option<ChartBucket>;
     fn open_picked_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>);
+
+    /// Only the window holding the active search paints the list. Trigger keys disambiguate
+    /// duplicate fields there, including fields borrowed from another chart window.
+    fn paints_coin_list(&self, trigger: Option<&SharedString>, window: &Window, cx: &App) -> bool {
+        self.popup_shows(ChartPopup::Coin)
+            && self.placement().is_none_or(|place| place.paints_in(window))
+            && (trigger.is_none()
+                || self
+                    .placement()
+                    .and_then(|place| place.held_key(self, cx))
+                    .as_ref()
+                    == trigger)
+    }
 
     fn coin_field(&self) -> &Entity<MoonInputState> {
         &self.coin_search().input
@@ -1333,7 +1354,7 @@ pub(super) fn coin_enter_handler<T: CoinPopupHost>(
     else {
         return;
     };
-    let pick = coin_pick_handler(cx, this.coin_field().clone());
+    let pick = coin_pick_handler(this, cx);
     window.defer(cx, move |window, app| pick(core, market, window, app));
 }
 
@@ -1344,15 +1365,17 @@ pub(super) fn coin_enter_handler<T: CoinPopupHost>(
 /// path cannot quietly stop feeding the suggestion list. The bulk "open in new tab" path does not
 /// pass through here and records its own.
 pub(super) fn coin_pick_handler<T: CoinPopupHost>(
+    this: &T,
     cx: &Context<T>,
-    input: Entity<MoonInputState>,
 ) -> impl Fn(CoreId, String, &mut Window, &mut App) + Clone + 'static {
-    // IMPORTANT: do NOT read `cx.entity().read(cx)` here. This helper runs DURING host rendering
-    // (`ChartTabs`/`DetachedChartHost`), while the entity is already borrowed as `&mut self`, so a
-    // read panics with "cannot read … while it is already being updated" and crashes when coin
-    // search opens. The caller passes the input while it still has `&self`.
+    // The host is leased here. Read the bound tab now and resolve it again after Enter's defer.
     let view = cx.entity();
+    let input = this.coin_field().clone();
+    let target = super::placed::Pending::new(this);
     move |core, market, window, app| {
+        if !target.accepts(&view, app) {
+            return;
+        }
         view.update(app, |this, cx| {
             this.backend()
                 .update(cx, |b, _| b.push_recent_coin(core, &market));
@@ -1383,14 +1406,18 @@ fn end_coin_search<T: CoinPopupHost>(host: &Entity<T>, window: &mut Window, app:
 pub(super) fn dismissible_coin_list<T: CoinPopupHost>(
     this: &T,
     list: Stateful<Div>,
-    field: &crate::controls::coin_search::FieldSpot,
+    top: Pixels,
     window: &mut Window,
     cx: &mut Context<T>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let host = cx.weak_entity();
-    crate::controls::coin_search::dismissible(
-        list,
-        field,
+    let field = this
+        .placement()
+        .and_then(|place| place.spot(cx))
+        .unwrap_or_default();
+    let list = crate::controls::coin_search::dismissible(
+        list.debug_selector(|| "chart-coin-list".into()),
+        &field,
         crate::controls::coin_search::ClosingPress::Passes,
         this.backend(),
         window,
@@ -1400,7 +1427,15 @@ pub(super) fn dismissible_coin_list<T: CoinPopupHost>(
                 end_coin_search(&host, window, app);
             }
         },
-    )
+    );
+    if let Some(bounds) = this.placement().and_then(|place| place.bounds(cx)) {
+        return super::placed::below(bounds, list);
+    }
+    // The tab shortcut can open the list one frame before its field has been painted.
+    list.absolute()
+        .top(top + px(2.))
+        .right(design::ui_px(cx, 6.))
+        .into_any_element()
 }
 
 /// Release the market field when a press lands on a NEIGHBOURING toolbar control, in the CAPTURE

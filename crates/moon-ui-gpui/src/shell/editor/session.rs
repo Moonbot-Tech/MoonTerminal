@@ -152,7 +152,7 @@ pub(in crate::shell) fn focus_owner(
     cx: &mut Context<Shell>,
 ) {
     if let Some(owner) = existing(shell, mode, Some(target), cx) {
-        shell.set_lite_settings_open(false, window, cx);
+        shell.set_preset_picker_open(false, window, cx);
         let _ = owner.update(cx, |_, w, _| w.activate_window());
     }
 }
@@ -187,7 +187,7 @@ pub(crate) fn open(shell: &mut Shell, entry: Entry, window: &mut Window, cx: &mu
         .map(|d| &d.preset().id)
         .or_else(|| matches!(entry, Entry::Current).then_some(&active));
     if let Some(owner) = existing(shell, mode, target, cx) {
-        shell.set_lite_settings_open(false, window, cx);
+        shell.set_preset_picker_open(false, window, cx);
         let _ = owner.update(cx, |_, w, _| w.activate_window());
         return;
     }
@@ -224,6 +224,15 @@ pub(crate) fn open(shell: &mut Shell, entry: Entry, window: &mut Window, cx: &mu
         shell.editor_problem(None, cx);
         return;
     }
+    Arc::make_mut(&mut item.record).draft.bind_bar_defaults(
+        shell
+            .backend
+            .read(cx)
+            .layout
+            .lite_for(&shell.group)
+            .cloned(),
+        crate::backend::bars::lite_default,
+    );
     item.group = (mode == PresetMode::Manual).then(|| shell.group.clone());
     crate::shell::presets::windows::remember_sources(
         shell.backend.read(cx),
@@ -247,6 +256,7 @@ pub(crate) fn open(shell: &mut Shell, entry: Entry, window: &mut Window, cx: &mu
         record: (*item.record).clone(),
         area,
         selected: None,
+        buttons: Default::default(),
         issue: None,
         scale: Default::default(),
         saving: false,
@@ -338,6 +348,8 @@ fn close(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     shell.picker.retry = None;
     shell.backend.update(cx, |b, c| {
         b.presets.drafts.open.remove(&shell.group);
+        b.bar_cache.invalidate(&shell.group);
+        crate::chrome::lite::publish_change(c);
         c.notify();
     });
     gate::end(&shell.backend, window, cx);

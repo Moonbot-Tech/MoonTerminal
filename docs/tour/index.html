@@ -628,7 +628,7 @@ footer .built{font-family:var(--mono);font-size:12px;margin-top:10px;color:var(-
       <div class="map-controls">
         <div class="seg mode-switch" role="radiogroup" aria-label="Рабочее пространство">
           <label class="mode-opt" title="Ручной режим: раскладка своя у каждого сервера и редактируется, окна можно откреплять"><input class="tour-mode-input" type="radio" name="tour-mode" id="mode-classic" value="classic"><span class="mode-label">MANUAL режим</span></label>
-          <label class="mode-opt" title="Рабочее пространство для автоторговли; раскладка общая для всех серверов, открепление окон выключено"><input class="tour-mode-input" type="radio" name="tour-mode" id="mode-auto" value="auto" checked><span class="mode-label">AUTO режим</span></label>
+          <label class="mode-opt" title="В AUTO раскладка общая, а в пресетах из редактора можно откреплять панели."><input class="tour-mode-input" type="radio" name="tour-mode" id="mode-auto" value="auto" checked><span class="mode-label">AUTO режим</span></label>
         </div>
         <button class="toggle" id="showall" type="button" aria-pressed="true" data-i18n="map.all">Все номера</button>
       </div>
@@ -966,7 +966,7 @@ footer .built{font-family:var(--mono);font-size:12px;margin-top:10px;color:var(-
     <h3>AUTO режим</h3>
     <ol>
       <li><strong>Бренд и перетаскивание</strong> — Логотип MoonTerminal и зона захвата окна: за неё окно таскается по экрану. Логотип и разделитель правее него терминал рисует сам — рамка MoonUI знает только свой Moonbot.</li>
-      <li><strong>Режим воркспейса</strong> — Рабочее пространство для автоторговли; раскладка общая для всех серверов, открепление окон выключено</li>
+      <li><strong>Режим воркспейса</strong> — В AUTO раскладка общая, а в пресетах из редактора можно откреплять панели.</li>
       <li><strong>Пресеты окна</strong> — Нажмите на название пресета вверху слева, чтобы выбрать другой пресет, сохранить раскладку или собрать свою. Здесь же можно снова запустить тур.</li>
       <li><strong>Индикатор ядра, закреплённый рейкой</strong> — В режиме AUTO пилюля в шапке отключена и без меню: она только показывает выбранное на левой рейке ядро или «Полную сводку». Шестерёнка по-прежнему открывает настройки этого ядра. Баланс в шапке скрыт, пока выбрана сводка, — иначе рядом с подписью «вся группа» оказалась бы цифра одного случайного сервера.</li>
       <li><strong>Тикер курса</strong> — Курс и дельты за 1ч / 24ч. Клик — открыть график, двойной — выбрать монету и ядро</li>
@@ -980,10 +980,10 @@ footer .built{font-family:var(--mono);font-size:12px;margin-top:10px;color:var(-
       <li><strong>Сводка по ядрам</strong> — Счётчики «ядер / готово / проблем» считаются по всему приложению, а не по выбранному на рейке ядру. Узкая рейка сжимает строку до числа ядер, полный текст остаётся в подсказке.</li>
       <li><strong>Полная сводка</strong> — Все доступные ядра группы Main</li>
       <li><strong>Дерево ядер по биржам</strong> — Заголовки бирж идут по живым метаданным рынка, неизвестная биржа — первой; ядра внутри — в каноническом порядке. Отключённые и недоступные строки остаются видимыми и клик по ним ничего не меняет. Клик по ядру этой группы меняет только её Auto-область; клик по ядру другой группы открывает уже существующее окно той группы, панели между окнами не переезжают.</li>
-      <li><strong>Графики и рабочие вкладки</strong> — В исходной раскладке график закреплён первым. В редакторе пресета его можно перенести, скопировать или убрать. Доступны все блоки MANUAL, включая стаканы, монеты и новости. Ширину колонки ядер меняет разделитель. Откреплять вкладки и графики в AUTO нельзя.</li>
+      <li><strong>Графики и рабочие вкладки</strong> — В исходной раскладке график закреплён первым. В редакторе пресета его можно перенести, скопировать или убрать. Доступны все блоки MANUAL, включая стаканы, монеты и новости. Ширину колонки ядер меняет разделитель. В раскладке из редактора можно откреплять панели и дополнительные вкладки графика. Главная вкладка остаётся в окне.</li>
       <li><strong>Область графика</strong> — Тот же GPU-график, что в MANUAL. Колесо — зум по времени, Shift или Alt + колесо — прокрутка. Ctrl+Shift+колесо — супер-зум до 0,6 секунды. В Обзоре выбор сводки не подменяет Main-график чужим ядром. Escape по последнему Main в режиме AUTO возвращает на Report.</li>
       <li><strong>Стакан</strong> — Глубина рынка справа от графика. По нему же работают мышиные жесты: двойной клик — поставить лонг, Shift+клик — двинуть открытый лонг, Ctrl+клик — двинуть линии выхода.</li>
-      <li><strong>Нижняя поверхность ордеров</strong> — Отдельная нижняя панель, не кандидат на стартовую вкладку режима AUTO. На первом запуске она выше обычного на четыре строки таблицы. Открепить её из режима AUTO нельзя.</li>
+      <li><strong>Нижняя поверхность ордеров</strong> — Панель ордеров внизу нельзя выбрать стартовой вкладкой AUTO. В раскладке из редактора пресетов её можно открепить в отдельное окно.</li>
       <li><strong>Статус-бар</strong> — Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, частота перерисовки окна (UI FPS) и расход CPU / GPU / RAM. Выбранное на рейке ядро эти цифры не сужает.</li>
     </ol>
     </div>
@@ -1590,8 +1590,8 @@ const MODES = {
       "en": "AUTO mode"
     },
     "tip": {
-      "ru": "Рабочее пространство для автоторговли; раскладка общая для всех серверов, открепление окон выключено",
-      "en": "Auto-trading workspace; layout is shared across servers and window detachment is disabled"
+      "ru": "В AUTO раскладка общая, а в пресетах из редактора можно откреплять панели.",
+      "en": "AUTO uses a shared layout and lets you detach panels in layouts from the preset editor."
     },
     "lead": {
       "ru": "В AUTO слева всегда видна колонка ядер. Нажмите на имя пресета, чтобы выбрать или собрать общую раскладку для всех окон AUTO. Наведите мышь на окно, чтобы увидеть границы 20 зон. Нажмите на любую зону или пройдите их клавишей Tab.",
@@ -1636,11 +1636,11 @@ const MODES = {
         "n": 2,
         "ru": [
           "Режим воркспейса",
-          "Рабочее пространство для автоторговли; раскладка общая для всех серверов, открепление окон выключено"
+          "В AUTO раскладка общая, а в пресетах из редактора можно откреплять панели."
         ],
         "en": [
           "Workspace mode",
-          "Auto-trading workspace; layout is shared across servers and window detachment is disabled"
+          "AUTO uses a shared layout and lets you detach panels in layouts from the preset editor."
         ],
         "src": "locales/en/workspace.en.yml — workspace.mode.auto_tip"
       },
@@ -1804,13 +1804,13 @@ const MODES = {
         "n": 16,
         "ru": [
           "Графики и рабочие вкладки",
-          "В исходной раскладке график закреплён первым. В редакторе пресета его можно перенести, скопировать или убрать. Доступны все блоки MANUAL, включая стаканы, монеты и новости. Ширину колонки ядер меняет разделитель. Откреплять вкладки и графики в AUTO нельзя."
+          "В исходной раскладке график закреплён первым. В редакторе пресета его можно перенести, скопировать или убрать. Доступны все блоки MANUAL, включая стаканы, монеты и новости. Ширину колонки ядер меняет разделитель. В раскладке из редактора можно откреплять панели и дополнительные вкладки графика. Главная вкладка остаётся в окне."
         ],
         "en": [
           "Charts and workspace tabs",
-          "The original layout pins the chart first. In the preset editor you can move, copy or remove it and add any MANUAL block, including exchange books, coins and news. Drag the divider to resize the core rail. Tabs and charts cannot be detached in AUTO."
+          "The original layout pins the chart first. In the preset editor you can move, copy or remove it and add any MANUAL block, including exchange books, coins and news. Drag the divider to resize the core rail. In a layout from the editor, you can detach panels and additional chart tabs. Main stays in the window."
         ],
-        "src": "shell/workspace/editor.rs, shell/editor/dividers.rs"
+        "src": "shell/workspace/editor.rs, shell/editor/dividers.rs, chart_tabs/windows.rs"
       },
       "chart": {
         "n": 17,
@@ -1840,11 +1840,11 @@ const MODES = {
         "n": 19,
         "ru": [
           "Нижняя поверхность ордеров",
-          "Отдельная нижняя панель, не кандидат на стартовую вкладку режима AUTO. На первом запуске она выше обычного на четыре строки таблицы. Открепить её из режима AUTO нельзя."
+          "Панель ордеров внизу нельзя выбрать стартовой вкладкой AUTO. В раскладке из редактора пресетов её можно открепить в отдельное окно."
         ],
         "en": [
           "Lower Orders surface",
-          "A separate lower panel, not a candidate for the AUTO start tab. On first run it is four table rows taller than the previous seed. It cannot be detached from AUTO."
+          "The lower Orders panel cannot be the AUTO start tab. In a layout from the preset editor, you can detach it into a separate window."
         ],
         "src": "shell/workspace.rs — default_auto_workspace_topology"
       },

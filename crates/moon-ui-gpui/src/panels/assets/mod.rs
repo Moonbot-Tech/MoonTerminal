@@ -1,16 +1,16 @@
 //! Assets panel/window. Top: core selector and dust threshold; then the positions/balances table
 //! across every in-scope core (values and totals in USDT); then a footer carrying both summaries
 //! — visible-row count and Σ on the left, the scope's account equity on the right.
-//! Bottom (global window, detached Classic window, and Auto dock tab): the core list on the left
+//! Bottom (global window, detached window and Auto dock tab): the core list on the left
 //! (free/total) and the selected core's wallet containers on the right (Spot/Futures/Quarterly,
 //! named and shown per exchange — Bybit's are Unified Trading/Funding) — dragging a coin between
 //! them opens a quantity dialog (defaulting to the whole free amount) and performs
-//! the transfer. Classic dock tabs omit this section; Auto cannot detach, so the docked tab is
-//! the window form.
+//! the transfer. Auto dock tabs include this section even when an editor-managed layout
+//! also allows detaching them.
 //!
 //! The same `AssetsView` lives in two shapes:
 //! - as a dock panel inside a group window (`AssetsScope::Group`) — that group's cores. Classic
-//!   dock tabs are table-only; Auto dock tabs show wallets because Auto cannot detach;
+//!   dock tabs show only the table. Auto dock tabs also show wallets.
 //! - as a global singleton window (`AssetsScope::All`, opened via the "⧉" button) — ALL
 //!   connected cores. Window dedup lives in `Backend.assets_window` (like "Strategies").
 //!
@@ -563,7 +563,7 @@ impl AssetsView {
 
     /// Restores a group-scoped dock tab from `docks.json`.
     ///
-    /// Classic keeps this table-only. Auto shows wallets at render time because it cannot detach.
+    /// Auto also shows wallets. Classic keeps the docked tab table-only.
     pub fn restored_group(
         backend: Entity<Backend>,
         group: String,
@@ -719,8 +719,8 @@ impl AssetsView {
 
     /// Return whether this view should render the core list and transfer wallets.
     ///
-    /// Global and detached hosts always show them. An Auto group dock tab shows them too, because
-    /// Auto refuses detached windows; a Classic dock tab stays table-only.
+    /// Global and detached hosts always show wallets. An Auto dock tab shows them in
+    /// both the default layout and an editor-managed layout that permits detaching.
     ///
     /// Args:
     ///     cx: Application context used to read the group's workspace mode.

@@ -260,8 +260,8 @@ fn stores(b: &Backend) -> Stores {
         .collect();
     let values = json!({
         "layout": b.layout,
-        "hotkeys": [Backend::hotkey_silenced(&b.layout,GROUP,HotkeyAction::OrderSize(8)),
-            Backend::hotkey_silenced(&b.layout,GROUP,HotkeyAction::SellPreset(7))],
+        "hotkeys": [Backend::hotkey_silenced(b,GROUP,HotkeyAction::OrderSize(8)),
+            Backend::hotkey_silenced(b,GROUP,HotkeyAction::SellPreset(7))],
         "presets": b.presets,
         "detects": b.detects_view,
         "badges": b.tab_badges,
@@ -322,6 +322,12 @@ fn unchanged_stores(t: &Terminal, before: &Stores, step: &str) {
 
 /// Produce distinct valid settings, including cards without their controls and a numbered set.
 fn entry(k: K, n: u32) -> BlockEntry {
+    if k == K::Buttons {
+        return BlockEntry {
+            label: Some(format!("Panel {n}")),
+            ..Default::default()
+        };
+    }
     let even = n.is_multiple_of(2);
     let table = TableBlock {
         cores: if even {

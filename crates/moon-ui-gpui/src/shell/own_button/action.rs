@@ -59,11 +59,7 @@ impl Toggle {
                 b.fig_draw_mode
                     && !b.sells_zone_armed()
                     && !b.cut_armed()
-                    && crate::chrome::lite::config_hides(
-                        b,
-                        group,
-                        crate::chrome::lite::LiteControl::ChartFigTools,
-                    )
+                    && b.figure_picker_hidden(group)
             }
         })
     }

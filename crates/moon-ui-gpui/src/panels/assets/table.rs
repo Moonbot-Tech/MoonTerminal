@@ -172,7 +172,7 @@ impl Render for RosterResizeDrag {
 }
 
 impl AssetsView {
-    /// Top controls: multi-core selector and dust threshold. Every summary figure — the row
+    /// The selector and dust threshold keep their slots in a preview. Every summary figure — the row
     /// count, Σ over visible rows, and the scope balance — is rendered by [`Self::footer`].
     pub(super) fn core_bar(&self, cores: &OrderedCores, cx: &Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
@@ -183,7 +183,10 @@ impl AssetsView {
             .items_center()
             .px_2()
             .py_1()
-            .child(self.core_combo(cores, cx))
+            .child(crate::shell::editor::corner_control(
+                self.core_combo(cores, cx),
+                cx,
+            ))
             // Pair the dust-threshold slider with its `≥ N$` label; zero shows everything. The
             // mouse wheel changes the threshold by $1 because dragging the narrow slider is hard.
             .child(
@@ -216,11 +219,12 @@ impl AssetsView {
                             cx.notify();
                         }
                     }))
-                    .child(
+                    .child(crate::shell::editor::corner_control(
                         MoonSlider::new(&self.min_value_slider)
                             .id("assets-min-value")
                             .height(18.0),
-                    ),
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -231,7 +235,10 @@ impl AssetsView {
             // The field selector sits at the RIGHT edge, apart from the filters — the same split
             // Orders, Report and the Screener use.
             .child(div().flex_1())
-            .child(self.columns_menu(cx))
+            .child(crate::shell::editor::corner_control(
+                self.columns_menu(cx),
+                cx,
+            ))
     }
 
     /// Render the shared exchange-grouped core selector under the current scope authority.

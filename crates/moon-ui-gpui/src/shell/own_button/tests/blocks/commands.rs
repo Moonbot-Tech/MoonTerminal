@@ -72,6 +72,7 @@ fn dock_size_sell_and_drawing_buttons_update_their_live_owners() {
         |t| {
             let id = install(t, ButtonAction::Key(K::OrderSize(0)), false);
             t.backend.update(&mut t.cx, |b, cx| {
+                b.bar_cache.invalidate(GROUP);
                 b.layout.lite_by_group.insert(
                     GROUP.into(),
                     LiteCfg {
@@ -151,6 +152,7 @@ fn dock_drawing_buttons_answer_for_the_cut_tool() {
                     };
                     lite.controls.insert("chart.fig_tools".into(), !hidden);
                     b.layout.lite_by_group.insert(GROUP.into(), lite);
+                    b.bar_cache.invalidate(GROUP);
                     cx.notify();
                 });
                 t.settle();

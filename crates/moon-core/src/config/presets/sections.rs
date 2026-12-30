@@ -98,7 +98,8 @@ pub(super) fn valid_identifier(name: &str) -> bool {
         && !name.contains(['\u{2028}', '\u{2029}'])
 }
 
-/// Copies require the editor even when an older file forgot to mark the dock.
+/// A marked button panel needs a row-aware reader even when empty. Older unmarked
+/// docks treat this name as an unknown slot and must retain their original format.
 fn dock_format(value: &Value) -> u32 {
     let Ok(dock) = PresetTopology::deserialize(value) else {
         return 1;
@@ -110,7 +111,13 @@ fn dock_format(value: &Value) -> u32 {
             .any(|name| super::ids::kind_of(name).is_some_and(super::ids::BlockKind::is_own))
     {
         super::format::OWN_FORMAT
-    } else if dock.engine.is_some() || names.iter().any(|name| super::ids::is_copy(name)) {
+    } else if dock.engine.is_some() && names.iter().any(|name| bars::panel_name(name)) {
+        bars::FORMAT
+    } else if dock.engine.is_some()
+        || names
+            .iter()
+            .any(|name| super::ids::is_copy(name) && !bars::panel_name(name))
+    {
         2
     } else {
         1

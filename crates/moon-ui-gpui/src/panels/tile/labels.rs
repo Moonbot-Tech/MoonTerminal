@@ -152,9 +152,10 @@ fn with_period(tile: &Tile, choice: String) -> String {
     }
 }
 
-/// A missing order or stale account must not look like a measured zero.
-pub(super) fn gap(reason: Gap, b: &Backend, group: &str, tile: &Tile) -> String {
-    match reason {
+/// An empty workspace has no contributors to name. A selection that excludes the
+/// active core is different and keeps its requested scope beside the warning.
+pub(super) fn gap(reason: Gap, b: &Backend, group: &str, tile: &Tile, detail: &str) -> String {
+    let warning = match reason {
         Gap::NoCore
             if picked(b, group).is_some_and(|id| match &tile.cores {
                 TableCores::Uids(ids) => !ids.contains(&id),
@@ -164,7 +165,14 @@ pub(super) fn gap(reason: Gap, b: &Backend, group: &str, tile: &Tile) -> String 
         {
             t!("tables.outside_scope")
         }
-        Gap::NoCore => t!("tables.no_core"),
+        Gap::NoCore => {
+            let empty = t!("tables.no_core");
+            return match &tile.figure {
+                Figure::Report { period: span, .. } => format!("{empty} · {}", period(*span)),
+                Figure::CoinChange { period, .. } => format!("{empty} · {}", interval(*period)),
+                _ => empty.to_string(),
+            };
+        }
         Gap::Offline => t!("own_button.offline"),
         Gap::Awaiting => t!("editor.tile.awaiting"),
         Gap::Stale => t!("editor.tile.stale"),
@@ -183,6 +191,6 @@ pub(super) fn gap(reason: Gap, b: &Backend, group: &str, tile: &Tile) -> String 
         Gap::NoPing => t!("editor.tile.latency"),
         Gap::Incomplete => t!("editor.tile.incomplete"),
         Gap::InvalidPeriod => t!("editor.tile.period_error"),
-    }
-    .to_string()
+    };
+    format!("{warning} · {detail}")
 }

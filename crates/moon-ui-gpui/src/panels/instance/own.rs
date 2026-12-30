@@ -273,9 +273,11 @@ impl Render for OwnPanel {
                     .flatten()
                     .map(|link| own_button_block::Target {
                         backend: self.backend.clone(),
-                        block: self.block.clone(),
+                        placement: own_button_block::Placement::Panel {
+                            block: self.block.clone(),
+                            panel: cx.entity_id(),
+                        },
                         link,
-                        panel: cx.entity_id(),
                         input: self.input.clone(),
                     });
                 own_button_block::face(id, button, state, target, cx)

@@ -25,6 +25,7 @@ mod arb_edit;
 mod assets;
 mod auto_figure_edit;
 mod btc_mini;
+pub(crate) mod buttons_panel;
 pub(crate) mod chart;
 mod coins;
 /// Shared panel widgets — also reached from `controls`, which builds the same tooltips and chips.
@@ -89,8 +90,7 @@ pub(crate) use core_status::{
 pub(crate) use core_status::{reported_server_addresses, server_display_name};
 pub use detects::DetectsPanel;
 pub(crate) use detects::{
-    feed_admits as detect_feed_admits, lite_gear_preview as detects_lite_gear_preview,
-    newest_per_market as detect_newest_per_market,
+    feed_admits as detect_feed_admits, newest_per_market as detect_newest_per_market,
 };
 pub use exchange_books::ExchangeBooksPanel;
 pub(crate) use exchange_books::place_in_hovered_book;

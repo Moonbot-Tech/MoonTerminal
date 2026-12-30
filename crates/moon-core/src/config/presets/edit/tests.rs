@@ -1,5 +1,7 @@
 //! Public gestures, replay and placement invariants across modes.
 
+mod button_rows;
+
 use super::super::{
     Axis, PresetMode, PresetNode as Node, PresetTopology, Sections,
     allocate::{allocate, need},
@@ -16,6 +18,11 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 mod own;
+
+thread_local! {
+    /// Count all the projections which build a full dock frame during a pointer preview.
+    pub(super) static DOCK_PREVIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Use the actual pretty-printed preset envelope for editor admission.
 pub(super) fn open(
@@ -141,6 +148,8 @@ fn every_kind_at_each_edge_and_window_side() {
                 let extent = AREA.size[d];
                 let length = if d == 1 && kind == K::DetectsStrip {
                     26.
+                } else if kind == K::Buttons {
+                    [180., 44.][d]
                 } else if window {
                     extent / 3.
                 } else {

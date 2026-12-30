@@ -137,7 +137,12 @@ fn live_blocks<'de, D: serde::Deserializer<'de>>(de: D) -> Result<BlocksSection,
 impl LiveWorkspace {
     /// A dock dump has no settings, so even a lone live reference needs a capable journal.
     fn wire_format(&self) -> u32 {
-        if self.blocks.uses_library() {
+        if self.blocks.uses_library()
+            || self
+                .bars
+                .as_ref()
+                .is_some_and(|rows| rows.buttons().next().is_some())
+        {
             super::format::OWN_FORMAT
         } else if !windows::session::is_empty(&self.window_session) {
             windows::FORMAT

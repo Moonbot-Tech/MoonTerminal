@@ -36,8 +36,9 @@ mod ingest;
 mod labels_popup;
 mod layout_popup;
 mod lite;
-pub(crate) use lite::lite_preview;
+pub(crate) use lite::GATHER_FACE;
 mod main_stack;
+pub(crate) mod placed;
 mod popup_slot;
 pub(crate) mod presets;
 mod screen_target;
@@ -401,6 +402,8 @@ pub struct ChartTabs {
     fig_seen: fig_tools::FigState,
     /// What the last frame measured for the strip's foldable buttons.
     strip_room: strip_fit::StripRoom,
+    /// Only the placement which opened the shared popup may keep or dismiss it.
+    placement: Option<placed::Placement>,
 }
 
 impl ChartTabs {
@@ -458,18 +461,22 @@ impl ChartTabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Lite: the strip's right cluster follows the group's Lite choice and flashes a
-        // control «Show» points at in this window. Repaints only when what the strip draws
-        // changed, never on a header-only tick in the popup.
+        // Changes to the header alone must not wake a strip with the same controls.
         cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
             let (backend, window) = (this.backend.clone(), this.window_handle);
+            let controls = crate::chrome::lite::LiteHost::controls(
+                backend.read(cx),
+                &this.group,
+                &moon_core::config::presets::sections::bars::BarId::Chart,
+                crate::chrome::lite::LiteControl::CHART_STRIP.to_vec(),
+            );
             crate::chrome::lite::LiteHost::on_bus(
                 this,
                 cx,
                 &backend,
                 |this| &this.group,
                 window,
-                &crate::chrome::lite::LiteControl::CHART_STRIP,
+                &controls,
                 |this| &mut this.lite,
             );
         })
@@ -605,6 +612,7 @@ impl ChartTabs {
             |this, cx| {
                 // Ordinary dismissal applies the layout fields.
                 this.popup = Default::default();
+                this.placement = None;
                 this.apply_press.open = false;
                 this.main
                     .update(cx, |stack, cx| stack.discard_empty_settings(cx));
@@ -858,6 +866,7 @@ impl ChartTabs {
             lite: crate::chrome::lite::LiteHost::default(),
             fig_seen,
             strip_room: strip_fit::StripRoom::default(),
+            placement: None,
         };
         if let Some(block) = snapshot {
             this.set_preview(block, cx);
@@ -1545,18 +1554,21 @@ impl Panel for ChartTabs {
     ///
     /// Args:
     ///     active: Whether the dock host is showing this panel.
-    ///     _window: Unused. The dock passes the window that rendered the tab group.
+    ///     window: Release popup fields before their chart goes behind another dock tab.
     ///     cx: Panel context used to update attached stacks on a real change.
     ///
     /// Returns:
     ///     Nothing.
-    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         crate::panels::instance::live::set_active(active, cx);
         let _stall =
             crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "chart-tabs")
-                .with_window(|| _window.window_handle().window_id().as_u64());
+                .with_window(|| window.window_handle().window_id().as_u64());
         if self.host_visible == active {
             return;
+        }
+        if !active {
+            placed::Placement::cover(self, window, cx);
         }
         self.host_visible = active;
         self.sync_inactive_chart_visibility(cx);

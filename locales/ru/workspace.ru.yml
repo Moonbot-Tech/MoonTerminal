@@ -13,7 +13,7 @@ workspace.mode.title: "Режим окна"
 workspace.mode.auto_description: "Сводка по всем ядрам: сделки, ордера и статус автоторговли."
 workspace.mode.classic_description: "Один график и торговля руками на выбранном ядре."
 workspace.mode.classic_tip: "Ручной режим: раскладка своя у каждого сервера и редактируется, окна можно откреплять"
-workspace.mode.auto_tip: "Рабочее пространство для автоторговли; раскладка общая для всех серверов, открепление окон выключено"
+workspace.mode.auto_tip: "В AUTO раскладка общая, а в пресетах из редактора можно откреплять панели."
 workspace.summary: "Ядер: %{configured} · готово: %{ready} · проблем: %{problem}"
 # The three segments of the rail summary, rendered separately so the problem count can carry its
 # own colour. `workspace.summary` above stays byte-identical and remains the tooltip / tour string.

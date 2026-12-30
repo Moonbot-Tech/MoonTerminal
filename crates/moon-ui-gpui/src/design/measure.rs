@@ -205,6 +205,12 @@ pub fn text_metrics_key_zoomed(cx: &App, size: f32, weight: f32, mono: bool) -> 
     (font_id.0 as u64) << 32 | u64::from(size.as_f32().to_bits())
 }
 
+/// A MoonTag uses medium uppercase mono text, two ten-unit pads and two one-pixel borders.
+pub(crate) fn tag_width(cx: &App, text: &str) -> f32 {
+    (ui_text_width(cx, &text.to_uppercase(), 11., 500., true).ceil() + ui_value(cx, 20.) + 2.)
+        .ceil()
+}
+
 /// Estimate text width at an unscaled base size using the active theme font.
 ///
 /// Font scaling is applied internally, matching `MoonText`. The estimate sums per-character glyph

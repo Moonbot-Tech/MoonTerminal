@@ -542,14 +542,18 @@ fn footer(view: &Entity<Shell>, cx: &App) -> impl IntoElement {
         .justify_end()
         .gap(design::ui_px(cx, 8.0))
         .child(
-            MoonButton::new("core-settings-cancel")
-                .label(t!("core_settings.cancel").to_string())
-                .variant(MoonButtonVariant::Soft)
-                .padding_x(14.0)
-                .on_click(move |_, _w, app| {
-                    cancel_view.update(app, |this, cx| this.cancel_core_draft(cx));
-                })
-                .render(),
+            div()
+                .debug_selector(|| "core-settings-cancel".into())
+                .child(
+                    MoonButton::new("core-settings-cancel")
+                        .label(t!("core_settings.cancel").to_string())
+                        .variant(MoonButtonVariant::Soft)
+                        .padding_x(14.0)
+                        .on_click(move |_, _w, app| {
+                            cancel_view.update(app, |this, cx| this.cancel_core_draft(cx));
+                        })
+                        .render(),
+                ),
         )
         .child(
             MoonButton::new("core-settings-ok")

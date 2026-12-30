@@ -6,13 +6,15 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::{
     Library, LibraryId, PortableBlock, PresetError, invalid,
-    links::{LAYERS, links},
+    links::{LAYERS, ROWS, links, row_links},
     user,
 };
 use crate::config::presets::{
-    Preset, PresetMode, Sections,
+    DockId, Preset, PresetMode, SectionCodec, Sections,
+    edit::EditView,
     format::{OWN_BLOCKS as CARDS, export_preset},
     ids::{BlockKind, kind_of},
+    sections::bars::{self, BarsSection, RowState, controls},
     sections::windows::WorkspaceDocks,
 };
 
@@ -22,7 +24,40 @@ type Cards = BTreeMap<LibraryId, PortableBlock>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Transfer {
     pub blocks: usize,
+    pub windows: usize,
+    pub buttons: usize,
     pub own: usize,
+}
+
+impl Transfer {
+    /// Count the sanitized file after all omitted definitions have been pruned. An inherited
+    /// row belongs to the recipient. A covered tab still owns its buttons, a disabled host does not.
+    fn counted(mode: PresetMode, sections: &Sections, own: usize) -> Result<Self, PresetError> {
+        let key = bars::for_mode(mode).key();
+        let mut buttons = 0;
+        if let Some(raw) = sections.get(key).filter(|v| !bars::is_marker(key, v)) {
+            let rows = BarsSection::deserialize(raw).map_err(invalid)?;
+            let view = EditView::read(mode, sections).map_err(|_| invalid("invalid row hosts"))?;
+            for (row, items) in &rows.0 {
+                if view.row_state(row) != RowState::Off {
+                    buttons += items
+                        .iter()
+                        .filter(|item| item.shown() && !controls::PINNED.contains(&item.key()))
+                        .count();
+                }
+            }
+        }
+        let workspace = WorkspaceDocks::read(sections, mode).map_err(invalid)?;
+        Ok(Self {
+            blocks: workspace.enabled_count(),
+            windows: workspace
+                .iter()
+                .filter(|d| d.enabled && d.id != DockId::Main)
+                .count(),
+            buttons,
+            own,
+        })
+    }
 }
 
 /// A disabled dock still needs every shared definition when it is re-enabled.
@@ -33,7 +68,23 @@ fn names(sections: &Sections, mode: PresetMode) -> HashSet<String> {
         .filter(|d| d.tree.engine.is_some())
         .flat_map(|d| d.tree.panel_names())
         .filter(|name| kind_of(name).is_some_and(BlockKind::is_own))
+        .chain(
+            ROWS.iter()
+                .filter_map(|key| sections.get(*key))
+                .flat_map(row_links)
+                .map(|(place, _, _)| place.to_owned()),
+        )
         .collect()
+}
+
+/// Every placement must resolve through the same file-local table, regardless of its host.
+fn remap_id(value: &mut Value, map: &BTreeMap<LibraryId, LibraryId>) -> Result<(), PresetError> {
+    let old = LibraryId::deserialize(&*value).map_err(invalid)?;
+    let id = map
+        .get(&old)
+        .ok_or_else(|| invalid("missing library definition"))?;
+    *value = serde_json::json!(id);
+    Ok(())
 }
 
 /// Replace keys only in validated settings so unrelated scope flags remain intact.
@@ -53,11 +104,20 @@ fn remap(sections: &mut Sections, map: &BTreeMap<LibraryId, LibraryId>) -> Resul
             let value = entry
                 .pointer_mut("/settings/library")
                 .ok_or_else(|| invalid("missing library id"))?;
-            let old = LibraryId::deserialize(&*value).map_err(invalid)?;
-            let id = map
-                .get(&old)
-                .ok_or_else(|| invalid("missing library definition"))?;
-            *value = serde_json::json!(id);
+            remap_id(value, map)?;
+        }
+    }
+    for key in ROWS {
+        let Some(rows) = sections.get_mut(key).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for item in rows.values_mut().filter_map(Value::as_array_mut).flatten() {
+            if item.get("kind").and_then(Value::as_str) == Some("button") {
+                let value = item
+                    .get_mut("library")
+                    .ok_or_else(|| invalid("missing button id"))?;
+                remap_id(value, map)?;
+            }
         }
     }
     Ok(())
@@ -151,12 +211,7 @@ impl Library {
         omit.extend(missing);
         Self::remove_names(sections, &omit);
         remap(sections, &map)?;
-        let facts = Transfer {
-            blocks: WorkspaceDocks::read(sections, preset.mode)
-                .map_err(invalid)?
-                .enabled_count(),
-            own: cards.len(),
-        };
+        let facts = Transfer::counted(copy.mode, sections, cards.len())?;
         if !cards.is_empty() {
             sections.insert(CARDS.into(), serde_json::json!(cards));
             checked(sections, preset.mode)?;
@@ -179,12 +234,7 @@ impl Library {
         remap(&mut preset.sections, &map)?;
         Ok((
             local,
-            Transfer {
-                blocks: WorkspaceDocks::read(&preset.sections, preset.mode)
-                    .map_err(invalid)?
-                    .enabled_count(),
-                own: map.len(),
-            },
+            Transfer::counted(preset.mode, &preset.sections, map.len())?,
         ))
     }
 }

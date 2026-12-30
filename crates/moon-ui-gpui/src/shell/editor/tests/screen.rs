@@ -18,6 +18,8 @@ use super::super::{Editor, EditorEvent, Issue, gate, key_hook};
 use crate::shell::presets::tests::{copies, terminal::Terminal};
 use crate::test_support::fixtures;
 
+mod buttons;
+mod corners;
 mod forms;
 mod frames;
 mod headers;
@@ -31,11 +33,16 @@ const GROUP: &str = "UNIT_01";
 const LEFT: MouseButton = MouseButton::Left;
 const NORMAL: [f32; 2] = [1600., 900.];
 
-/// Open a real shell but inject the draft directly to keep file commits out of gesture tests.
+/// Most gesture checks use English so their expected captions are independent of the OS.
 fn run(test: &str, check: fn(&mut Terminal)) {
+    run_in(test, "en", check);
+}
+
+/// Hold one locale guard from the first paint. The guard cannot be acquired twice.
+fn run_in(test: &str, language: &'static str, check: fn(&mut Terminal)) {
     fixtures::in_own_data_dir(test, || {
         fixtures::on_visual_stack(move || {
-            let _locale = crate::test_locale::force("en");
+            let _locale = crate::test_locale::force(language);
             let mut cx = Terminal::app();
             let backend = cx.update(|app| fixtures::backend_with_cores(3, app));
             cx.update(|app| crate::startup::boot::install_key_interceptor(&backend, app));
@@ -112,6 +119,7 @@ fn mount_record(
                     gap: 8.,
                 },
                 selected: None,
+                buttons: Default::default(),
                 issue: None,
                 scale: Default::default(),
                 saving: false,

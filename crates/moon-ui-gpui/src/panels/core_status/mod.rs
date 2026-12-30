@@ -636,10 +636,8 @@ impl CoreStatusView {
 
     /// Return whether this host draws the bottom CPU/memory/ping chart.
     ///
-    /// A window always draws it. An Auto group dock tab draws it too, because Auto refuses
-    /// detached windows and the tab is the only place the chart could appear — the same split the
-    /// Assets panel uses for its wallets. The tab keeps its own `:dock` widths and mode: only the
-    /// chart is added, so `detached` stays false and the window's memory is never shared.
+    /// Windows and Auto dock tabs show the chart, including in editor-managed Auto layouts
+    /// that allow detaching. A docked tab keeps its own `:dock` widths and mode.
     ///
     /// Args:
     ///     b: Backend snapshot holding the group's workspace mode.

@@ -556,6 +556,9 @@ pub(crate) fn spawn(
         );
         gate::attached(b, owner, handle.into(), c);
     });
+    // open_window already painted before the registry could resolve this panel's owner.
+    // Background windows may receive neither focus nor a resize to invalidate the dock.
+    handle.update(cx, |_, window, _| window.refresh())?;
     let weak = backend.downgrade();
     super::titles::track(
         handle.into(),

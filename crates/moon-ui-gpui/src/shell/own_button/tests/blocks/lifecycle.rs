@@ -62,6 +62,87 @@ fn space_after_a_pointer_order_only_toggles_live() {
     );
 }
 
+/// Force a real command through a row. A repaint, a focus transfer or a second market
+/// cannot reinterpret the activation captured on mouse-down.
+#[test]
+fn own_row_keeps_its_press_and_the_half_second_panic_guard() {
+    use moon_core::config::presets::{
+        edit::bars::{self as edit, BarOp, Source},
+        sections::bars::{self, BarId},
+    };
+    terminal(
+        concat!(
+            module_path!(),
+            "::own_row_keeps_its_press_and_the_half_second_panic_guard"
+        ),
+        |t| {
+            let link = install(t, ButtonAction::Key(K::NewLong), true);
+            let mut rows = bars::derive(&|_| false, 2, 0);
+            edit::apply(
+                &mut rows,
+                &BarOp::Place {
+                    source: Source::Button(link),
+                    row: BarId::Trading,
+                    index: 0,
+                },
+                52,
+            )
+            .unwrap();
+            t.backend.update(&mut t.cx, |b, cx| {
+                assert!(b.install_bars(GROUP, PresetMode::Manual, Some(rows), cx));
+            });
+            t.settle();
+            let row = "own-row-own.button";
+            HOVERED.set(Some(t.window.window_id()));
+            destinations::hover(t, A_MARKET);
+            destinations::rest(t);
+            t.settle();
+            let (mut v, at) = aim(t, row);
+            take_sent_core_commands();
+            v.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            assign(t, link, ButtonAction::Key(K::NewShort));
+            v.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            t.settle();
+            assert!(take_sent_core_commands().is_empty());
+            assign(t, link, ButtonAction::Key(K::NewLong));
+            tap(t, row);
+            t.settle();
+            destinations::hover(t, A_MARKET);
+            let before = t.backend.read_with(&t.cx, |b, _| b.follow);
+            v.simulate_keystrokes("space");
+            t.settle();
+            assert_ne!(before, t.backend.read_with(&t.cx, |b, _| b.follow));
+            assert!(accepted(1, A_MARKET, "PlaceOrder").contains("short: false"));
+            t.backend
+                .update(&mut t.cx, |b, _| orders(b, 1, A_MARKET, true));
+            assign(t, link, ButtonAction::Key(K::PanicSell));
+            destinations::hover(t, A_MARKET);
+            destinations::rest(t);
+            t.settle();
+            tap(t, row);
+            assert!(accepted(1, A_MARKET, "PanicSellMarket").contains("on: false"));
+            destinations::hover(t, B_MARKET);
+            destinations::rest(t);
+            t.settle();
+            assert_eq!(shown(t, "Button").reach, "XBETA");
+            tap(t, row);
+            assert!(take_sent_core_commands().is_empty());
+            assert!(
+                !t.backend
+                    .read_with(&t.cx, |b, _| b.is_panic_armed(2, B_MARKET))
+            );
+            // Panic presses use std::time::Instant across the button and key paths.
+            std::thread::sleep(std::time::Duration::from_millis(510));
+            tap(t, row);
+            assert!(accepted(2, B_MARKET, "PanicSellMarket").contains("on: true"));
+            assert!(
+                t.backend
+                    .read_with(&t.cx, |b, _| b.is_panic_armed(2, B_MARKET))
+            );
+        },
+    );
+}
+
 /// The button receives Tab focus in the live dock. Space belongs exclusively to
 /// that button through repeats and release, even over a chart that accepts Live.
 #[test]
@@ -542,6 +623,71 @@ fn the_dock_repaints_on_an_order_chart_mark_and_active_core_change() {
             assert_eq!(group.reach, "CORE_C");
             tap(t, BUTTON);
             accepted(3, A_MARKET, "CancelMarketBuys");
+        },
+    );
+}
+
+/// A held pointer must stay on the same neighbour through a missing target, a coin
+/// change and both directions of the Panic command.
+#[test]
+fn panic_caption_and_recipient_never_displace_the_next_control() {
+    use moon_core::config::presets::{
+        edit::bars::{self as edit, BarOp, Source},
+        sections::bars::{self, BarId},
+    };
+    terminal(
+        concat!(
+            module_path!(),
+            "::panic_caption_and_recipient_never_displace_the_next_control"
+        ),
+        |t| {
+            let link = install(t, ButtonAction::Key(K::PanicSell), true);
+            let mut rows = bars::derive(&|_| false, 2, 0);
+            edit::apply(
+                &mut rows,
+                &BarOp::Place {
+                    source: Source::Button(link),
+                    row: BarId::Trading,
+                    index: 0,
+                },
+                52,
+            )
+            .unwrap();
+            t.backend.update(&mut t.cx, |b, cx| {
+                orders(b, 1, A_MARKET, false);
+                orders(b, 2, B_MARKET, true);
+                assert!(b.install_bars(GROUP, PresetMode::Manual, Some(rows), cx));
+            });
+            t.settle();
+            let geometry = |t: &Terminal| {
+                let mut v = VisualTestContext::from_window(t.window.into(), &t.cx);
+                ["own-row-own.button", "trade-place:trading.size_buttons"]
+                    .map(|name| v.debug_bounds(name).expect(name))
+            };
+            let initial = geometry(t);
+            assert!(initial[0].right() <= initial[1].left());
+            HOVERED.set(Some(t.window.window_id()));
+            for (coin, caption) in [
+                (A_MARKET, "Panic Sell · XALPHA"),
+                (B_MARKET, "Stop Panic · XBETA"),
+            ] {
+                destinations::hover(t, coin);
+                destinations::rest(t);
+                t.settle();
+                assert_eq!(shown(t, "Button").text(), caption);
+                assert_eq!(geometry(t), initial, "{caption}");
+            }
+            let (mut v, at) = aim(t, "own-row-own.button");
+            v.simulate_frame();
+            assert!(v.debug_bounds("own-row-pressed").unwrap().contains(&at));
+            t.backend.update(&mut t.cx, |b, cx| {
+                orders(b, 2, B_MARKET, false);
+                cx.notify();
+            });
+            t.settle();
+            assert_eq!(shown(t, "Button").text(), "Panic Sell · XBETA");
+            assert_eq!(geometry(t), initial);
+            assert!(v.debug_bounds("own-row-pressed").is_none());
         },
     );
 }

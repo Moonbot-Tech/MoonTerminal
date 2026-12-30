@@ -28,7 +28,7 @@ use moon_core::feed::{StrategyRow, StrategySchemaModel};
 use moon_core::session::CoreId;
 
 use crate::backend::{MANUAL_STRATEGY_KIND, manual_strategy_id};
-use crate::shell::Shell;
+use crate::shell::header::Place;
 use crate::{Backend, design};
 
 mod fit;
@@ -116,6 +116,39 @@ pub(crate) fn manual_strategy_min_width(pill: Option<&str>, summary: bool, cx: &
         + if summary { 3. * gap } else { 2. * gap }
 }
 
+/// Zero is the empty selection and must never manufacture a visible manual picker.
+fn is_manual_option(strategy: &StrategyRow) -> bool {
+    strategy.kind_ordinal == MANUAL_STRATEGY_KIND && strategy.id != 0
+}
+
+/// The reduced pill uses a question mark for an unresolved name and an explicit empty marker.
+fn pill_text(b: &Backend, core: CoreId, selected: Option<&StrategyRow>) -> String {
+    match selected {
+        Some(row) => row.name.clone(),
+        None if b.selected_manual_strategy_name(core).is_some() => "?".to_string(),
+        None => t!("header.ms_none").to_string(),
+    }
+}
+
+impl Backend {
+    /// Measure before mounting. A folded strategy must not construct any of its editors.
+    pub(crate) fn manual_strategy_width(&self, group: &str, cx: &App) -> Option<f32> {
+        let core = self.scoped_trade_core(group)?;
+        let rows = &self.session.store().core(core)?.strategies;
+        if !rows.iter().any(is_manual_option) {
+            return None;
+        }
+        let (on, id) = self.manual_strat_state(core);
+        let selected = rows.iter().find(|row| row.id == id && id != 0);
+        let text = on.then(|| pill_text(self, core, selected));
+        Some(manual_strategy_min_width(
+            text.as_deref(),
+            selected.is_some(),
+            cx,
+        ))
+    }
+}
+
 /// One quick-select button slot: `(slot index, strategy name, resolved strategy id, caption,
 /// numeric fallback caption)`.
 ///
@@ -124,8 +157,156 @@ pub(crate) fn manual_strategy_min_width(pill: Option<&str>, summary: bool, cx: &
 /// the settings popup, where there is room for it.
 type StratButtonSlot = (usize, String, Option<u64>, String, String);
 
+/// Snapshot visible slots with the same trimmed strategy names used by manual-order validation.
+fn quick_slots(b: &Backend, core: CoreId, strategies: &[StrategyRow]) -> Vec<StratButtonSlot> {
+    // Quick-select buttons. The SLOTS come from this terminal (`Backend::strat_slots`), which falls
+    // back to the core's own `manual_strats_names` until a button is assigned here; the core's
+    // config still decides which slots are ON SCREEN (`use_buttons` / `show_button[i]`), plus any
+    // slot this terminal has assigned — that one must be reachable even if the core never showed
+    // it, or an assignment could not be undone.
+    b.strat_slots(core)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, slot)| slot.show)
+        .map(|(i, slot)| {
+            let strategy = slot.strategy.trim().to_string();
+            // Match the slot's STRATEGY NAME against this snapshot's Manual-kind strategies
+            // rather than its ordinal position: the slot is the core's slot `i` while an
+            // ordinal match would address the ix-th Manual-kind strategy in snapshot order —
+            // the two can disagree, and a button that fires the wrong strategy places a real
+            // order silently. Through the shared resolver, so the button and the hotkey for the
+            // same slot cannot reach different strategies.
+            let sid = manual_strategy_id(strategies, &strategy);
+            let numeric_label = (i + 1).to_string();
+            // The button IS its strategy; an unassigned slot falls back to its own number so
+            // the empty slot stays clickable and identifiable.
+            let caption = if strategy.is_empty() {
+                numeric_label.clone()
+            } else {
+                strategy.clone()
+            };
+            (i, strategy, sid, caption, numeric_label)
+        })
+        .collect::<Vec<_>>()
+}
+
+/// Shared by the measured legacy stretch and the list of discrete forms offered to every host.
+fn slot_widths(
+    slots: &[StratButtonSlot],
+    full_pill_text: &str,
+    summary: Option<&str>,
+    cx: &App,
+) -> (f32, Vec<SlotWidths>) {
+    let btn_chrome_w = design::ui_value(cx, BTN_CHROME_W);
+    // The dashed hook frame is real width every slot spends, hooked or not — the row draws it
+    // on all ten so its geometry cannot depend on which strategies carry a hook. Budgeting the
+    // button alone proves a fit the row then overflows by six pixels a button.
+    let frame_w = (design::ui_value(cx, HOOK_FRAME_PAD) + HOOK_FRAME_BORDER) * 2.0;
+    let ms_toggle_w = ms_toggle_width(cx);
+    let pill_chrome_w = design::ui_value(cx, PILL_CHROME_W);
+    let gap = design::ui_value(cx, design::CHROME_GAP);
+    let widths: Vec<SlotWidths> = slots
+        .iter()
+        .map(|(_, _, _, name_label, numeric_label)| {
+            let name_w = design::ui_text_width_zoomed(
+                cx,
+                name_label,
+                design::BODY_TEXT,
+                BTN_TEXT_WEIGHT,
+                true,
+            );
+            let numeric_w = design::ui_text_width_zoomed(
+                cx,
+                numeric_label,
+                design::BODY_TEXT,
+                BTN_TEXT_WEIGHT,
+                true,
+            );
+            SlotWidths {
+                name_only: btn_chrome_w + frame_w + name_w,
+                number_only: btn_chrome_w + frame_w + numeric_w,
+            }
+        })
+        .collect();
+    let pill_w_full = pill_chrome_w
+        + design::fit_text(
+            full_pill_text,
+            design::font_w(cx, design::HEADER_LABEL_MAX_W),
+            |s| design::ui_text_width_zoomed(cx, s, design::BODY_TEXT, 500.0, true),
+        )
+        .1;
+    // The parameter summary sits at the END of this cluster and is measured like the buttons
+    // are: it is real width the header spends, and leaving it out of the base is what let it
+    // run under the readouts to its right instead of making the buttons yield first.
+    let summary_w = summary
+        .map(|text| gap + design::mono_caption_text_width(cx, text, 400.0))
+        .unwrap_or(0.0);
+    // Everything in the measured room that is not a button: the header's divider before this
+    // cluster and the gap after it, the toggle, the gear, the pill and the three gaps between
+    // those and the button row, the summary, and the gap before the drag spacer. The gear is
+    // permanent chrome here, so it belongs in the base like the toggle and the pill: budgeting
+    // the row without it proves a fit at a width the row then overflows.
+    let base = 1.0
+        + gap
+        + ms_toggle_w
+        + gap * 3.0
+        + design::ui_value(cx, SLOT_GEAR_W)
+        + pill_w_full
+        + summary_w
+        + gap;
+    (base, widths)
+}
+
+impl Backend {
+    /// An edited row has no single strategy stretch. Offer the full quick strip, each shorter
+    /// prefix with the selected caption intact, then the reduced picker supplied by the caller.
+    pub(crate) fn manual_strategy_rooms(&self, group: &str, minimum: f32, cx: &App) -> Vec<f32> {
+        let Some(core) = self.scoped_trade_core(group) else {
+            return Vec::new();
+        };
+        let (on, id) = self.manual_strat_state(core);
+        let Some(data) = self.session.store().core(core).filter(|_| on) else {
+            return Vec::new();
+        };
+        let selected = data.strategies.iter().find(|row| row.id == id && id != 0);
+        let text = pill_text(self, core, selected);
+        let slots = quick_slots(self, core, &data.strategies);
+        let summary = selected.map(|row| strat_summary(row, data.schema.as_ref()));
+        let (base, widths) = slot_widths(&slots, &text, summary.as_deref(), cx);
+        let gap = design::ui_value(cx, BTN_GAP);
+        let active = slots.iter().position(|(_, _, sid, _, _)| *sid == Some(id));
+        let mut rooms = Vec::with_capacity(widths.len() + 2);
+        let mut offer = |width: f32| {
+            let width = width.ceil();
+            if width > minimum.ceil() && rooms.last().is_none_or(|last| width < *last) {
+                rooms.push(width);
+            }
+        };
+        let full = widths.iter().map(|slot| slot.name_only).sum::<f32>();
+        offer(base + full + gap * widths.len().saturating_sub(1) as f32);
+        for count in (0..=widths.len()).rev() {
+            let compact = widths
+                .iter()
+                .take(count)
+                .enumerate()
+                .map(|(i, slot)| {
+                    if active == Some(i) {
+                        slot.name_only
+                    } else {
+                        slot.number_only
+                    }
+                })
+                .sum::<f32>();
+            offer(base + compact + gap * count.saturating_sub(1) as f32);
+        }
+        rooms
+    }
+}
+
 /// Header "manual strategy" cluster: the MS toggle, the picker pill, and a summary of the
-/// selected strategy's parameters. Returns the element and its minimum stretch width.
+/// selected strategy's parameters. Returns the element and whether its requested popup trigger
+/// is still visible. A fitted-away slot may disappear while the parent remains on screen.
 ///
 /// `None` when the group has no active trade core or that core has no Manual-kind strategies. The
 /// caller owns the separator that precedes the cluster and must drop it on `None`, otherwise the
@@ -149,15 +330,15 @@ type StratButtonSlot = (usize, String, Option<u64>, String, String);
 pub fn manual_strategy_controls(
     group: &str,
     backend: &Entity<Backend>,
-    shell: &Entity<Shell>,
+    shell: &Place,
     slot_menu: Option<(CoreId, usize)>,
     slots_open: bool,
     room: Option<f32>,
     p: MoonPalette,
     cx: &App,
-) -> Option<(AnyElement, f32)> {
+) -> Option<(AnyElement, bool)> {
     let b = backend.read(cx);
-    let core = b.active_trade_core(group)?;
+    let core = b.scoped_trade_core(group)?;
     let core_data = b.session.store().core(core)?;
     let manuals = manual_strategy_options(&core_data.strategies)?;
     let (on, id) = b.manual_strat_state(core);
@@ -173,48 +354,9 @@ pub fn manual_strategy_controls(
     // an empty selection — the strategy was renamed, deleted, or has not arrived, and an order in
     // that state is refused rather than placed, so the two must not look alike. The untruncated
     // candidate is resolved first because the fit ladder below decides which cap it renders at.
-    let full_pill_text: String = match sel_row {
-        Some(r) => r.name.clone(),
-        None if b.selected_manual_strategy_name(core).is_some() => "?".to_string(),
-        None => t!("header.ms_none").to_string(),
-    };
+    let full_pill_text = pill_text(b, core, sel_row);
 
-    let minimum =
-        manual_strategy_min_width(on.then_some(full_pill_text.as_str()), summary.is_some(), cx);
-
-    // Quick-select buttons. The SLOTS come from this terminal (`Backend::strat_slots`), which falls
-    // back to the core's own `manual_strats_names` until a button is assigned here; the core's
-    // config still decides which slots are ON SCREEN (`use_buttons` / `show_button[i]`), plus any
-    // slot this terminal has assigned — that one must be reachable even if the core never showed
-    // it, or an assignment could not be undone.
-    let buttons: Option<Vec<StratButtonSlot>> = on.then(|| {
-        b.strat_slots(core)
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .filter(|(_, slot)| slot.show)
-            .map(|(i, slot)| {
-                let strategy = slot.strategy.trim().to_string();
-                // Match the slot's STRATEGY NAME against this snapshot's Manual-kind strategies
-                // rather than its ordinal position: the slot is the core's slot `i` while an
-                // ordinal match would address the ix-th Manual-kind strategy in snapshot order —
-                // the two can disagree, and a button that fires the wrong strategy places a real
-                // order silently. Through the shared resolver, so the button and the hotkey for the
-                // same slot cannot reach different strategies.
-                let sid = manual_strategy_id(&core_data.strategies, &strategy);
-                let numeric_label = (i + 1).to_string();
-                // The button IS its strategy; an unassigned slot falls back to its own number so
-                // the empty slot stays clickable and identifiable.
-                let caption = if strategy.is_empty() {
-                    numeric_label.clone()
-                } else {
-                    strategy.clone()
-                };
-                (i, strategy, sid, caption, numeric_label)
-            })
-            .collect::<Vec<_>>()
-    });
-
+    let buttons = on.then(|| quick_slots(b, core, &core_data.strategies));
     let selected_slot = buttons
         .as_deref()
         .and_then(|slots| slots.iter().position(|(_, _, sid, _, _)| *sid == Some(id)));
@@ -224,64 +366,7 @@ pub fn manual_strategy_controls(
     // Before the first measurement the header reserves only the reduced picker. Even when
     // no quick slots exist, the picker itself must still fit the measured stretch.
     let fit = buttons.as_deref().zip(room).map(|(slots, room)| {
-        let btn_chrome_w = design::ui_value(cx, BTN_CHROME_W);
-        // The dashed hook frame is real width every slot spends, hooked or not — the row draws it
-        // on all ten so its geometry cannot depend on which strategies carry a hook. Budgeting the
-        // button alone proves a fit the row then overflows by six pixels a button.
-        let frame_w = (design::ui_value(cx, HOOK_FRAME_PAD) + HOOK_FRAME_BORDER) * 2.0;
-        let ms_toggle_w = ms_toggle_width(cx);
-        let pill_chrome_w = design::ui_value(cx, PILL_CHROME_W);
-        let gap = design::ui_value(cx, design::CHROME_GAP);
-        let widths: Vec<SlotWidths> = slots
-            .iter()
-            .map(|(_, _, _, name_label, numeric_label)| {
-                let name_w = design::ui_text_width_zoomed(
-                    cx,
-                    name_label,
-                    design::BODY_TEXT,
-                    BTN_TEXT_WEIGHT,
-                    true,
-                );
-                let numeric_w = design::ui_text_width_zoomed(
-                    cx,
-                    numeric_label,
-                    design::BODY_TEXT,
-                    BTN_TEXT_WEIGHT,
-                    true,
-                );
-                SlotWidths {
-                    name_only: btn_chrome_w + frame_w + name_w,
-                    number_only: btn_chrome_w + frame_w + numeric_w,
-                }
-            })
-            .collect();
-        let pill_w_full = pill_chrome_w
-            + design::fit_text(
-                &full_pill_text,
-                design::font_w(cx, design::HEADER_LABEL_MAX_W),
-                |s| design::ui_text_width_zoomed(cx, s, design::BODY_TEXT, 500.0, true),
-            )
-            .1;
-        // The parameter summary sits at the END of this cluster and is measured like the buttons
-        // are: it is real width the header spends, and leaving it out of the base is what let it
-        // run under the readouts to its right instead of making the buttons yield first.
-        let summary_w = summary
-            .as_deref()
-            .map(|text| gap + design::mono_caption_text_width(cx, text, 400.0))
-            .unwrap_or(0.0);
-        // Everything in the measured room that is not a button: the header's divider before this
-        // cluster and the gap after it, the toggle, the gear, the pill and the three gaps between
-        // those and the button row, the summary, and the gap before the drag spacer. The gear is
-        // permanent chrome here, so it belongs in the base like the toggle and the pill: budgeting
-        // the row without it proves a fit at a width the row then overflows.
-        let base = 1.0
-            + gap
-            + ms_toggle_w
-            + gap * 3.0
-            + design::ui_value(cx, SLOT_GEAR_W)
-            + pill_w_full
-            + summary_w
-            + gap;
+        let (base, widths) = slot_widths(slots, &full_pill_text, summary.as_deref(), cx);
         resolve_strat_fit(
             room,
             design::ui_value(cx, BTN_GAP),
@@ -289,6 +374,16 @@ pub fn manual_strategy_controls(
             selected_slot,
             base,
         )
+    });
+
+    let trigger_visible = slot_menu.map_or(on, |(menu_core, slot)| {
+        menu_core == core
+            && buttons.as_ref().zip(fit).is_some_and(|(slots, fit)| {
+                slots
+                    .iter()
+                    .take(fit.visible_count)
+                    .any(|(i, ..)| *i == slot)
+            })
     });
 
     // Slots resolve only to nonzero Manual IDs. The picker must still name an unresolved
@@ -363,9 +458,27 @@ pub fn manual_strategy_controls(
         // mode off there are no buttons on the row, so settings for them would configure nothing
         // visible.
         .children(on.then(|| {
+            let gear = MoonButton::new("ms-slots-gear")
+                .variant(MoonButtonVariant::Ghost)
+                .icon("icons/settings.svg");
+            if shell.disabled() {
+                // The inactive button does not own hover. Let its wrapper explain where
+                // to edit the slots without mounting a popover in the detached window.
+                return div()
+                    .id("detached-ms-settings")
+                    .debug_selector(|| "detached-ms-settings".into())
+                    .flex_none()
+                    .child(gear.disabled(true).render())
+                    .tooltip(crate::panels::common::text_tooltip(
+                        t!("toolbar.edit_in_group").to_string(),
+                    ))
+                    .into_any_element();
+            }
             let gear_shell = shell.clone();
-            let content = slots_open
-                .then(|| settings::slot_settings_content(core, group, backend, shell, p, cx));
+            let content = shell
+                .shell()
+                .filter(|_| slots_open)
+                .map(|owner| settings::slot_settings_content(core, group, backend, owner, p, cx));
             crate::chrome::terminal_chrome::header_gear_popover(
                 "ms-slots",
                 MoonPopoverPlacement::BottomStart,
@@ -375,18 +488,16 @@ pub fn manual_strategy_controls(
                     SLOT_SETTINGS_W
                 },
                 content,
-                MoonButton::new("ms-slots-gear")
-                    .variant(MoonButtonVariant::Ghost)
-                    .icon("icons/settings.svg")
-                    .tooltip(t!("header.ms_slots_gear").to_string())
+                gear.tooltip(t!("header.ms_slots_gear").to_string())
                     .render(),
                 move |open, _, app| {
-                    gear_shell.update(app, |shell, cx| {
+                    gear_shell.update(open, app, |shell, cx| {
                         shell.set_strat_slots_open(open);
                         cx.notify();
                     });
                 },
             )
+            .into_any_element()
         }))
         // The picker exists to choose a strategy, and only the enabled mode uses one: with MS off
         // nothing it selects reaches an order, so it leaves the row entirely rather than sitting
@@ -482,18 +593,21 @@ pub fn manual_strategy_controls(
                 .width(btn_w)
                 .selected(selected)
                 .segment(MoonButtonSegment::new(label.clone()).weight(BTN_TEXT_WEIGHT));
-            if sid.is_none() && !strategy.is_empty() {
-                // Assigned to a name this core's snapshot does not have: say so rather than firing
-                // something else. Still re-assignable by right click, hence not disabled.
-                btn = btn.tooltip(
-                    t!("hotkeys.ms_button_unresolved", name = strategy.as_str()).to_string(),
-                );
+            // The assignment menu belongs to the group window. Detached slots can still
+            // select a strategy, so retain the hook and unresolved-name explanations there.
+            let detail = if sid.is_none() && !strategy.is_empty() {
+                Some(t!("hotkeys.ms_button_unresolved", name = strategy.as_str()))
             } else if sid.is_none() {
-                btn = btn.tooltip(t!("header.ms_slot_empty").to_string());
+                (!shell.disabled()).then(|| t!("header.ms_slot_empty"))
             } else if hooked {
-                // The same sentence the parameter summary uses for the same fact, from the same
-                // key: two wordings for "these exits come from that hook" would drift apart.
-                btn = btn.tooltip(t!("header.ms_summary_hook", name = hook.as_str()).to_string());
+                Some(t!("header.ms_summary_hook", name = hook.as_str()))
+            } else {
+                None
+            };
+            if !shell.disabled()
+                && let Some(detail) = &detail
+            {
+                btn = btn.tooltip(detail.to_string());
             }
             let click_backend = backend.clone();
             let btn = btn.on_click(move |_, _, app| {
@@ -518,8 +632,21 @@ pub fn manual_strategy_controls(
             btn_row = btn_row.child(
                 div()
                     .id(SharedString::from(format!("ms-btn-wrap-{i}")))
+                    .debug_selector(move || format!("ms-btn-wrap-{i}"))
                     .flex_none()
                     .relative()
+                    .when(shell.disabled(), |wrap| {
+                        let hint = t!("toolbar.edit_in_group").to_string();
+                        match detail {
+                            Some(line) => {
+                                wrap.tooltip(crate::panels::common::text_tooltip_with_detail(
+                                    hint,
+                                    line.to_string(),
+                                ))
+                            }
+                            None => wrap.tooltip(crate::panels::common::text_tooltip(hint)),
+                        }
+                    })
                     // The hook mark: a dashed amber frame around the button, drawn on the wrapper
                     // the right-click menu already needs. `MoonButton` offers no dashed border of
                     // its own — variant and `.outline()` are its only border knobs — so this is
@@ -542,7 +669,7 @@ pub fn manual_strategy_controls(
                         gpui::transparent_black()
                     })
                     .on_mouse_down(MouseButton::Right, move |_, _, app| {
-                        menu_shell.update(app, |shell, cx| {
+                        menu_shell.update(true, app, |shell, cx| {
                             shell.open_strat_slot_menu(core, i);
                             cx.notify();
                         });
@@ -570,7 +697,7 @@ pub fn manual_strategy_controls(
                                     .open(menu_open)
                                     .on_open_change(move |open, _, app| {
                                         if !open {
-                                            close_shell.update(app, |shell, cx| {
+                                            close_shell.update(false, app, |shell, cx| {
                                                 shell.close_strat_slot_menu();
                                                 cx.notify();
                                             });
@@ -609,7 +736,7 @@ pub fn manual_strategy_controls(
                 ),
         );
     }
-    Some((row.into_any_element(), minimum))
+    Some((row.into_any_element(), trigger_visible))
 }
 
 /// Build rows only for the open slot. Hidden popovers still own their triggers and close events.
@@ -619,7 +746,7 @@ fn slot_menu_content(
     strategy: &str,
     manuals: &[(u64, String)],
     backend: &Entity<Backend>,
-    shell: &Entity<Shell>,
+    shell: &Place,
 ) -> impl IntoElement + use<> {
     let slot_names = slot_strategy_names(manuals);
     let clear_backend = backend.clone();
@@ -636,7 +763,7 @@ fn slot_menu_content(
                 b.set_strat_slot_strategy(core, i, String::new());
                 bcx.notify();
             });
-            clear_shell.update(app, |shell, cx| {
+            clear_shell.update(false, app, |shell, cx| {
                 shell.close_strat_slot_menu();
                 cx.notify();
             });
@@ -658,7 +785,7 @@ fn slot_menu_content(
                         b.set_strat_slot_strategy(core, i, assign_name);
                         bcx.notify();
                     });
-                    assign_shell.update(app, |shell, cx| {
+                    assign_shell.update(false, app, |shell, cx| {
                         shell.close_strat_slot_menu();
                         cx.notify();
                     });
@@ -706,7 +833,7 @@ fn manual_strategy_options(strategies: &[StrategyRow]) -> Option<Vec<(u64, Strin
         // "nothing selected" everywhere here, and the name is compared trimmed. An untrimmed option
         // is stored untrimmed and then never compares equal to the slot that fires it, so the
         // picker shows no selection for a button that works.
-        .filter(|strategy| strategy.kind_ordinal == MANUAL_STRATEGY_KIND && strategy.id != 0)
+        .filter(|strategy| is_manual_option(strategy))
         .map(|strategy| (strategy.id, strategy.name.trim().to_string()))
         .collect();
     (!options.is_empty()).then_some(options)

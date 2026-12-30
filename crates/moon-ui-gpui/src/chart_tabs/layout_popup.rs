@@ -506,6 +506,11 @@ where
         move |_, _w, app: &mut App| on_apply_all(app),
     );
 
+    #[cfg(test)]
+    let apply_all_btn = div()
+        .debug_selector(|| format!("{id}-apply-all"))
+        .child(apply_all_btn);
+
     // Name field only for custom tabs (`rename_input = Some`). The caller commits it on Blur,
     // Enter, and every popup close path.
     let rename_row = rename_input.map(|input| {

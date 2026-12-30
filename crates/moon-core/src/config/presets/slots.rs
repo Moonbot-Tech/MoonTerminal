@@ -1,10 +1,6 @@
 //! Strip dimensions and detached reservations shared by capture and the editor.
 
-use super::{
-    Axis, PresetNode as Node, PresetTopology,
-    allocate::need,
-    ids::{BlockKind, kind_of},
-};
+use super::{Axis, PresetNode as Node, PresetTopology, allocate::need, ids::BlockKind};
 
 /// Shared readable minimum for a flexible strip or a fractional vertical allocation.
 pub const MIN_SLOT_PX: f32 = need(BlockKind::Orders).min[1];
@@ -13,7 +9,7 @@ pub const MIN_SLOT_PX: f32 = need(BlockKind::Orders).min[1];
 /// MoonUI stops a divider at [`MIN_SLOT_PX`], so the slightest drag leaves a strip on that
 /// floor. Only a height beyond it is one the user chose.
 pub fn settled_strip(name: &str, px: Option<f32>) -> Option<f32> {
-    let own = need(kind_of(name)?).preferred[1]?;
+    let own = super::allocate::strip_extent(name, 1)?;
     Some(
         px.filter(|px| (px - MIN_SLOT_PX).abs() > 0.5)
             .unwrap_or(own),

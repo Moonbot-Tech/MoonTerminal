@@ -52,6 +52,18 @@ fn a_long_read_cannot_postpone_a_new_commit_beyond_two_minutes() {
 /// Over an existing backlog a new year beats a refresh, but a new day beats both.
 #[test]
 fn missing_figures_go_first_then_shorter_periods_with_fifo_ties() {
+    backlog(false, &[1, 2, 5, 4, 6, 3, 1, 2]);
+}
+
+/// The year refresh reaches its limit while another read owns the only slot.
+/// No later arrival should be required to promote it ahead of a new daily value.
+#[test]
+fn an_overdue_year_refresh_precedes_new_short_requests() {
+    backlog(true, &[1, 2, 2, 5, 4, 6, 3, 1]);
+}
+
+/// The same requests differ only in time already spent in the queue.
+fn backlog(held: bool, expected: &[u64]) {
     let app = fixtures::visual_app();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let request = |core, period, generation| {
@@ -76,6 +88,9 @@ fn missing_figures_go_first_then_shorter_periods_with_fifo_ties() {
     app.executor().advance_clock(Duration::from_secs(5));
     app.update(|cx| cx.default_global::<Reads>().running = true);
     assert_eq!(annual, request(2, TilePeriod::Days365, 1));
+    if held {
+        app.executor().advance_clock(Duration::from_secs(2));
+    }
     assert_eq!(daily, request(1, TilePeriod::Today, 1));
     let pending = [
         request(3, TilePeriod::Days365, 0),
@@ -83,12 +98,15 @@ fn missing_figures_go_first_then_shorter_periods_with_fifo_ties() {
         request(5, TilePeriod::Today, 0),
         request(6, TilePeriod::Days7, 0),
     ];
+    if held {
+        app.executor().advance_clock(Duration::from_secs(119));
+    }
     app.update(|cx| {
         cx.default_global::<Reads>().running = false;
         Reads::start(cx);
     });
     app.run_until_parked();
-    assert_eq!(*calls.lock().unwrap(), [1, 2, 5, 4, 6, 3, 1, 2]);
+    assert_eq!(calls.lock().unwrap().as_slice(), expected);
     drop((pending, daily, annual));
     app.quit();
 }

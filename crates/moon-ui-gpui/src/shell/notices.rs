@@ -107,7 +107,7 @@ impl Shell {
     /// Share the same notification surface for partial apply and import.
     pub(in crate::shell) fn picker_notice(&mut self, text: String, cx: &mut Context<Self>) {
         // Keep the original Undo action and deadline when a file arrives during its lifetime.
-        self.lite_settings_open = false;
+        self.preset_picker_open = false;
         self.picker.close_editor();
         self.inform(text, cx);
     }
@@ -127,7 +127,7 @@ impl Shell {
 
     /// Replacing the task cancels the previous expiry so an older message cannot dismiss a new one.
     pub(super) fn show_notice(&mut self, text: String, undo: Option<Undo>, cx: &mut Context<Self>) {
-        self.lite_settings_open = false;
+        self.preset_picker_open = false;
         self.picker.close_editor();
         self.picker.notices.message = Some(text);
         self.picker.notices.undo = undo;

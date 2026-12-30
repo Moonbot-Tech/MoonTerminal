@@ -21,6 +21,7 @@ use crate::shell::Shell;
 use crate::test_support::fixtures;
 
 mod cut;
+mod placements;
 mod window_look;
 
 /// The chart Main holds while another tab covers it.
@@ -400,6 +401,54 @@ impl Stand {
             )
         })
     }
+}
+
+/// A control in another row needs the actual strip and stack, not just the coin on it.
+#[test]
+fn a_button_outside_the_strip_tracks_the_visible_tab_and_rejects_a_stale_mark() {
+    with_cores(
+        concat!(
+            module_path!(),
+            "::a_button_outside_the_strip_tracks_the_visible_tab_and_rejects_a_stale_mark"
+        ),
+        |app, backend| {
+            let mut stand = Stand::group(app, backend);
+            stand.register_group();
+            let target = |s: &mut Stand| {
+                s.visual.update(|window, cx| {
+                    crate::chrome::controls::chart_target(
+                        s.backend.read(cx),
+                        GROUP,
+                        window.window_handle(),
+                        cx,
+                    )
+                })
+            };
+            let main = target(&mut stand).expect("single Main");
+            assert_eq!(main.host, "ChartTabs");
+            assert_eq!(main.tab, (0, ChartBucket::Shared));
+            assert_eq!(main.pane.unwrap().market, key(MAIN));
+            stand.add_tab(7, &[FIRST, SECOND]);
+            let tiled = target(&mut stand).expect("strip settings need no pane");
+            assert_eq!(tiled.tab, (7, ChartBucket::Shared));
+            assert!(tiled.pane.is_none());
+            stand.point_at(SECOND);
+            stand.rest();
+            let pointed = target(&mut stand).expect("pointed Add");
+            assert_eq!(pointed.pane.unwrap().market, key(SECOND));
+            assert_eq!(pointed.tab, (7, ChartBucket::Shared));
+            stand.show(Tab::Main);
+            let current = target(&mut stand).expect("Main replaces the stale Add mark");
+            assert_eq!(current.tab, (0, ChartBucket::Shared));
+            // The one remaining strip still owns its settings. The old Add rest
+            // cannot arm the replacement Main until the pointer settles there.
+            assert!(current.pane.is_none());
+            stand.point_at(MAIN);
+            stand.rest();
+            assert_eq!(target(&mut stand).unwrap().pane.unwrap().market, key(MAIN));
+            stand.close();
+        },
+    );
 }
 
 /// Resolving by coin alone would return the covered Main pane for a matching Custom coin.

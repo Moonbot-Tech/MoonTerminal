@@ -592,3 +592,37 @@ fn whole_text_keeps_monetary_units_and_signed_percentages() {
         "0"
     );
 }
+
+/// A request for all cores is not a measured scope when the workspace has none.
+#[test]
+fn a_tile_without_a_core_shows_only_the_gap_and_its_period() {
+    crate::test_support::fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::a_tile_without_a_core_shows_only_the_gap_and_its_period"
+        ),
+        0,
+        |backend, app| {
+            let _ru = crate::test_locale::force("ru");
+            for (figure, expected) in [
+                (Tile::default().figure, "Нет ядра · Сегодня"),
+                (Figure::OpenOrders, "Нет ядра"),
+            ] {
+                let face = Face {
+                    id: "empty-workspace".into(),
+                    backend: backend.clone(),
+                    group: "UNIT_01".into(),
+                    tile: Tile {
+                        figure,
+                        ..Default::default()
+                    },
+                    card: None,
+                };
+                let reader = app.new(|cx| Reader::new(face, None, cx));
+                let display = &reader.read(app).display;
+                assert!(display.number.is_none());
+                assert_eq!(display.detail, expected);
+            }
+        },
+    );
+}

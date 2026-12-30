@@ -265,7 +265,7 @@ fn cached_title_keeps_its_pointer_marks_only_in_the_locked_window() {
         ),
         true,
         |t| {
-            moon_core::util::time::pin_clock(fixtures::EPOCH_MS);
+            let _clock = fixtures::freeze_clock(0);
             let own = t.window;
             let mut view = visual(t, own);
             let mut peer = visual(t, t.peer.as_ref().unwrap().1);

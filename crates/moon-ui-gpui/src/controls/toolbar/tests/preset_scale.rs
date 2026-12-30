@@ -1,7 +1,7 @@
 //! Compare the actual MoonUI size items before and after each row contraction.
 
 use super::*;
-use crate::controls::strips::{FittedCells, size_labels};
+use crate::controls::strips::{FittedCells, SizeFocus, size_labels};
 use moon_ui::{MoonSegmentDensity, MoonSegmentItem};
 
 /// Build the expected MoonUI item from the raw slot, independently of the strip's mapping.
@@ -29,7 +29,7 @@ fn preset_look_size_contractions_keep_the_selected_amount(cx: &mut gpui::TestApp
         for selected in 0..6 {
             for count in 1..=6 {
                 for editing in [None, Some(0), Some(4), Some(5)] {
-                    let cells = full.with_count(count).for_size(0, selected, editing);
+                    let cells = full.for_size(count, SizeFocus::selected(selected, editing));
                     let start = (0..=6 - count)
                         .filter(|&start| {
                             editing.is_none_or(|slot| (start..start + count).contains(&slot))
@@ -41,7 +41,7 @@ fn preset_look_size_contractions_keep_the_selected_amount(cx: &mut gpui::TestApp
                     let expected: Vec<_> = (start..start + count)
                         .map(|slot| expected_size(app, &labels, slot, selected))
                         .collect();
-                    let items = cells.size_items(selected, true).collect::<Vec<_>>();
+                    let items = cells.size_items(selected, true, true).collect::<Vec<_>>();
                     // MoonSegmentItem deliberately keeps its text and tooltip private.
                     assert_eq!(format!("{items:?}"), format!("{expected:?}"));
                     assert_eq!(
@@ -58,11 +58,9 @@ fn preset_look_size_contractions_keep_the_selected_amount(cx: &mut gpui::TestApp
                     labels.clone(),
                     size_labels(amounts),
                     6,
-                    0,
-                    selected,
-                    None,
                     true,
                     6,
+                    SizeFocus::selected(selected, None),
                     LauncherLabels {
                         screener: "A",
                         analytics: "B",
@@ -79,7 +77,10 @@ fn preset_look_size_contractions_keep_the_selected_amount(cx: &mut gpui::TestApp
             assert!(last.draws_sl() && last.draws_sl_toggle());
             assert_eq!(last.size.count(), 1);
             assert_eq!(
-                format!("{:?}", last.size.size_items(selected, true).next().unwrap()),
+                format!(
+                    "{:?}",
+                    last.size.size_items(selected, true, true).next().unwrap()
+                ),
                 format!("{:?}", expected_size(app, &labels, selected, selected))
             );
             assert!(resolve(floor - 1.).fit.launchers.pinned);

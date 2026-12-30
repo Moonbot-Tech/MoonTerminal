@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::{Page, Screen, monitor_map};
 use crate::{
     shell::{
-        editor::{Editor, EditorEvent, GAP, Issue, strip},
+        editor::{Editor, GAP, Issue, strip},
         presets::windows as hosts,
     },
     window::preset_window::geometry,
@@ -226,6 +226,7 @@ impl Screen {
         }
         window.blur();
         self.cancel_gesture(cx);
+        self.pane.cards.reset();
         self.pane.page = page;
         self.pane.dismiss();
         if page != Page::Blocks {
@@ -398,8 +399,8 @@ impl Screen {
             if e.saving || e.record.draft.open_window(target).is_err() {
                 return false;
             }
-            if e.selected.take().is_some() {
-                c.emit(EditorEvent::Selected);
+            if e.has_selection() {
+                e.select(None, c);
             }
             c.notify();
             true

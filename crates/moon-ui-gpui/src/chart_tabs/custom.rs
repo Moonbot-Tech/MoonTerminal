@@ -1104,6 +1104,12 @@ impl CoinPopupHost for ChartTabs {
         if let Some((core, market)) =
             open_picked_coin(self.popup_slot(), &mut self.coin_selected, (core, market))
         {
+            // Closing the last declared tab leaves Main as a placeholder. Only an
+            // actual pick should add it to the preset and reveal its chart.
+            if self.active == Tab::Main && !self.includes_tab(&Tab::Main) {
+                self.ensure_main(cx);
+                self.sync_inactive_chart_visibility(cx);
+            }
             self.open_coin_on_active(core, market, cx);
         } else {
             self.open_selected_in_new_tab(cx);

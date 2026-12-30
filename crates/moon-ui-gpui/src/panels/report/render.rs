@@ -274,7 +274,7 @@ impl Render for ReportPanel {
     ///     cx: Panel render context.
     ///
     /// Returns:
-    ///     The complete Report surface.
+    ///     The complete Report surface. Covered controls still participate in wrapping.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Render, "report")
             .with_window(|| window.window_handle().window_id().as_u64());
@@ -469,14 +469,20 @@ impl Render for ReportPanel {
         let line = crate::controls::wrap_fit::LineHeight::default();
         let (core_combo, core_fit) = self.core_combo(compact, cx);
         let core_filters = crate::controls::wrap_fit::measured_section(
-            design::chrome_section(cx).child(core_combo),
+            design::chrome_section(cx).child(crate::shell::editor::corner_control(core_combo, cx)),
             &line,
         );
         // "Enabled only" travels in the strategy section: it narrows by the same identity the
         // selector picks, so the two must never wrap apart.
         let strategy_filter = design::chrome_section(cx)
-            .child(self.strategy_combo(compact, cx))
-            .child(self.enabled_strategies_toggle(cx));
+            .child(crate::shell::editor::corner_control(
+                self.strategy_combo(compact, cx),
+                cx,
+            ))
+            .child(crate::shell::editor::corner_control(
+                self.enabled_strategies_toggle(cx),
+                cx,
+            ));
         let strategy_mask = self
             .strategy_name_mask_field(cx)
             .map(|field| design::chrome_section(cx).child(field));
@@ -487,9 +493,15 @@ impl Render for ReportPanel {
         // The period leads and the scope dropdown follows it: "which days" is read before "which
         // of their trades".
         let trade_filters = design::chrome_section(cx)
-            .child(coin_field)
-            .child(self.period_combo(cx));
-        let scope_filters = design::chrome_section(cx).child(self.scope_control.clone());
+            .child(crate::shell::editor::corner_control(coin_field, cx))
+            .child(crate::shell::editor::corner_control(
+                self.period_combo(cx),
+                cx,
+            ));
+        let scope_filters = design::chrome_section(cx).child(crate::shell::editor::corner_control(
+            self.scope_control.clone(),
+            cx,
+        ));
         // Manual bounds exist in windows and on an Auto tab (`date_bounds_visible`). Each caption
         // stays attached to its field, while From and To remain independent sections so a narrow
         // host can wrap between them.
@@ -535,8 +547,14 @@ impl Render for ReportPanel {
             [from, to]
         });
         let actions = design::chrome_section(cx)
-            .child(self.export_menu(cx))
-            .child(self.columns_menu(cx));
+            .child(crate::shell::editor::corner_control(
+                self.export_menu(cx),
+                cx,
+            ))
+            .child(crate::shell::editor::corner_control(
+                self.columns_menu(cx),
+                cx,
+            ));
         let filters = h_flex()
             .track_focus(&self.filter_focus)
             .w_full()

@@ -15,7 +15,7 @@ impl Render for LogPanel {
     ///     cx: Panel context used for backend reads, controls, and deferred reloads.
     ///
     /// Returns:
-    ///     The complete responsive Log panel element tree.
+    ///     A responsive Log panel whose translated source selector can yield to editor actions.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Render, "log")
             .with_window(|| window.window_handle().window_id().as_u64());
@@ -53,7 +53,10 @@ impl Render for LogPanel {
             .items_center()
             .px_2()
             .py_1();
-        controls = controls.child(self.source_combo(&sources, cx));
+        controls = controls.child(crate::shell::editor::corner_control(
+            self.source_combo(&sources, cx),
+            cx,
+        ));
         if !is_agg && !self.live_only(self.backend.read(cx)) {
             controls = controls
                 .child(

@@ -27,14 +27,21 @@ fn draft(selected: &str) -> KeptDraft {
     let tree = PresetTopology {
         engine: Some(DockEngine::Editor),
         center: PresetNode::Tabs {
-            panels: ["Orders", "Orders~copy", "ExchangeBooks", "ChartTabs"]
-                .map(str::to_owned)
-                .into(),
+            panels: [
+                "Orders",
+                "Orders~copy",
+                "ExchangeBooks",
+                "ChartTabs",
+                "Buttons",
+            ]
+            .map(str::to_owned)
+            .into(),
             active: Some(selected.into()),
         },
         ..Default::default()
     };
     let blocks = json!({"entries": {
+        "Buttons": {"label":"PANEL_A"},
         "Orders~copy": {"label":"COPY_A","settings":{"kind":"table","cores":{"uids":[1]}}},
         "ExchangeBooks": {"settings":{"kind":"books","coin":"shared"}},
         "ChartTabs": {"settings":{"kind":"chart","shown":"custom","strip":true,"tabs":[
@@ -107,6 +114,32 @@ fn resume(
     backend.update(cx, |b, _| b.persist_allowed = false);
     assert!(gate::is_edited(backend.read(cx), window.window_handle()));
     shell
+}
+
+/// The title is public during capture. Only the covered name field may still paint the user's text.
+#[test]
+fn button_panel_name_is_private_in_the_inspector() {
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::button_panel_name_is_private_in_the_inspector"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _en = crate::test_locale::force("en");
+                for scale in [1., 1.5, 2.] {
+                    let frame = draw(scale, |window, cx| edited("Buttons", window, cx));
+                    let mut field = false;
+                    for g in frame.glyphs.iter().filter(|g| g.text.contains("PANEL_A")) {
+                        field |= g.edges[0] as f32 >= (2400. - 312.) * scale;
+                        assert!(frame.covers(g), "exposed {g:?} at {scale}");
+                    }
+                    assert!(field, "the inspector omitted the name at {scale}");
+                    assert!(frame.glyphs.iter().any(|g| g.text.contains("Button panel")));
+                }
+            })
+        },
+    );
 }
 
 /// Private text must be painted under a plate or replaced before layout. Public coins stay legible.

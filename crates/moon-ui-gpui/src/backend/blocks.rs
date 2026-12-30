@@ -8,6 +8,26 @@ use moon_core::config::presets::sections::blocks::{BlockEntry, effective};
 
 use crate::Backend;
 
+/// Resolve one entry without borrowing the live trade settings during selection reconciliation.
+pub(super) fn entry<'a>(
+    presets: &'a moon_core::config::presets::PresetState,
+    group: &str,
+    name: &str,
+    mode: PresetMode,
+) -> Option<&'a BlockEntry> {
+    let local = presets.groups.get(group);
+    match mode {
+        PresetMode::Manual => effective(None, &local?.live_manual.blocks, name),
+        PresetMode::Auto => {
+            let shared = &presets.live_auto.blocks;
+            match local {
+                Some(group) => effective(Some(shared), &group.live_auto.blocks, name),
+                None => shared.entries.get(name),
+            }
+        }
+    }
+}
+
 impl Backend {
     /// Resolve a whole instance before a panel reads or edits it.
     pub(crate) fn block(&self, group: &str, name: &str) -> Option<&BlockEntry> {
@@ -21,17 +41,7 @@ impl Backend {
         name: &str,
         mode: PresetMode,
     ) -> Option<&BlockEntry> {
-        let local = self.presets.groups.get(group);
-        match mode {
-            PresetMode::Manual => effective(None, &local?.live_manual.blocks, name),
-            PresetMode::Auto => {
-                let shared = &self.presets.live_auto.blocks;
-                match local {
-                    Some(group) => effective(Some(shared), &group.live_auto.blocks, name),
-                    None => shared.entries.get(name),
-                }
-            }
-        }
+        entry(&self.presets, group, name, mode)
     }
 
     /// The first local edit inherits all shared fields. A read-only book keeps session choices

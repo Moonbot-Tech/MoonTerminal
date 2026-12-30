@@ -522,8 +522,9 @@ activating another group window, not a visual grouping key.
 
 ### Workspace presets
 
-A preset is a versioned JSON file of named sections: workspace mode, dock layout, chart tabs and
-chart view, table columns, visible controls (`lite`) and Detects. `moon-core/src/config/presets/`
+A preset is a versioned JSON file with named sections for workspace mode, dock layout, chart tabs
+and chart view, table columns, Detects, block settings (`blocks`), button rows (`bars`), additional
+windows (`windows`) and appearance (`look`). `moon-core/src/config/presets/`
 owns the schema, validation and export allowlist of each section (`CODECS`);
 `moon-ui-gpui/src/shell/presets/sections/` captures and applies them to a live window, in the order
 of `presets::GLUES`. The built-in files in `assets/presets/` are embedded in the binary; the user's
@@ -546,6 +547,20 @@ keeps its local settings on untouched blocks. A new preset or copy starts with t
 window's block settings, as in Save as. Rewriting an existing Auto preset updates the shared
 settings of the edited blocks and also saves the editing window's current chart view, header
 controls and table columns in the definition.
+
+Format 2 supports editor-managed docks and panel copies. Each instance has a stable name
+in the dock. The `blocks` and `auto_blocks` sections hold per-instance settings and tab choices.
+The preset reader rejects format 3, which is reserved for the draft journal.
+
+Format 4 stores ordered placements in `bars` (Manual) or `auto_bars` (Auto). Without a row
+section the window derives its controls and slot counts from `lite`. The header, trading row,
+chart strip and button panels use the same placements in the editor and the live window.
+Each placement keeps its own id across moves and folding. A library button refers to its
+shared definition in format 7. A disabled strip retains its list and grants no active slots.
+
+Format 5 adds preset windows. A button panel uses its own window for input and its group's
+primary window for actions. A covered tab still grants its size and sell slots. A disabled
+window keeps its placements for the next opening without granting slots.
 
 Format 6 adds optional workspace theme and scale. The editor previews these choices on the
 workspace, including its custom blocks. The editor controls keep the application appearance.

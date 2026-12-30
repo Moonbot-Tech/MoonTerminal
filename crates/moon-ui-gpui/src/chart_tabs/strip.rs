@@ -6,23 +6,15 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonInput, MoonPalette, MoonSize,
-    MoonTabItem, MoonTabStrip, h_flex, rgba_from, v_flex,
-};
-use rust_i18n::t;
+use moon_core::config::presets::sections::bars::BarId;
+use moon_ui::{MoonPalette, MoonTabItem, MoonTabStrip, h_flex, rgba_from, v_flex};
 
-use super::auto_figures_popup;
-use super::candle_popup;
 use super::common;
 use super::common::{CoinPopupHost as _, LayoutPopupHost as _};
-use super::fig_tools;
-use super::graphics_popup::{self, GraphicsPopupHost as _};
-use super::history_popup;
-use super::labels_popup;
+use super::graphics_popup::GraphicsPopupHost as _;
+use super::placed::Owner;
 use super::popup_slot::ChartPopup;
 use super::strip_fit::{self, StripNeeds};
-use super::volumes_popup;
 use super::{ChartTabs, Tab, chart_tab_strip_h, coin_search};
 use crate::chrome::lite::LiteControl;
 use crate::design;
@@ -191,6 +183,89 @@ impl ChartTabs {
         }
     }
 
+    /// Paint at most one result list. The chart supplies the search and its actions, but
+    /// only the window containing the actual field can paint or dismiss that list.
+    pub(super) fn market_list(
+        &self,
+        trigger: Option<&SharedString>,
+        p_strip: MoonPalette,
+        top: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.paints_coin_list(trigger, window, cx) {
+            return None;
+        }
+        let server_context = {
+            let b = self.backend.read(cx);
+            let auto_core = super::auto_workspace_chart_core(b, &self.group);
+            let bucket = super::coin_search_bucket(&self.active, auto_core);
+            auto_core
+                .and_then(|_| {
+                    crate::controls::coin_search::single_server_context(
+                        b,
+                        &self.group,
+                        bucket.as_ref(),
+                    )
+                })
+                .map(|name| crate::display_text::flatten_lines(&name))
+        };
+        let results = self.coin_results(cx);
+        // The core a COIN row opens on, resolved by the same rule the trading controls use.
+        let active_core = self.coin_active_core(cx);
+        let view_toggle = cx.entity();
+        let view_expand = cx.entity();
+        let view_open = cx.entity();
+        let open_from = super::placed::Pending::new(self);
+        let view_tab = cx.entity();
+        let view_unban = cx.entity();
+        let view_unfav = cx.entity();
+        let input_open = self.coin_field().clone();
+        // The tab strip lives on THIS field only. A detached window is one bucket's chart, the
+        // header ticker picks a rate and the Report field filters a column — none of them are
+        // the place to read what a whole group's cores are holding out of trading.
+        let tabs = Some(crate::controls::coin_search::CoinTabsCfg {
+            active: self.coin_search.tab,
+            on_select: std::rc::Rc::new(move |tab, window, app| {
+                view_tab.update(app, |this, cx| this.select_coin_tab(tab, window, cx));
+            }),
+            on_unban: std::rc::Rc::new(move |core, market, app| {
+                view_unban.update(app, |this, cx| this.lift_temp_ban(core, market, cx));
+            }),
+            on_unfav: std::rc::Rc::new(move |core, market, app| {
+                view_unfav.update(app, |this, cx| this.unmark_favorite(core, market, cx));
+            }),
+        });
+        let ticked = self.coin_selected.iter().cloned().collect();
+        let list = coin_search::render_popup(
+            "tabs-coin",
+            results,
+            &ticked,
+            &self.coin_search.expanded,
+            true,
+            active_core,
+            server_context,
+            tabs,
+            p_strip,
+            cx,
+            common::coin_pick_handler(self, cx),
+            move |core, market, app| {
+                view_toggle.update(app, |this, cx| this.toggle_coin_selected(core, market, cx));
+            },
+            move |key, app| {
+                view_expand.update(app, |this, cx| this.toggle_coin_expanded(key, cx));
+            },
+            move |window, app| {
+                if !open_from.accepts(&view_open, app) {
+                    return;
+                }
+                view_open.update(app, |this, cx| this.open_selected_in_new_tab(cx));
+                crate::controls::coin_search::release_focus(&input_open, window, app);
+            },
+        );
+        Some(common::dismissible_coin_list(self, list, top, window, cx))
+    }
+
     /// A single click and a keyboard step must publish exactly the same active chart. The
     /// keyboard bypasses outside-click dismissal, so settle any edits against the OLD tab.
     fn select_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -200,7 +275,7 @@ impl ChartTabs {
         let settings = self
             .popup
             .current()
-            .filter(|popup| !matches!(popup, ChartPopup::Coin | ChartPopup::FigStyle));
+            .filter(|popup| *popup != ChartPopup::Coin);
         hand_off_focus(
             &self.body_focus,
             &self.focus,
@@ -332,6 +407,8 @@ impl Render for ChartTabs {
                     };
                     let Some(tab_id) = tab_id else {
                         view.update(app, |this, cx| {
+                            this.set_placement(None);
+                            this.coin_search.input = this.coin_search.original.clone();
                             this.open_coin_popup(cx);
                             this.popup_slot_mut().pick_for_new_tab();
                             window.focus(&this.coin_field().read(cx).focus_handle(cx), cx);
@@ -378,7 +455,6 @@ impl Render for ChartTabs {
         if self.popup_slot().picking_for_new_tab() {
             lite.pin(LiteControl::ChartCoinSearch);
         }
-        super::lite::close_hidden_popup(self, &lite, window, cx);
         let p_strip = MoonPalette::active(cx);
         // Facet skin: the tab row carries no fill and closes on a fading rule; see the row below.
         let facet = design::is_facet(cx);
@@ -400,257 +476,49 @@ impl Render for ChartTabs {
         };
         let needs = StripNeeds::beside_tabs(&tab_widths, TABS_PAD, TABS_GAP, &lite, cx);
         let fold = self.strip_room.fold(needs);
-        strip_fit::note_drawn(&self.group, fold, cx);
+        let visible = self.strip_visible().then_some(fold);
+        super::lite::close_hidden_popup(self, &lite, visible, window, cx);
 
-        // Every button in this cluster is icon-only, and that is load-bearing rather than a style
-        // preference: MoonUI's `Button` takes its SQUARE path (`size_5`, one value for width and
-        // height) only when there is no label and no child. Give one a text label and it switches
-        // to `h_5().px_1()`, where the width follows that glyph's advance — which is how the row
-        // came to hold three buttons of three different widths. A new button here needs an icon
-        // from `moon-ui-components-assets/assets/icons`, not a glyph.
-        //
-        // Each button IS its popover's trigger, so the popup opens under its own button and rides
-        // MoonUI's Root layer instead of an in-scene overlay the strip's clipping could cut. Each
-        // is built only when Lite draws it, and wrapped in its flash ring while «Show» points at
-        // it.
-        let mut view_items: Vec<AnyElement> = Vec::new();
-        // The active tab's scale dropdown and layout control are both per-tab.
-        if lite.shows(LiteControl::ChartScale) {
-            let scale = crate::controls::scale_dropdown_for_tabs(
-                cx,
-                self.active_scale_value(cx),
-                cx.entity(),
-                p_strip,
-            );
-            view_items.push(lite.mark(LiteControl::ChartScale, scale, cx));
-        }
-        // Gather Windows only while this group has detached windows. It activates every window; on
-        // Windows it also restores and cascades them onto the primary display.
-        let has_detached = self
-            .backend
-            .read(cx)
-            .detached_chart_windows
-            .iter()
-            .any(|(g, _)| *g == self.group);
-        if has_detached && lite.shows(LiteControl::ChartGather) {
-            let entity = cx.entity();
-            let gather = MoonButton::new("chart-gather-windows")
-                // Two stacked windows, which is literally what the action does. Deliberately the
-                // one FILLED icon in the strip: MoonUI's is a solid path rather than a Lucide
-                // outline, and `render_alpha_mask` keeps only the raster's alpha, so its own black
-                // fill is discarded and the silhouette takes the button's variant colour. It reads
-                // heavier than its neighbours by choice, not by mistake.
-                .leading_icon(MoonButtonIconSlot::new(super::lite::GATHER_FACE.0))
-                // The glyph it replaces carried the button's whole meaning, so dropping it without
-                // a tooltip would leave the action unnamed.
-                .tooltip(t!(super::lite::GATHER_FACE.1).to_string())
-                .size(MoonSize::Xs)
-                .variant(MoonButtonVariant::Ghost)
-                .on_click(move |_, _w, app| {
-                    entity.update(app, |this, cx| this.gather_windows(cx));
-                })
-                .render();
-            view_items.push(lite.mark(LiteControl::ChartGather, gather, cx));
-        }
-        // The popup buttons, in strip order. Candles edits the global setting set; graphics,
-        // history, labels, auto figures and volumes edit the ACTIVE TAB's own.
-        for control in [
-            LiteControl::ChartCandles,
-            LiteControl::ChartGraphics,
-            LiteControl::ChartHistory,
-            LiteControl::ChartLabels,
-            LiteControl::ChartAutoFigures,
-            LiteControl::ChartVolumes,
-        ] {
-            let Some((icon, tip)) = super::lite::strip_button_face(control) else {
-                continue;
-            };
-            if !lite.shows(control) {
-                continue;
+        // Capture the press before a neighbour can remember the market field for
+        // focus restoration, even if its suggestion list has already closed.
+        let coin_search_live = self.popup_shows(ChartPopup::Coin)
+            || self
+                .coin_field()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+        let ends_search = coin_search_live.then(|| common::coin_toolbar_press_handler(cx));
+        let strip_fit::Parts {
+            mut folding,
+            coin_search_el,
+            all_cores_btn,
+            view_items,
+        } = if visible.is_some() {
+            strip_fit::Row {
+                backend: &self.backend,
+                group: &self.group,
+                host: &self.host,
+                owner: Owner::Docked(cx.weak_entity(), self.spec_key()),
+                lite: &lite,
+                needs,
+                fold,
+                all_cores_on: self.graphics_cfg(cx).history_all_cores,
+                new_tab: self.popup_slot().picking_for_new_tab(),
             }
-            let button = |id, popup| {
-                super::lite::strip_icon_button(
-                    id,
-                    icon,
-                    t!(tip).to_string(),
-                    self.popup_shows(popup),
-                )
-            };
-            let host = match control {
-                LiteControl::ChartCandles => candle_popup::candle_popup_host(
-                    self,
-                    "chart-candles",
-                    button("chart-candle-settings", ChartPopup::Candle),
-                    cx,
-                ),
-                LiteControl::ChartGraphics => graphics_popup::graphics_popup_host(
-                    self,
-                    "chart-graphics",
-                    button("chart-graphics-settings", ChartPopup::Graphics),
-                    window,
-                    cx,
-                ),
-                LiteControl::ChartHistory => history_popup::history_popup_host(
-                    self,
-                    "chart-history",
-                    button("chart-history-settings", ChartPopup::History),
-                    cx,
-                ),
-                LiteControl::ChartLabels => labels_popup::labels_popup_host(
-                    self,
-                    "chart-labels",
-                    button("chart-labels-settings", ChartPopup::Labels),
-                    cx,
-                ),
-                LiteControl::ChartAutoFigures => auto_figures_popup::auto_figures_popup_host(
-                    self,
-                    "chart-auto-figures",
-                    button("chart-auto-figures-settings", ChartPopup::AutoFigures),
-                    cx,
-                ),
-                LiteControl::ChartVolumes => volumes_popup::volumes_popup_host(
-                    self,
-                    "chart-volumes",
-                    button("chart-volumes-settings", ChartPopup::Volumes),
-                    cx,
-                ),
-                // Only the six popup buttons are listed above.
-                _ => continue,
-            };
-            view_items.push(lite.mark(control, host, cx));
-        }
-        if lite.shows(LiteControl::ChartLayout) {
-            // One wording wherever the press is made: what it reaches is chosen in the row it
-            // opens, not by which tab happened to be active.
-            let settings_btn = common::layout_popup_host(
-                self,
-                "chart-layout",
-                crate::panels::common::popup_gear_trigger_dense(
-                    "chart-layout-settings",
-                    t!("chart.layout.title").to_string(),
-                    self.popup_shows(ChartPopup::Layout),
-                ),
-                t!("chart.apply_all_tabs_windows").to_string(),
-                cx,
-            );
-            view_items.push(lite.mark(LiteControl::ChartLayout, settings_btn, cx));
-        }
-        // Shown only in Auto Overview. Outside that state the history stays single-core whatever
-        // the stored flag says, so a hidden button is the control the user does not have.
-        // `write_cfg` is the popups' persistence path, including apply-to-all, so a detached
-        // window and this strip edit one flag. Lite hides it only while it is OFF: switched on —
-        // by apply-to-all as well — it is the one way back to single-core history.
-        let all_cores_on = self.graphics_cfg(cx).history_all_cores;
-        let all_cores_btn = (self.backend.read(cx).is_auto_overview_scope(&self.group)
-            && (all_cores_on || lite.shows(LiteControl::ChartAllCores)))
-        .then(|| {
-            let btn = graphics_popup::all_cores_toggle_button(
-                &cx.entity(),
-                "chart-history-all-cores",
-                self.graphics_cfg(cx).history_all_cores,
-            )
-            .render();
-            lite.mark(LiteControl::ChartAllCores, btn, cx)
+            .paint(&self.strip_room, window, cx, ends_search.clone())
+        } else {
+            strip_fit::Parts::default()
+        };
+
+        #[cfg(test)]
+        let all_cores_btn = all_cores_btn.map(|button| {
+            div()
+                .debug_selector(|| "strip-all-cores".into())
+                .child(button)
+                .into_any_element()
         });
-        // The per-window market search sits left of scale and queries the active tab's cores.
-        // The result list is lifted out of this field so it paints over the chart body.
-        let coin_spot = crate::controls::coin_search::FieldSpot::default();
-        let coin_popup = self.popup_shows(ChartPopup::Coin).then(|| {
-            let server_context = {
-                let b = self.backend.read(cx);
-                let auto_core = super::auto_workspace_chart_core(b, &self.group);
-                let bucket = super::coin_search_bucket(&self.active, auto_core);
-                auto_core
-                    .and_then(|_| {
-                        crate::controls::coin_search::single_server_context(
-                            b,
-                            &self.group,
-                            bucket.as_ref(),
-                        )
-                    })
-                    .map(|name| crate::display_text::flatten_lines(&name))
-            };
-            let results = self.coin_results(cx);
-            // The core a COIN row opens on, resolved by the same rule the trading controls use.
-            let active_core = self.coin_active_core(cx);
-            let view_toggle = cx.entity();
-            let view_expand = cx.entity();
-            let view_open = cx.entity();
-            let view_tab = cx.entity();
-            let view_unban = cx.entity();
-            let view_unfav = cx.entity();
-            let input_open = self.coin_field().clone();
-            // The tab strip lives on THIS field only. A detached window is one bucket's chart, the
-            // header ticker picks a rate and the Report field filters a column — none of them are
-            // the place to read what a whole group's cores are holding out of trading.
-            let tabs = Some(crate::controls::coin_search::CoinTabsCfg {
-                active: self.coin_search.tab,
-                on_select: std::rc::Rc::new(move |tab, window, app| {
-                    view_tab.update(app, |this, cx| this.select_coin_tab(tab, window, cx));
-                }),
-                on_unban: std::rc::Rc::new(move |core, market, app| {
-                    view_unban.update(app, |this, cx| this.lift_temp_ban(core, market, cx));
-                }),
-                on_unfav: std::rc::Rc::new(move |core, market, app| {
-                    view_unfav.update(app, |this, cx| this.unmark_favorite(core, market, cx));
-                }),
-            });
-            let ticked = self.coin_selected.iter().cloned().collect();
-            let list = coin_search::render_popup(
-                "tabs-coin",
-                results,
-                &ticked,
-                &self.coin_search.expanded,
-                true,
-                active_core,
-                server_context,
-                tabs,
-                p_strip,
-                cx,
-                common::coin_pick_handler(cx, self.coin_field().clone()),
-                move |core, market, app| {
-                    view_toggle.update(app, |this, cx| this.toggle_coin_selected(core, market, cx));
-                },
-                move |key, app| {
-                    view_expand.update(app, |this, cx| this.toggle_coin_expanded(key, cx));
-                },
-                move |window, app| {
-                    view_open.update(app, |this, cx| this.open_selected_in_new_tab(cx));
-                    crate::controls::coin_search::release_focus(&input_open, window, app);
-                },
-            )
-            .absolute()
-            .top(px(strip_h))
-            .right(design::ui_px(cx, 6.0))
-            .mt(px(2.0));
-            common::dismissible_coin_list(self, list, &coin_spot, window, cx)
-        });
-        // Built only when Lite draws it.
-        let coin_search_el = lite.shows(LiteControl::ChartCoinSearch).then(|| {
-            let field = div()
-                .relative()
-                .w(design::font_w_px(cx, 80.0))
-                // `Focus` fires only on GAINING focus, so clicking a field that already has it
-                // emits nothing and would leave a dismissed list closed. This reopens it.
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _ev, _window, cx| {
-                        this.open_coin_popup(cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(crate::problem_report::covers::covered_input(
-                    self.coin_field(),
-                    MoonInput::new("tabs-coin-search")
-                        .state(self.coin_field())
-                        .placeholder(rust_i18n::t!("chart.coin.search").to_string())
-                        .cleanable(true)
-                        .size(design::INPUT_SIZE),
-                ))
-                .child(coin_spot.probe());
-            lite.mark(LiteControl::ChartCoinSearch, field, cx)
-        });
-        let fig_style_panel = fig_tools::render_fig_style_panel(self, px(strip_h), cx);
+
+        let coin_popup = self.market_list(None, p_strip, px(strip_h), window, cx);
         // The tool-settings panel closes by a layer below the cluster that catches every click
         // that missed it. Without one the panel stays parked over the chart until its own button
         // is pressed again.
@@ -664,29 +532,8 @@ impl Render for ChartTabs {
                     cx.listener(|this, _, _w, cx| this.close_chart_popup(ChartPopup::FigStyle, cx)),
                 )
         });
-        let folding = strip_fit::sections(self, &lite, fold, "", "chart-timeframes", cx);
-        // Right of the tabs, read left to right: the timeframe, what you DRAW on the chart, what
-        // you PUT on it, the all-cores history mode when Auto Overview shows it, and how you VIEW
-        // it. The first two yield to the tabs and stand apart from the cluster for it. The
-        // groups are `chrome_section`s with a `chrome_divider` standing between them, so the
-        // boundary comes from the rule rather than from wider spacing — the same block idiom
-        // the terminal header and the trading toolbar use. A group Lite leaves empty is dropped
-        // together with its rule (`lite::join_sections`).
-        //
-        // The yielding groups and the view group take the keyboard off the market field on press;
-        // see `common::coin_toolbar_press_handler`. The all-cores section is left out of that pair:
-        // both toolbars stay at exactly two such listeners. Built only while there IS a search
-        // to end, because the listener is not free: it makes each `chrome_section` carry a
-        // hitbox that every mouse-down in the window then walks. A frame always lands between
-        // the two states and the next press — opening the list notifies, and taking the focus
-        // refreshes past the view cache — so nothing a user can do slips through the gate.
-        let coin_search_live = self.popup_shows(ChartPopup::Coin)
-            || self
-                .coin_field()
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window);
-        let ends_search = coin_search_live.then(|| common::coin_toolbar_press_handler(cx));
+        // Native sections handle both sides of the field as one group each.
+        let ends_search = ends_search.filter(|_| lite.is_native(&BarId::Chart));
         let view_group = super::lite::section(view_items, cx).map(|s| {
             s.when_some(ends_search.clone(), |this, end| {
                 this.capture_any_mouse_down(end)
@@ -704,7 +551,6 @@ impl Render for ChartTabs {
             p_strip,
             cx,
         );
-        let mut folding = super::lite::join_sections(folding, p_strip, cx);
         let parted = !folding.is_empty() && !sections.is_empty();
         if parted {
             folding.push(design::chrome_divider(cx, p_strip).into_any_element());
@@ -748,46 +594,50 @@ impl Render for ChartTabs {
                     // Facet skin: `MoonTabStrip` paints no fill there, and neither does the row, so
                     // tabs and toolbar stand on the window's own ground the way the rail beside them
                     // does.
-                    h_flex()
-                        .h(px(strip_h))
-                        .w_full()
-                        .min_w_0()
-                        .relative()
-                        .items_center()
-                        .when(!facet, |row| row.bg(rgb(p_strip.shell_high)))
-                        // ...and the same for the hairline that closes the row against the chart:
-                        // `MoonTabStrip` draws its own, `w_full` of ITS width, so it stopped at the
-                        // seam too. Continued here in the strip's own idiom and values. It is the
-                        // FIRST child on purpose — a `Div` paints its background, then its children in
-                        // order, so the strip's opaque fill covers this one on the left and redraws it
-                        // identically, while the cluster (no background of its own, and every widget in
-                        // it centred well above the last pixel) simply lets it through on the right.
-                        // Nothing stacks, and no alpha is drawn twice.
-                        //
-                        // Facet skin: the line is a rule fading toward both ends of the ROW, in the
-                        // strip's own ink, and the only one: the strip's own rule is turned off there
-                        // (`bottom_rule`), so nothing adds up over the tabs.
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(0.0))
-                                .bottom(px(0.0))
-                                .w_full()
-                                .h(px(1.0))
-                                .map(|line| {
-                                    if facet {
-                                        line.child(moon_ui::fading_rule_h(design::facet_ink(
-                                            p_strip,
-                                            design::FACET_PANEL_RULE,
-                                        )))
-                                    } else {
-                                        line.bg(rgba_from(p_strip.border, 0.78))
-                                    }
-                                }),
-                        )
-                        .child(div().flex_1().min_w_0().h_full().child(strip))
-                        .child(folding)
-                        .child(right_cluster),
+                    lite.editor_lane(
+                        BarId::Chart,
+                        h_flex()
+                            .h(px(strip_h))
+                            .w_full()
+                            .min_w_0()
+                            .relative()
+                            .items_center()
+                            .when(!facet, |row| row.bg(rgb(p_strip.shell_high)))
+                            // ...and the same for the hairline that closes the row against the chart:
+                            // `MoonTabStrip` draws its own, `w_full` of ITS width, so it stopped at the
+                            // seam too. Continued here in the strip's own idiom and values. It is the
+                            // FIRST child on purpose — a `Div` paints its background, then its children in
+                            // order, so the strip's opaque fill covers this one on the left and redraws it
+                            // identically, while the cluster (no background of its own, and every widget in
+                            // it centred well above the last pixel) simply lets it through on the right.
+                            // Nothing stacks, and no alpha is drawn twice.
+                            //
+                            // Facet skin: the line is a rule fading toward both ends of the ROW, in the
+                            // strip's own ink, and the only one: the strip's own rule is turned off there
+                            // (`bottom_rule`), so nothing adds up over the tabs.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(0.0))
+                                    .bottom(px(0.0))
+                                    .w_full()
+                                    .h(px(1.0))
+                                    .map(|line| {
+                                        if facet {
+                                            line.child(moon_ui::fading_rule_h(design::facet_ink(
+                                                p_strip,
+                                                design::FACET_PANEL_RULE,
+                                            )))
+                                        } else {
+                                            line.bg(rgba_from(p_strip.border, 0.78))
+                                        }
+                                    }),
+                            )
+                            .child(div().flex_1().min_w_0().h_full().child(strip))
+                            .child(folding)
+                            .child(right_cluster)
+                            .into_any_element(),
+                    ),
                 )
             })
             .child(
@@ -803,6 +653,5 @@ impl Render for ChartTabs {
                     .children(fig_dismiss),
             )
             .children(coin_popup)
-            .children(fig_style_panel)
     }
 }

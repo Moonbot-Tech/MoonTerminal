@@ -1,11 +1,10 @@
-//! Fitting the timeframe and drawing-tool buttons into a chart host's header row.
+//! Measure the space shared by a chart's controls and its tabs or detached title.
 //!
-//! Both hosts — the docked tab strip and a detached window's header — carry the same two groups of
-//! one-click buttons. They are the only part of the row that yields: the tabs (or the window
-//! title), the market search and the popup buttons keep their room, and when it runs out a group
-//! folds into the ONE button that already does its job.
+//! An edited list reserves the shortest viable title or pair of tabs, then folds timeframes
+//! before other controls, starting at the end of each group. Inherited lists keep their
+//! original two variable groups and thresholds.
 //!
-//! # What goes first
+//! # What goes first in an inherited list
 //!
 //! 1. **the drawing tools** fold into the tool dropdown. They are the wider group, and folded they
 //!    lose the least: the dropdown names the tool in hand and is one press away from every other;
@@ -24,17 +23,18 @@
 //! wider than the room is cut rather than pushed over its neighbours, so the sum stays true there
 //! too.
 //!
-//! The room is measured while a frame is painted and used by the next one; a frame is asked for
-//! only when the measurement changes the ANSWER, not when it changes the pixels.
+//! A width reported during paint applies on the next frame.
+
+mod row;
+pub(super) use row::{Parts, Row};
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::*;
 use moon_ui::{MoonSize, h_flex};
 
-use super::candle_popup::{self, CandlePopupHost};
+use super::candle_popup;
 use super::fig_tools::{self, FigForm};
 use crate::chrome::lite::{LiteControl, LiteView};
 use crate::design;
@@ -130,7 +130,7 @@ impl StripNeeds {
     fn new(lead: f32, floor: f32, kept: f32, lite: &LiteView, cx: &App) -> Self {
         // Each group is followed by a rule with the row's gap on both sides of it.
         let between = 1.0 + 2.0 * design::ui_value(cx, design::CHROME_GAP);
-        let timeframes = if lite.shows(LiteControl::ChartCandles) {
+        let timeframes = if lite.timeframes() {
             candle_popup::timeframes_width(cx) + between
         } else {
             0.0
@@ -190,9 +190,17 @@ struct Measured {
     before_title: Cell<f32>,
     /// The yielding and the foldable parts together; `None` until a frame was painted.
     room: Cell<Option<f32>>,
+    /// A stored list has its own thresholds, independent of the legacy fold form.
+    list: Cell<bool>,
 }
 
 impl StripRoom {
+    /// Reserve only the tabs or brand that must remain visible alongside a custom list.
+    fn list_width(&self, needs: StripNeeds) -> f32 {
+        self.0.list.set(true);
+        self.0.room.get().unwrap_or_default() - self.0.before_title.get() - needs.kept
+    }
+
     /// The form this frame draws, from what the last one measured.
     pub(super) fn fold(&self, needs: StripNeeds) -> StripFold {
         let before = self.0.before_title.get();
@@ -262,6 +270,7 @@ impl StripRoom {
         cx: &App,
     ) -> Div {
         let this = self.clone();
+        let list = self.0.list.replace(false);
         h_flex()
             .relative()
             .min_w_0()
@@ -270,8 +279,14 @@ impl StripRoom {
             .gap(design::ui_px(cx, design::CHROME_GAP))
             .children(children)
             .child(width_probe(move |own, cx| {
-                this.0.room.set(Some(this.0.lead.get() + own));
-                if this.fold(needs) == drawn {
+                let room = this.0.lead.get() + own;
+                let old = this.0.room.replace(Some(room));
+                let stable = if list {
+                    old.is_some_and(|width| (width - room).abs() < 0.5)
+                } else {
+                    this.fold(needs) == drawn
+                };
+                if stable {
                     return;
                 }
                 // Deferred: a notify raised while a frame is being drawn is dropped, see
@@ -292,44 +307,6 @@ fn width_probe(report: impl FnOnce(f32, &mut App) + 'static) -> impl IntoElement
     )
     .absolute()
     .size_full()
-}
-
-/// The two groups in the form `fold`, as sections of the host's row.
-///
-/// The timeframes belong to the candles control: a set that hides the candles button hides them
-/// too, and folding leaves them where that button keeps them.
-///
-/// Args:
-///     host: The chart host.
-///     lite: What this frame draws.
-///     fold: The form to draw.
-///     prefix: The host's element-id prefix, empty for the docked strip.
-///     timeframes_id: Element id of the timeframe row.
-///     cx: Host context.
-///
-/// Returns:
-///     The sections, `None` where a group is hidden or folded away.
-pub(super) fn sections<H: CandlePopupHost>(
-    host: &H,
-    lite: &LiteView,
-    fold: StripFold,
-    prefix: &'static str,
-    timeframes_id: &'static str,
-    cx: &mut Context<H>,
-) -> [Option<AnyElement>; 2] {
-    let timeframes =
-        (fold.shows_timeframes() && lite.shows(LiteControl::ChartCandles)).then(|| {
-            let row = candle_popup::render_timeframes(host, timeframes_id, cx);
-            lite.mark(LiteControl::ChartCandles, row, cx)
-        });
-    let tools = fold
-        .tools()
-        .filter(|_| lite.shows(LiteControl::ChartFigTools))
-        .map(|form| {
-            let tools = fig_tools::render_fig_tools(host, prefix, form, cx);
-            lite.mark(LiteControl::ChartFigTools, tools, cx)
-        });
-    [timeframes, tools]
 }
 
 /// `MoonTabStrip`'s side padding and inner gap of one tab, in design units.
@@ -384,30 +361,6 @@ pub(super) fn tabs_width(cx: &App, tabs: &[f32], padding: f32, gap: f32) -> f32 
     let m = MoonSize::Xs.control_metrics();
     let overflow = design::ui_value(cx, m.height.max(m.font_size + 2.0 * m.pad_x));
     padding + tabs.iter().sum::<f32>() + gaps + overflow
-}
-
-/// The form each group's DOCKED strip drew last, for the «Controls display» popup: its pictures
-/// must show what the strip shows, and the popup belongs to the window header, which has no other
-/// way to know. Written only on a change.
-#[derive(Default)]
-struct DrawnFolds(HashMap<String, StripFold>);
-
-impl Global for DrawnFolds {}
-
-/// Record the form `group`'s docked strip draws this frame.
-pub(super) fn note_drawn(group: &str, fold: StripFold, cx: &mut App) {
-    if drawn(group, cx) != fold {
-        cx.default_global::<DrawnFolds>()
-            .0
-            .insert(group.to_string(), fold);
-    }
-}
-
-/// The form `group`'s docked strip drew last.
-pub(super) fn drawn(group: &str, cx: &App) -> StripFold {
-    cx.try_global::<DrawnFolds>()
-        .and_then(|folds| folds.0.get(group).copied())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

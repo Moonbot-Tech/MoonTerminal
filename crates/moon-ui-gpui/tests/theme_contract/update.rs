@@ -140,21 +140,25 @@ fn update_process_modes_dispatch_before_gpui_and_quit_through_app() {
 /// divider predicate leaves an empty rule whenever no update exists.
 #[test]
 fn update_button_and_divider_share_the_pre_ticker_header_cluster() {
-    let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
+    let row = code_only(&read_src("chrome/terminal_chrome/header_row.rs"));
+    let ordered = code_only(&read_src("chrome/terminal_chrome/ordered.rs"));
+    let faces = code_only(&read_src("chrome/controls/header.rs"));
     let slot = code_only(&read_src("chrome/terminal_chrome/update_button.rs"));
-    let spacer = chrome.find("terminal-header-spacer-drag").unwrap();
-    let button = chrome
-        .find("update_button::update_cluster(&backend, &updater, p, cx, chrome_width)")
-        .unwrap();
-    let ticker = chrome.find("let ambient = ambient_readouts(").unwrap();
     let cluster = braced_body(&slot, "fn cluster(");
     assert!(
-        spacer < button
-            && button < ticker
+        ordered.contains("after_update |= key == UPDATE")
+            && ordered.contains("controls.update = Some(")
+            && ordered.contains("controls.ambient.push(body)")
+            && row.matches(".child(self.room)").count() == 2
+            && row.matches(".children(self.update)").count() == 2
+            && row.rfind(".child(self.room)").unwrap()
+                < row.rfind(".children(self.update)").unwrap()
+            && row.rfind(".children(self.update)").unwrap() < row.rfind(".child(edge)").unwrap()
+            && faces.contains("update_button::update_cluster(")
             && slot.contains("let label = update_button_label(&state)?;")
             && cluster.contains("update_button(label, state, tooltip, on_click)")
             && cluster.contains("design::chrome_divider(cx, p)"),
-        "the coupled update button/divider must stay after the drag spacer and before ticker"
+        "the update and its divider must form one slot after the drag spacer, before the tail"
     );
 }
 
@@ -166,13 +170,14 @@ fn update_button_and_divider_share_the_pre_ticker_header_cluster() {
 fn manual_strategy_fit_uses_the_measured_header_room() {
     let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
     let manual = code_only(&read_src("controls/manual_strat.rs"));
-    let room = chrome.find(".child(strat_room_row(").unwrap();
-    let button = chrome
-        .find("update_button::update_cluster(&backend, &updater, p, cx, chrome_width)")
-        .unwrap();
+    let faces = code_only(&read_src("chrome/controls/header.rs"));
+    let row = code_only(&read_src("chrome/terminal_chrome/header_row.rs"));
     assert!(
-        room < button
-            && chrome.contains("strat_room,")
+        chrome.contains(".child(strat_room_row(")
+            && chrome.contains("shell.set_header_strat_room(room)")
+            && chrome.contains("then_some(strat_room)")
+            && faces.contains("native.and_then(|row| row.room)")
+            && row.find(".child(self.room)").unwrap() < row.find(".children(self.update)").unwrap()
             && manual.contains(".zip(room)")
             && !manual.contains("chrome_width"),
         "the strategy fit ladder must read the header's measured room, not the window width"
