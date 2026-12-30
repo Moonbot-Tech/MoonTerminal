@@ -11,6 +11,22 @@ fn panel(name: &str) -> PresetNode {
     }
 }
 
+/// The editor draws the tab strip inside the allocated slot. A mixed strip keeps the
+/// larger requirement and an ungrouped own block keeps its original minimum.
+#[test]
+fn tabbed_own_faces_keep_their_full_minimum_below_the_strip() {
+    for (name, body) in [("Tile", 60.), ("Button", 36.)] {
+        let tabs = PresetNode::Tabs {
+            panels: vec![name.into(), format!("{name}~copy")],
+            active: Some(name.into()),
+        };
+        assert_eq!(minimum(&panel(name), 8.)[1], body);
+        assert_eq!(minimum(&tabs, 8.)[1], body + 30.);
+        let row = split(Axis::Vertical, vec![(tabs, None), (panel("Orders"), None)]);
+        assert_eq!(required(&row, 8.)[1], 30. + body + 8. + 112.);
+    }
+}
+
 /// Make a split whose children may carry fractions.
 fn split(axis: Axis, children: Vec<(PresetNode, Option<f32>)>) -> PresetNode {
     PresetNode::Split {

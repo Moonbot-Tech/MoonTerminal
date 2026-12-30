@@ -1,0 +1,271 @@
+//! Resolve placements by their stable library ids, never by copied captions or instance suffixes.
+
+use super::{Button, Library, LibraryId, OwnBlock};
+use crate::config::presets::{
+    Draft, PresetId, PresetMode, PresetState, PresetTopology, Sections,
+    ids::{BlockKind, kind_of},
+    sections::blocks::{BlockEntry, BlocksSection},
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashSet;
+
+/// Both layers may contain references, including a local AUTO override.
+pub(super) const LAYERS: [&str; 2] = ["blocks", "auto_blocks"];
+
+/// Avoid decoding unrelated tables and charts in every preset while counting uses.
+pub(in crate::config::presets) fn links(
+    sections: &Sections,
+) -> impl Iterator<Item = (&str, BlockKind, LibraryId)> {
+    LAYERS
+        .into_iter()
+        .filter_map(|key| sections.get(key)?.get("entries")?.as_object())
+        .flatten()
+        .filter_map(|(name, raw)| {
+            let kind = kind_of(name).filter(|k| k.is_own())?;
+            let entry = BlockEntry::deserialize(raw).ok()?;
+            Some((name.as_str(), kind, entry.library_id()?))
+        })
+}
+
+impl Library {
+    /// Only the record of an explicit removal can hide a saved placement. A missing
+    /// file loads as a writable empty library in both normal and read-only recovery.
+    pub(in crate::config::presets) fn removed(&self, id: LibraryId) -> bool {
+        self.deleted.contains(&id)
+    }
+
+    /// Drop confirmed removals from the projection. Keep the saved source intact for undo.
+    pub fn prune(&self, sections: &mut Sections) {
+        if !self.deleted.is_empty() {
+            Self::remove_links(sections, |_, id| self.removed(id));
+        }
+    }
+
+    /// A sparse dock inherits its links before both sides of the Reset comparison are
+    /// projected. Avoid copying any other definition settings into the user's memory.
+    pub(in crate::config::presets) fn prune_comparison(
+        &self,
+        defaults: &mut Sections,
+        memory: &mut Sections,
+    ) {
+        if self.deleted.is_empty() {
+            return;
+        }
+        for key in LAYERS {
+            if let Some(value) = defaults.get(key) {
+                memory.entry(key.into()).or_insert_with(|| value.clone());
+            }
+        }
+        self.prune(defaults);
+        self.prune(memory);
+    }
+
+    /// Remove entries, tab selections and empty layout branches together, without rewriting legacy docks.
+    pub(in crate::config::presets) fn remove_links(
+        sections: &mut Sections,
+        remove: impl Fn(BlockKind, LibraryId) -> bool,
+    ) {
+        let names: HashSet<_> = links(sections)
+            .filter(|&(_, kind, id)| remove(kind, id))
+            .map(|(name, _, _)| name.to_owned())
+            .collect();
+        Self::remove_names(sections, &names);
+    }
+
+    /// Prune only the named placements. An unaffected dock retains its exact wire spelling.
+    pub(super) fn remove_names(sections: &mut Sections, names: &HashSet<String>) {
+        if names.is_empty() {
+            return;
+        }
+        for key in ["manual_dock", "auto_dock"] {
+            if let Some(value) = sections.get_mut(key) {
+                if let Ok(mut dock) = PresetTopology::deserialize(&*value) {
+                    if dock.engine.is_some()
+                        && dock.panel_names().iter().any(|name| names.contains(name))
+                    {
+                        dock.retain_panels(|name| !names.contains(name));
+                        *value = serde_json::json!(dock);
+                    }
+                }
+            }
+        }
+        for key in LAYERS {
+            if let Some(layer) = sections.get_mut(key) {
+                if let Some(entries) = layer.get_mut("entries").and_then(Value::as_object_mut) {
+                    entries.retain(|name, _| !names.contains(name));
+                }
+                if let Some(shown) = layer.get_mut("shown").and_then(Value::as_array_mut) {
+                    shown.retain(|value| !value.as_str().is_some_and(|name| names.contains(name)));
+                }
+            }
+        }
+    }
+}
+
+impl PresetState {
+    /// Include stored definitions, overrides and personal baselines from all groups and modes.
+    fn library_sources(&self) -> impl Iterator<Item = (&PresetId, &Sections)> {
+        self.users
+            .iter()
+            .map(|p| (&p.id, &p.sections))
+            .chain(self.groups.values().flat_map(|group| &group.memory))
+            .chain(&self.auto_memory)
+            .chain(&self.profile_memory)
+            .chain(&self.auto_baselines)
+            .chain(self.baselines.values().flatten())
+    }
+
+    /// A deletion needs a guarded dock update, never a replay of remembered Lite or
+    /// other controls. Recompute the request after a cancellation, Undo or cold start.
+    pub fn refresh_removed_blocks(&mut self) -> bool {
+        let library = &self.library;
+        let stale = |blocks: &BlocksSection| {
+            !library.deleted.is_empty()
+                && blocks
+                    .entries
+                    .values()
+                    .any(|entry| entry.library_id().is_some_and(|id| library.removed(id)))
+        };
+        let mut changed = false;
+        let mut auto = stale(&self.live_auto.blocks);
+        for group in self.groups.values_mut() {
+            auto |= stale(&group.live_auto.blocks);
+            let manual = group.live_manual.engine.is_some() && stale(&group.live_manual.blocks);
+            changed |= group.prune_manual != manual;
+            group.prune_manual = manual;
+        }
+        auto &= self.live_auto.engine.is_some();
+        changed |= self.prune_auto != auto;
+        self.prune_auto = auto;
+        changed
+    }
+
+    /// A normal selection or first install takes precedence over a stale dock.
+    pub fn needs_prune(&self, group: &str, mode: PresetMode) -> bool {
+        match mode {
+            PresetMode::Manual => self.groups.get(group).is_some_and(|g| g.prune_manual),
+            PresetMode::Auto => self.prune_auto,
+        }
+    }
+
+    /// A window-local tab can refer to an id carried only in the shared AUTO layer.
+    /// Discard just those overrides while the owning dock still has its original links.
+    pub fn prune_auto_overrides(&mut self) {
+        let removed = |entry: &BlockEntry| {
+            entry
+                .library_id()
+                .is_some_and(|id| self.library.removed(id))
+        };
+        let shared = &self.live_auto.blocks.entries;
+        for group in self.groups.values_mut() {
+            let local = &mut group.live_auto.blocks;
+            let gone = |name: &String| {
+                shared.get(name).is_some_and(removed)
+                    || local.entries.get(name).is_some_and(removed)
+            };
+            local.shown.retain(|name| !gone(name));
+            local
+                .entries
+                .retain(|name, row| !removed(row) && !shared.get(name).is_some_and(removed));
+        }
+    }
+
+    /// An unassigned button can only be edited from a placement. At Done the staged
+    /// definitions and memories already include the new layout, but windows scheduled
+    /// to install it still show the old one.
+    pub fn discard_unplaced_buttons(&mut self) {
+        let mut unused: HashSet<_> = self
+            .library
+            .entries()
+            .filter_map(|row| {
+                matches!(&row.block, OwnBlock::Button(Button { action: None, .. }))
+                    .then_some(row.id)
+            })
+            .collect();
+        if unused.is_empty() || self.library.read_only() {
+            return;
+        }
+        for (_, sections) in self.library_sources() {
+            for (_, _, id) in links(sections) {
+                unused.remove(&id);
+            }
+        }
+        let mut keep = |blocks: &BlocksSection| {
+            for id in blocks.entries.values().filter_map(BlockEntry::library_id) {
+                unused.remove(&id);
+            }
+        };
+        if !self.pending_auto_apply {
+            keep(&self.live_auto.blocks);
+        }
+        for group in self.groups.values() {
+            if !group.pending_manual_apply {
+                keep(&group.live_manual.blocks);
+            }
+            if !self.pending_auto_apply {
+                keep(&group.live_auto.blocks);
+            }
+        }
+        for item in self.drafts.iter() {
+            keep(&item.record.draft.view().blocks);
+        }
+        if !unused.is_empty() {
+            let library = std::sync::Arc::make_mut(&mut self.library);
+            library.deleted.extend(unused);
+            library.reindex();
+        }
+    }
+
+    /// Count a preset once across its definition, memories and open or kept draft in either mode.
+    pub fn library_owners(&self, id: LibraryId) -> HashSet<&PresetId> {
+        let mut presets = HashSet::new();
+        let contains = |blocks: &BlocksSection| {
+            blocks
+                .entries
+                .values()
+                .any(|entry| entry.library_id() == Some(id))
+        };
+        for (key, sections) in self.library_sources() {
+            if links(sections).any(|(_, _, candidate)| candidate == id) {
+                presets.insert(key);
+            }
+        }
+        for group in self.groups.values() {
+            if contains(&group.live_manual.blocks) {
+                presets.insert(&group.active_manual);
+            }
+            if contains(&group.live_auto.blocks) {
+                presets.insert(&self.active_auto);
+            }
+        }
+        if contains(&self.live_auto.blocks) {
+            presets.insert(&self.active_auto);
+        }
+        for item in self.drafts.iter() {
+            if contains(&item.record.draft.view().blocks) {
+                presets.insert(&item.preset().id);
+            }
+        }
+        presets
+    }
+
+    /// A local draft supersedes the earlier contents of its own preset for the usage label.
+    pub fn library_uses(&self, id: LibraryId, current: Option<&Draft>) -> usize {
+        let mut presets = self.library_owners(id);
+        if let Some(draft) = current {
+            presets.remove(&draft.preset().id);
+            presets.len()
+                + usize::from(
+                    draft
+                        .view()
+                        .blocks
+                        .entries
+                        .values()
+                        .any(|entry| entry.library_id() == Some(id)),
+                )
+        } else {
+            presets.len()
+        }
+    }
+}

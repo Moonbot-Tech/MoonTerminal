@@ -3,7 +3,7 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, App, ClipboardItem, Entity, Image, ImageFormat};
+use gpui::{App, ClipboardItem, Entity, Image, ImageFormat};
 use moon_ui::MoonWindowExt as _;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSView;
@@ -17,7 +17,7 @@ use crate::{Backend, panels::ChartPanel};
 struct Shot {
     backend: Entity<Backend>,
     panel: Entity<ChartPanel>,
-    window: AnyWindowHandle,
+    subject: super::Subject,
     generation: u64,
     deadline: Instant,
     ticks_left: u32,
@@ -36,7 +36,7 @@ struct Pending {
 pub(super) fn begin(
     backend: Entity<Backend>,
     panel: Entity<ChartPanel>,
-    window: AnyWindowHandle,
+    subject: super::Subject,
     gpui_window: &mut gpui::Window,
     cx: &mut App,
 ) -> Option<ShotOutcome> {
@@ -66,7 +66,7 @@ pub(super) fn begin(
     Shot {
         backend,
         panel,
-        window,
+        subject,
         generation,
         deadline,
         ticks_left: 12,
@@ -103,7 +103,7 @@ impl Shot {
             self.finish(ShotOutcome::Failed, window, cx);
             return;
         }
-        let still_ours = super::resolve(&self.backend, self.window, cx)
+        let still_ours = super::resolve(&self.backend, &self.subject, cx)
             .is_some_and(|panel| panel.entity_id() == self.panel.entity_id());
         if !still_ours {
             self.finish(ShotOutcome::NoChart, window, cx);
@@ -178,7 +178,8 @@ impl Shot {
             let (sender, receiver) = mpsc::channel();
             let panel = self.panel.clone();
             let backend = self.backend.clone();
-            let handle = self.window;
+            let subject = self.subject.clone();
+            let handle = subject.window;
             let generation = self.generation;
             let deadline = self.deadline;
             // CA's displayLayer delegate in MoonUI uses presentsWithTransaction, commits the
@@ -197,7 +198,7 @@ impl Shot {
                             deadline,
                             Instant::now(),
                         )
-                        && super::resolve(&backend, handle, cx)
+                        && super::resolve(&backend, &subject, cx)
                             .is_some_and(|current| current.entity_id() == panel.entity_id())
                 });
                 if !safe {

@@ -10,6 +10,7 @@ mod editor;
 mod layers;
 mod log;
 mod news;
+mod own_style;
 mod profit_monitor;
 mod regions;
 mod renderer;
@@ -40,6 +41,8 @@ const DOCK_FIXTURES: &[&str] = &[
     "CoreStatus",
     "Log",
     "BtcMini",
+    "Tile",
+    "Button",
     "Coins",
     "ExchangeBooks",
 ];
@@ -261,6 +264,9 @@ fn panel(name: &'static str, scale: f32, suffix: char) -> Draw {
             order.remaining_size = order.size;
             core.apply(FeedMsg::Strategies(vec![strategy]));
             core.apply(FeedMsg::Orders(vec![order].into()));
+            if matches!(name, "Tile" | "Button") {
+                editor::own::seed(b, name, suffix);
+            }
             if matches!(name, "by-ip" | "updates" | "problems") {
                 core_status::seed(b, name, suffix);
             }
@@ -652,6 +658,8 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &[&Glyph]) {
         return;
     }
     let required: &[&str] = match name {
+        "Tile" => &["TILE_", ".25"],
+        "Button" => &["BTN_"],
         "Report" => &[
             "FILE_", "REF_", "EXTRA_", "37.", "CORE_", "EXIT_", "SIGN_", "NOTE_", "CHAN_", "31.",
             "32.", "33.", "34.", "35.", "36.",

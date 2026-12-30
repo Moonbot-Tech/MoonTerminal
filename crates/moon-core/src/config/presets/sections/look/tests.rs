@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::config::presets::{
-    Area, Draft, EditOp, LoadResult, PresetState,
+    Area, Draft, EditOp, LoadResult, PresetError, PresetState,
     drafts::{KeptDraft, definition_hash},
     edit::DraftRecord,
     ids::BlockKind,
@@ -20,18 +20,16 @@ fn fields(mode: PresetMode, value: Value) -> Sections {
     Sections::from([(LookSection::key(mode).into(), value)])
 }
 
-/// A pre-appearance file may contain either spelling as an extension, even in the other mode.
+/// Either spelling is inert in pre-appearance files. Only v1 allows other opaque extensions.
 #[test]
 fn legacy_look_keys_neither_select_a_theme_nor_reject_a_definition() {
     for mode in [PresetMode::Manual, PresetMode::Auto] {
-        let preset = user::snapshot(
-            "Example",
-            mode,
-            Sections::from([("future".into(), json!({"look": 1}))]),
-        )
-        .unwrap();
-        let original = to_json(&preset);
-        for version in [1, 2] {
+        for (version, sections) in [
+            (1, Sections::from([("future".into(), json!({"look": 1}))])),
+            (2, Sections::new()),
+        ] {
+            let preset = user::snapshot("Example", mode, sections).unwrap();
+            let original = to_json(&preset);
             for key in ["look", "auto_look"] {
                 let mut wire: Value = serde_json::from_str(&original).unwrap();
                 wire["format"] = json!(version);
@@ -39,6 +37,13 @@ fn legacy_look_keys_neither_select_a_theme_nor_reject_a_definition() {
                 let text = wire.to_string();
                 assert_eq!(parse_preset(&text).unwrap(), preset);
                 assert_eq!(to_json(&parse_local_preset(&text).unwrap()), original);
+                if version == 2 {
+                    wire["sections"]["future"] = json!({"look": 1});
+                    let mixed = wire.to_string();
+                    for result in [parse_preset(&mixed), parse_local_preset(&mixed)] {
+                        assert_eq!(result, Err(PresetError::UnsupportedFormat(2)));
+                    }
+                }
             }
         }
     }
@@ -73,20 +78,23 @@ fn legacy_look_keys_are_ignored_before_recovering_a_draft() {
     ));
     let mut wire: Value = serde_json::from_slice(&state.journal_bytes().unwrap()).unwrap();
     assert_eq!(wire["format"], 3);
-    let extra =
-        json!({"look": {"scale": 200}, "auto_look": {"theme": "dark"}, "future": {"look": 1}});
-    for store in ["auto_baselines", "auto_memory", "profile_memory"] {
-        wire[store]["user.a"] = extra.clone();
-    }
-    wire["baselines"]["A"]["user.a"] = extra.clone();
-    wire["groups"]["A"]["memory"]["user.a"] = extra;
     let history = &mut wire["drafts"]["records"][0]["record"]["draft"];
     history["start"]["sections"]["auto_look"] = json!({});
     history["current"]["sections"]["look"] = json!({"scale": 175});
     history["undo"][0]["put"]["look"] = json!({"theme": "light"});
     history["redo"][0]["put"]["look"] = json!({"scale": 200});
     history["redo"][0]["remove"] = json!(["auto_look"]);
-    let restored: PresetState = serde_json::from_value(wire).expect("old profile");
+    let profile = |extra: Value| {
+        let mut profile = wire.clone();
+        for store in ["auto_baselines", "auto_memory", "profile_memory"] {
+            profile[store]["user.a"] = extra.clone();
+        }
+        profile["baselines"]["A"]["user.a"] = extra.clone();
+        profile["groups"]["A"]["memory"]["user.a"] = extra;
+        profile.to_string()
+    };
+    let mut extra = json!({"look": {"scale": 200}, "auto_look": {"theme": "dark"}});
+    let restored = PresetState::parse_journal(&profile(extra.clone())).expect("old profile");
     let mut draft = restored
         .drafts
         .get(&preset.id, mode)
@@ -102,12 +110,22 @@ fn legacy_look_keys_are_ignored_before_recovering_a_draft() {
     assert_eq!(draft.view().dock.panel_names().len(), 2);
     let saved: Value = serde_json::from_slice(&restored.journal_bytes().unwrap()).unwrap();
     assert_eq!(saved["format"], 3);
+    assert!(PresetState::parse_journal(&saved.to_string()).is_ok());
+    // Raw decoding must preserve a nested namesake, but the unknown section seals the journal.
+    extra["future"] = json!({"look": 1});
+    let mixed = profile(extra);
+    assert!(matches!(
+        PresetState::parse_journal(&mixed),
+        Err(PresetError::UnsupportedFormat(3))
+    ));
+    let raw: PresetState = serde_json::from_str(&mixed).unwrap();
+    let decoded = serde_json::to_value(raw).unwrap();
     for store in [
-        &saved["groups"]["A"]["memory"],
-        &saved["baselines"]["A"],
-        &saved["auto_baselines"],
-        &saved["auto_memory"],
-        &saved["profile_memory"],
+        &decoded["groups"]["A"]["memory"],
+        &decoded["baselines"]["A"],
+        &decoded["auto_baselines"],
+        &decoded["auto_memory"],
+        &decoded["profile_memory"],
     ] {
         assert_eq!(store["user.a"], json!({"future":{"look":1}}));
     }

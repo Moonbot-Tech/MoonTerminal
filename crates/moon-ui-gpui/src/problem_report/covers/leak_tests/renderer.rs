@@ -139,6 +139,7 @@ impl PlatformHeadlessRenderer for Recorder {
     }
     /// Capture only the nonempty intersection of a sprite and its actual device-pixel mask.
     fn render_scene(&mut self, scene: &Scene, _: Size<DevicePixels>) -> Result<()> {
+        super::own_style::record(scene);
         let mut out = self.glyphs.borrow_mut();
         out.clear();
         let ids = self.text.0.lock().expect("glyph registry");

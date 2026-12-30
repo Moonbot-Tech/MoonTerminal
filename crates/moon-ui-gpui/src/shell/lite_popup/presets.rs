@@ -1,6 +1,7 @@
 //! Mode-scoped workspace catalogue, native file dialogs and reversible picker actions.
 
 mod catalogue;
+mod transfer;
 pub(super) use catalogue::catalogue;
 
 use crate::{
@@ -29,6 +30,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy)]
 pub(super) enum Problem {
     Unavailable(PresetRefusal),
+    Library(moon_core::config::presets::library::LibraryIssue),
     File,
     Version,
     Write,
@@ -44,9 +46,28 @@ impl PresetRefusal {
 }
 
 impl Problem {
+    /// Reserved formats and unknown sections in existing formats are invalid files.
+    fn import(error: PresetError) -> Self {
+        match error {
+            PresetError::UnsupportedFormat(version)
+                if version > moon_core::config::presets::PRESET_FORMAT_VERSION =>
+            {
+                Self::Version
+            }
+            PresetError::Library(issue) => Self::Library(issue),
+            _ => Self::File,
+        }
+    }
+
     /// Keep a one-line reason below the same short title used for other picker errors.
     fn message(self) -> (String, String) {
         let (title, details) = match self {
+            Problem::Library(issue) => {
+                return (
+                    t!("presets.blocked").to_string(),
+                    crate::shell::editor::library_reason(issue),
+                );
+            }
             Problem::Unavailable(reason) => {
                 let details = match reason {
                     PresetRefusal::ReadOnly => t!("presets.read_only"),
@@ -615,6 +636,10 @@ impl Shell {
 
     /// Keep scope changes alongside the assigned name and skipped entries for this import only.
     fn register_import(&mut self, preset: Preset, widened: Vec<String>, cx: &mut Context<Self>) {
+        if moon_core::config::presets::library::Library::has_links(&preset) {
+            self.import_cards(preset, widened, cx);
+            return;
+        }
         let mode = preset.mode;
         let unavailable = skipped(&preset);
         let titles = widened_titles(&preset, &widened);
@@ -644,11 +669,28 @@ impl Shell {
             self.editor_problem(None, cx);
             return;
         };
+        self.finish_import((id, name), mode, titles, unavailable, 0, cx);
+    }
+
+    /// Keep a completed import in its own mode without switching the current workspace.
+    fn finish_import(
+        &mut self,
+        (id, name): (PresetId, String),
+        mode: PresetMode,
+        titles: Vec<String>,
+        unavailable: Vec<String>,
+        own: usize,
+        cx: &mut Context<Self>,
+    ) {
         let mode = match mode {
             PresetMode::Manual => "MANUAL",
             PresetMode::Auto => "AUTO",
         };
         let mut text = t!("presets.added", name = name, mode = mode).to_string();
+        if own > 0 {
+            text.push_str(" · ");
+            text.push_str(&t!("editor.import_own", count = own));
+        }
         if !titles.is_empty() {
             text = format!(
                 "{} · {text}",
@@ -688,12 +730,7 @@ impl Shell {
                 this.set_lite_settings_open(true, window, cx);
                 match result {
                     Ok((preset, widened)) => this.register_import(preset, widened, cx),
-                    Err(PresetError::UnsupportedFormat(version))
-                        if version > moon_core::config::presets::PRESET_FORMAT_VERSION =>
-                    {
-                        this.picker.error = Some(Problem::Version)
-                    }
-                    Err(_) => this.picker.error = Some(Problem::File),
+                    Err(error) => this.picker.error = Some(Problem::import(error)),
                 }
                 cx.notify();
             });
@@ -703,31 +740,49 @@ impl Shell {
 
     /// Export the snapshot taken at click time even if a different preset is selected later.
     fn export_preset(&mut self, preset: Preset, window: &mut Window, cx: &mut Context<Self>) {
+        let library = self.backend.read(cx).presets.library.clone();
+        let name = label(&preset.name);
         let home = paths::preset_export_home().unwrap_or_default();
         let destination = cx.prompt_for_new_path(&home, Some("preset.json"));
         cx.spawn_in(window, async move |view, cx| {
-            let failed = match destination.await {
-                Ok(Ok(Some(path))) => cx
-                    .background_spawn(async move {
+            let result = match destination.await {
+                Ok(Ok(Some(path))) => {
+                    cx.background_spawn(async move {
                         let path = crate::persistence::with_ending(
                             path,
                             "preset.json",
                             std::path::Path::exists,
                         );
-                        user::export(&path, &preset)
+                        user::export_with_library(&path, &preset, &library)
                     })
                     .await
-                    .is_err(),
-                Ok(Err(_)) => true,
-                _ => false,
+                }
+                Ok(Err(error)) => Err(PresetError::Malformed(error.to_string())),
+                _ => return,
             };
-            if failed {
-                let _ = view.update_in(cx, |this, w, cx| {
+            let _ = view.update_in(cx, |this, w, cx| match result {
+                Ok(facts) if facts.own > 0 => this.picker_notice(
+                    t!(
+                        "editor.export_own",
+                        name = name,
+                        blocks = facts.blocks,
+                        count = facts.own
+                    )
+                    .to_string(),
+                    cx,
+                ),
+                Ok(_) => {}
+                Err(PresetError::Library(issue)) => {
+                    this.set_lite_settings_open(true, w, cx);
+                    this.picker.error = Some(Problem::Library(issue));
+                    cx.notify();
+                }
+                Err(_) => {
                     this.set_lite_settings_open(true, w, cx);
                     this.picker.error = Some(Problem::Write);
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }

@@ -1,10 +1,14 @@
 //! A reversible editor over a portable preset and a window-local projection.
 
+mod own;
+
 use super::super::{
     Preset, PresetId, PresetMode, PresetName, Sections,
     allocate::Slot,
-    ids::BlockKind,
-    sections::look::{LOOK_FORMAT, LookSection},
+    codec,
+    ids::{BlockKind, kind_of},
+    library::Library,
+    sections::look::LookSection,
 };
 use super::{
     Area, Changes, Divider, EditError, EditOp, EditView, Landing, NodePath, Refusal, Source,
@@ -130,9 +134,37 @@ struct Step {
 pub(super) type Issue<'a> = &'a mut dyn FnMut(&BTreeSet<u32>) -> Option<u32>;
 
 impl Draft {
+    /// Protect appearance and library references in every frame, including redo-only edits.
+    pub(in crate::config::presets) fn wire_format(&self) -> u32 {
+        if self.journal.has_library_history() {
+            return super::super::format::OWN_FORMAT;
+        }
+        self.journal
+            .versions()
+            .map(super::super::format_of)
+            .max()
+            .unwrap_or(1)
+    }
+
     /// The stable identity and captured workspace used to start this edit.
     pub fn preset(&self) -> &Preset {
         &self.journal.start
+    }
+
+    /// A v1 file can hold opaque sections, but the newer local journal refuses them
+    /// even in Undo and Redo. Keep the portable editor's size and patch checks intact
+    /// until this draft becomes a persisted session. Views contain only known fields.
+    pub(in crate::config::presets) fn prepare_for_journal(&mut self) {
+        let journal = &mut self.journal;
+        journal.start.sections.retain(|key, _| codec(key).is_some());
+        journal
+            .current
+            .sections
+            .retain(|key, _| codec(key).is_some());
+        for delta in journal.undo.iter_mut().chain(&mut journal.redo) {
+            delta.put.retain(|key, _| codec(key).is_some());
+            delta.remove.retain(|key| codec(key).is_some());
+        }
     }
 
     /// Keep a typed name in local history only. A suggested suffix completes the same edit.
@@ -181,6 +213,7 @@ impl Draft {
             ..Default::default()
         };
         let journal = Journal {
+            missing: BTreeSet::new(),
             start,
             current,
             detached: detached.to_vec(),
@@ -277,17 +310,6 @@ impl Draft {
         LookSection::from_sections(self.preset().mode, &self.journal.current.sections)
     }
 
-    /// A redo-only choice still needs protection from readers that would lose it.
-    /// Check the keys without decoding every historical dock on each journal flush.
-    pub(in crate::config::presets) fn history_format(&self) -> u32 {
-        let key = LookSection::key(self.preset().mode);
-        if self.journal.versions().any(|s| s.contains_key(key)) {
-            LOOK_FORMAT
-        } else {
-            super::super::drafts::JOURNAL_FORMAT
-        }
-    }
-
     /// The cancel target is never evicted by the undo limit.
     pub fn start(&self) -> &Sections {
         &self.journal.start.sections
@@ -313,7 +335,7 @@ impl Draft {
         }
         self.end_resize()?;
         Ok(Save {
-            changes: self.sections(),
+            changes: self.saved_changes(),
             slots: self.slots(area),
         })
     }
@@ -325,7 +347,7 @@ impl Draft {
 
     /// Previews never claim a profile address or run checks over unrelated sections.
     pub fn preview(&self, op: &EditOp, area: Area) -> Result<Landing, Refusal> {
-        self.simulate(op, area, None).map(|s| s.landing)
+        self.simulate(op, area, None, None).map(|s| s.landing)
     }
 
     /// A chart copy with Custom tabs needs the caller's free-number issuer.
@@ -338,6 +360,17 @@ impl Draft {
         &mut self,
         op: EditOp,
         area: Area,
+        issue: impl FnMut(&BTreeSet<u32>) -> Option<u32>,
+    ) -> Result<Landing, Refusal> {
+        self.apply_in(&Library::default(), op, area, issue)
+    }
+
+    /// Only admission reads the current library and claims new definition or chart identities.
+    pub fn apply_in(
+        &mut self,
+        library: &Library,
+        op: EditOp,
+        area: Area,
         mut issue: impl FnMut(&BTreeSet<u32>) -> Option<u32>,
     ) -> Result<Landing, Refusal> {
         self.end_resize()?;
@@ -345,16 +378,21 @@ impl Draft {
             self.begin_resize(path.clone(), divider)?;
             return self.continue_resize(path, divider, to, area);
         }
-        let step = self.simulate(&op, area, Some(&mut issue))?;
+        let step = self.simulate(&op, area, Some(&mut issue), Some(library))?;
+        self.accept(step.frame, step.view);
+        Ok(step.landing)
+    }
+
+    /// A library change and all the placements it affects share one undo boundary.
+    fn accept(&mut self, frame: Frame, view: EditView) {
         self.finish_rename();
         let j = &mut self.journal;
-        j.undo.push_back(Delta::between(&step.frame, &j.current));
+        j.undo.push_back(Delta::between(&frame, &j.current));
         j.bound();
         j.redo.clear();
         j.generation = j.generation.saturating_add(1);
-        j.current = step.frame;
-        self.view = step.view;
-        Ok(step.landing)
+        j.current = frame;
+        self.view = view;
     }
 
     /// A second press is independent even if its first sample is stationary.
@@ -428,7 +466,7 @@ impl Draft {
 
     /// Returning to the original value removes this entire step, even at the history bound.
     fn sample_gesture(&mut self, op: &EditOp, area: Area) -> Result<Landing, Refusal> {
-        let result = self.simulate(op, area, Some(&mut |_| None));
+        let result = self.simulate(op, area, Some(&mut |_| None), None);
         let g = self.gesture.as_mut().ok_or(Refusal::Invalid)?;
         let j = &mut self.journal;
         if matches!(result, Err(Refusal::SamePlace | Refusal::SmallestSize)) && g.redo.is_some() {
@@ -463,7 +501,13 @@ impl Draft {
     }
 
     /// Resolve targets against the press tree and project the exact accepted result once.
-    fn simulate(&self, op: &EditOp, area: Area, issue: Option<Issue<'_>>) -> Result<Step, Refusal> {
+    fn simulate(
+        &self,
+        op: &EditOp,
+        area: Area,
+        issue: Option<Issue<'_>>,
+        library: Option<&Library>,
+    ) -> Result<Step, Refusal> {
         if !area.valid() {
             return Err(Refusal::Invalid);
         }
@@ -510,11 +554,12 @@ impl Draft {
         let mut fresh = false;
         let mut lengths = None;
         let block = match op {
-            EditOp::Place { .. } | EditOp::Duplicate(_) | EditOp::Add(_) => {
+            EditOp::Place { .. } | EditOp::Duplicate(_) | EditOp::Add(_) | EditOp::Link(..) => {
                 let (source, target) = match op {
                     EditOp::Place { source, target } => (source.clone(), Some(target)),
                     EditOp::Duplicate(name) => (Source::Copy(name.clone()), None),
                     EditOp::Add(kind) => (Source::New(*kind), None),
+                    EditOp::Link(kind, id) => (Source::Library(*kind, *id), None),
                     _ => return Err(Refusal::Invalid),
                 };
                 placed = true;
@@ -527,6 +572,22 @@ impl Draft {
                 };
                 let name = view.place(&source, target, layout, &names)?;
                 if fresh {
+                    if let (Some(kind), Some(live)) =
+                        (kind_of(&name).filter(|k| k.is_own()), library)
+                    {
+                        frame
+                            .identity
+                            .library
+                            .place(
+                                live,
+                                kind,
+                                &source,
+                                view.blocks.entries.entry(name.clone()).or_default(),
+                            )
+                            .map_err(Refusal::library)?;
+                    } else if matches!(source, Source::Library(k, _) if !k.is_own()) {
+                        return Err(Refusal::Invalid);
+                    }
                     frame.identity.added.insert(
                         name.clone(),
                         j.generation.checked_add(1).ok_or(Refusal::Limit)?,
@@ -586,7 +647,11 @@ impl Draft {
             }
             EditOp::Replace(reset) => {
                 frame.sections.clone_from(reset);
-                frame.identity = Default::default();
+                frame.identity = super::history::Identity {
+                    library: base.identity.library.clone(),
+                    ..Default::default()
+                };
+                frame.identity.library.prune_deleted(&mut frame.sections);
                 None
             }
         };
@@ -617,9 +682,22 @@ impl Draft {
             view::validate_changes(mode, &base.sections, &frame.sections)
         };
         validation?;
+        if commit && (reset || matches!(op, EditOp::Remove(_))) {
+            frame.identity.library.discard_unplaced(&frame.sections);
+        }
         let mut saved = j
             .visible(&frame.sections, &j.detached)
             .map_err(|_| Refusal::Invalid)?;
+        if !j.missing.is_empty() && commit {
+            let retained = EditView::visible(mode, &frame.sections, &[])
+                .map_err(|_| Refusal::Invalid)?
+                .dock
+                .panel_names();
+            frame
+                .identity
+                .added
+                .retain(|name, _| retained.contains(name));
+        }
         if !resize
             && saved.same_content(before)
             && (!reset || base.identity.name.is_none())

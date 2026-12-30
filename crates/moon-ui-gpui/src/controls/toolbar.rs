@@ -83,7 +83,7 @@ const TOOLBAR_LAUNCHER_PAD_X: f32 = 7.0;
 /// Caption of the sell group — unlike `Size` it carries no unit, the cells already show percents.
 const SELL_CAPTION: &str = "Sell";
 /// Stable unit for group-local manual order-size equivalents.
-pub(super) const SIZE_UNIT: &str = "USDT eq.";
+pub(crate) const SIZE_UNIT: &str = "USDT eq.";
 
 /// The localized labels of the four labeled singleton-window launchers at the row's trailing edge
 /// (Profit Monitor has none: it is icon-only at every width).
@@ -348,4 +348,47 @@ struct LaunchTarget {
     workspace_owner: Option<String>,
     /// Singleton-window entry point.
     open: OpenWindow,
+}
+
+/// Read a launcher's caption and ownership without opening the window.
+pub(crate) fn launcher_details(
+    window: moon_core::config::presets::actions::WindowAction,
+    group: &str,
+) -> (String, Option<String>) {
+    let target = button_launcher(window, group);
+    (target.label, target.workspace_owner)
+}
+
+/// Run a user-defined launcher through the same singleton and focus path as a toolbar click.
+pub(crate) fn launch_button(
+    action: moon_core::config::presets::actions::WindowAction,
+    group: &str,
+    backend: &Entity<Backend>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let target = button_launcher(action, group);
+    launch_window(
+        target.workspace_owner.as_deref(),
+        target.open,
+        backend,
+        window,
+        cx,
+    );
+}
+
+/// Share the destination and ownership lookup between painting and launching.
+fn button_launcher(
+    window: moon_core::config::presets::actions::WindowAction,
+    group: &str,
+) -> LaunchTarget {
+    use moon_core::config::presets::actions::WindowAction as W;
+    let launcher = match window {
+        W::ProfitMonitor => Launcher::ProfitMonitor,
+        W::Screener => Launcher::Screener,
+        W::Strategies => Launcher::Strategies,
+        W::Analytics => Launcher::Analytics,
+        W::Settings => Launcher::Settings,
+    };
+    launch_target(launcher, group, None)
 }

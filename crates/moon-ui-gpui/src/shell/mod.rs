@@ -45,6 +45,7 @@ mod lite;
 pub(crate) mod lite_popup;
 mod metrics;
 mod notices;
+pub(crate) mod own_button;
 pub(crate) mod presets;
 mod quiet;
 pub(crate) mod quiet_popup;

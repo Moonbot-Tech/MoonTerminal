@@ -26,7 +26,9 @@ pub(crate) fn available(tree: &mut PresetTopology, detached: &[String], auto: bo
             crate::shell::workspace::topology::AUTO_PANEL_ORDER.contains(&name.as_str())
         } else {
             matches!(name.as_str(), "Detects" | "DetectsStrip" | "ChartTabs")
-                || (!is_copy(&name) && detached::supports_panel(&name))
+                || (!is_copy(&name)
+                    && !kind_of(&name).is_some_and(|kind| kind.is_own())
+                    && detached::supports_panel(&name))
         };
         if !known {
             report.skipped.push(name);

@@ -718,6 +718,59 @@ impl Render for TooltipFace {
     }
 }
 
+/// A dock splitter can change the width without invalidating the panel entity.
+/// Lay out the content once against the final slot in the same frame.
+pub(crate) fn fitted_content(
+    build: impl FnOnce(Size<Pixels>, &mut App) -> AnyElement + 'static,
+) -> AnyElement {
+    canvas(
+        move |bounds, window, cx| {
+            let mut element = build(bounds.size, cx);
+            element.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            element
+        },
+        |_, mut element, window, cx| element.paint(window, cx),
+    )
+    .size_full()
+    .into_any_element()
+}
+
+/// GPUI retains the visible tooltip across repaints. Keep a single view per live
+/// element so a pending or open tooltip always has the command or figure on screen.
+#[derive(IntoElement)]
+pub(crate) struct LiveTip {
+    pub id: SharedString,
+    pub text: String,
+    pub root: Stateful<Div>,
+}
+
+impl RenderOnce for LiveTip {
+    /// An unchanged reading must not schedule another frame.
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let text = SharedString::from(self.text);
+        let key = SharedString::from(format!("{}:tooltip", self.id));
+        let tip = window.use_keyed_state(key, cx, |_, _| TooltipFace {
+            text: text.clone(),
+            detail: None,
+            mono: false,
+            max_width: None,
+        });
+        if tip.read(cx).text != text {
+            tip.update(cx, |view, cx| {
+                view.text = text;
+                cx.notify();
+            });
+        }
+        // A scheduled hover can outlive the window. Only the mounted element or
+        // the visible tooltip may keep the view alive until it is dismissed.
+        let tip = tip.downgrade();
+        self.root.tooltip(move |_, cx| {
+            tip.upgrade()
+                .map_or_else(|| cx.new(|_| Empty).into(), Into::into)
+        })
+    }
+}
+
 /// Build a single-text tooltip in the requested face.
 pub(crate) fn tooltip_face(
     text: impl Into<SharedString>,

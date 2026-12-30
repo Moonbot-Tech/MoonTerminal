@@ -25,6 +25,33 @@ struct Edit {
     auto_offer: Option<String>,
     /// An undersized client constrains only this preview, never the draft journal.
     preview_limit: Option<u16>,
+    scene: Option<SceneMarket>,
+}
+
+/// A preview can describe a market but never has a tradable pane. Explicit absence
+/// distinguishes a draft with no chart from a window that has no mounted editor.
+#[derive(Clone, PartialEq)]
+pub(crate) struct SceneMarket(pub Option<(moon_core::session::CoreId, String)>);
+
+/// Store preview data with the input lock so it cannot survive closing the editor.
+pub(super) fn set_scene_market(
+    b: &mut Backend,
+    window: AnyWindowHandle,
+    next: SceneMarket,
+    cx: &mut Context<Backend>,
+) {
+    if let Some(edit) = b.edit_gate.windows.get_mut(&window)
+        && edit.scene.as_ref() != Some(&next)
+    {
+        edit.scene = Some(next);
+        cx.notify();
+    }
+}
+
+/// The panel, inspector, cards and strip all read the same scene snapshot.
+pub(crate) fn scene_market<'a>(b: &'a Backend, group: &str) -> Option<&'a SceneMarket> {
+    let owner = AnyWindowHandle::from(*b.group_windows.get(group)?);
+    b.edit_gate.windows.get(&owner)?.scene.as_ref()
 }
 
 /// One entry per edited OS window, including detached hosts.
@@ -166,6 +193,7 @@ pub(crate) fn begin(
                 keys,
                 frame: Frame::default(),
                 auto_offer: None,
+                scene: None,
                 preview_limit: None,
             },
         );

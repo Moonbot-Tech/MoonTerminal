@@ -1,6 +1,7 @@
 //! Window-local preset editing. Only an acknowledged save crosses into the live workspace.
 
 mod capture;
+mod catalogue;
 mod commit;
 mod plan;
 
@@ -21,6 +22,7 @@ use crate::{Backend, presets::builtin, problem_report::work::remember_settings, 
 
 pub(in crate::shell) use capture::native_root;
 pub(crate) use capture::{personal_auto_owner, valid as valid_draft};
+pub(in crate::shell) use catalogue::{SharedUndo, write_catalogue};
 pub(in crate::shell) use commit::{Retry, save_copy};
 pub(in crate::shell) use plan::PendingInstall;
 use plan::Plan;
@@ -210,9 +212,10 @@ pub(crate) fn open(shell: &mut Shell, entry: Entry, window: &mut Window, cx: &mu
             }
         }
     };
-    if Arc::make_mut(&mut item.record)
-        .draft
-        .update_detached(&shell.preset_detached(cx))
+    let draft = &mut Arc::make_mut(&mut item.record).draft;
+    if draft
+        .refresh_library(&shell.backend.read(cx).presets.library)
+        .and_then(|_| draft.update_detached(&shell.preset_detached(cx)))
         .is_err()
     {
         shell.editor_problem(None, cx);
@@ -342,7 +345,9 @@ pub(crate) fn cancel(shell: &mut Shell, window: &mut Window, cx: &mut Context<Sh
         return;
     }
     let preset = editor.record.draft.preset();
-    let changed = editor.record.draft.is_changed() || editor.name != label(&preset.name);
+    let changed = editor.record.draft.is_changed()
+        || editor.record.draft.library_changed()
+        || editor.name != label(&preset.name);
     let id = preset.id.clone();
     let mode = editor.mode;
     let cancelled = shell.backend.update(cx, |b, c| {

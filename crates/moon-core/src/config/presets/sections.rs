@@ -98,13 +98,17 @@ pub(super) fn valid_identifier(name: &str) -> bool {
 
 /// Copies require the editor even when an older file forgot to mark the dock.
 fn dock_format(value: &Value) -> u32 {
-    if PresetTopology::deserialize(value).is_ok_and(|dock| {
-        dock.engine.is_some()
-            || dock
-                .panel_names()
-                .iter()
-                .any(|name| super::ids::is_copy(name))
-    }) {
+    let Ok(dock) = PresetTopology::deserialize(value) else {
+        return 1;
+    };
+    let names = dock.panel_names();
+    if dock.engine.is_some()
+        && names
+            .iter()
+            .any(|name| super::ids::kind_of(name).is_some_and(super::ids::BlockKind::is_own))
+    {
+        super::format::OWN_FORMAT
+    } else if dock.engine.is_some() || names.iter().any(|name| super::ids::is_copy(name)) {
         2
     } else {
         1

@@ -4,7 +4,24 @@ use super::{Action, Picker, PresetRefusal, Problem, RowKey, restore_notice, rows
 use moon_core::config::presets::sections::lite::LiteSectionPayload;
 use moon_core::config::presets::{PresetId, PresetMode, PresetName, PresetState, Sections};
 
+mod labels;
 mod session;
+
+/// Only an envelope newer than this reader can be repaired by upgrading.
+#[test]
+fn invalid_known_and_reserved_formats_report_file_damage() {
+    use moon_core::config::presets::{PRESET_FORMAT_VERSION, PresetError};
+    for version in 0..=PRESET_FORMAT_VERSION {
+        assert!(matches!(
+            Problem::import(PresetError::UnsupportedFormat(version)),
+            Problem::File
+        ));
+    }
+    assert!(matches!(
+        Problem::import(PresetError::UnsupportedFormat(PRESET_FORMAT_VERSION + 1)),
+        Problem::Version
+    ));
+}
 
 /// Only personal rows follow display names, including the translated migration snapshot.
 #[test]

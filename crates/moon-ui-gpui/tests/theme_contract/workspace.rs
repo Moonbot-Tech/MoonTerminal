@@ -756,12 +756,14 @@ fn every_workspace_scoped_surface_uses_the_effective_authority() {
     let binding = code_only(&read_src("panels/common/table_scope.rs"));
     let scope = braced_body(&binding, "fn scope(");
     let narrow = braced_body(&binding, "fn narrow(");
+    let selection = braced_body(&binding, "fn narrow_selection(");
     assert!(
         scope.contains("return b.effective_workspace_scope(&self.group, retained)")
             && scope.contains("self.narrow(")
             && scope.contains("b.effective_workspace_scope(&self.group, RetainedCoreScope::All)")
+            && narrow.contains("narrow_selection(b, &self.group, &table.cores, scope)")
             && in_order(
-                narrow,
+                selection,
                 &[
                     "let ids: Vec<_> = scope",
                     ".ids()",

@@ -12,7 +12,7 @@ use std::time::Duration;
 pub(super) const MAX_REPORT_ROWS: usize = 500;
 
 /// Minimum spacing between automatic Report queries driven by writer generations.
-const GENERATION_QUERY_INTERVAL: Duration = Duration::from_secs(5);
+pub(in crate::panels) const GENERATION_QUERY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Action selected by the generation refresh gate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -360,6 +360,15 @@ impl ReportPanel {
             valuation: backend.valuation_mode(),
             core_names: backend.report_core_names(),
         }
+    }
+
+    /// Compare a tile with the real Report query, ignoring only presentation metadata.
+    #[cfg(test)]
+    pub(in crate::panels) fn aggregate_filter(&self, cx: &App) -> ReportFilter {
+        let mut filter = self.filter(cx);
+        filter.core_names = Default::default();
+        filter.core_uids.sort_unstable();
+        filter
     }
 
     /// Request current rows and retain the scope already consumed by this explicit change.

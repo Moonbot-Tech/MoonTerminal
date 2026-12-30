@@ -103,9 +103,9 @@ use moon_core::db::{ProfitMetric, ProfitUnit, ReadFail, SideFilter};
 use moon_core::strategy_query::StrategyQuery;
 
 use crate::load_state::LoadState;
+pub(crate) use refresh::BusyRetryBudget;
 use refresh::{
-    BusyRetryBudget, CatchUpOutcome, RefreshGate, RefreshPlan, RefreshUrgency, VisibleRefresh,
-    visible_refresh,
+    CatchUpOutcome, RefreshGate, RefreshPlan, RefreshUrgency, VisibleRefresh, visible_refresh,
 };
 
 /// A retained result can still contain cash after the active unit switches to percent.

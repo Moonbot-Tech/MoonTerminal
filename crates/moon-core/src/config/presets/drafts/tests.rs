@@ -153,6 +153,76 @@ fn journal_never_exposes_unfinished_sections_as_live_or_as_a_v1_document() {
     assert_eq!(reopened.wire_format(), 1);
 }
 
+/// A v1 definition can carry an opaque section. No branch of an editor history may
+/// advertise it to the stricter journal reader, or the next launch seals all presets.
+#[test]
+fn editing_an_opaque_v1_definition_writes_a_reopenable_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.json");
+    let mut preset = user::snapshot("One", PresetMode::Manual, Sections::new()).unwrap();
+    preset.sections.insert("future".into(), json!({"value":1}));
+    let mut state = PresetState::default();
+    let item = kept(&preset);
+    assert!(!item.preset().sections.contains_key("future"));
+    state.drafts.put(item);
+    std::fs::write(&path, state.journal_bytes().unwrap()).unwrap();
+    let LoadResult::Loaded(mut reopened) = PresetState::load_from(&path) else {
+        panic!("this writer sealed its own journal");
+    };
+    let saved = reopened.drafts.take(&preset.id, preset.mode).unwrap();
+    assert!(saved.applies_to(Some(&preset)));
+    let mut draft = saved.record.draft.clone();
+    assert!(draft.redo() && draft.undo() && draft.undo());
+    assert!(!draft.preset().sections.contains_key("future"));
+}
+
+/// A future section may be invisible until the next Undo, Redo or reset to the original.
+#[test]
+fn unknown_section_in_a_kept_history_protects_the_whole_profile() {
+    let dir = tempfile::tempdir().expect("profile");
+    let mut state = PresetState::default();
+    let preset = user::snapshot("One", PresetMode::Manual, Sections::new()).expect("source");
+    state.drafts.put(kept(&preset));
+    let bytes = state.journal_bytes().expect("editor history");
+    for (index, (key, extended)) in [
+        ("/start/sections", false),
+        ("/current/sections", false),
+        ("/undo/0/put", false),
+        ("/redo/0/put", false),
+        ("/undo/0/remove", false),
+        ("/redo/0/remove", false),
+        ("/start/sections", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let field = document["drafts"]["records"][0]["record"]["draft"]
+            .pointer_mut(key)
+            .expect("reachable history branch");
+        if let Some(keys) = field.as_array_mut() {
+            keys.push(json!("unavailable_section"));
+        } else {
+            field["unavailable_section"] = json!({});
+        }
+        if extended {
+            // A sibling may have extended the history schema too. Record recovery would
+            // drop it before the profile could notice its unsupported section.
+            document["drafts"]["records"][0]["record"]["draft"]["extension"] = json!(true);
+        }
+        let path = dir.path().join(format!("history-{index}.json"));
+        let text = document.to_string();
+        std::fs::write(&path, &text).expect("journal");
+        assert_eq!(
+            PresetState::load_from(&path),
+            LoadResult::Unreadable,
+            "{key}"
+        );
+        assert!(crate::config::is_sealed(&path));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    }
+}
+
 /// A malformed sole undo history must not make an otherwise supported profile read-only.
 #[test]
 fn malformed_last_draft_does_not_seal_the_live_workspace() {

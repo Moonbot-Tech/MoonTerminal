@@ -38,11 +38,21 @@ const MAX_BUSY_RETRIES: u8 = 3;
 
 /// Bounded retry allowance for a transient database outcome.
 #[derive(Default)]
-pub(super) struct BusyRetryBudget {
+pub(crate) struct BusyRetryBudget {
     attempts: u8,
 }
 
 impl BusyRetryBudget {
+    /// Share the Analytics classification and allowance with simple Report readers.
+    pub(crate) fn claim_for<T>(&mut self, result: &ReadResult<T>) -> bool {
+        if CatchUpOutcome::of_read(result).is_transient() {
+            self.claim()
+        } else {
+            self.resolve();
+            false
+        }
+    }
+
     /// Claim one automatic retry.
     ///
     /// Returns:

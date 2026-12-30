@@ -7,6 +7,8 @@ mod coin;
 mod columns;
 mod form;
 mod look;
+mod own_cards;
+mod own_form;
 pub(super) mod tables;
 
 use std::{cell::Cell, rc::Rc};
@@ -54,9 +56,12 @@ pub(super) struct Pane {
     market: Entity<MoonInputState>,
     matches: coin::Matches,
     library: ScrollHandle,
+    cards: own_cards::Navigation,
     form: ScrollHandle,
     look: look::Controls,
     expanded: Option<String>,
+    /// Selection or journal revision changes invalidate the count, pointer movement does not.
+    uses: Cell<Option<(moon_core::config::presets::library::LibraryId, u64, usize)>>,
 }
 
 impl Screen {
@@ -115,9 +120,11 @@ impl Pane {
             market,
             matches: coin::Matches::default(),
             library: ScrollHandle::new(),
+            cards: own_cards::Navigation::new(cx),
             form: ScrollHandle::new(),
             look: look::Controls::new(window, cx),
             expanded: None,
+            uses: Cell::new(None),
         }
     }
 
@@ -151,8 +158,15 @@ impl Pane {
         if selected {
             self.look.open = false;
         }
+        self.cards.reset();
+        self.invalidate_uses();
         self.expanded = None;
         self.form.set_offset(Point::default());
+    }
+
+    /// Placement changes can affect the count without changing which block is selected.
+    pub fn invalidate_uses(&self) {
+        self.uses.set(None);
     }
 
     /// Present all members in the input-safe pane, even when the scene fits only an icon.
@@ -178,6 +192,7 @@ pub(super) fn view(
     let state = screen.read(cx);
     let bounds = state.pane.bounds.clone();
     let editor = state.editor.read(cx);
+    state.pane.cards.clear();
     let inner = width - design::ui_value(cx, 2. * PAGE_INSET + 1.);
     let showing_look = state.pane.look.open;
     let (body, scroll) = if showing_look {

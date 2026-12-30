@@ -83,14 +83,15 @@ pub use report_read::{
     CHART_TRADE_HISTORY_ATTACH, COLUMNS_ADDED_SINCE_V2, ChartTradeHistory, ChartTradeRecord,
     DISPLAY_COLUMNS, MINI_ENTRY_VOLUME_RATE_COLUMN, NOTIFY_ENTRY_VOLUME_NATIVE_COLUMN,
     NOTIFY_PROFIT_NATIVE_COLUMN, NOTIFY_QUOTE_COLUMN, PROFIT_ABS_COLUMN, PROFIT_PERCENT_COLUMN,
-    PeriodBasis, ProfitMetric, ReportFilter, ReportFilterExt, ReportStrategy, ReportStrategyKey,
-    ReportTable, ReportTotals, RowScope, SideFilter, StrategyPurgeRows, TotalsSlice,
-    VALUATION_PROFIT_COLUMN, VALUATION_RATE_COLUMN, VALUATION_SOURCE_COLUMN,
+    PeriodBasis, ProfitMetric, ReportFilter, ReportFilterExt, ReportOutcomes, ReportStrategy,
+    ReportStrategyKey, ReportTable, ReportTotals, RowScope, SideFilter, StrategyPurgeRows,
+    TotalsSlice, VALUATION_PROFIT_COLUMN, VALUATION_RATE_COLUMN, VALUATION_SOURCE_COLUMN,
     archive_strategy_names, display_columns, distinct_cores, distinct_strategies,
     enabled_filter_bypassed, max_core_uid, nth_newest_close, open_rows_for_bound,
     query_chart_trade_history, query_chart_trade_history_for_cores, query_mini_trades,
-    query_notify_trades, query_report_wins, query_reports, query_totals, query_totals_sliced,
-    report_coin_is_exact, rows_by_core, strategy_purge_rows,
+    query_notify_trades, query_report_outcomes, query_report_wins, query_reports, query_totals,
+    query_totals_and_slices, query_totals_sliced, report_coin_is_exact, rows_by_core,
+    strategy_purge_rows,
 };
 pub(crate) use report_read::{count_by_core, max_core_uid_in};
 pub use trade_meta::{TradeMeta, query_trade_meta, strategy_tail};
@@ -253,7 +254,9 @@ pub use report_writer::{read_state_revision, spawn_writer};
 
 mod reader_open;
 use reader_open::*;
-pub use reader_open::{AttachSet, ReportSnapshot, open_reader, open_reader_with, read_snapshot};
+pub use reader_open::{
+    AttachSet, ReportSnapshot, open_reader, open_reader_with, open_tile_reader, read_snapshot,
+};
 
 pub(crate) mod report_cell;
 

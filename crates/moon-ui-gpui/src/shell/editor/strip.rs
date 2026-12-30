@@ -3,7 +3,7 @@
 use gpui::{prelude::FluentBuilder, *};
 use moon_core::config::{
     Language,
-    presets::{PresetMode, edit::Refusal, user::NameCheck},
+    presets::{PresetMode, edit::Refusal, library::LibraryIssue, user::NameCheck},
 };
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonInput, MoonInputEvent, MoonInputState, MoonPalette,
@@ -242,9 +242,21 @@ pub(super) fn refusal(reason: Refusal) -> String {
         Refusal::SmallestSize => t!("editor.minimum").to_string(),
         Refusal::Limit => t!("editor.limit").to_string(),
         Refusal::WrongMode => t!("presets.mode_changed").to_string(),
+        Refusal::Library(reason) => library_reason(reason),
         Refusal::UnknownBlock | Refusal::Invalid => t!("presets.blocked").to_string(),
         Refusal::SamePlace => String::new(),
     }
+}
+
+/// The editor and native file picker share the same library admission reasons.
+pub(in crate::shell) fn library_reason(issue: LibraryIssue) -> String {
+    match issue {
+        LibraryIssue::Protected => t!("editor.library_protected"),
+        LibraryIssue::Full => t!("editor.library_full"),
+        LibraryIssue::Missing => t!("editor.library_missing"),
+        LibraryIssue::Invalid => t!("editor.library_invalid"),
+    }
+    .to_string()
 }
 
 /// One transient reason takes precedence over a stale refusal while the user is typing.

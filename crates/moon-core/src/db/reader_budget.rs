@@ -76,6 +76,17 @@ pub(super) enum AcquireOutcome {
     Cancelled,
 }
 
+/// A background tile can use only spare capacity. Admission and reservation of the
+/// last slot for foreground Report work are atomic with ordinary acquisitions.
+pub(super) fn try_spare() -> AcquireOutcome {
+    let mut slots = lock_slots();
+    if *slots <= 1 {
+        return AcquireOutcome::Timeout;
+    }
+    *slots -= 1;
+    AcquireOutcome::Permit(ReaderPermit)
+}
+
 /// Take one slot, waiting up to `wait` if none are free.
 ///
 /// Used by sibling tests; production waits go through

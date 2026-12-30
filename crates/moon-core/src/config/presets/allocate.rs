@@ -3,6 +3,9 @@
 use super::ids::{BlockKind, kind_of};
 use super::{Axis, PresetNode};
 
+/// The editor draws the strip inside the allocated leaf.
+pub const TAB_HEIGHT: f32 = 30.;
+
 /// Hard and comfortable sizes plus optional natural dimensions in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Need {
@@ -17,6 +20,8 @@ pub const fn need(kind: BlockKind) -> Need {
         BlockKind::Chart => [320., 180.],
         BlockKind::Books => [254., 150.],
         BlockKind::DetectsStrip => [220., 26.],
+        BlockKind::Tile => [120., 60.],
+        BlockKind::Button => [90., 36.],
         _ => [220., 112.],
     };
     Need {
@@ -28,6 +33,8 @@ pub const fn need(kind: BlockKind) -> Need {
         },
         preferred: match kind {
             BlockKind::DetectsStrip => [None, Some(26.)],
+            BlockKind::Tile => [Some(210.), Some(92.)],
+            BlockKind::Button => [Some(170.), Some(52.)],
             _ => [None, None],
         },
     }
@@ -50,7 +57,10 @@ fn measure(node: &PresetNode, gap: f32, comfortable: bool) -> [f32; 2] {
         PresetNode::Empty => [0.; 2],
         PresetNode::Panel { name, .. } => panel(name),
         PresetNode::Tabs { panels, .. } => panels.iter().fold([0_f32; 2], |size, name| {
-            let item = panel(name);
+            let mut item = panel(name);
+            if panels.len() > 1 && kind_of(name).is_some_and(BlockKind::is_own) {
+                item[1] += TAB_HEIGHT;
+            }
             [size[0].max(item[0]), size[1].max(item[1])]
         }),
         PresetNode::Split { axis, children, .. } => {

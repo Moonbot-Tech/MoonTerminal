@@ -11,6 +11,7 @@ use moon_core::config::presets::{
     PresetNode,
     edit::{BlockState, Draft},
     ids::{BlockKind, kind_of},
+    library::OwnBlock,
     sections::blocks::BlockEntry,
 };
 
@@ -30,6 +31,7 @@ use crate::{
 struct Replacement {
     generation: BlockState,
     entry: Rc<BlockEntry>,
+    own: Option<Rc<OwnBlock>>,
     panel: CopyPanel,
     visible: Rc<Cell<bool>>,
 }
@@ -43,7 +45,7 @@ enum Mount {
 /// A live borrow already has the desired settings. Only a replacement needs an entry.
 enum Source {
     Live(AnyView),
-    Draft(BlockState, Rc<BlockEntry>),
+    Draft(BlockState, Rc<BlockEntry>, Option<Rc<OwnBlock>>),
 }
 
 /// Reconcile outside the editor read so callbacks can borrow other entities normally.
@@ -81,6 +83,36 @@ impl Previews {
     /// Reconcile on entry and after an edit, never on a market tick or a scene repaint.
     pub fn sync(&mut self, editor: &Entity<Editor>, window: &mut Window, cx: &mut Context<Shell>) {
         self.sync_editor(editor, None, Vec::new(), window, cx);
+        // A dragged card has a separate preview. Only this complete scene may set
+        // the editor's target, and only a borrowed visible host can retain a live mark.
+        let market = self.button_market(cx);
+        self.backend.update(cx, |b, c| {
+            super::gate::set_scene_market(
+                b,
+                window.window_handle(),
+                super::gate::SceneMarket(market),
+                c,
+            );
+        });
+    }
+
+    /// One draft chart can supply a market without publishing a host or changing
+    /// the real pointer mark. Multiple charts require the original mark in the scene.
+    fn button_market(&self, cx: &App) -> Option<(moon_core::session::CoreId, String)> {
+        if let Some(hosts) = self.backend.read(cx).preset_charts.get(&self.group)
+            && let Some(chart) = hosts.active()
+            && let Some(host) = hosts.named(&chart.host)
+            && self
+                .charts
+                .iter()
+                .any(|view| view.entity_id() == host.entity_id())
+        {
+            return Some(chart.market.clone());
+        }
+        let [chart] = self.charts.as_slice() else {
+            return None;
+        };
+        chart.upgrade()?.read(cx).scene_market(cx)
     }
 
     /// Plan only the carried card. A book borrows its neighbours from the painted scene.
@@ -146,12 +178,23 @@ impl Previews {
             };
             // A book's market and style depend on the scene even if its own entry did not change.
             let source = if kind != BlockKind::Books
+                && !kind.is_own()
                 && state == BlockState::Unchanged
                 && let Some(view) = live::active_view(self.dock, name, cx)
             {
                 Source::Live(view)
             } else {
                 let next = entries::resolve(&tables, &columns, name, kind);
+                // Linked places share their draft value even when their placement did not change.
+                let own = next
+                    .library_id()
+                    .and_then(|id| draft.own(&tables.b.presets.library, id))
+                    .and_then(|value| match self.mounted.get(name) {
+                        Some(Mount::Draft(old)) if old.own.as_deref() == Some(value) => {
+                            old.own.clone()
+                        }
+                        _ => Some(Rc::new(value.clone())),
+                    });
                 Source::Draft(
                     state,
                     match self.mounted.get(name) {
@@ -160,6 +203,7 @@ impl Previews {
                         }
                         _ => Rc::new(next.into_owned()),
                     },
+                    own,
                 )
             };
             wanted.push(Wanted {
@@ -220,12 +264,12 @@ impl Previews {
             visible,
             source,
         } = item;
-        let (state, entry) = match source {
+        let (state, entry, own) = match source {
             Source::Live(view) => {
                 self.mounted.insert(name, Mount::Live(view.downgrade()));
                 return view;
             }
-            Source::Draft(state, entry) => (state, entry),
+            Source::Draft(state, entry, own) => (state, entry, own),
         };
         // A covered News tab still shows its counts. Its preview can never mark a feed as read.
         let visible = visible || kind == BlockKind::News;
@@ -234,6 +278,7 @@ impl Previews {
             group: self.group.clone(),
             preview: Some(Snapshot {
                 entry: entry.clone(),
+                own: own.clone(),
                 visible: visible.clone(),
             }),
         };
@@ -241,9 +286,10 @@ impl Previews {
             && old.generation == state
         {
             let changed = old.visible.replace(visible) != visible;
-            if !Rc::ptr_eq(&old.entry, &entry) {
+            if !Rc::ptr_eq(&old.entry, &entry) || old.own != own {
                 old.panel.rebind(block(&old.visible), cx);
                 old.entry = entry;
+                old.own = own;
             }
             if changed {
                 old.panel.panel.set_active(visible, window, cx);
@@ -264,6 +310,7 @@ impl Previews {
             Mount::Draft(Replacement {
                 generation: state,
                 entry,
+                own,
                 panel,
                 visible,
             }),

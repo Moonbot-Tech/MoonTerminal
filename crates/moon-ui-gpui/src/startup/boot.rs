@@ -261,6 +261,11 @@ pub(crate) fn load_presets(
         detects,
     );
     let reconciled = writable && presets.load_users(&moon_core::config::paths::user_presets_dir());
+    presets.library = moon_core::config::presets::library::Library::load(
+        &moon_core::config::paths::blocks_path(),
+    )
+    .into();
+    let dropped = writable && presets.refresh_removed_blocks();
     // Built-ins and personal baselines are known here, after the user catalogue is reconciled.
     let mut drafts = std::mem::take(&mut presets.drafts);
     // The catalogue reader alone can distinguish an unreadable user file from an absent one.
@@ -283,7 +288,7 @@ pub(crate) fn load_presets(
     }
     presets.drafts = drafts;
     // Freeze original dock data before building any Shell. The worker retries a failed save.
-    let dirty = (dirty || charts_migrated || detached_migrated || reconciled || pruned)
+    let dirty = (dirty || charts_migrated || detached_migrated || reconciled || pruned || dropped)
         && writable
         && persist
         && (crate::persistence::preset_commit::unresolved() || !presets.save());
@@ -526,6 +531,8 @@ pub(crate) fn new_backend(
         live_resume_gen: 0,
         last_live_chart_interaction_ms: None,
         order_size_rev: 0,
+        own_button_slots: Default::default(),
+        own_button_labels: Default::default(),
         manual: crate::backend::ManualTrading::default(),
         fav_local: HashMap::new(),
         fav_rev: 0,
@@ -615,6 +622,17 @@ pub(crate) fn new_backend(
         config_dirty: false,
         quitting: false,
         strategy_edit_watches: Vec::new(),
+    });
+    backend.update(cx, |b, cx| {
+        crate::panels::instance::own::slots::seed(b);
+        // Feed, routing and settings changes all publish here. A price tick alone
+        // cannot change the name, so it must not take the catalogue lock again.
+        cx.observe(&b.market_catalog_revision, |b, _, cx| {
+            if b.own_button_labels.clear() {
+                cx.notify();
+            }
+        })
+        .detach();
     });
     (backend, feed_wake_rx)
 }

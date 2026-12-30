@@ -425,6 +425,7 @@ panels/common.rs pinned_scope_label .child(label covered-pinned-core
 panels/common.rs popup_group .title(title public-control-label
 panels/common.rs popup_title .child(title public-control-label
 panels/common.rs radio_items keyed-item tracked-popover
+panels/common.rs render tip covered-tip
 panels/common.rs sound_dropdown .label(label covered-picker
 panels/common.rs sound_dropdown .trigger_tooltip(label covered-picker
 panels/core_status/chart.rs legend_chip .child(label public-control-label
@@ -499,6 +500,7 @@ panels/orders/controls.rs sort_menu_items keyed-item tracked-popover
 panels/orders/render.rs render input covered-search
 panels/orders/render.rs render input covered-search
 panels/orders/table.rs flag_toggle_cell .child(label public-control-label
+panels/own_button_block.rs body .child(label covered-caption-and-reach
 panels/report/actions.rs coin_filter_item keyed-item tracked-popover
 panels/report/actions.rs open_single_row_menu keyed-item tracked-popover
 panels/report/actions.rs open_single_row_menu keyed-item tracked-popover
@@ -521,6 +523,7 @@ panels/tab_menu.rs open_items menu root-menu
 panels/tab_menu.rs open_missing keyed-item tracked-popover
 panels/tab_menu.rs switch_item keyed-item tracked-popover
 panels/tab_menu.rs with_removal keyed-item tracked-popover
+panels/tile/face.rs draw .child(label covered-tile-title
 screener/coin_copy.rs copy_item keyed-item root-menu
 screener/columns.rs columns_menu keyed-item tracked-popover
 screener/columns.rs columns_menu keyed-item tracked-popover
@@ -706,8 +709,12 @@ shell/editor/pane/columns.rs list .child(title public-section
 shell/editor/pane/columns.rs render .child(core covered-account
 shell/editor/pane/columns.rs render .child(name public-column
 shell/editor/pane/columns.rs render .child(title covered-wire-venue
+shell/editor/pane/form.rs back .label(label public-navigation
 shell/editor/pane/form.rs view .child(title public-ordinal-during-capture
 shell/editor/pane/look/view.rs heading .child(label public-section
+shell/editor/pane/own_cards.rs draw .child(title public-creation-type
+shell/editor/pane/own_form.rs render input covered-input
+shell/editor/pane/own_form/button.rs actions .child(group public-action-category
 shell/editor/strip.rs bar .child(name covered-editor-input
 shell/editor/strip.rs name input covered-editor-input
 shell/lite_popup/picker.rs entry_with_actions .child(name covered-picker-row

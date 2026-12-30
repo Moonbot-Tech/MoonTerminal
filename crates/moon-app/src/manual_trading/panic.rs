@@ -9,6 +9,27 @@ use moon_core::session::panic_override::{
 };
 use std::time::Instant;
 
+/// Only accepted requests change the local state. A rapid repeat needs no warning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanicPress {
+    Accepted,
+    Absorbed,
+    Refused,
+}
+
+/// A custom face supplies a fixed direction and an identity independent of the market.
+struct PanicButton {
+    on: bool,
+    placement: (String, String),
+}
+
+/// Request counts distinguish no unfinished market from partial or failed delivery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BuyCancelReport {
+    pub attempted: usize,
+    pub accepted: usize,
+}
+
 impl ManualView<'_> {
     /// Return whether panic sell is armed for `(core, market)` to highlight the Panic Sell button.
     ///
@@ -39,16 +60,20 @@ impl ManualView<'_> {
 impl ManualEdit<'_> {
     /// Toggle panic sell for a market, recording a symmetric optimistic override on acceptance.
     ///
-    /// Returns whether the command was ACCEPTED, not the resulting armed state. The hotkey reaches
-    /// this only through [`ManualEdit::panic_sell_hotkey`], which uses that result after debouncing;
-    /// the direct chart-button click is deliberately unguarded and ignores it.
+    /// Return whether the command was accepted. Keys and custom buttons share a market
+    /// guard. A direct chart caption click always toggles.
     ///
     /// Args:
     ///     core: Core that receives the command.
     ///     market: Market to arm or disarm.
     pub fn toggle_panic_sell(&mut self, core: CoreId, market: String) -> bool {
-        let key = (core, market.clone());
         let on = !self.view().is_panic_armed(core, &market);
+        self.set_panic_sell(core, market, on)
+    }
+
+    /// Send an already chosen direction. A local override can expire between validation and send.
+    fn set_panic_sell(&mut self, core: CoreId, market: String, on: bool) -> bool {
+        let key = (core, market.clone());
         if let Err(error) = self.session.panic_sell_market(core, market, on) {
             log::warn!("panic sell market failed: {error:#}");
             return false;
@@ -64,32 +89,70 @@ impl ManualEdit<'_> {
         true
     }
 
-    /// The only debounced Panic Sell entry point. It restarts the hotkey-only debounce window for
-    /// absorbed and accepted presses, but leaves no window after a refused command. The direct
-    /// chart-button path calls [`ManualEdit::toggle_panic_sell`] instead.
+    /// Keys and custom buttons share a per-market guard. Accepted and absorbed presses
+    /// restart it, while a refused send leaves the next press free to retry.
     ///
     /// Args:
     ///     core: Core that receives the command.
     ///     market: Market to arm or disarm.
     ///
     /// Returns:
-    ///     `true` when the command was accepted and the caller should repaint.
-    pub fn panic_sell_hotkey(&mut self, core: CoreId, market: String) -> bool {
+    ///     The caller repaints on acceptance and can report a refused send.
+    pub fn panic_sell_hotkey_result(&mut self, core: CoreId, market: String) -> PanicPress {
+        self.guarded_panic_sell(core, market, None)
+    }
+
+    /// Apply the face's direction through the market guard and a second guard on the
+    /// owner's placement. Only the button follows the mark between two rapid clicks.
+    pub fn panic_sell_button_result(
+        &mut self,
+        core: CoreId,
+        market: String,
+        on: bool,
+        placement: (&str, &str),
+    ) -> PanicPress {
+        let button = PanicButton {
+            on,
+            placement: (placement.0.to_owned(), placement.1.to_owned()),
+        };
+        self.guarded_panic_sell(core, market, Some(button))
+    }
+
+    /// A key toggles the current state. A button already knows the direction it showed.
+    fn guarded_panic_sell(
+        &mut self,
+        core: CoreId,
+        market: String,
+        button: Option<PanicButton>,
+    ) -> PanicPress {
         let key = (core, market.clone());
         let now = Instant::now();
-        if panic_press_absorbed(self.state.last_panic_press.get(&key).copied(), now) {
-            // Every press restarts the window, absorbed or not: the absorbed press is itself the
-            // evidence that the user is still inside the burst.
+        let result = if panic_press_absorbed(self.state.last_panic_press.get(&key).copied(), now) {
+            // Every absorbed press on the same market restarts the shared burst.
             self.state.last_panic_press.insert(key, now);
-            return false;
-        }
-        let accepted = self.toggle_panic_sell(core, market);
-        if accepted {
-            // A refused command starts no window: nothing armed and nothing repainted, so the very
-            // next press must be free to retry.
+            PanicPress::Absorbed
+        } else if button.as_ref().is_some_and(|face| {
+            let last = self.state.last_panic_button.get(&face.placement).copied();
+            panic_press_absorbed(last, now)
+        }) {
+            // Following the mark must not mute a key on the new market.
+            PanicPress::Absorbed
+        } else {
+            let accepted = match &button {
+                Some(face) => self.set_panic_sell(core, market, face.on),
+                None => self.toggle_panic_sell(core, market),
+            };
+            if !accepted {
+                // A refused send must not consume either guard.
+                return PanicPress::Refused;
+            }
             self.state.last_panic_press.insert(key, now);
+            PanicPress::Accepted
+        };
+        if let Some(face) = button {
+            self.state.last_panic_button.insert(face.placement, now);
         }
-        accepted
+        result
     }
 
     /// Reconcile every `PanicLocal` override against the core snapshot on the coordination tick.
@@ -126,6 +189,9 @@ impl ManualEdit<'_> {
         self.state
             .last_panic_press
             .retain(|_, at| at.elapsed() < PANIC_TOGGLE_DEBOUNCE);
+        self.state
+            .last_panic_button
+            .retain(|_, at| at.elapsed() < PANIC_TOGGLE_DEBOUNCE);
         if settled.is_empty() {
             return false;
         }
@@ -135,43 +201,41 @@ impl ManualEdit<'_> {
 }
 
 impl ManualView<'_> {
-    /// Cancel every buy order across all markets of a core for the "cancel all buys" hotkey.
-    ///
-    /// The chart's Cancel Buy button, pressed once per market of the core: the retained order
-    /// snapshot names the markets ([`cancel_all_buys_markets`]) and one `cancel_market_buys` request
-    /// goes to each. The return value is the number of requests accepted.
-    pub fn cancel_all_buys_for_core(self, core: CoreId) -> usize {
+    /// Send one cancellation per market in [`cancel_all_buys_markets`]. Count
+    /// attempted and accepted requests separately so a channel failure is visible.
+    pub fn cancel_all_buys_for_core_report(self, core: CoreId) -> BuyCancelReport {
         let markets = self
             .session
             .store()
             .core(core)
             .map(|cd| cancel_all_buys_markets(&cd.orders))
             .unwrap_or_default();
-        let mut n = 0;
-        for m in markets {
-            n += self.cancel_buy_orders(core, &m);
+        BuyCancelReport {
+            attempted: markets.len(),
+            accepted: markets
+                .iter()
+                .map(|m| self.cancel_buy_orders(core, m))
+                .sum(),
         }
-        n
     }
 
-    /// Moonbot's "Cancel buys in all bots": [`Self::cancel_all_buys_for_core`] on every core that
-    /// is online.
-    ///
-    /// Online means `ConnStatus::Ready` ([`ready_cores`]); a core still connecting, failed or
-    /// disconnected is skipped rather than handed a command its feed cannot act on. No window
-    /// group or active core is read, so the key does the same thing from every window that routes
-    /// trading keys, Auto Overview included. The return value is the number of requests accepted.
-    pub fn cancel_all_buys_all_cores(self) -> usize {
+    /// Apply [`Self::cancel_all_buys_for_core_report`] to every ready core,
+    /// independent of the window's group or active core. Continue after a
+    /// failed channel and report attempts and acceptances for the whole fleet.
+    pub fn cancel_all_buys_all_cores_report(self) -> BuyCancelReport {
         let (ready, offline) = ready_cores(self.session.store().statuses());
-        let requests: usize = ready
-            .iter()
-            .map(|core| self.cancel_all_buys_for_core(*core))
-            .sum();
+        let mut total = BuyCancelReport::default();
+        for &core in &ready {
+            let report = self.cancel_all_buys_for_core_report(core);
+            total.attempted += report.attempted;
+            total.accepted += report.accepted;
+        }
         log::info!(
-            "cancel buys on all cores: {requests} market request(s) to {} online core(s), {offline} offline skipped",
+            "cancel buys on all cores: {} market request(s) to {} online core(s), {offline} offline skipped",
+            total.accepted,
             ready.len()
         );
-        requests
+        total
     }
 
     /// Select one side with a visible pair for a market-level Join.

@@ -157,6 +157,7 @@ impl Shell {
             );
             b.presets.invalidate_rows();
             b.presets_dirty |= b.presets_writable;
+            crate::panels::instance::own::slots::republish(b, app);
             if !b.set_auto_dock_topology(geometry, app) {
                 b.auto_workspace_layout_revision()
                     .update(app, |_, cx| cx.notify());
@@ -551,9 +552,10 @@ impl Shell {
         if mode == PresetMode::Auto {
             self.publish_editor_auto(tree, cx);
         } else {
-            self.backend.update(cx, |b, _| {
+            self.backend.update(cx, |b, app| {
                 b.presets.group_mut(&self.group).skip_manual_capture = false;
                 slots::remember_dock(&mut b.presets, &self.group, serde_json::json!(tree));
+                crate::panels::instance::own::slots::manual_edit(b, &self.group, &tree, app);
                 b.presets_dirty |= b.presets_writable;
             });
         }

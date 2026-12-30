@@ -2186,6 +2186,18 @@ impl SessionManager {
         self.core_base.insert(core, base.to_owned());
     }
 
+    /// Simulate a closed command receiver before its disconnect reaches the UI.
+    #[cfg(feature = "test-support")]
+    pub fn disconnect_test_commands(&mut self, core: CoreId) {
+        let session = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == core)
+            .expect("fixture core");
+        let (_, inert, _) = crate::feed::order_gate_test_feed();
+        session.handle.cmd_tx = inert.cmd_tx.clone();
+    }
+
     /// The store itself, for a test that plays the feed of a core it does not connect.
     #[cfg(feature = "test-support")]
     pub fn store_mut(&mut self) -> &mut CoreStore {

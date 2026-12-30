@@ -412,6 +412,8 @@ dock.tab.btc_mini: ru es uk tr pt vi zh
 # Main and Add are the chart host's tab names in all languages.
 editor.main: ru es uk tr pt vi zh
 editor.add: ru es uk tr pt vi zh
+# The type sample pairs the capital and lowercase Latin forms of A.
+editor.color_sample: es tr pt vi
 # "AI" is the Vietnamese word as well.
 connect_wizard.ai.step: vi
 # Auto figures: "Detector" is the native Spanish and Portuguese word as well.

@@ -12,7 +12,7 @@ use moon_core::strategy_query::StrategyQuery;
 ///
 /// Returns:
 ///     `(core uid, CoreData::report_rows_rejected)` for each core in the store.
-fn row_rejection_counts(backend: &Backend) -> Vec<(u64, u64)> {
+pub(in crate::panels) fn row_rejection_counts(backend: &Backend) -> Vec<(u64, u64)> {
     backend
         .session
         .store()

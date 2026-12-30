@@ -587,6 +587,7 @@ impl DetachedChartHost {
     /// the chart's action layer passes the pane the press landed on, so a middle click on ETH in a
     /// window anchored on BTC panic-sells ETH, which is what was clicked, and not the anchor.
     /// Global chart revisions notify their existing observers even on an otherwise idle core.
+    /// The detached chart keeps its own market as the key's whole-core address.
     pub(crate) fn dispatch_hotkey_at(
         &mut self,
         action: crate::hotkeys::HotkeyAction,
@@ -608,9 +609,12 @@ impl DetachedChartHost {
             HotkeyAction::StepChartTab { .. } => false,
             // Resolved against THIS window's own hover trail, exactly as in the group window: a
             // detached host owns a stack rather than a single chart, so it names no panel either.
-            HotkeyAction::ChartShot => {
-                crate::panels::shot::copy_active_chart(&self.backend, window, cx)
-            }
+            HotkeyAction::ChartShot => crate::panels::shot::copy_active_chart(
+                &self.backend,
+                crate::shell::own_button::Origin::Key(()),
+                window,
+                cx,
+            ),
             HotkeyAction::ReportProblem => crate::problem_report::hotkey(&self.backend, window, cx),
             // Built-in Ctrl+Shift+F10 resets every window position.
             HotkeyAction::ResetWindows => {
@@ -678,7 +682,16 @@ impl DetachedChartHost {
                 let target = target.market();
                 let active_core = target.as_ref().map(|(c, _)| *c);
                 self.backend.update(cx, |b, bcx| {
-                    crate::hotkeys::apply(other, b, bcx, &self.group, target, active_core)
+                    crate::hotkeys::apply(
+                        other,
+                        b,
+                        bcx,
+                        &self.group,
+                        crate::shell::own_button::Origin::Key(crate::hotkeys::KeyAim {
+                            target,
+                            active_core,
+                        }),
+                    )
                 })
             }
         }

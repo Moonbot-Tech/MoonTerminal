@@ -1531,7 +1531,7 @@ pub(crate) fn trade_sound_test_feed() -> (FeedTx, FeedHandle) {
 /// Returns:
 ///     The sender, the handle a session drains, and the receiver that gets one token each time
 ///     the handle wakes the producer.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn order_gate_test_feed() -> (FeedTx, FeedHandle, Receiver<()>) {
     let (data, rx) = std::sync::mpsc::channel();
     let (commands, _commands_rx) = std::sync::mpsc::channel();

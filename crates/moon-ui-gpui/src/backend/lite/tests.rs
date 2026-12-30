@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// These legacy rows are fully installed and have no custom buttons.
+fn installed(layout: &WindowLayout, groups: &[&str]) -> VisibleSlots {
+    let mut own = VisibleSlots::default();
+    for group in groups {
+        own.publish(
+            group,
+            crate::backend::workspace_scope::group_mode(layout, group),
+            std::iter::empty(),
+        );
+    }
+    own
+}
+
 /// A non-silencing group must keep its hidden hotkey selection on the next coordination tick.
 #[test]
 fn server_keeps_slot_five_until_its_owner_silences() {
@@ -25,8 +38,10 @@ fn server_keeps_slot_five_until_its_owner_silences() {
         );
     }
     layout.lite_silence_by_group.insert("GROUP_B".into(), false);
+    let known = installed(&layout, &["GROUP_A", "GROUP_B"]);
     assert!(bound_selections(
         &layout,
+        &known,
         &mut groups,
         std::iter::once(("GROUP_B", &mut server))
     ));
@@ -38,6 +53,7 @@ fn server_keeps_slot_five_until_its_owner_silences() {
     layout.lite_silence_by_group.insert("GROUP_B".into(), true);
     assert!(bound_selections(
         &layout,
+        &known,
         &mut groups,
         std::iter::once(("GROUP_B", &mut server))
     ));
@@ -46,6 +62,7 @@ fn server_keeps_slot_five_until_its_owner_silences() {
     assert_eq!(server.exit.fixed_sell_slot, None);
     assert!(!bound_selections(
         &layout,
+        &known,
         &mut groups,
         std::iter::once(("GROUP_B", &mut server))
     ));
@@ -70,7 +87,12 @@ fn phase_one_regression_unrelated_full_group() {
         ..Default::default()
     };
     server.exit.fixed_sell_slot = Some(5);
-    bound_selections(&layout, &mut groups, std::iter::once(("A", &mut server)));
+    bound_selections(
+        &layout,
+        &installed(&layout, &["A", "B"]),
+        &mut groups,
+        std::iter::once(("A", &mut server)),
+    );
     assert_eq!(server.order_size_sel, 1);
     assert_eq!(server.exit.fixed_sell_slot, None);
 }
@@ -103,11 +125,115 @@ fn preset_flag_controls_hidden_slot_dispatch_and_clamping() {
                 }
             }
         }
-        assert!(!bound_selections(&layout, &mut groups, std::iter::empty()));
+        assert!(!bound_selections(
+            &layout,
+            &installed(&layout, &["A"]),
+            &mut groups,
+            std::iter::empty()
+        ));
         assert_eq!(groups[0].trade.order_size_sel, if silence { 0 } else { 4 });
         assert_eq!(
             groups[0].trade.exit.fixed_sell_slot,
             (!silence).then_some(5)
         );
     }
+}
+
+/// A custom slot must survive the next tick without making intermediate slots,
+/// another group or the next preset eligible for a hidden selection.
+#[test]
+fn own_slots_are_sparse_and_only_extend_the_installed_group() {
+    use moon_core::config::{KeySlot, WorkspaceMode};
+    crate::test_support::fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::own_slots_are_sparse_and_only_extend_the_installed_group"
+        ),
+        1,
+        |backend, cx| {
+            backend.update(cx, |b, _| {
+                // Startup has already published the original server's empty set. Replace the
+                // groups afterwards to exercise the interval before new rows are installed.
+                let initial = &b.config.servers[0].group;
+                assert!(
+                    b.own_button_slots
+                        .for_group(initial, b.workspace_mode(initial))
+                        .is_some_and(|slots| slots.is_empty())
+                );
+                let group = "GROUP_A";
+                let other = "GROUP_B";
+                b.config.servers[0].group = group.into();
+                let mut selected = GroupTradeSettings {
+                    order_size_sel: 4,
+                    ..Default::default()
+                };
+                selected.exit.fixed_sell_slot = Some(6);
+                b.config.groups.clear();
+                for name in [group, other] {
+                    let mut row = GroupConfig::new(name);
+                    row.trade = selected.clone();
+                    b.config.groups.push(row);
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(name.into(), WorkspaceMode::Classic);
+                    b.layout.lite_by_group.insert(
+                        name.into(),
+                        LiteCfg {
+                            on: true,
+                            size_buttons: 2,
+                            sell_buttons: 2,
+                            ..Default::default()
+                        },
+                    );
+                }
+                b.config.servers[0].trade = Some(selected.clone());
+                b.preview = Some(b.config.clone());
+                let slots = [KeySlot::OrderSize(4), KeySlot::SellPreset(5)];
+                // The coordination tick can run before either group publishes its rows.
+                for name in [group, other] {
+                    assert!(
+                        b.own_button_slots
+                            .for_group(name, WorkspaceMode::Classic)
+                            .is_none()
+                    );
+                }
+                assert!(!b.bound_lite_selection());
+                assert_eq!(b.config.groups[0].trade, selected);
+                assert_eq!(b.config.groups[1].trade, selected);
+                assert_eq!(b.config.servers[0].trade.as_ref(), Some(&selected));
+                b.set_own_button_slots(other, std::iter::empty());
+                b.set_own_button_slots(group, slots.into_iter());
+                assert!(b.bound_lite_selection());
+                let clamped = |trade: &GroupTradeSettings| {
+                    assert_eq!(trade.order_size_sel, 1);
+                    assert_eq!(trade.exit.fixed_sell_slot, None);
+                };
+                for config in [&b.config, b.preview.as_ref().unwrap()] {
+                    assert_eq!(config.groups[0].trade, selected);
+                    assert_eq!(config.servers[0].trade.as_ref(), Some(&selected));
+                    clamped(&config.groups[1].trade);
+                }
+                assert!(!b.bound_lite_selection());
+                b.config.groups[0].trade.order_size_sel = 3;
+                b.config.groups[0].trade.exit.fixed_sell_slot = Some(5);
+                assert!(b.bound_lite_selection());
+                clamped(&b.config.groups[0].trade);
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(group.into(), WorkspaceMode::AutoTrading);
+                assert!(!b.bound_lite_selection());
+                assert_eq!(b.config.servers[0].trade.as_ref(), Some(&selected));
+                b.set_own_button_slots(group, slots.into_iter());
+                b.config.groups[0].trade = selected.clone();
+                assert!(!b.bound_lite_selection());
+                assert_eq!(b.config.groups[0].trade, selected);
+                b.set_own_button_slots(group, std::iter::empty());
+                assert!(b.bound_lite_selection());
+                clamped(&b.config.groups[0].trade);
+                for config in [&b.config, b.preview.as_ref().unwrap()] {
+                    clamped(config.servers[0].trade.as_ref().unwrap());
+                }
+            })
+        },
+    );
 }

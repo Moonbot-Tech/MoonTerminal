@@ -588,11 +588,7 @@ pub(super) fn footer_facts(
     let mode = data.valuation;
     // A unified USDT figure is offered only where the raw money is not comparable as one scalar.
     // Under a single known currency its own total already IS the answer.
-    let mixed = matches!(
-        totals.scope(),
-        db::QuoteScope::Mixed | db::QuoteScope::Unknown
-    );
-    let unified = mixed.then(|| totals.unified_usdt()).flatten();
+    let (mixed, unified) = super::footer_valuation(totals);
     // Whether the promoted figure is the period's ANSWER or merely one currency out of several.
     // `totals.totals` is ordered by quote ordinal — not by magnitude, not by row count — so the
     // leading bucket can represent a minority of the rows. Wearing the confident sign colour in the

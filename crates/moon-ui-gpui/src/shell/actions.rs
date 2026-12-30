@@ -3,6 +3,7 @@
 use gpui::*;
 
 use super::Shell;
+use super::own_button::Origin;
 
 /// Check the window again when the button is pressed: this toast can outlive
 /// the frame that offered a market jump.
@@ -541,7 +542,7 @@ impl Shell {
         }
     }
 
-    /// Execute one resolved action against this group window.
+    /// Run key-only policies here and pass shared actions to the group route.
     ///
     /// Args:
     ///     action: The action a binding resolved to, whichever event carried it.
@@ -580,17 +581,6 @@ impl Shell {
                 });
                 true
             }
-            HotkeyAction::ScalePlus | HotkeyAction::ScaleMinus => {
-                let Some(host) = host(false) else { return true };
-                self.backend.update(cx, |_, bcx| {
-                    bcx.emit(crate::chart_tabs::ScaleStep {
-                        host,
-                        window: window.window_handle(),
-                        up: matches!(action, HotkeyAction::ScalePlus),
-                    });
-                });
-                true
-            }
             // Moonbot's Ctrl+Right hits every chart, so the revision is global and unaddressed:
             // each `ChartTabs` centres every stack it holds, detached windows included.
             HotkeyAction::CenterChart => {
@@ -608,50 +598,6 @@ impl Shell {
                     bcx.notify();
                 });
                 true
-            }
-            HotkeyAction::StepChartTab { forward } => {
-                let Some(host) = host(false) else { return true };
-                self.backend.update(cx, |_, bcx| {
-                    bcx.emit(crate::chart_tabs::TabStep {
-                        host,
-                        window: window.window_handle(),
-                        forward,
-                    });
-                });
-                true
-            }
-            // Advance this group's active fullscreen Main chart through a dedicated group revision.
-            HotkeyAction::SwitchCharts => {
-                let Some(host) = host(false) else { return true };
-                self.backend.update(cx, |b, bcx| {
-                    b.switch_charts_host = host;
-                    b.switch_charts_group = Some(group.clone());
-                    b.switch_charts_rev = b.switch_charts_rev.wrapping_add(1);
-                    bcx.notify();
-                });
-                true
-            }
-            // The globally hovered chart places at the pointer when the pointer is in its book and
-            // is bought through the spread when it is elsewhere on it, whichever window has focus;
-            // with the pointer on no chart, the one chart the tab stands for is. The Exchange books
-            // panel under the pointer comes before all of them.
-            HotkeyAction::NewLong | HotkeyAction::NewShort => {
-                let target =
-                    self.chart_fallback(self.backend.read(cx).window_target(&group), window, cx);
-                crate::hotkeys::new_long(
-                    &self.backend,
-                    matches!(action, HotkeyAction::NewShort),
-                    target,
-                    &group,
-                    window,
-                    cx,
-                )
-            }
-            // The chart shot is scoped to THIS window: a group window has no single unambiguous
-            // chart, so it resolves through the hover trail recorded for its own window rather
-            // than naming a panel here.
-            HotkeyAction::ChartShot => {
-                crate::panels::shot::copy_active_chart(&self.backend, window, cx)
             }
             HotkeyAction::ReportProblem => crate::problem_report::hotkey(&self.backend, window, cx),
             // Built-in Ctrl+Shift+F10 restores all windows to on-screen positions.
@@ -702,45 +648,125 @@ impl Shell {
                 }
                 true
             }
-            other => {
-                let target = if other.addresses_market() {
-                    let (own, authority) = self.backend.read(cx).window_aim(&group);
-                    let own = self.chart_fallback(own, window, cx);
-                    let Some(target) = crate::hotkeys::aimed_target(
-                        &self.backend,
-                        &group,
-                        own,
-                        authority,
-                        &press,
-                        window,
-                        cx,
-                    ) else {
-                        return true;
+            other => Self::route(&self.backend, &group, other, Origin::Key(press), window, cx),
+        }
+    }
+
+    /// The owner supplies a window and group, never a borrowed Shell. A detached button
+    /// can therefore enter the same route without re-entering either window's root view.
+    pub(super) fn route(
+        backend: &Entity<crate::Backend>,
+        group: &str,
+        action: crate::hotkeys::HotkeyAction,
+        origin: Origin<'_, crate::hotkeys::HotkeyPress>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        use crate::hotkeys::{HotkeyAction, KeyAim};
+
+        match action {
+            HotkeyAction::ScalePlus
+            | HotkeyAction::ScaleMinus
+            | HotkeyAction::StepChartTab { .. }
+            | HotkeyAction::SwitchCharts => {
+                let owner = window.window_handle();
+                backend.update(cx, |b, bcx| {
+                    let host = match origin {
+                        Origin::Key(_) => {
+                            let Some(host) = b.chart_key_host(group, false) else {
+                                return true;
+                            };
+                            host
+                        }
+                        Origin::Button(activation) => {
+                            if !activation.current(b, bcx) {
+                                return false;
+                            }
+                            let Some(mark) = activation.mark() else {
+                                return false;
+                            };
+                            mark.host.clone()
+                        }
                     };
-                    if crate::hotkeys::refuse_several_charts(other, &target, press.repeat, cx) {
-                        return true;
+                    match action {
+                        HotkeyAction::StepChartTab { forward } => {
+                            bcx.emit(crate::chart_tabs::TabStep {
+                                host,
+                                window: owner,
+                                forward,
+                            });
+                        }
+                        HotkeyAction::SwitchCharts => {
+                            b.switch_charts_host = host;
+                            b.switch_charts_group = Some(group.to_owned());
+                            b.switch_charts_rev = b.switch_charts_rev.wrapping_add(1);
+                            bcx.notify();
+                        }
+                        _ => {
+                            bcx.emit(crate::chart_tabs::ScaleStep {
+                                host,
+                                window: owner,
+                                up: action == HotkeyAction::ScalePlus,
+                            });
+                        }
                     }
-                    target.market()
-                } else {
-                    None
+                    true
+                })
+            }
+            HotkeyAction::NewLong | HotkeyAction::NewShort => {
+                let target = origin.map_key(|_| {
+                    let b = backend.read(cx);
+                    Self::chart_fallback(b, b.window_target(group), window)
+                });
+                crate::hotkeys::new_long(
+                    backend,
+                    action == HotkeyAction::NewShort,
+                    target,
+                    group,
+                    window,
+                    cx,
+                )
+            }
+            HotkeyAction::ChartShot => {
+                crate::panels::shot::copy_active_chart(backend, origin.map_key(|_| ()), window, cx)
+            }
+            other => {
+                let aim = match origin {
+                    Origin::Button(activation) => Origin::Button(activation),
+                    Origin::Key(press) if other.addresses_market() => {
+                        let b = backend.read(cx);
+                        let (own, authority) = b.window_aim(group);
+                        let own = Self::chart_fallback(b, own, window);
+                        let Some(target) = crate::hotkeys::aimed_target(
+                            backend, group, own, authority, &press, window, cx,
+                        ) else {
+                            return true;
+                        };
+                        if crate::hotkeys::refuse_several_charts(other, &target, press.repeat, cx) {
+                            return true;
+                        }
+                        Origin::Key(target.market())
+                    }
+                    Origin::Key(_) => Origin::Key(None),
                 };
-                self.backend.update(cx, |b, bcx| {
-                    let active_core = b.active_trade_core(&group);
-                    crate::hotkeys::apply(other, b, bcx, &group, target, active_core)
+                backend.update(cx, |b, bcx| {
+                    let aim = aim.map_key(|target| KeyAim {
+                        target,
+                        active_core: b.active_trade_core(group),
+                    });
+                    crate::hotkeys::apply(other, b, bcx, group, aim)
                 })
             }
         }
     }
 
-    /// Both market entry and chart-targeted commands wait for a fresh hit after losing a book.
+    /// Both market entry and chart-targeted keys wait for a fresh hit after losing a book.
     fn chart_fallback(
-        &self,
+        b: &crate::Backend,
         target: crate::hotkeys::WindowTarget,
         window: &Window,
-        cx: &App,
     ) -> crate::hotkeys::WindowTarget {
         use crate::hotkeys::WindowTarget;
-        let b = self.backend.read(cx);
         match target {
             WindowTarget::Market(market) => b
                 .chart_pointer_guard
