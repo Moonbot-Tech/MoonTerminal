@@ -163,7 +163,7 @@ pub(crate) fn build_preview(
     match kind {
         BlockKind::Chart => {
             let b = backend.read(cx);
-            let (epoch, theme) = (b.epoch, b.config.chart_theme().clone());
+            let (epoch, theme) = (b.epoch, b.workspace_chart_theme(&block.group).clone());
             let panel = cx.new(|cx| {
                 ChartTabs::for_block(
                     backend.clone(),

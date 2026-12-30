@@ -14,6 +14,13 @@ use rust_i18n::t;
 
 use crate::design;
 
+mod preset_scale;
+
+thread_local! {
+    /// Count extra scale probes separately from the row that the window actually paints.
+    pub(crate) static SCALE_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[test]
 /// Regression target: `controls/toolbar/fit.rs:label_ladder` changing an inclusive boundary to a
 /// strict comparison hides a complete caption that exactly fits or retains it after clipping.
@@ -421,6 +428,10 @@ fn live9_row_stand_in(width: f32, manual: bool, shape: RowShape, cx: &App) -> im
         super::strips::size_labels(sizes),
         super::strips::sell_labels(sells),
         6,
+        0,
+        0,
+        None,
+        false,
         6,
         LauncherLabels {
             screener: &screener,
@@ -630,6 +641,10 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
                             super::strips::size_labels(sizes),
                             super::strips::sell_labels(sells),
                             6,
+                            0,
+                            0,
+                            None,
+                            false,
                             6,
                             LauncherLabels {
                                 screener: &screener,

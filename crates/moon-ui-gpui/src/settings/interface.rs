@@ -688,7 +688,7 @@ fn set_note_key(mode: UiThemeMode) -> &'static str {
 }
 
 /// Element id and caption of a theme card.
-fn theme_card_meta(mode: UiThemeMode) -> (&'static str, &'static str) {
+pub(crate) fn theme_card_meta(mode: UiThemeMode) -> (&'static str, &'static str) {
     match mode {
         UiThemeMode::Light => ("theme-card-light", "iface.theme.light"),
         UiThemeMode::Graphite => ("theme-card-graphite", "iface.theme.graphite"),
@@ -703,7 +703,7 @@ fn theme_card_meta(mode: UiThemeMode) -> (&'static str, &'static str) {
 
 /// The interface palette a theme card previews: the theme's own shell, not the active one. The
 /// dark card takes MoonUI's default, the dark shell, since it previews a theme not in use.
-fn card_palette(mode: UiThemeMode) -> MoonPalette {
+pub(crate) fn card_palette(mode: UiThemeMode) -> MoonPalette {
     match mode {
         UiThemeMode::Graphite => MoonPalette::GRAPHITE,
         UiThemeMode::Obsidian => MoonPalette::OBSIDIAN,

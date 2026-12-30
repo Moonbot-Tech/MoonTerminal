@@ -109,8 +109,13 @@ impl Render for ChartPanel {
                 self.backend.read(cx),
                 window.window_handle(),
             );
-        if !self.preview {
+        if !self.preview && self.input_host != Some(window.window_handle()) {
             self.input_host = Some(window.window_handle());
+            // A reparented slot may have moved between the editor and a live host
+            // without any market event to refresh the colours of its retained marks.
+            if !self.historical {
+                self.sync_chart_marks(cx);
+            }
         }
         if !self.stack_visibility {
             self.set_scene_visible(true, cx);
@@ -157,22 +162,18 @@ impl Render for ChartPanel {
             probe_chart,
         ) = {
             let b = self.backend.read(cx);
-            let eff = b.preview.as_ref().unwrap_or(&b.config);
+            let eff = b.scene_appearance(self.workspace_group.as_deref(), window);
             // Prospective F1-F6 order size in dollars for the active coin's crosshair label.
             let prospective = self
                 .chart
                 .active_target()
                 .and_then(|(core, _)| b.prospective_order_usd(core));
-            // Line styles have two sets and follow the active light/dark palette. The chart theme
-            // has three — `[dark]`, `[light]`, `[obsidian]` — and a light/dark answer cannot name
-            // the third, so it is chosen by the interface MODE of the same effective config (the
-            // Settings draft while one is open). Every table is complete in theme.toml, with no
-            // runtime palette overrides, so each is editable in the same way.
-            let orders = eff.orders.get(palette.is_light()).clone();
+            // Obsidian has a separate chart table but shares the dark order lines.
+            let orders = eff.orders().get(eff.mode.is_light()).clone();
             // App-wide, not per theme: it sits beside the two sets (#1409).
-            let draw_take_profit = eff.orders.draw_take_profit;
+            let draw_take_profit = eff.orders().draw_take_profit;
             // App-wide for the same reason (#1402).
-            let show_position_age = eff.orders.show_position_age;
+            let show_position_age = eff.orders().show_position_age;
             let theme = eff.chart_theme().clone();
             // Candles use the panel's per-tab override, or the default of the KIND of tab this
             // panel sits on — the main chart, a torn-off window, or a comparison. Resolving the
@@ -202,7 +203,7 @@ impl Render for ChartPanel {
                 theme,
                 (orders, draw_take_profit, show_position_age),
                 (b.follow, b.live_resume_gen()),
-                eff.live_scope,
+                b.preview.as_ref().unwrap_or(&b.config).live_scope,
                 prospective,
                 candle_view,
                 chart_graphics,

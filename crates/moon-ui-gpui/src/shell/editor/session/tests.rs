@@ -17,6 +17,7 @@ use crate::{
 
 mod charts;
 mod columns;
+mod look;
 mod peers;
 
 const GROUP: &str = "UNIT_01";
@@ -531,7 +532,7 @@ fn new_empty_and_current_resume_at_the_last_gesture_after_shutdown() {
                 act(t, |s, w, c| {
                     s.editing = None;
                     s.backend.update(c, |b, c| {
-                        gate::closed(b, w.window_handle().window_id());
+                        gate::closed(b, w.window_handle().window_id(), c);
                         b.presets = persisted;
                         c.notify();
                     });

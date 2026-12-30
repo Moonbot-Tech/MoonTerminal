@@ -70,6 +70,7 @@ pub(super) fn prepare(
         area,
         selected: Some(landing.name.clone()),
         issue: None,
+        scale: Default::default(),
         saving: false,
     };
     let charts = if kind == BlockKind::Books {

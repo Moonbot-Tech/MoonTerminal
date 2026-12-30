@@ -917,7 +917,8 @@ impl Backend {
     }
 
     /// Take a wizard's core row out of the saved settings and an open draft — the row of a
-    /// removed install, or of a core the user gave up connecting to.
+    /// removed install, or of a core the user gave up connecting to. Retire orphaned group
+    /// looks here because this removal does not pass through Settings.
     pub(crate) fn wizard_drop_row(
         &mut self,
         uid: u64,
@@ -928,6 +929,7 @@ impl Backend {
         self.finish_pending_persistence();
         candidate.save()?;
         let before = std::mem::replace(&mut self.config, candidate);
+        self.retain_window_looks();
         if let Some(preview) = self.preview.as_mut() {
             preview.servers.retain(|s| s.uid != uid);
             crate::settings::connections::sync_groups_from_servers(

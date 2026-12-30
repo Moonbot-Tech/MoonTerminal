@@ -915,11 +915,10 @@ pub(super) fn graphics_popup_host<T: GraphicsPopupHost>(
         cx,
     );
     let row = crate::chart_tabs::apply_row::render_apply_row(this, id_prefix, values, None, p, cx);
-    // The theme the chart draws with: the Settings draft while one is open, as the chart reads it.
-    let ladder_highlight = {
-        let b = this.backend().read(cx);
-        crate::chartdx::ladder_highlight(b.preview.as_ref().unwrap_or(&b.config).chart_theme())
-    };
+    let ladder_highlight = this
+        .backend()
+        .read(cx)
+        .workspace_ladder_highlight(this.spec_group());
     let book = BookToggles {
         shown: snap.orderbook,
         zone: snap.show_zone,

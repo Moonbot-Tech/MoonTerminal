@@ -11,6 +11,8 @@ mod form;
 mod jobs;
 mod page;
 mod period;
+#[cfg(test)]
+mod tests;
 mod weigh;
 mod words;
 
@@ -55,6 +57,21 @@ struct Opened(Option<(AnyWindowHandle, WeakEntity<DownloadWindow>)>);
 
 impl Global for Opened {}
 
+/// Pair the initial tool size and its native minimum at the application zoom,
+/// even when the status bar belongs to a workspace with a private zoom.
+fn opening_geometry(cx: &App) -> (crate::window::windowing::ToolWindow, Size<Pixels>) {
+    let zoom = crate::design::window_look::common_zoom(cx);
+    (
+        crate::window::windowing::ToolWindow::TapeDownload { zoom },
+        size(px(MIN_SIZE.0 * zoom), px(MIN_SIZE.1 * zoom)),
+    )
+}
+
+/// The initial frame and subsequent locale changes share the same caption.
+fn title(_: &App) -> String {
+    t!("backtest_download.title").to_string()
+}
+
 /// Open the window on a page, or bring up the one there is and turn it to that page.
 ///
 /// Args:
@@ -69,23 +86,15 @@ pub(crate) fn open(backend: &Entity<Backend>, page: Page, from: &Window, cx: &mu
             return;
         }
     }
-    // It belongs to a main window: one that belonged to Analytics would close with it.
+    // Keep ownership with a main window so that closing Analytics leaves downloads open.
     let asked_in = from.window_handle();
     let mains = &backend.read(cx).group_windows;
     let mut mains = mains.values().map(|main| AnyWindowHandle::from(*main));
     let owner = mains.clone().find(|main| *main == asked_in);
     let owner = owner.or_else(|| mains.next()).unwrap_or(asked_in);
     let display = crate::window::windowing::window_display_id(from, cx);
-    let zoom = moon_ui::MoonTheme::content_zoom(cx);
-    let title = |_: &App| t!("backtest_download.title").to_string();
-    let opts = crate::window::windowing::ToolWindow::TapeDownload { zoom }.tool_window_options(
-        title(cx),
-        None,
-        size(px(MIN_SIZE.0 * zoom), px(MIN_SIZE.1 * zoom)),
-        Some(owner),
-        display,
-        cx,
-    );
+    let (tool, minimum) = opening_geometry(cx);
+    let opts = tool.tool_window_options(title(cx), None, minimum, Some(owner), display, cx);
     let backend = backend.clone();
     let span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "tape-download");
     let opened = cx.open_window(opts, move |window, cx| {

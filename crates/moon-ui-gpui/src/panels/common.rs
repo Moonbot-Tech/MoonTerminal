@@ -700,6 +700,11 @@ impl Render for TooltipFace {
             "Inter" => false,
             _ => self.mono,
         };
+        #[cfg(test)]
+        tests::TOOLTIP_LOOK.set(Some((
+            moon_ui::MoonPalette::active(cx),
+            design::ui_value(cx, 1.) * window.content_zoom(),
+        )));
         let tooltip = MoonTooltip::new(self.text.clone())
             .mono(mono)
             .when_some(self.detail.clone(), MoonTooltip::detail)
@@ -1146,6 +1151,8 @@ impl RenderGate {
 
 #[cfg(test)]
 pub(in crate::panels) mod tests;
+#[cfg(test)]
+pub(crate) use tests::take_tooltip_look;
 
 /// Builds the toolbar action that opens a fresh detached window for a panel. A docked panel asks
 /// its dock, as a double-click on the tab does. Without a dock the button opens the window itself

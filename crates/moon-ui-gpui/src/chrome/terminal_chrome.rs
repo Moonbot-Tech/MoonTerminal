@@ -28,7 +28,7 @@ mod preview;
 pub(super) mod update_button;
 
 pub(super) use fit::fixed_faces;
-pub(crate) use fit::{HeaderFit, HeaderNeeds};
+pub(crate) use fit::{HeaderFit, HeaderNeeds, ScaleProbe};
 pub(super) use header_row::HeaderRow;
 pub(crate) use preview::{lite_preview, preview_balance_tip};
 
@@ -132,12 +132,7 @@ pub fn header(
     // over a state the other half no longer agrees with.
     let (overview, scoped, balance, trade_emu, expert_settings) = {
         let b = backend.read(cx);
-        let overview = b.is_auto_overview_scope(group);
-        let scoped_core = if overview {
-            None
-        } else {
-            b.active_trade_core(group)
-        };
+        let (overview, scoped_core) = header_scope(b, group);
         let (balance, trade_emu) = scoped_readouts(b, scoped_core);
         (
             overview,
@@ -217,12 +212,8 @@ pub fn header(
     );
     let ticker = Ticker::read(ticker_sel.as_ref(), backend.read(cx));
     let mode = backend.read(cx).workspace_mode(group);
-    let mode_label = match mode {
-        WorkspaceMode::AutoTrading => t!("workspace.mode.auto"),
-        WorkspaceMode::Classic => t!("workspace.mode.classic"),
-    };
     let fixed = fixed_faces(
-        (mode_label.to_string(), preset.name),
+        (mode_label(mode), preset.name),
         core_face,
         trade_emu,
         &updater.read(cx).state(),
@@ -1086,6 +1077,118 @@ pub(super) fn header_core_pill(
     pill
 }
 
+/// The trade badge and gear describe a single account only outside Overview.
+fn header_scope(b: &Backend, group: &str) -> (bool, Option<moon_core::session::CoreId>) {
+    let overview = b.is_auto_overview_scope(group);
+    let scoped_core = if overview {
+        None
+    } else {
+        b.active_trade_core(group)
+    };
+    (overview, scoped_core)
+}
+
+/// Label shared by both intrinsic measurements of the workspace selector.
+fn mode_label(mode: WorkspaceMode) -> String {
+    match mode {
+        WorkspaceMode::AutoTrading => t!("workspace.mode.auto"),
+        WorkspaceMode::Classic => t!("workspace.mode.classic"),
+    }
+    .to_string()
+}
+
+/// Resolve the core list once. Candidate widths only re-fit the visible label.
+struct CoreSelector {
+    cores: Vec<(moon_core::session::CoreId, String)>,
+    active: Option<moon_core::session::CoreId>,
+    face: CoreFace,
+}
+
+/// Keep only the visible choice for layout, never the entire menu.
+#[derive(PartialEq)]
+struct CoreFace {
+    placeholder: bool,
+    auto: bool,
+    name: String,
+    dot: u32,
+}
+
+impl CoreSelector {
+    /// Resolve scope, membership and status together before measuring any faces.
+    fn read(b: &Backend, group: &str, p: MoonPalette) -> Self {
+        // The label and menu must agree on membership. Other group_cores callers
+        // establish that membership and still need the complete list.
+        let cores: Vec<(moon_core::session::CoreId, String)> = b
+            .group_cores(group)
+            .into_iter()
+            .filter(|(id, _)| b.core_displayed_in_group(group, *id))
+            .collect();
+        let auto = b.workspace_mode(group) == WorkspaceMode::AutoTrading;
+        let active = if auto {
+            b.valid_auto_workspace_core(group)
+        } else {
+            b.active_trade_core(group)
+        };
+        let active_ready = active
+            .and_then(|id| b.session.store().core(id))
+            .is_some_and(|c| c.status == ConnStatus::Ready);
+        let dot_color = if auto && active.is_none() {
+            p.accent
+        } else if active_ready {
+            design::positive_color(p)
+        } else {
+            design::danger_color(p)
+        };
+        let raw_active_name = active
+            .and_then(|id| cores.iter().find(|(cid, _)| *cid == id))
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| {
+                if auto {
+                    t!("workspace.overview").to_string()
+                } else {
+                    "—".to_string()
+                }
+            });
+
+        Self {
+            face: CoreFace {
+                placeholder: cores.is_empty() && !auto,
+                auto,
+                name: raw_active_name,
+                dot: dot_color,
+            },
+            cores,
+            active,
+        }
+    }
+}
+
+impl CoreFace {
+    /// Fit the placeholder or pill exactly as it appears at this viewport width.
+    fn render(&self, chrome_width: f32, p: MoonPalette, cx: &App) -> AnyElement {
+        if self.placeholder {
+            MoonTag::new()
+                .outline()
+                .rounded_full()
+                .child(design::status_dot(p.text_muted, cx))
+                .label(
+                    design::fit_text(
+                        &t!("header.no_cores"),
+                        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
+                        |text| {
+                            design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., false)
+                        },
+                    )
+                    .0,
+                )
+                .into_any_element()
+        } else {
+            header_core_pill(&self.name, self.dot, self.auto, chrome_width, p, cx)
+                .into_any_element()
+        }
+    }
+}
+
 /// Build the active-core control for Classic or the passive Auto workspace scope indicator.
 ///
 /// Classic choices come from the group's cores. [`Backend::active_trade_core`] prefers a still-valid
@@ -1118,77 +1221,20 @@ fn core_selector(
     p: MoonPalette,
     cx: &App,
 ) -> (AnyElement, AnyElement) {
-    // The pill follows the control-tier ordinary-control height so it shares one top/bottom edge
-    // with the neighbouring buttons; its content width is still capped below so a long
-    // user-defined name cannot displace the header's right-hand readouts.
     let b = backend.read(cx);
-    // Filtered here rather than at `Backend::group_cores`, whose other callers include the
-    // membership-authority functions themselves: dropping non-members here also keeps
-    // `raw_active_name` below from naming a hidden core, since it looks the active id up in this
-    // same filtered list.
-    let cores: Vec<(moon_core::session::CoreId, String)> = b
-        .group_cores(group)
-        .into_iter()
-        .filter(|(id, _)| b.core_displayed_in_group(group, *id))
-        .collect();
-    let auto = b.workspace_mode(group) == WorkspaceMode::AutoTrading;
-    let active = if auto {
-        b.valid_auto_workspace_core(group)
-    } else {
-        b.active_trade_core(group)
-    };
-    let store = b.session.store();
-
-    // Render a static placeholder instead of an empty drop-down when the group has no cores.
-    if cores.is_empty() && !auto {
-        let face = || {
-            MoonTag::new()
-                .outline()
-                .rounded_full()
-                .child(design::status_dot(p.text_muted, cx))
-                .label(
-                    design::fit_text(
-                        &t!("header.no_cores"),
-                        header_label_cap(chrome_width, design::HEADER_LABEL_MAX_W, cx),
-                        |text| {
-                            design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 500., false)
-                        },
-                    )
-                    .0,
-                )
-                .into_any_element()
-        };
+    let choice = CoreSelector::read(b, group, p);
+    let face = || choice.face.render(chrome_width, p, cx);
+    if choice.face.placeholder {
         return (face(), face());
     }
-
-    let active_ready = active
-        .and_then(|id| store.core(id))
-        .map(|c| c.status == ConnStatus::Ready)
-        .unwrap_or(false);
-    let dot_color = if auto && active.is_none() {
-        p.accent
-    } else if active_ready {
-        design::positive_color(p)
-    } else {
-        design::danger_color(p)
-    };
-    // Normal labels size the pill to their measured content, avoiding an empty tail. The text cap
-    // still prevents an anomalously long configured name from displacing the rest of the header.
-    let raw_active_name = active
-        .and_then(|id| cores.iter().find(|(cid, _)| *cid == id))
-        .map(|(_, n)| n.clone())
-        .unwrap_or_else(|| {
-            if auto {
-                t!("workspace.overview").to_string()
-            } else {
-                "—".to_string()
-            }
-        });
+    let active = choice.active;
+    let auto = choice.face.auto;
+    let cores = &choice.cores;
     // The header renders continuously, but exchange discovery scans every client snapshot. Build
     // the hidden menu only after controlled open state triggers a repaint.
     let items = if open && !auto {
         let venues = b.session.core_venues();
-        let sections = crate::controls::core_menu_sections(&cores, venues);
+        let sections = crate::controls::core_menu_sections(cores, venues);
         let mut items = Vec::with_capacity(cores.len() + sections.len());
         for (venue, members) in sections {
             let exchange_label = crate::controls::venue_section_label(venue);
@@ -1230,15 +1276,14 @@ fn core_selector(
     // The pill uses `p.panel` as its background and `p.border` as an explicit border, keeping the
     // shape legible against the `shell_high` header unlike the old borderless Panel variant.
     //
-    let face = || header_core_pill(&raw_active_name, dot_color, auto, chrome_width, p, cx);
     let pill = match active {
         Some(id) => crate::problem_report::covers::covered_name(
             crate::problem_report::covers::Alias::Core(id),
             face(),
         ),
-        None => face().into_any_element(),
+        None => face(),
     };
-    let sample = face().into_any_element();
+    let sample = face();
     if auto {
         return (pill.into_any_element(), sample);
     }

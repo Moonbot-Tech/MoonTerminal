@@ -50,7 +50,7 @@ pub(crate) fn open_on(
     {
         return;
     }
-    let zoom = moon_ui::MoonTheme::content_zoom(cx);
+    let zoom = crate::design::window_look::common_zoom(cx);
     let title_backend = backend.clone();
     let title = move |cx: &App| {
         let core = view::core_name(title_backend.read(cx), uid);

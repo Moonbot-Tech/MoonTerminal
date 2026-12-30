@@ -876,7 +876,7 @@ fn open_from(
     {
         return;
     }
-    let zoom = moon_ui::MoonTheme::content_zoom(cx);
+    let zoom = crate::design::window_look::common_zoom(cx);
     // Centred on the display of the window it was opened from: a one-off dialog keeps no
     // position.
     let display_id =

@@ -281,3 +281,98 @@ fn check_regions() {
     assert_eq!(toolbar_change(&mut v, at, "maximum order").max, Some(875.));
     v.update(|w, _| w.remove_window());
 }
+
+/// Equal numeric zoom can still change which size the narrow toolbar shows. A colour or
+/// zoom change invalidates every surface, but ordinary draws must replay all three again.
+#[test]
+fn region_replay_tracks_preset_appearance() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::region_replay_tracks_preset_appearance"),
+        || {
+            fixtures::on_visual_stack(|| {
+                use crate::{design::window_look::Look, shell::presets::tests::terminal::Terminal};
+                use moon_core::config::UiThemeMode;
+                use moon_ui::MoonPalette;
+
+                const GROUP: &str = "UNIT_01";
+                let mode = WorkspaceMode::AutoTrading;
+                moon_core::util::time::pin_clock(fixtures::EPOCH_MS);
+                let mut app = Terminal::app();
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                backend.update(&mut app, |b, _| {
+                    b.layout.workspace_mode_by_group.insert(GROUP.into(), mode);
+                    b.layout
+                        .auto_workspace_core_by_group
+                        .insert(GROUP.into(), 999);
+                    b.presets.group_mut(GROUP);
+                });
+                let mut t = Terminal::open(app, backend, GROUP, [2400., 1350.], None);
+                let mut v = VisualTestContext::from_window(t.window.into(), &t.cx);
+                v.update(|_, cx| cx.set_view_render_tracking(true));
+                // Backend notifications flush dirty windows before update returns. Only silent
+                // transitions and the idle replay probes need a manually requested draw.
+                let mut sample = |draw: bool| {
+                    v.update(|w, cx| {
+                        if draw {
+                            cx.take_view_render_counts();
+                            w.draw(cx).clear();
+                        }
+                        let counts = cx.take_view_render_counts();
+                        let rebuilt = ["regions::Header", "ToolbarInputs", "regions::Snapshot"]
+                            .map(|part| {
+                                counts
+                                    .iter()
+                                    .any(|(name, n)| name.contains(part) && *n != 0)
+                            });
+                        (rebuilt, MoonPalette::active(cx), w.content_zoom())
+                    })
+                };
+                for _ in 0..3 {
+                    sample(true);
+                }
+                assert_eq!(sample(true).0, [false; 3]);
+                // No global refresh can mask a missing key when the effective palette and zoom agree.
+                for scale in [Some(1.), None] {
+                    t.backend.update(&mut t.cx, |b, _| {
+                        b.window_looks
+                            .get_mut(GROUP)
+                            .unwrap()
+                            .set(mode, Look::new(None, scale));
+                    });
+                    assert_eq!(sample(true).0, [false, true, false]);
+                    sample(true);
+                    assert_eq!(sample(true).0, [false; 3]);
+                }
+                for (theme, zoom, palette) in [
+                    (Some(UiThemeMode::Obsidian), 1., MoonPalette::OBSIDIAN),
+                    (Some(UiThemeMode::Obsidian), 2., MoonPalette::OBSIDIAN),
+                    (None, 2., MoonPalette::LIGHT),
+                ] {
+                    t.backend.update(&mut t.cx, |b, cx| {
+                        b.window_looks
+                            .get_mut(GROUP)
+                            .unwrap()
+                            .set(mode, Look::new(theme, Some(zoom)));
+                        cx.notify();
+                    });
+                    assert_eq!(sample(false), ([true; 3], palette, zoom));
+                    sample(true);
+                    assert_eq!(sample(true), ([false; 3], palette, zoom));
+                }
+                // Manual draws do not deliver the next-frame callbacks for measured header
+                // space and input focus. Let them settle, then check one real idle frame.
+                t.settle();
+                v.update(|_, cx| cx.take_view_render_counts());
+                v.simulate_frame();
+                let idle = v.update(|_, cx| cx.take_view_render_counts());
+                assert!(
+                    !idle
+                        .iter()
+                        .any(|(name, n)| name.contains("regions::Region") && *n != 0),
+                    "{idle:?}"
+                );
+                v.update(|w, _| w.remove_window());
+            });
+        },
+    );
+}

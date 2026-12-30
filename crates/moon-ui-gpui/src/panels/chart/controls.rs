@@ -133,16 +133,7 @@ impl ChartPanel {
             self.view_dirty = true;
             // Restamp for the same reason `set_chart_graphics` does: the signature is derived from
             // this value, and a stale one turns the next backend notify into a phantom change.
-            self.settings_sig = {
-                let b = self.backend.read(cx);
-                chart_settings_sig(
-                    b,
-                    self.chart_graphics,
-                    cfg,
-                    self.chart_labels.clone(),
-                    self.default_kind,
-                )
-            };
+            self.settings_sig = self.chart_settings_sig(self.backend.read(cx));
             cx.notify();
         }
     }
@@ -165,16 +156,7 @@ impl ChartPanel {
         self.view_dirty = true;
         // Restamp the signature: it is derived from this very value, so leaving it stale would make
         // the next backend notification report a settings change that has already been applied.
-        self.settings_sig = {
-            let b = self.backend.read(cx);
-            chart_settings_sig(
-                b,
-                cfg,
-                self.candle_view,
-                self.chart_labels.clone(),
-                self.default_kind,
-            )
-        };
+        self.settings_sig = self.chart_settings_sig(self.backend.read(cx));
         if self.preview {
             cx.notify();
             return;
@@ -198,20 +180,11 @@ impl ChartPanel {
         if self.chart_labels == cfg {
             return;
         }
-        self.chart_labels = cfg.clone();
+        self.chart_labels = cfg;
         self.view_dirty = true;
         // Restamp for the same reason `set_chart_graphics` does: the signature carries this value,
         // and a stale one turns the next backend notify into a phantom settings change.
-        self.settings_sig = {
-            let b = self.backend.read(cx);
-            chart_settings_sig(
-                b,
-                self.chart_graphics,
-                self.candle_view,
-                cfg,
-                self.default_kind,
-            )
-        };
+        self.settings_sig = self.chart_settings_sig(self.backend.read(cx));
         cx.notify();
     }
 

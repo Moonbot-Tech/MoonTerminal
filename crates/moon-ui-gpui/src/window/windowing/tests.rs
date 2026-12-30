@@ -9,8 +9,9 @@ use super::{TaskbarHideTask, bounds_for_persistence, window_bounds_for};
 /// A pre-upgrade restore rectangle must not permanently cap the new native resize hint.
 #[gpui::test]
 fn group_window_restores_at_least_the_chart_minimum(cx: &mut gpui::TestAppContext) {
+    use crate::design::window_look::Look;
     use crate::window::group_window::{
-        GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W, group_window_bounds,
+        GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W, group_window_bounds, minimum,
     };
     cx.update(|app| {
         let display = app.primary_display().expect("display");
@@ -19,13 +20,109 @@ fn group_window_restores_at_least_the_chart_minimum(cx: &mut gpui::TestAppContex
             origin: work.origin,
             size: size(px(520.), px(340.)),
         };
-        let restored = group_window_bounds(small, Some(display.id()), app);
+        let normal = minimum(Look::default(), Some(work.size), app);
+        let restored = group_window_bounds(small, Some(display.id()), normal, app);
         assert_eq!(restored.origin, work.origin);
         assert_eq!(
             restored.size,
             size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H))
         );
-        assert_eq!(group_window_bounds(work, Some(display.id()), app), work);
+        assert_eq!(
+            group_window_bounds(work, Some(display.id()), normal, app),
+            work
+        );
+        assert_eq!(
+            minimum(Look::new(None, Some(0.5)), Some(work.size), app),
+            restored.size
+        );
+        let hint = minimum(Look::new(None, Some(2.)), Some(work.size), app);
+        let doubled = group_window_bounds(small, Some(display.id()), hint, app);
+        assert_eq!(
+            doubled.size.width,
+            (restored.size.width * 2.).min(work.size.width)
+        );
+        assert_eq!(
+            doubled.size.height,
+            (restored.size.height * 2.).min(work.size.height)
+        );
+        for (maximized, fullscreen) in [(false, false), (true, false), (false, true)] {
+            let options = super::trading_window_options(
+                "Example",
+                "UNIT_01",
+                0,
+                window_bounds_for(maximized, fullscreen, doubled),
+                Some(display.id()),
+                Some(hint),
+            );
+            assert_eq!(options.window_min_size, Some(doubled.size));
+            assert_eq!(options.window_min_size, Some(hint));
+        }
+    });
+}
+
+/// Growing with the application would make an untouched user's window larger after restart.
+#[gpui::test]
+fn preset_look_native_hint_ignores_common_zoom(cx: &mut gpui::TestAppContext) {
+    use crate::design::window_look::Look;
+    use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W, minimum};
+    use moon_core::config::UiThemeMode;
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            moon_ui::MoonThemeConfig::moon_light().with_zoom(2.),
+            app,
+        );
+        let base = size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H));
+        let large = size(base.width * 3., base.height * 3.);
+        for theme in [None, Some(UiThemeMode::Dark)] {
+            let hint = minimum(Look::new(theme, None), Some(large), app);
+            let bounds = Bounds {
+                origin: point(px(0.), px(0.)),
+                size: large,
+            };
+            let options = super::trading_window_options(
+                "Example",
+                "UNIT_01",
+                0,
+                WindowBounds::Windowed(bounds),
+                None,
+                Some(hint),
+            );
+            assert_eq!(options.window_min_size, Some(base));
+        }
+    });
+}
+
+/// A live hint has no restore rectangle to cap it. Exercise each work-area axis alone
+/// and then both together, including the native options used when reopening the window.
+#[gpui::test]
+fn preset_look_native_hint_obeys_both_work_area_axes(cx: &mut gpui::TestAppContext) {
+    use crate::design::window_look::Look;
+    use crate::window::group_window::{GROUP_WINDOW_MIN_H, GROUP_WINDOW_MIN_W, minimum};
+    cx.update(|app| {
+        let base = size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H));
+        let own = Look::new(None, Some(2.));
+        for (x, y) in [(1.4, 3.), (3., 1.3), (1.25, 1.5)] {
+            let work = size(base.width * x, base.height * y);
+            let hint = minimum(own, Some(work), app);
+            let expected = size(
+                (base.width * 2.).min(work.width),
+                (base.height * 2.).min(work.height),
+            );
+            assert_eq!(hint, expected);
+            let bounds = Bounds {
+                origin: point(px(-300.), px(40.)),
+                size: work,
+            };
+            let options = super::trading_window_options(
+                "Example",
+                "UNIT_01",
+                0,
+                WindowBounds::Windowed(bounds),
+                None,
+                Some(hint),
+            );
+            assert_eq!(options.window_min_size, Some(expected));
+        }
     });
 }
 

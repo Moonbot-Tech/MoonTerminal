@@ -10,9 +10,10 @@ use std::{
 };
 
 use gpui::{AnyWindowHandle, App, Context, Entity, EventEmitter, KeystrokeEvent, Window, WindowId};
+use moon_core::config::presets::sections::look::LookSection;
 
 use crate::{Backend, panels::instance::PanelSubscription as _};
-pub(crate) use pointer::{Frame, capture, finish_release, frame, mark, shield};
+pub(crate) use pointer::{Frame, capture, finish_release, frame, mark, release_look, shield};
 
 /// Return true only to let the focused editor field process this keystroke.
 pub(crate) type KeyHook = Rc<dyn Fn(&KeystrokeEvent, &mut Window, &mut App) -> bool>;
@@ -22,6 +23,8 @@ struct Edit {
     keys: Option<KeyHook>,
     frame: Frame,
     auto_offer: Option<String>,
+    /// An undersized client constrains only this preview, never the draft journal.
+    preview_limit: Option<u16>,
 }
 
 /// One entry per edited OS window, including detached hosts.
@@ -86,6 +89,49 @@ pub(crate) fn is_edited(b: &Backend, owner: AnyWindowHandle) -> bool {
     b.edit_gate.windows.contains_key(&owner)
 }
 
+/// The workspace and the editor's slider must show the same temporary zoom.
+pub(crate) fn preview_look(
+    b: &Backend,
+    owner: AnyWindowHandle,
+    requested: LookSection,
+) -> LookSection {
+    let Some(limit) = b
+        .edit_gate
+        .windows
+        .get(&owner)
+        .and_then(|e| e.preview_limit)
+    else {
+        return requested;
+    };
+    LookSection::new(requested.theme(), requested.scale().map(|s| s.min(limit)))
+}
+
+/// Wake the existing window binding only when a constraint changes. The limit
+/// disappears with this edit, including on Cancel, without queuing a journal write.
+pub(super) fn set_preview_limit(
+    backend: &Entity<Backend>,
+    owner: AnyWindowHandle,
+    limit: Option<u16>,
+    cx: &mut App,
+) -> bool {
+    if backend
+        .read(cx)
+        .edit_gate
+        .windows
+        .get(&owner)
+        .is_none_or(|e| e.preview_limit == limit)
+    {
+        return false;
+    }
+    backend.update(cx, |b, cx| {
+        if let Some(edit) = b.edit_gate.windows.get_mut(&owner) {
+            edit.preview_limit = limit;
+            cx.notify();
+        }
+    });
+    true
+}
+
 /// A quit or move confirmation takes input ahead of both the scene and the terminal.
 pub(super) fn dialog_open(window: &Window, cx: &App) -> bool {
     window
@@ -120,6 +166,7 @@ pub(crate) fn begin(
                 keys,
                 frame: Frame::default(),
                 auto_offer: None,
+                preview_limit: None,
             },
         );
         if b.cancel_hold.armed_window() == Some(owner) {
@@ -207,10 +254,16 @@ fn note_input(b: &mut Backend, owner: AnyWindowHandle) {
 }
 
 /// Closing a window also releases a hook which might otherwise keep its fields alive.
-pub(crate) fn closed(b: &mut Backend, id: WindowId) {
+pub(crate) fn closed(b: &mut Backend, id: WindowId, cx: &mut Context<Backend>) {
     b.edit_gate.windows.retain(|w, _| w.window_id() != id);
     b.edit_gate.keys.closed(id);
-    b.edit_gate.pointer.closed(id);
+    if let Some(group) = b.edit_gate.pointer.closed(id)
+        && b.window_looks
+            .get(&*group)
+            .is_some_and(|look| look.hold.closed(id))
+    {
+        cx.notify();
+    }
     if b.fig_selected_host.is_some_and(|w| w.window_id() == id) {
         b.fig_selected_host = None;
     }
@@ -274,6 +327,9 @@ pub(crate) fn release_key(backend: &Entity<Backend>, key: &str, cx: &mut App) {
 
 /// Losing focus can redirect the only physical release to another application.
 pub(crate) fn activation(backend: &Entity<Backend>, window: &Window, cx: &mut App) {
+    if !window.is_window_active() {
+        release_look(backend, window, None, cx);
+    }
     if backend.read(cx).edit_gate.keys.watching {
         backend.update(cx, |b, _| {
             b.edit_gate.keys.activation(

@@ -39,6 +39,9 @@ use super::ChartPanel;
 use crate::design;
 use crate::panels::news::{coin_news, coin_news_sig, news_row};
 
+#[cfg(test)]
+mod tests;
+
 /// Card width in logical pixels — wide enough for a two-line headline, narrow enough to sit over a
 /// chart without covering it. It goes through `design::ui_px` like the card's padding, so the whole
 /// card follows the UI-scale slider.
@@ -51,6 +54,14 @@ const CARD_TOP_INSET: f32 = 8.0;
 const CARD_MIN_H: f32 = 48.0;
 /// How many stacked items the card spells out before collapsing the rest into a counter.
 const CARD_MAX_ITEMS: usize = 3;
+
+/// The axis and hovered marker are drawn at monitor density. Only the gap is already
+/// in the card's content pixels. The warning card clears the same row of marks.
+pub(super) fn mark_card_bottom(axis: bool, ppp: f32, scale: f32, gap: f32) -> f32 {
+    let axis_h = if axis { moon_chart::TIME_AXIS_H } else { 0. };
+    let row = moon_chart::news_marks::mark_center_offset(true) * 2.;
+    (axis_h + row) * (ppp / scale) + gap
+}
 
 /// This chart's news marks and the hover they drive.
 ///
@@ -83,12 +94,11 @@ impl ChartPanel {
     ///
     /// Called from the Backend observer, which fires far more often than news arrives; the signature
     /// gate is what keeps that cheap.
-    pub(super) fn sync_news_marks(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn sync_news_marks(&mut self, palette: MoonPalette, cx: &mut Context<Self>) -> bool {
         let Some(market) = self.chart.active_target().map(|(_, market)| market) else {
             // No market on this slot: drop the marks so a reused panel cannot show another coin's.
             return self.clear_news(cx);
         };
-        let palette = MoonPalette::active(cx);
         let sig = coin_news_sig(self.backend.read(cx), palette);
         // The market is compared by value, not folded into the hash: a collision there would show
         // another coin's news on this chart.
@@ -274,16 +284,12 @@ impl ChartPanel {
         // window's effective factor. Keep the card fully inside the slot, centred on the cursor
         // when there is room.
         let left = (cursor_x / sf - card_w * 0.5).clamp(0.0, (slot_w - card_w).max(0.0));
-        // Sit above the marks' row: the axis gutter, then the gem at its HOVERED size, then a gap.
-        // Derived from the same constants the geometry uses, so the card cannot drift from the marks.
-        let axis_h = if self.time_axis_visible {
-            moon_chart::TIME_AXIS_H
-        } else {
-            0.0
-        };
-        let bottom = axis_h
-            + moon_chart::news_marks::mark_center_offset(true) * 2.0
-            + f32::from(design::ui_px(cx, CARD_GAP));
+        let bottom = mark_card_bottom(
+            self.time_axis_visible,
+            self.last_ppp,
+            sf,
+            f32::from(design::ui_px(cx, CARD_GAP)),
+        );
         let now_ms = now_unix_ms_i64();
         let shown = hover.stack.len().min(CARD_MAX_ITEMS);
         let hidden = hover.stack.len() - shown;

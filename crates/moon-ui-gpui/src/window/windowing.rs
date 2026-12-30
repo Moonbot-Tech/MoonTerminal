@@ -211,12 +211,18 @@ pub(crate) fn frame(root: moon_ui::Root) -> moon_ui::Root {
     root.window_shadow_size(CLIENT_FRAME_SHADOW)
 }
 
-pub(crate) fn configure_shell_clear_color(window: &Window, cx: &App) {
-    window.set_clear_color(Some(rgb_to_rgba(moon_ui::MoonPalette::active(cx).shell)));
+/// Keep the shell's retained ground identical to the colour sent to the native window.
+pub(crate) fn configure_shell_clear_color(window: &Window, cx: &App) -> design::FacetGround {
+    let color = moon_ui::MoonPalette::active(cx).shell;
+    window.set_clear_color(Some(rgb_to_rgba(color)));
+    design::FacetGround::new(color)
 }
 
-pub(crate) fn configure_chart_clear_color(window: &Window, cx: &App) {
-    window.set_clear_color(Some(rgb_to_rgba(moon_ui::MoonPalette::active(cx).chart_bg)));
+/// A detached chart clears its unpainted gutters to the chart ground.
+pub(crate) fn configure_chart_clear_color(window: &Window, cx: &App) -> design::FacetGround {
+    let color = moon_ui::MoonPalette::active(cx).chart_bg;
+    window.set_clear_color(Some(rgb_to_rgba(color)));
+    design::FacetGround::new(color)
 }
 
 pub(crate) fn trading_window_options(

@@ -89,13 +89,15 @@ impl Tracker {
         }
     }
 
-    /// Forget the command surface when its OS window closes.
-    pub(super) fn closed(&mut self, id: WindowId) {
+    /// Forget the command surface and return the group whose press may need releasing.
+    pub(super) fn closed(&mut self, id: WindowId) -> Option<Rc<str>> {
         self.exited(id);
         if self.press.get().is_some_and(|w| w.window_id() == id) {
             self.released();
         }
-        self.groups.get_mut().retain(|w, _| w.window_id() != id);
+        let groups = self.groups.get_mut();
+        let owner = groups.keys().find(|w| w.window_id() == id).copied()?;
+        groups.remove(&owner)
     }
 }
 

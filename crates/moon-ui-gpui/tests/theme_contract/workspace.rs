@@ -1111,19 +1111,35 @@ fn delayed_workspace_actions_revalidate_inside_the_dispatch_path() {
 #[test]
 fn auto_header_core_is_a_passive_overview_aware_indicator() {
     let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
-    let selector = code_only(braced_body(&chrome, "fn core_selector("));
+    let header = braced_body(&chrome, "pub fn header(");
+    let selector = braced_body(&chrome, "fn core_selector(");
+    let choice = braced_body(braced_body(&chrome, "impl CoreSelector"), "fn read(");
+    let face = braced_body(braced_body(&chrome, "impl CoreFace"), "fn render(");
+    let pill = braced_body(&chrome, "fn header_core_pill(");
+    let fit = code_only(&read_src("chrome/terminal_chrome/fit.rs"));
+    let probe = braced_body(&fit, "impl ScaleProbe");
     assert!(
-        selector.contains("let auto = b.workspace_mode(group) == WorkspaceMode::AutoTrading")
-            && selector.contains("b.valid_auto_workspace_core(group)")
-            && selector.contains("t!(\"workspace.overview\").to_string()")
-            && selector.contains(
-                "header_core_pill(&raw_active_name, dot_color, auto, chrome_width, p, cx)"
-            )
-            && braced_body(&chrome, "fn header_core_pill(").contains(".disabled(auto)")
-            && braced_body(&chrome, "fn header_core_pill(").contains(".caret(false)")
-            && braced_body(&chrome, "fn header_core_pill(").contains("if !auto")
-            && selector.contains("if auto {\n        return (pill.into_any_element(), sample);"),
+        choice.contains("let auto = b.workspace_mode(group) == WorkspaceMode::AutoTrading")
+            && choice.contains("let active = if auto {\n            b.valid_auto_workspace_core(group)\n        } else {\n            b.active_trade_core(group)\n        };")
+            && choice.contains("t!(\"workspace.overview\").to_string()")
+            && choice.contains("name: raw_active_name")
+            && choice.contains("dot: dot_color")
+            && face.contains("header_core_pill(&self.name, self.dot, self.auto, chrome_width, p, cx)")
+            && pill.contains(".disabled(auto)")
+            && pill.contains(".caret(false)")
+            && pill.contains("if !auto"),
         "Auto must render a passive scope pill from its own selected core or Overview"
+    );
+    assert!(
+        header.contains("let (core, core_face) = core_selector(")
+            && selector.contains("let choice = CoreSelector::read(b, group, p);")
+            && selector.contains("choice.face.render(chrome_width, p, cx)")
+            && selector.contains("let auto = choice.face.auto;")
+            && selector.contains("if auto {\n        return (pill.into_any_element(), sample);")
+            && braced_body(probe, "fn new(")
+                .contains("core: CoreSelector::read(b, group, MoonPalette::active(cx)).face")
+            && braced_body(probe, "fn measure(").contains("self.core.render(width, p, cx)"),
+        "the live selector and every candidate zoom must use the same scope and face"
     );
 }
 

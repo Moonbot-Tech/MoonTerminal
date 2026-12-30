@@ -190,9 +190,9 @@ enum Role {
 }
 
 /// Request the empty tooltip after ordinary widgets, without disturbing their hover state.
-pub(super) fn stamp(number: u32) -> AnyElement {
+pub(super) fn stamp(number: u32, scale: f32) -> AnyElement {
     gpui::deferred(Covered {
-        child: crate::problem_report::frame::stamp(number).into_any_element(),
+        child: crate::problem_report::frame::stamp(number, scale).into_any_element(),
         role: Role::Stamp(number),
     })
     .with_priority(usize::MAX)
@@ -284,7 +284,7 @@ impl Element for Covered {
                 super::Refusal::UnwrappedLayer,
             ),
             Role::Stamp(number) => {
-                map::painted(window, number);
+                map::painted(window, number, cx);
                 super::layers::check_popovers(window, cx);
             }
         }

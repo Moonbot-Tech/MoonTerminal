@@ -14,7 +14,7 @@ use moon_core::config::{
         Preset, PresetId, PresetMode, PresetState, Sections,
         drafts::definition_hash,
         parse_local_preset,
-        sections::{columns::ColumnsSection, lite::LiteSectionPayload},
+        sections::{columns::ColumnsSection, lite::LiteSectionPayload, look::LookSection},
         to_json, user,
     },
     write_file_atomic,
@@ -40,6 +40,44 @@ pub(crate) struct ManualPeer {
 }
 
 impl ManualPeer {
+    /// Keep a non-following window on its previous default across a definition rewrite.
+    /// An existing local override already masks the new default, even when it is empty.
+    pub(crate) fn retain_looks(
+        base: &PresetState,
+        state: &mut PresetState,
+        owner: &str,
+        replacement: Option<&Preset>,
+    ) {
+        let mode = PresetMode::Manual;
+        let Some(next) = replacement.filter(|p| p.mode == mode) else {
+            return;
+        };
+        let Some(old) = base.users.iter().find(|p| p.id == next.id) else {
+            return;
+        };
+        let look = LookSection::from_sections(mode, &old.sections);
+        if look == LookSection::from_sections(mode, &next.sections) {
+            return;
+        }
+        for (group, peer) in &mut state.groups {
+            if group != owner
+                && peer.active_manual == next.id
+                && !peer.pending_manual_apply
+                && !state.pending_first_apply.contains(group)
+                && base
+                    .groups
+                    .get(group)
+                    .is_some_and(|g| g.active_manual == next.id)
+            {
+                peer.memory
+                    .entry(next.id.clone())
+                    .or_default()
+                    .entry(LookSection::key(mode).into())
+                    .or_insert_with(|| serde_json::json!(look));
+            }
+        }
+    }
+
     /// Keep a compact comparison at submission for both clean and already-edited windows.
     pub(crate) fn capture(b: &crate::Backend, group: &str, follows: bool) -> Self {
         let dock = b.dock_states.get(group);
@@ -443,6 +481,8 @@ impl Commit {
         for (group, id, changes) in late_controls {
             state.remember(group, id, changes);
         }
+        // A late movement can turn a planned follower into an independent window.
+        ManualPeer::retain_looks(base, &mut state, &self.group, self.definition.as_ref());
         state.invalidate_rows();
         (state, independent)
     }

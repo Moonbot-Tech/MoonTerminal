@@ -1,6 +1,38 @@
 use super::*;
 use crate::config::{HotkeysConfig, OrdersStyleSet};
 
+/// Every floating-point field must be reflexive in chart and book signatures, even after a paste.
+#[test]
+fn nonfinite_theme_numbers_revert_individually_on_load_and_paste() {
+    let current = ChartThemeSet::default();
+    for bad in ["nan", "inf", "-inf"] {
+        let mut table = theme_table(&current.dark);
+        for (_, value) in table.iter_mut() {
+            if value.is_float() {
+                *value = toml::Value::Float(bad.parse().unwrap());
+            }
+        }
+        let mut expected = current.dark.clone();
+        if bad == "inf" {
+            table.insert("grid_alpha".into(), toml::Value::Float(0.375));
+            expected.grid_alpha = 0.375;
+        }
+        let body = toml::to_string(&table).unwrap();
+        for (prefix, set) in [
+            ("", ChartColorSet::Dark),
+            ("[dark]", ChartColorSet::Dark),
+            ("[light]", ChartColorSet::Light),
+            ("[obsidian]", ChartColorSet::Obsidian),
+        ] {
+            let text = format!("palette_rev = {CURRENT_PALETTE_REV}\n{prefix}\n{body}");
+            let (loaded, _) = ChartThemeSet::resolve(Some(&text)).expect("readable theme");
+            let pasted = ChartThemeSet::parse_share(&text, &current).expect("pasted theme");
+            assert_eq!(loaded.for_set(set), &expected);
+            assert_eq!(pasted.for_set(set), &expected);
+        }
+    }
+}
+
 /// Both theme shapes must keep hand-edited colours out of a load warning.
 #[test]
 fn theme_errors_hide_the_bad_value() {

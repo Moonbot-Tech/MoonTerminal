@@ -290,7 +290,7 @@ fn trouble(e: &Editor, bad: bool, suggestion: Option<String>) -> Option<(String,
 
 /// The measured action widths leave the name the only shrinkable slot on an ordinary row.
 fn cost(label: &str, cx: &App) -> f32 {
-    design::ui_body_text_width(cx, label, 600.).ceil() + 24.
+    design::ui_body_text_width(cx, label, 600.).ceil() + design::ui_value(cx, 24.)
 }
 
 /// The name is never replaced by a tooltip-only control. A locked name retains its full tooltip.
@@ -298,8 +298,8 @@ fn name(state: &Screen, editable: bool, bad: bool, p: MoonPalette, cx: &App) -> 
     let editor = state.editor.read(cx);
     let value = editor.name.clone();
     let mut slot = div()
-        .min_w(px(40.))
-        .max_w(px(440.))
+        .min_w(design::ui_px(cx, 40.))
+        .max_w(design::ui_px(cx, 440.))
         .flex_1()
         .overflow_hidden()
         .debug_selector(|| "editor-name".into());
@@ -383,13 +383,13 @@ pub(super) fn bar(
         t!("presets.cancel").to_string(),
         done,
     ];
-    let row = window.viewport_size().width.as_f32() - 24.;
+    let row = window.viewport_size().width.as_f32() - design::ui_value(cx, 24.);
     let right = labels
         .iter()
         .skip(usize::from(!reset))
         .map(|l| cost(l, cx))
         .sum::<f32>();
-    let left = design::ui_caption_text_width(cx, &chip, 500.).ceil() + 132.;
+    let left = design::ui_caption_text_width(cx, &chip, 500.).ceil() + design::ui_value(cx, 132.);
     let narrow = left + right > row;
     let private = suggestion.is_some() || matches!(e.issue, Some(Issue::Blocked(_)));
     let message = trouble(e, bad, suggestion);
@@ -400,11 +400,11 @@ pub(super) fn bar(
         0.
     };
     // Both row gaps and the warning's own padding are outside the measured text.
-    let icon_size = 14.;
-    let icon_gap = 6.;
-    let text_room = row - left - right - 38. - retry_w - icon_size - icon_gap;
+    let icon_size = design::ui_value(cx, 14.);
+    let icon_gap = design::ui_value(cx, 6.);
+    let text_room = row - left - right - design::ui_value(cx, 38.) - retry_w - icon_size - icon_gap;
     let extra = message.as_ref().is_some_and(|(reason, _)| {
-        narrow || text_room < 120. || !fits_message(reason, text_room, cx)
+        narrow || text_room < design::ui_value(cx, 120.) || !fits_message(reason, text_room, cx)
     });
     // At 2x zoom a stacked header and a two-line warning still leave a usable preview.
     // Reclaim the outer padding before taking space from fields or the warning text.
@@ -447,7 +447,7 @@ pub(super) fn bar(
     let first = h_flex()
         .flex_1()
         .min_w(px(left.min(row)))
-        .gap(px(6.))
+        .gap(design::ui_px(cx, 6.))
         .child(name(state, editable, bad, p, cx))
         .when(!chip.is_empty(), |d| {
             d.child(
@@ -456,12 +456,18 @@ pub(super) fn bar(
                     .whitespace_nowrap()
                     .text_color(rgb(p.text_muted))
                     .text_size(design::t_caption(cx))
-                    .line_height(px(18.))
+                    .line_height(design::ui_px(cx, 18.))
                     .debug_selector(|| "editor-chip".into())
                     .child(chip),
             )
         })
-        .child(div().w(px(1.)).h(px(16.)).mx(px(5.)).bg(rgb(p.border)))
+        .child(
+            div()
+                .w(design::ui_px(cx, 1.))
+                .h(design::ui_px(cx, 16.))
+                .mx(design::ui_px(cx, 5.))
+                .bg(rgb(p.border)),
+        )
         .child(history(
             "editor-undo",
             Action::Undo,
@@ -478,7 +484,7 @@ pub(super) fn bar(
         ));
     let [reset_label, copy, cancel, save] = labels;
     let actions = h_flex()
-        .gap(px(6.))
+        .gap(design::ui_px(cx, 6.))
         .flex_none()
         .when(reset, |d| {
             d.child(button("editor-reset", Action::Reset, true, reset_label))
@@ -488,28 +494,28 @@ pub(super) fn bar(
         .child(button("editor-done", Action::Save, !bad, save));
     let mut warning = message.map(|(text, again)| {
         let width = if extra {
-            row - 26. - retry_w - icon_size - icon_gap
+            row - design::ui_value(cx, 26.) - retry_w - icon_size - icon_gap
         } else {
             text_room
         };
         let lines = message_lines(&text, width, cx);
         h_flex()
             .flex_none()
-            .gap(px(6.))
+            .gap(design::ui_px(cx, 6.))
             .max_w_full()
             .child(
                 h_flex()
-                    .px(px(10.))
-                    .py(px(if compact { 1. } else { 2. }))
+                    .px(design::ui_px(cx, 10.))
+                    .py(design::ui_px(cx, if compact { 1. } else { 2. }))
                     .gap(px(icon_gap))
                     .items_center()
-                    .rounded(px(5.))
+                    .rounded(design::ui_px(cx, 5.))
                     .debug_selector(|| "editor-trouble".into())
                     .bg(design::moon_alpha(p.red, 0.12))
                     .text_color(rgb(p.text))
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(design::t_caption(cx))
-                    .line_height(px(15.))
+                    .line_height(design::ui_px(cx, 15.))
                     .child(
                         div()
                             .size(px(icon_size))
@@ -540,24 +546,30 @@ pub(super) fn bar(
     let mut body = v_flex()
         .w_full()
         .flex_none()
-        .px(px(12.))
-        .py(px(if narrow && !compact { 3. } else { 0. }))
+        .px(design::ui_px(cx, 12.))
+        .py(design::ui_px(cx, if narrow && !compact { 3. } else { 0. }))
         .font_family(design::ui_font())
         .text_size(design::t_body(cx))
         .text_color(rgb(p.text))
         .bg(design::moon_alpha(p.accent, p.accent_tint_a))
-        .border_t_2()
+        .border_t(design::ui_px(cx, 2.))
         .border_color(rgb(p.accent));
     if narrow {
         body = body
-            .child(h_flex().h(px(28.)).w_full().child(first))
-            .child(h_flex().w_full().h(px(28.)).justify_end().child(actions));
+            .child(h_flex().h(design::ui_px(cx, 28.)).w_full().child(first))
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(design::ui_px(cx, 28.))
+                    .justify_end()
+                    .child(actions),
+            );
     } else {
         body = body.child(
             h_flex()
                 .w_full()
-                .gap(px(6.))
-                .h(px(37.))
+                .gap(design::ui_px(cx, 6.))
+                .h(design::ui_px(cx, 37.))
                 .child(first)
                 .when(!extra, |d| d.children(warning.take()))
                 .child(actions),
@@ -567,7 +579,7 @@ pub(super) fn bar(
         .w_full()
         .flex_none()
         .bg(rgb(p.panel_high))
-        .border_b_1()
+        .border_b(design::ui_px(cx, 1.))
         .border_color(rgb(p.border))
         .debug_selector(|| "editor-strip".into())
         .child(body.children(warning))

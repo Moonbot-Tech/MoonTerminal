@@ -14,6 +14,7 @@ use moon_core::config::{
         sections::{
             blocks::{BlockSettings, BlocksSection},
             chart_tabs::TabKind,
+            look::LookSection,
         },
         to_json,
     },
@@ -505,6 +506,21 @@ impl Plan {
                     journal.remember(&group, &id, Sections::from([("blocks".into(), blocks)]));
                 }
             } else {
+                // A common choice only needs a memory entry when it masks an own default.
+                // The departure capture above still holds the old choice, even on Reset.
+                let key = LookSection::key(mode);
+                let cleared = merged
+                    .get(key)
+                    .is_some_and(|v| LookSection::read(v) == LookSection::default())
+                    && journal
+                        .section_default(&group, &id, key, |i| factory(mode, i))
+                        .is_none();
+                if cleared || changes.removed.contains(key) {
+                    merged.remove(key);
+                    for target in std::iter::once(&group).chain(&follow) {
+                        journal.forget_section(target, &id, key);
+                    }
+                }
                 journal.remember(&group, &id, merged.clone());
             }
             for other in follow {
@@ -515,6 +531,7 @@ impl Plan {
                 }
                 pending(&mut journal, &other, mode);
             }
+            ManualPeer::retain_looks(&base, &mut journal, &group, definition.as_ref());
             if mode == PresetMode::Auto {
                 let backend = shell.backend.read(cx);
                 let migrated = (base.live_auto.engine.is_none()

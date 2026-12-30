@@ -25,6 +25,8 @@ pub(crate) trait SectionGlue: Sync {
 /// Panel identities must exist before their column settings are installed.
 pub(crate) static GLUES: &[&dyn SectionGlue] = &[
     &sections::mode::Mode,
+    &sections::look::MANUAL,
+    &sections::look::AUTO,
     &sections::manual_dock::ManualDock,
     &sections::auto_dock::AutoDock,
     &sections::blocks::Blocks,

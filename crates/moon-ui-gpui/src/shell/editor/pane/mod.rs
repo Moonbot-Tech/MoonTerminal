@@ -6,6 +6,7 @@ pub(super) mod chart;
 mod coin;
 mod columns;
 mod form;
+mod look;
 pub(super) mod tables;
 
 use std::{cell::Cell, rc::Rc};
@@ -25,22 +26,24 @@ use super::{GAP, Screen, dividers::Resize, drag::Gesture};
 use crate::{Backend, design};
 pub(super) use cards::chart_picture;
 pub(super) use columns::Reorder;
+pub(super) use look::ScaleDrag;
 
 const MIN: f32 = 260.;
 const MAX: f32 = 480.;
 const DEFAULT: f32 = 312.;
 const TAB_HEIGHT: f32 = 36.;
+const PAGE_INSET: f32 = 12.;
 pub(super) const SCENE_MIN: f32 = need(BlockKind::Orders).min[0];
 
 /// Fitting at a high zoom must leave an ordinary block and the icon rung usable together.
-pub(super) fn fitted(preferred: f32, width: f32, auto: bool) -> f32 {
+pub(super) fn fitted(preferred: f32, width: f32, auto: bool, ratio: f32) -> f32 {
     let reserved = SCENE_MIN
         + if auto {
             AUTO_WORKSPACE_RAIL_WIDTH_MIN + GAP
         } else {
             0.
         };
-    preferred.min(width - reserved).clamp(MIN, MAX)
+    preferred.min((width - reserved) / ratio).clamp(MIN, MAX) * ratio
 }
 
 /// This state belongs to one open editor. Switching blocks resets only the form scroll.
@@ -52,10 +55,36 @@ pub(super) struct Pane {
     matches: coin::Matches,
     library: ScrollHandle,
     form: ScrollHandle,
+    look: look::Controls,
     expanded: Option<String>,
 }
 
+impl Screen {
+    /// A refused save visits Appearance just like its tab. Neither path may leave
+    /// Delete targeting a block whose inspector is no longer visible.
+    pub(super) fn select_page(
+        &mut self,
+        appearance: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.blur();
+        if appearance && self.editor.read(cx).selected.is_some() {
+            self.editor.update(cx, |e, cx| e.select(None, cx));
+        }
+        self.pane.look.open = appearance;
+        self.pane.dismiss();
+        self.pane.sync_look(&self.editor, window, cx);
+        cx.notify();
+    }
+}
+
 impl Pane {
+    /// Skip the extra header and toolbar measurements while editing unrelated blocks.
+    pub(super) fn appearance_open(&self) -> bool {
+        self.look.open
+    }
+
     /// An absent or damaged width opens at the design's default.
     pub fn new(width: Option<f32>, window: &mut Window, cx: &mut Context<Screen>) -> Self {
         let search = cx.new(|cx| MoonInputState::new(window, cx));
@@ -87,6 +116,7 @@ impl Pane {
             matches: coin::Matches::default(),
             library: ScrollHandle::new(),
             form: ScrollHandle::new(),
+            look: look::Controls::new(window, cx),
             expanded: None,
         }
     }
@@ -116,8 +146,11 @@ impl Pane {
         self.expanded.take().is_some()
     }
 
-    /// A newly selected block starts at its first field.
-    pub fn selection_changed(&mut self) {
+    /// Selecting a block opens its first field. Clearing one keeps the requested page.
+    pub fn selection_changed(&mut self, selected: bool) {
+        if selected {
+            self.look.open = false;
+        }
         self.expanded = None;
         self.form.set_offset(Point::default());
     }
@@ -145,8 +178,14 @@ pub(super) fn view(
     let state = screen.read(cx);
     let bounds = state.pane.bounds.clone();
     let editor = state.editor.read(cx);
-    let inner = width - 25.;
-    let (body, scroll) = if let Some(name) = &editor.selected {
+    let inner = width - design::ui_value(cx, 2. * PAGE_INSET + 1.);
+    let showing_look = state.pane.look.open;
+    let (body, scroll) = if showing_look {
+        (
+            look::view(screen, inner, p, cx),
+            state.pane.look.scroll.clone(),
+        )
+    } else if let Some(name) = &editor.selected {
         (
             form::view(screen, name, inner, p, cx),
             state.pane.form.clone(),
@@ -157,7 +196,13 @@ pub(super) fn view(
             state.pane.library.clone(),
         )
     };
+    let body = body.p(design::ui_px(cx, PAGE_INSET)).w_full();
+    let body = match &state.gesture {
+        Some(Gesture::Scale(hold)) if showing_look => hold.anchor(body, scroll.clone(), cx),
+        _ => body.into_any_element(),
+    };
     let weak = screen.downgrade();
+    let tabs = weak.clone();
     v_flex()
         .flex_none()
         .relative()
@@ -169,7 +214,7 @@ pub(super) fn view(
         .text_size(design::t_body(cx))
         .text_color(rgb(p.text))
         .bg(rgb(p.shell_high))
-        .border_l_1()
+        .border_l(design::ui_px(cx, 1.))
         .border_color(rgb(p.border))
         .child(
             canvas(move |b, _, _| bounds.set(Some(b)), |_, (), _, _| {})
@@ -179,15 +224,31 @@ pub(super) fn view(
         .child(
             div()
                 .w_full()
-                .h(px(TAB_HEIGHT))
+                .h(design::ui_px(cx, TAB_HEIGHT))
                 .flex_none()
-                .pt(px(4.))
+                .pt(design::ui_px(cx, 4.))
                 .overflow_hidden()
-                .child(
+                .debug_selector(|| "editor-pages".into())
+                .child(design::chrome_tab_strip(
                     MoonTabStrip::new("editor-pages")
-                        .padding_left(8.)
-                        .item(MoonTabItem::new(t!("editor.blocks").to_string()).selected(true)),
-                ),
+                        .padding_left(design::ui_value(cx, 8.))
+                        .gap(design::ui_value(cx, 2.))
+                        .item(
+                            MoonTabItem::new(t!("editor.blocks").to_string())
+                                .selected(!showing_look),
+                        )
+                        .item(
+                            MoonTabItem::new(t!("editor.look").to_string()).selected(showing_look),
+                        )
+                        .on_click(move |index, _, window, cx| {
+                            let _ = tabs.update(cx, |state, cx| {
+                                state.select_page(index == 1, window, cx);
+                            });
+                        }),
+                    p,
+                    window,
+                    cx,
+                )),
         )
         .child(
             div()
@@ -202,7 +263,7 @@ pub(super) fn view(
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&scroll)
-                        .child(body.p(px(12.)).w_full()),
+                        .child(body),
                 )
                 .children(moon_scrollbar_overlay_with_palette(
                     "editor-scroll",
@@ -220,7 +281,7 @@ pub(super) fn view(
                 .left_0()
                 .top_0()
                 .bottom_0()
-                .w(px(7.))
+                .w(design::ui_px(cx, 7.))
                 .cursor_col_resize()
                 .debug_selector(|| "editor-pane-grip".into())
                 .hover(move |d| d.bg(design::moon_alpha(p.accent, 0.28)))

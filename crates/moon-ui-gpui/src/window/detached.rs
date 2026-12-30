@@ -366,6 +366,8 @@ pub fn build_panel(
 /// requests repinning when the user closes it. The backend drain performs the debounced save.
 pub struct DetachedWindow {
     backend: Entity<Backend>,
+    /// Keep uncovered pixels on the same palette as the panel after a look change.
+    ground: crate::design::FacetGround,
     group: String,
     panel: String,
     content: AnyView,
@@ -435,8 +437,7 @@ impl DetachedWindow {
     ///     backend: Shared terminal state used for geometry, ownership, activity, and repin updates.
     ///     group: Group whose workspace and primary window own the panel logically.
     ///     panel: Stable panel name used by persistence and the detached-window registry.
-    ///     content: Existing live panel view rendered inside this OS window.
-    ///     widths_reset: Optional header action and table state for resetting column widths.
+    ///     build: Panel and optional reset action, constructed under the owner window's look.
     ///     window: Newly created detached window observed for bounds and native activation.
     ///     cx: View context used to register lifecycle observers.
     ///
@@ -446,11 +447,16 @@ impl DetachedWindow {
         backend: Entity<Backend>,
         group: String,
         panel: String,
-        content: AnyView,
-        widths_reset: Option<(&'static str, Entity<moon_ui::MoonDataTableState>)>,
+        build: impl FnOnce(&mut Window, &mut App) -> registry::DetachedContent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::design::window_look::bind(&backend, &group, window, cx);
+        let ground = crate::window::windowing::configure_shell_clear_color(window, cx);
+        let registry::DetachedContent {
+            view: content,
+            widths_reset,
+        } = build(window, cx);
         // Persist geometry from causal bounds events instead of polling during render or backend pulses.
         cx.observe_window_bounds(window, |this, window, cx| {
             let _stall = crate::diag::stall::span(
@@ -471,6 +477,8 @@ impl DetachedWindow {
                     b.note_main_input(&activation_group);
                     b.focus_singleton_owner(&activation_group, bcx);
                 });
+            } else {
+                crate::shell::editor::gate::release_look(&activation_backend, window, None, cx);
             }
         })
         .detach();
@@ -510,6 +518,7 @@ impl DetachedWindow {
         .detach();
         Self {
             backend,
+            ground,
             group,
             panel,
             content,
@@ -630,6 +639,7 @@ impl Render for DetachedWindow {
             )
         };
         let p = MoonPalette::active(cx);
+        self.ground.sync(p.shell, window, cx);
         // Facet skin: `MoonRoot` paints the window backdrop behind this view, and the panels
         // hosted here leave their bodies unfilled to show it. A fill on this root or on the
         // title bar would cover it, so both go unpainted and the bar's bottom border becomes a
@@ -751,6 +761,45 @@ impl Render for DetachedWindow {
     }
 }
 
+/// The owner's theme already supplies its requested zoom here. The window applies that zoom
+/// to its geometry on the first draw. A copy restores its own hidden state and an unknown
+/// registry key gets a stub.
+fn detached_content(
+    backend: &Entity<Backend>,
+    spec: &DetachedSpec,
+    window: &mut Window,
+    cx: &mut App,
+) -> registry::DetachedContent {
+    let Some(kind) = registry::find(base(&spec.panel)) else {
+        return registry::DetachedContent {
+            view: cx
+                .new(|cx| StubPanel::new(t!("dock.tab.generic").to_string(), cx))
+                .into(),
+            widths_reset: None,
+        };
+    };
+    let Some(copy) =
+        moon_core::config::presets::ids::kind_of(&spec.panel).filter(|_| spec.panel != kind.name)
+    else {
+        return kind.build_detached(backend, &spec.group, window, cx);
+    };
+    let block = crate::panels::instance::BlockCx {
+        preview: None,
+        group: spec.group.clone(),
+        name: spec.panel.clone(),
+    };
+    let info = backend
+        .read(cx)
+        .dock_states
+        .get(&spec.group)
+        .and_then(|state| state.hidden.get(&spec.panel))
+        .map(|state| state.info.clone())
+        .unwrap_or_else(|| {
+            crate::persistence::dock_persist::panel_state_with_group(&spec.panel, &spec.group).info
+        });
+    registry::build_copy(copy, backend, &block, &info, true, window, cx).content
+}
+
 /// Opens a detached window from a specification, either while restoring each saved specification at
 /// startup or after a new detach action. Saved geometry is fitted to the chosen display; an
 /// unreachable rectangle falls back to an owner cascade. The content is a fresh panel.
@@ -793,7 +842,7 @@ pub fn spawn(
         app,
     );
     // A first-open size is design pixels; the window API takes the platform's.
-    let zoom = moon_ui::MoonTheme::content_zoom(app);
+    let zoom = backend.read(app).workspace_look(&spec.group).zoom(app);
     let fallback = crate::window::windowing::detached_fallback_bounds(
         owner,
         display_id,
@@ -834,52 +883,12 @@ pub fn spawn(
     let key = spec.key();
     let record = backend.clone();
     let handle = app.open_window(opts, move |window, cx| {
-        crate::window::windowing::configure_shell_clear_color(window, cx);
-        // Build the panel in detached-window mode from the registry. Known panels supply their
-        // view and any header auto-width reset binding; an unknown name falls back to a stub.
-        let mut widths_reset: Option<(&'static str, Entity<moon_ui::MoonDataTableState>)> = None;
-        let content: AnyView = match registry::find(base(&spec.panel)) {
-            Some(kind) => {
-                let detached = if let Some(copy) =
-                    moon_core::config::presets::ids::kind_of(&spec.panel)
-                        .filter(|_| spec.panel != kind.name)
-                {
-                    let block = crate::panels::instance::BlockCx {
-                        preview: None,
-                        group: spec.group.clone(),
-                        name: spec.panel.clone(),
-                    };
-                    let info = backend
-                        .read(cx)
-                        .dock_states
-                        .get(&spec.group)
-                        .and_then(|state| state.hidden.get(&spec.panel))
-                        .map(|state| state.info.clone())
-                        .unwrap_or_else(|| {
-                            crate::persistence::dock_persist::panel_state_with_group(
-                                &spec.panel,
-                                &spec.group,
-                            )
-                            .info
-                        });
-                    registry::build_copy(copy, &backend, &block, &info, true, window, cx).content
-                } else {
-                    kind.build_detached(&backend, &spec.group, window, cx)
-                };
-                widths_reset = detached.widths_reset;
-                detached.view
-            }
-            None => cx
-                .new(|cx| StubPanel::new(t!("dock.tab.generic").to_string(), cx))
-                .into(),
-        };
         let dw = cx.new(|cx| {
             DetachedWindow::new(
                 backend.clone(),
                 spec.group.clone(),
                 spec.panel.clone(),
-                content,
-                widths_reset,
+                |window, cx| detached_content(&backend, &spec, window, cx),
                 window,
                 cx,
             )

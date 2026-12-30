@@ -20,6 +20,7 @@ use super::{
 pub(super) enum Gesture {
     Block(BlockDrag),
     Resize(Resize),
+    Scale(pane::ScaleDrag),
     Button(String, Command),
     Reorder(pane::Reorder),
 }
@@ -281,7 +282,7 @@ impl Screen {
                 self.cancel_gesture(cx);
                 return;
             }
-            self.sample(pos, cx);
+            self.sample(pos, w, cx);
             cx.notify();
         } else {
             let hover = self.layout.hit(pos - self.bounds.origin).map(|l| &l.name);
@@ -293,13 +294,14 @@ impl Screen {
     }
 
     /// Fold the last sample into the gesture even on platforms which coalesce pointer moves.
-    fn sample(&mut self, pos: Point<Pixels>, cx: &mut App) {
+    fn sample(&mut self, pos: Point<Pixels>, window: &Window, cx: &mut App) {
         let Some(mut gesture) = self.gesture.take() else {
             return;
         };
         match &mut gesture {
             Gesture::Block(block) => block.sample(self, pos, cx),
             Gesture::Resize(resize) => resize.sample(self, pos, cx),
+            Gesture::Scale(slider) => slider.sample(self, pos, window, cx),
             Gesture::Reorder(row) => row.sample(pos),
             Gesture::Button(..) => {}
         }
@@ -311,11 +313,12 @@ impl Screen {
         if self.gesture.is_none() || !self.enabled(w, cx) {
             return;
         }
-        self.sample(pos, cx);
+        self.sample(pos, w, cx);
         self.carried = None;
         match self.gesture.take() {
             Some(Gesture::Block(block)) => block.release(self, cx),
             Some(Gesture::Resize(resize)) => resize.finish(self, true, cx),
+            Some(Gesture::Scale(slider)) => slider.finish(self, true, cx),
             Some(Gesture::Reorder(row)) => row.finish(&self.editor, cx),
             Some(Gesture::Button(name, cmd)) => {
                 let local = pos - self.bounds.origin;
@@ -348,13 +351,15 @@ impl Screen {
         cx.notify();
     }
 
-    /// Escape and loss of activation both restore an unfinished divider and clear its overlay.
+    /// Escape and loss of activation restore an unfinished resize or slider and clear its overlay.
     pub(super) fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
         let Some(gesture) = self.gesture.take() else {
             return;
         };
-        if let Gesture::Resize(resize) = gesture {
-            resize.finish(self, false, cx);
+        match gesture {
+            Gesture::Resize(resize) => resize.finish(self, false, cx),
+            Gesture::Scale(slider) => slider.finish(self, false, cx),
+            _ => {}
         }
         self.carried = None;
         cx.notify();

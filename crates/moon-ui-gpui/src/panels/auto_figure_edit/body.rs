@@ -376,18 +376,22 @@ pub(super) fn dialog_body(
     state: &Entity<AutoFigureEditState>,
     width: f32,
     max_h: f32,
+    window: &Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let (summary, chart) = state.update(cx, |s, _| (s.preview(), s.chart.clone()));
-    let (row, name_input, nums, theme) = {
+    let (summary, chart, theme) = state.update(cx, |s, cx| {
+        let theme = s
+            .backend
+            .read(cx)
+            .chart_appearance_in(window)
+            .chart_theme()
+            .clone();
+        (s.preview(&theme), s.chart.clone(), theme)
+    });
+    let (row, name_input, nums) = {
         let s = state.read(cx);
-        (
-            s.row.clone(),
-            s.name_input.clone(),
-            s.nums.clone(),
-            s.theme.clone(),
-        )
+        (s.row.clone(), s.name_input.clone(), s.nums.clone())
     };
     let input_of = |field: NumField| {
         nums.iter()

@@ -22,6 +22,7 @@ mod general;
 mod hotkeys;
 mod import_preview;
 mod interface;
+pub(crate) use interface::{card_palette, theme_card_meta};
 #[cfg(test)]
 mod layout_probe;
 mod lines;

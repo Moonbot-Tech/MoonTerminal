@@ -8,7 +8,7 @@ use moon_core::config::presets::{
 };
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonDisclosureDirection, MoonPalette, MoonTabItem,
-    MoonTabStrip, h_flex, v_flex,
+    MoonTabStrip, MoonTheme, MoonThemeScope, h_flex, v_flex,
 };
 use rust_i18n::t;
 use std::collections::HashMap;
@@ -31,6 +31,39 @@ pub(in crate::shell) struct Mounted {
     width: f32,
     rail: Option<(f32, AnyElement)>,
     palette: MoonPalette,
+}
+
+/// GPUI has already divided pointer positions and the viewport by this host's zoom.
+/// Only editor chrome needs compensation, never the scene or its hit targets.
+pub(super) fn chrome_ratio(window: &Window, cx: &App) -> f32 {
+    (design::window_look::common_zoom(cx) / window.content_zoom()).max(0.25)
+}
+
+/// Resolve the palette, measurements and controls *inside* the scope. Constructing them
+/// before attaching the child would bake the scene's appearance into both editor surfaces.
+#[derive(IntoElement)]
+struct Chrome {
+    screen: Entity<Screen>,
+    frame: Option<gate::Frame>,
+    pane_width: Option<f32>,
+}
+
+impl RenderOnce for Chrome {
+    /// Mark the actual rendered bounds, in the same units as GPUI's pointer events.
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        #[cfg(test)]
+        super::tests::CHROME.with(|seen| {
+            let mut surfaces = seen.get();
+            surfaces[usize::from(self.pane_width.is_some())] = Some(p);
+            seen.set(surfaces);
+        });
+        let body = match self.pane_width {
+            Some(width) => pane::view(&self.screen, width, p, window, cx),
+            None => strip::bar(&self.screen, p, window, cx),
+        };
+        gate::mark(body, &self.frame)
+    }
 }
 
 /// Sync only on entry or an editor change. Hovering over a card does not rebuild preview panels.
@@ -65,7 +98,10 @@ pub(in crate::shell) fn mount(
     let state = screen.read(cx);
     let width = window.viewport_size().width.as_f32();
     let auto = editor.read(cx).mode == PresetMode::Auto;
-    let pane = pane::fitted(state.pane.width, width, auto);
+    let pane = match &state.gesture {
+        Some(drag::Gesture::Scale(hold)) => (hold.pane_width / window.content_zoom()).min(width),
+        _ => pane::fitted(state.pane.width, width, auto, chrome_ratio(window, cx)),
+    };
     let rail = if auto {
         let width = dividers::rail_width(state, width - pane, cx);
         let density = crate::workspace::workspace_rail_density(width);
@@ -83,6 +119,23 @@ pub(in crate::shell) fn mount(
 }
 
 impl Mounted {
+    /// Only the appearance pane or a saved private zoom needs a second row measurement.
+    pub(in crate::shell) fn fit_scale(
+        &self,
+        shell: &Shell,
+        lite: &LiteView,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) {
+        let state = self.screen.read(cx);
+        if state.pane.appearance_open()
+            || state.editor.read(cx).record.draft.look().scale().is_some()
+        {
+            let editor = state.editor.clone();
+            super::scale::preview(shell, &editor, lite, window, cx);
+        }
+    }
+
     /// Resolve only the draft's visibility preferences, without installing them in the backend.
     pub(in crate::shell) fn lite(&self, cx: &App) -> Option<LiteView> {
         self.screen.read(cx).preferences.lite()
@@ -93,12 +146,32 @@ impl Mounted {
         drag::listen(&self.screen).into_any_element()
     }
 
+    /// Both the geometry and the legacy additive font channel scale together. The scope
+    /// inherits content zoom from the host, so their product is the common application zoom.
+    fn chrome(&self, pane_width: Option<f32>, window: &Window, cx: &App) -> MoonThemeScope {
+        let ratio = chrome_ratio(window, cx);
+        let mut config = cx.global::<MoonTheme>().config.clone().with_ui_scale(ratio);
+        for tokens in [&mut config.dark, &mut config.light] {
+            tokens.scale.font *= ratio;
+            tokens.scale.font_delta *= ratio;
+        }
+        MoonThemeScope::new(config)
+            .id(if pane_width.is_some() {
+                "editor-pane-theme"
+            } else {
+                "editor-strip-theme"
+            })
+            .flex_none()
+            .child(Chrome {
+                screen: self.screen.clone(),
+                frame: self.frame.clone(),
+                pane_width,
+            })
+    }
+
     /// Only the editor controls and the existing window frame pass the input gate.
-    pub(in crate::shell) fn strip(&self, window: &mut Window, cx: &mut App) -> Div {
-        gate::mark(
-            strip::bar(&self.screen, self.palette, window, cx),
-            &self.frame,
-        )
+    pub(in crate::shell) fn strip(&self, window: &mut Window, cx: &mut App) -> MoonThemeScope {
+        self.chrome(None, window, cx).w_full()
     }
 
     /// The ordinary workspace's vertical scroll floor would put the inspector outside a short window.
@@ -126,10 +199,12 @@ impl Mounted {
                 )
                 .child(dividers::rail_grip(p));
         }
-        let pane = pane::view(&self.screen, self.width, p, window, cx);
-        row = row
-            .child(surface(self.screen.clone(), p))
-            .child(gate::mark(pane, &self.frame));
+        let pane = self
+            .chrome(Some(self.width), window, cx)
+            .w(px(self.width))
+            .h_full()
+            .min_h_0();
+        row = row.child(surface(self.screen.clone(), p)).child(pane);
         v_flex()
             .min_h_0()
             .flex_1()

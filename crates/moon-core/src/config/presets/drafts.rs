@@ -137,6 +137,39 @@ impl PartialEq for KeptDraft {
     }
 }
 
+/// Strip only section addresses before an obsolete cross-mode key can invalidate a whole history.
+pub(super) fn discard_legacy_looks(records: &mut [serde_json::Value]) {
+    use super::sections::look::LookSection;
+    use serde_json::Value;
+    let clean = |value: &mut Value| {
+        if let Some(fields) = value.as_object_mut() {
+            fields.retain(|key, _| !LookSection::is_key(key));
+        }
+    };
+    for history in records
+        .iter_mut()
+        .filter_map(|r| r.pointer_mut("/record/draft"))
+    {
+        for path in ["/start/sections", "/current/sections"] {
+            if let Some(fields) = history.pointer_mut(path) {
+                clean(fields);
+            }
+        }
+        for branch in ["undo", "redo"] {
+            if let Some(Value::Array(steps)) = history.get_mut(branch) {
+                for step in steps {
+                    if let Some(put) = step.get_mut("put") {
+                        clean(put);
+                    }
+                    if let Some(Value::Array(keys)) = step.get_mut("remove") {
+                        keys.retain(|key| !key.as_str().is_some_and(LookSection::is_key));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// One broken history must not discard the user's other unfinished windows.
 fn read_records<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<KeptDraft>, D::Error> {
     let raw = serde_json::Value::deserialize(de)?;

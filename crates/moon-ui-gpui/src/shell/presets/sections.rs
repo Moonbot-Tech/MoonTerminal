@@ -7,6 +7,7 @@ pub(crate) mod chart_view;
 pub(crate) mod columns;
 pub(crate) mod detects;
 pub(crate) mod lite;
+pub(crate) mod look;
 pub(crate) mod manual_dock;
 pub(crate) mod mode;
 

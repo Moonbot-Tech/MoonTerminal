@@ -1,7 +1,10 @@
 //! A reversible editor over a portable preset and a window-local projection.
 
 use super::super::{
-    Preset, PresetId, PresetMode, PresetName, Sections, allocate::Slot, ids::BlockKind,
+    Preset, PresetId, PresetMode, PresetName, Sections,
+    allocate::Slot,
+    ids::BlockKind,
+    sections::look::{LOOK_FORMAT, LookSection},
 };
 use super::{
     Area, Changes, Divider, EditError, EditOp, EditView, Landing, NodePath, Refusal, Source,
@@ -61,8 +64,8 @@ pub enum BlockState {
 /// The first sample owns the history boundary, even if it did not move.
 #[derive(Clone, Debug)]
 struct Gesture {
-    path: NodePath,
-    divider: usize,
+    /// Only a divider has a node address. The workspace scale owns the other gesture.
+    split: Option<(NodePath, usize)>,
     press: Frame,
     view: EditView,
     redo: Option<Vec<Delta>>,
@@ -269,6 +272,22 @@ impl Draft {
         self.journal.current.sections.get(key)
     }
 
+    /// The scene can read appearance without materializing any live save patch.
+    pub fn look(&self) -> LookSection {
+        LookSection::from_sections(self.preset().mode, &self.journal.current.sections)
+    }
+
+    /// A redo-only choice still needs protection from readers that would lose it.
+    /// Check the keys without decoding every historical dock on each journal flush.
+    pub(in crate::config::presets) fn history_format(&self) -> u32 {
+        let key = LookSection::key(self.preset().mode);
+        if self.journal.versions().any(|s| s.contains_key(key)) {
+            LOOK_FORMAT
+        } else {
+            super::super::drafts::JOURNAL_FORMAT
+        }
+    }
+
     /// The cancel target is never evicted by the undo limit.
     pub fn start(&self) -> &Sections {
         &self.journal.start.sections
@@ -340,11 +359,15 @@ impl Draft {
 
     /// A second press is independent even if its first sample is stationary.
     pub fn begin_resize(&mut self, path: NodePath, divider: usize) -> Result<(), Refusal> {
+        self.begin_gesture(Some((path, divider)))
+    }
+
+    /// Divider and scale drags share one undo boundary and the same rollback on file limits.
+    fn begin_gesture(&mut self, split: Option<(NodePath, usize)>) -> Result<(), Refusal> {
         self.end_resize()?;
         self.finish_rename();
         self.gesture = Some(Gesture {
-            path,
-            divider,
+            split,
             press: self.journal.current.clone(),
             view: self.view.clone(),
             redo: None,
@@ -375,26 +398,51 @@ impl Draft {
         to: f32,
         area: Area,
     ) -> Result<Landing, Refusal> {
-        if self
-            .gesture
-            .as_ref()
-            .is_none_or(|g| g.path != path || g.divider != divider)
-        {
+        if self.gesture.as_ref().is_none_or(|g| {
+            g.split
+                .as_ref()
+                .is_none_or(|(p, d)| p != &path || *d != divider)
+        }) {
             self.begin_resize(path.clone(), divider)?;
         }
         let op = EditOp::Resize { path, divider, to };
-        let result = self.simulate(&op, area, Some(&mut |_| None));
+        self.sample_gesture(&op, area)
+    }
+
+    /// Preview each accepted tick while keeping just the delta back to the press.
+    /// The caller ends the gesture with the same release as a divider.
+    pub fn continue_scale(&mut self, percent: u16, area: Area) -> Result<(), Refusal> {
+        let current = self.look();
+        if current.scale().is_none() || !super::scale::valid(percent) {
+            return Err(Refusal::Invalid);
+        }
+        if current.scale() == Some(percent) {
+            return Ok(());
+        }
+        if self.gesture.as_ref().is_none_or(|g| g.split.is_some()) {
+            self.begin_gesture(None)?;
+        }
+        let op = EditOp::Look(LookSection::new(current.theme(), Some(percent)));
+        self.sample_gesture(&op, area).map(|_| ())
+    }
+
+    /// Returning to the original value removes this entire step, even at the history bound.
+    fn sample_gesture(&mut self, op: &EditOp, area: Area) -> Result<Landing, Refusal> {
+        let result = self.simulate(op, area, Some(&mut |_| None));
         let g = self.gesture.as_mut().ok_or(Refusal::Invalid)?;
         let j = &mut self.journal;
         if matches!(result, Err(Refusal::SamePlace | Refusal::SmallestSize)) && g.redo.is_some() {
             g.restore(j, &mut self.view);
             return Ok(Landing {
                 name: String::new(),
-                rect: Layout {
-                    area,
-                    held: &g.press.drawn,
-                }
-                .rect(&g.view.dock.center, &g.path)?,
+                rect: match &g.split {
+                    Some((path, _)) => Layout {
+                        area,
+                        held: &g.press.drawn,
+                    }
+                    .rect(&g.view.dock.center, path)?,
+                    None => [0., 0., area.size[0], area.size[1]],
+                },
                 tab: None,
             });
         }
@@ -424,7 +472,7 @@ impl Draft {
         let commit = issue.is_some();
         let resize = matches!(op, EditOp::Resize { .. });
         let (base, before) = match &self.gesture {
-            Some(g) if resize && commit => (&g.press, &g.view),
+            Some(g) if commit && (resize || matches!(op, EditOp::Look(_))) => (&g.press, &g.view),
             _ => (&j.current, &self.view),
         };
         let mut view = before.clone();
@@ -438,7 +486,15 @@ impl Draft {
                 base.sections
                     .iter()
                     .filter(|(k, _)| {
-                        [dock, entries, "blocks", "chart_tabs", "chart_view"].contains(&k.as_str())
+                        [
+                            dock,
+                            entries,
+                            "blocks",
+                            "chart_tabs",
+                            "chart_view",
+                            LookSection::key(mode),
+                        ]
+                        .contains(&k.as_str())
                     })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect()
@@ -516,6 +572,18 @@ impl Draft {
                 lengths = Some((path.clone(), sizes));
                 None
             }
+            EditOp::Look(look) => {
+                if *look == LookSection::from_sections(mode, &base.sections) {
+                    return Err(Refusal::SamePlace);
+                }
+                let key = LookSection::key(mode);
+                if *look == LookSection::default() && !self.start().contains_key(key) {
+                    frame.sections.remove(key);
+                } else {
+                    frame.sections.insert(key.into(), serde_json::json!(look));
+                }
+                None
+            }
             EditOp::Replace(reset) => {
                 frame.sections.clone_from(reset);
                 frame.identity = Default::default();
@@ -523,7 +591,8 @@ impl Draft {
             }
         };
         let reset = matches!(op, EditOp::Replace(_));
-        if !reset {
+        let sections_only = reset || matches!(op, EditOp::Look(_));
+        if !sections_only {
             if view.dock != before.dock {
                 fold::encode_sides(&base.sections, before, &mut view.dock.center, layout, op);
             }
@@ -542,7 +611,7 @@ impl Draft {
                 view::select(&mut frame.sections, &view.dock.center, name);
             }
         }
-        let validation = if commit && !resize {
+        let validation = if commit && !resize && self.gesture.is_none() {
             j.check(&frame.sections)
         } else {
             view::validate_changes(mode, &base.sections, &frame.sections)
@@ -554,7 +623,7 @@ impl Draft {
         if !resize
             && saved.same_content(before)
             && (!reset || base.identity.name.is_none())
-            && (!reset || view::same_other(mode, &base.sections, &frame.sections))
+            && (!sections_only || view::same_other(mode, &base.sections, &frame.sections))
             && (saved == *before || !matches!(op, EditOp::SetBlock { .. } | EditOp::Replace(_)))
         {
             return Err(Refusal::SamePlace);
@@ -620,7 +689,28 @@ impl Draft {
         })
     }
 
-    /// Retarget both neighbouring deltas so they still lead to the same admitted edits.
+    /// A smaller monitor can invalidate a previously admitted zoom, including a restored
+    /// history entry. Fit only that entry so Undo and Redo remain user operations.
+    pub fn fit_scale(&mut self, limit: u16) -> Result<(), Refusal> {
+        if !super::scale::valid(limit) {
+            return Err(Refusal::Invalid);
+        }
+        if self.look().scale().is_none_or(|s| s <= limit) {
+            return Ok(());
+        }
+        self.end_resize()?;
+        let key = LookSection::key(self.preset().mode);
+        let fitted = LookSection::new(self.look().theme(), Some(limit));
+        if !self.revise_current(|sections, _| {
+            sections.insert(key.into(), serde_json::json!(fitted));
+            true
+        }) {
+            return Err(Refusal::Limit);
+        }
+        Ok(())
+    }
+
+    /// Restrict navigation to the visible tree and finish any active resize first.
     fn navigate(
         &mut self,
         name: &str,
@@ -632,6 +722,11 @@ impl Draft {
         {
             return false;
         }
+        self.revise_current(select)
+    }
+
+    /// Retarget both neighbouring deltas so they still lead to the same admitted edits.
+    fn revise_current(&mut self, select: impl FnOnce(&mut Sections, &EditView) -> bool) -> bool {
         let j = &mut self.journal;
         let mut frame = j.current.clone();
         let changed = select(&mut frame.sections, &self.view);

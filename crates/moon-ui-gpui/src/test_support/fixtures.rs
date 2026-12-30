@@ -469,36 +469,51 @@ pub(crate) fn backend(
     chart_specs: Vec<crate::persistence::chart_persist::ChartTabSpec>,
     cx: &mut gpui::App,
 ) -> gpui::Entity<crate::Backend> {
-    backend_over(AppConfig::headless(Vec::new()), chart_specs, cx)
+    backend_over(
+        AppConfig::headless(Vec::new()),
+        chart_specs,
+        Default::default(),
+        cx,
+    )
 }
 
 /// The same over live sessions of `cores` synthetic cores, which open no connection. Nothing drains
 /// their feed, so none of them names an exchange or a price.
 pub(crate) fn backend_with_cores(cores: usize, cx: &mut gpui::App) -> gpui::Entity<crate::Backend> {
-    synthetic_backend(app_config(cores), cx)
+    backend_with_presets(cores, Default::default(), cx)
+}
+
+/// Hand the loaded journal to the production constructor before the first window can open.
+pub(crate) fn backend_with_presets(
+    cores: usize,
+    presets: moon_core::config::presets::PresetState,
+    cx: &mut gpui::App,
+) -> gpui::Entity<crate::Backend> {
+    backend_over(app_config(cores), Vec::new(), presets, cx)
 }
 
 /// Install fixture names before constructing sessions, with connections always disabled.
 pub(crate) fn synthetic_backend(
-    mut cfg: AppConfig,
+    cfg: AppConfig,
     cx: &mut gpui::App,
 ) -> gpui::Entity<crate::Backend> {
-    for server in &mut cfg.servers {
-        server.synthetic = true;
-    }
-    backend_over(cfg, Vec::new(), cx)
+    backend_over(cfg, Vec::new(), Default::default(), cx)
 }
 
-/// Build the state over one configuration.
+/// Start only synthetic sessions, including when a fixture supplies a saved preset journal.
 fn backend_over(
-    cfg: AppConfig,
+    mut cfg: AppConfig,
     chart_specs: Vec<crate::persistence::chart_persist::ChartTabSpec>,
+    presets: moon_core::config::presets::PresetState,
     cx: &mut gpui::App,
 ) -> gpui::Entity<crate::Backend> {
     assert!(
         moon_core::config::paths::has_data_dir_override(),
         "the state must not open the databases of an installed terminal"
     );
+    for server in &mut cfg.servers {
+        server.synthetic = true;
+    }
     let parts = crate::startup::boot::BackendParts {
         cfg,
         layout: Default::default(),
@@ -511,7 +526,7 @@ fn backend_over(
         valuation: None,
         crowd_live: false,
         detects_view: Default::default(),
-        presets: Default::default(),
+        presets,
         presets_dirty: false,
         presets_writable: false,
         dock_states: Default::default(),

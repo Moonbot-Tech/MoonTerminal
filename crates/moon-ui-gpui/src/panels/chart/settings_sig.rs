@@ -39,6 +39,8 @@ pub(super) const DEBUG_HISTORY_FILL_SPAN_MS: i64 = 3_600_000;
 /// Effective settings that wake a chart when its appearance changes.
 #[derive(Clone)]
 pub(super) struct ChartSettingsSig {
+    /// Only workspace choices belong here. The app already refreshes windows on common zoom changes.
+    pub(super) presentation: crate::design::window_look::Look,
     pub(super) theme: ChartTheme,
     pub(super) orders: OrdersStyleSet,
     pub(super) follow: bool,
@@ -79,6 +81,13 @@ impl PartialEq for ChartSettingsSig {
     /// time, so the deep compare still runs there. It fires where the same signature is compared
     /// against itself, which is what a re-render that rebuilt nothing does.
     fn eq(&self, other: &Self) -> bool {
+        self.presentation == other.presentation && self.same_chart_settings(other)
+    }
+}
+
+impl ChartSettingsSig {
+    /// The pre-existing chart signature, independent of window-only geometry and chrome.
+    fn same_chart_settings(&self, other: &Self) -> bool {
         self.theme == other.theme
             && self.orders == other.orders
             && self.follow == other.follow
@@ -96,23 +105,32 @@ impl PartialEq for ChartSettingsSig {
 ///
 /// Args:
 ///     backend: Shared backend holding the theme, order styles and the global default.
+///     group: Owning workspace, absent for independent tools.
 ///     graphics: The panel's per-tab override, or `None` when it follows the global default.
 ///
 /// Returns:
 ///     The signature to compare against the panel's stored one.
 pub(super) fn chart_settings_sig(
     backend: &Backend,
+    group: Option<&str>,
     graphics: Option<moon_core::config::ChartGraphicsCfg>,
     candles: Option<moon_core::market::CandleViewCfg>,
     labels: Option<moon_core::config::ChartLabelsCfg>,
     kind: moon_core::config::ChartTabKind,
 ) -> ChartSettingsSig {
-    let effective = backend.preview.as_ref().unwrap_or(&backend.config);
+    #[cfg(test)]
+    tests::BUILDS.with(|count| count.set(count.get() + 1));
+    let effective = backend.chart_appearance(group);
     ChartSettingsSig {
+        presentation: effective.look,
         theme: effective.chart_theme().clone(),
-        orders: effective.orders.clone(),
+        orders: effective.orders().clone(),
         follow: backend.follow,
-        live_scope: effective.live_scope,
+        live_scope: backend
+            .preview
+            .as_ref()
+            .unwrap_or(&backend.config)
+            .live_scope,
         live_resume_gen: backend.live_resume_gen(),
         // From `layout`, not from the previewed config: layout.toml has no Settings-window draft.
         // NORMALIZED, because this value is COMPARED: a hand-edited `nan` never equals itself and
@@ -134,25 +152,48 @@ pub(super) fn chart_settings_sig(
 }
 
 impl ChartPanel {
-    /// Apply changed settings immediately so hidden charts keep history and trace queries current.
+    /// Stamp the same owner and per-tab settings after a local edit or an external update.
+    pub(super) fn chart_settings_sig(&self, backend: &Backend) -> ChartSettingsSig {
+        chart_settings_sig(
+            backend,
+            self.workspace_group.as_deref(),
+            self.chart_graphics,
+            self.candle_view,
+            self.chart_labels.clone(),
+            self.default_kind,
+        )
+    }
+
+    /// Apply changed settings even while hidden. Return whether this already checked history
+    /// membership so a workspace revision that also changes the signature checks it only once.
     pub(super) fn apply_settings_signature(
         &mut self,
         signature: ChartSettingsSig,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if signature != self.settings_sig {
+            // Equality short-circuited on a changed look. Only that case still needs a
+            // comparison of the chart settings to tell a repaint from a history change.
+            let refresh_data = signature.presentation == self.settings_sig.presentation
+                || !signature.same_chart_settings(&self.settings_sig);
             self.settings_sig = signature;
             self.view_dirty = true;
-            self.requery_trade_history_on_trade_kinds(cx);
-            self.requery_trade_history_on_core_scope(cx);
-            self.request_trace_lines(true, cx);
-            self.sync_trace_lines(true, cx);
-            self.sync_chart_text(cx);
+            if refresh_data {
+                self.requery_trade_history_on_trade_kinds(cx);
+                self.requery_trade_history_on_core_scope(cx);
+                self.request_trace_lines(true, cx);
+                self.sync_trace_lines(true, cx);
+                self.sync_chart_text(cx);
+            }
             crate::diag::bump(&crate::diag::CHART_OBS_NOTIFY);
             cx.notify();
+            return refresh_data;
         }
+        false
     }
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::BUILDS;

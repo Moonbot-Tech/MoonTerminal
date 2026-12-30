@@ -16,12 +16,8 @@ impl ChartPanel {
         core: CoreId,
         market: &str,
     ) -> Option<(Bounds<Pixels>, f32, moon_chart::price_level::PriceRows)> {
-        let (slot, _, _) = self.shot_geometry()?;
-        Some((
-            slot,
-            self.chart.slot_scale_factor(),
-            self.chart.book_axis(core, market)?,
-        ))
+        let (slot, scale, _) = self.shot_geometry()?;
+        Some((slot, scale, self.chart.book_axis(core, market)?))
     }
 
     /// Returns the number of open chart panes for the tab's count badge.
@@ -104,7 +100,9 @@ impl ChartPanel {
         if !self.scene_visible {
             return None;
         }
-        self.chart.slot_geometry()
+        // The slot origin is in GPUI content pixels. The chart's own DPI excludes UI zoom.
+        let (bounds, _, size) = self.chart.slot_geometry()?;
+        Some((bounds, self.chart.slot_scale_factor(), size))
     }
 
     /// Everything the shot's burnt-in header states, snapshotted in ONE read.
@@ -129,11 +127,7 @@ impl ChartPanel {
     ///     The header's inputs. Absent figures stay absent — a market whose history has not
     ///     answered is reported as unknown, never as zero.
     pub(crate) fn shot_inputs(&self, backend: &Backend) -> shot::ShotInputs {
-        let theme = backend
-            .preview
-            .as_ref()
-            .unwrap_or(&backend.config)
-            .chart_theme();
+        let theme = self.chart.theme();
         let target = self.active_target();
         let venue = target
             .as_ref()

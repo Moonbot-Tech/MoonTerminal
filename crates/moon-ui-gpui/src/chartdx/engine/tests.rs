@@ -3,6 +3,51 @@
 use super::ChartEngine;
 use moon_core::config::{ChartTheme, LiveScope};
 
+impl ChartEngine {
+    /// Read a live, non-held pulse independently of the stack's colour cache.
+    pub(crate) fn transient_arrival(&self) -> Option<(std::time::Instant, [f32; 4])> {
+        let state = self.state.borrow();
+        (!state.arrival_hold).then_some((state.arrival_pulse?, state.arrival_pulse_color))
+    }
+
+    /// Read the persistent stroke the overlay will paint, including its original pulse time.
+    pub(crate) fn held_arrival(&self) -> Option<(std::time::Instant, [f32; 4])> {
+        let state = self.state.borrow();
+        state
+            .arrival_hold
+            .then_some((state.arrival_pulse?, state.arrival_pulse_color))
+    }
+
+    /// Return the first pane's retained instances after the real userdata pass has handed
+    /// them to the GPU layers. Pointer tests must not build a parallel picture.
+    pub(crate) fn drawn_primitives(
+        &self,
+    ) -> (
+        Vec<moon_chart::layers::SegInstance>,
+        Vec<moon_chart::layers::MarkerInstance>,
+    ) {
+        let state = self.state.borrow();
+        let scratch = &state.panes.first().expect("prepared pane").ud_scratch;
+        (scratch.segs.clone(), scratch.markers.clone())
+    }
+
+    /// Inspect the inputs actually retained by the shared GPU frame and order passes.
+    pub(crate) fn drawn_styles(
+        &self,
+    ) -> (
+        ChartTheme,
+        moon_core::config::OrdersStyle,
+        moon_ui::MoonPalette,
+    ) {
+        let data = self.data.borrow();
+        (
+            data.theme.clone(),
+            data.orders.clone(),
+            self.state.borrow().ui_palette,
+        )
+    }
+}
+
 /// Resuming Live must preserve a manually chosen time scale at both narrow and wide plot widths.
 #[test]
 fn pause_and_live_preserve_time_zoom_through_the_next_prepare() {

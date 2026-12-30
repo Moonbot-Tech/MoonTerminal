@@ -101,7 +101,7 @@ struct Host(bool);
 
 impl Render for Host {
     /// Green identifies GPUI text independently of the yellow canvas text.
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .relative()
             .size_full()
@@ -115,7 +115,7 @@ impl Render for Host {
                     .text_color(rgb(0x00ff00))
                     .child("GPUI"),
             )
-            .children(self.0.then(|| frame::stamp(ARMED)))
+            .children(self.0.then(|| frame::stamp(ARMED, window.scale_factor())))
     }
 }
 

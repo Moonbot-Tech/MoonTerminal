@@ -7,6 +7,9 @@ thread_local! {
     /// Counts are local to the fixture's dedicated visual thread.
     pub(super) static DECODE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Palette actually handed to each editor surface, in strip and pane order.
+    pub(super) static CHROME: std::cell::Cell<[Option<moon_ui::MoonPalette>; 2]> =
+        const { std::cell::Cell::new([None; 2]) };
     pub(super) static CHART_VIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// GPUI can settle another frame before a test reads the final debug bounds.
     pub(super) static FIRST_ART: std::cell::OnceCell<f32> = const { std::cell::OnceCell::new() };

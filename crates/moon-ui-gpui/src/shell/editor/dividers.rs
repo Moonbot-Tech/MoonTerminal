@@ -89,6 +89,7 @@ pub(super) enum Resize {
         preferred: f32,
         viewport: f32,
         auto: bool,
+        ratio: f32,
     },
 }
 
@@ -134,6 +135,7 @@ impl Resize {
             preferred: state.pane.width,
             viewport: window.viewport_size().width.as_f32(),
             auto: state.editor.read(cx).mode == PresetMode::Auto,
+            ratio: super::scene::chrome_ratio(window, cx),
         }
     }
 
@@ -172,13 +174,15 @@ impl Resize {
                 width,
                 viewport,
                 auto,
+                ratio,
                 ..
             } => {
                 state.pane.width = pane::fitted(
-                    (*width + *origin - pos.x.as_f32()).round(),
+                    ((*width + *origin - pos.x.as_f32()) / *ratio).round(),
                     *viewport,
                     *auto,
-                );
+                    *ratio,
+                ) / *ratio;
             }
         }
     }
@@ -206,9 +210,12 @@ impl Resize {
                 }
             }
             Self::Pane {
-                width, preferred, ..
+                width,
+                preferred,
+                ratio,
+                ..
             } => {
-                if commit && (width - state.pane.width).abs() > 0.5 {
+                if commit && (width / ratio - state.pane.width).abs() > 0.5 {
                     state.pane.store(&state.editor.read(cx).backend.clone(), cx);
                 } else {
                     state.pane.width = preferred;

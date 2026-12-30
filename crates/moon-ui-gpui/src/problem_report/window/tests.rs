@@ -332,6 +332,56 @@ fn automatic_window_waits_for_a_complete_draft(cx: &mut TestAppContext) {
     }
 }
 
+/// A report is an application tool. Only the space left for its launch button follows
+/// the preset, otherwise a small workspace zoom clips the full-size report controls.
+#[test]
+fn report_size_follows_the_application_and_clears_the_owner() {
+    use crate::{startup::moon_theme_config_for_presentation as theme, test_support::fixtures};
+    use gpui::VisualTestContext;
+    use moon_core::config::UiThemeMode;
+    use moon_ui::{MoonPalette, MoonTheme};
+    use std::{cell::RefCell, rc::Rc};
+
+    fixtures::on_visual_stack(|| {
+        let _en = crate::test_locale::force("en");
+        for zoom in [0.5, 2.] {
+            let mut app = fixtures::visual_app();
+            app.update(moon_ui::init);
+            app.update(|cx| MoonTheme::install_config(theme(UiThemeMode::Light, 1.), cx));
+            let owner = app.open_window(size(px(1200.), px(720.)), |w, cx| {
+                MoonTheme::set_window_config(w, Some(theme(UiThemeMode::Obsidian, zoom)), cx);
+                gpui::Empty
+            });
+            let mut view = VisualTestContext::from_window(owner.into(), &app);
+            let (commands, _requests) = mpsc::channel();
+            let (_worker, updates) = model::updates();
+            let draft = Draft::new(1, None, false, Work { commands, updates });
+            let bottom = view.update(|w, cx| {
+                assert_eq!(w.content_zoom(), zoom);
+                assert_eq!(MoonPalette::active(cx), MoonPalette::OBSIDIAN);
+                cx.set_global(Slot {
+                    session: Some(Rc::new(RefCell::new(super::State::new(draft)))),
+                    ..Default::default()
+                });
+                show_report(false, w, cx);
+                w.bounds().bottom()
+            });
+            app.run_until_parked();
+            let handle = app.update(|cx| cx.global::<Slot>().handle.expect("report window"));
+            let mut report = VisualTestContext::from_window(handle, &app);
+            report.simulate_frame();
+            report.update(|w, cx| {
+                assert_eq!(MoonPalette::active(cx), MoonPalette::LIGHT);
+                assert_eq!(w.content_zoom(), 1.);
+                assert_eq!(w.viewport_size().width, px(620.));
+                assert_eq!(w.bounds().bottom(), bottom - px(24. * zoom + 8.));
+                w.remove_window();
+            });
+            app.quit();
+        }
+    });
+}
+
 /// A high zoom must not put the bottom action below the status bar on a secondary display.
 #[test]
 fn placement_reserves_the_entry() {
@@ -340,15 +390,18 @@ fn placement_reserves_the_entry() {
             origin: point(px(-1094.), px(10.)),
             size: size(px(1094.), px(606.)),
         };
-        let rect = place(work, work, false, zoom, 700.);
-        let short = place(work, work, false, zoom, 350.);
+        let rect = place(work, work, false, zoom, zoom, 700.);
+        let short = place(work, work, false, zoom, zoom, 350.);
         assert_eq!(rect.bottom(), short.bottom());
         assert!(short.size.height <= px(350. * zoom));
         assert!(rect.left() >= work.left() && rect.top() >= work.top() + px(6.));
         assert!(
             rect.right() <= work.right() && rect.bottom() <= work.bottom() - px(24. * zoom + 8.)
         );
-        assert_eq!(place(work, work, true, zoom, 700.).center(), work.center());
+        assert_eq!(
+            place(work, work, true, zoom, zoom, 700.).center(),
+            work.center()
+        );
     }
 }
 
@@ -449,7 +502,7 @@ fn short_callers_use_free_monitor_height() {
         size: size(px(320.), px(220.)),
     };
     for zoom in [1., 2.] {
-        let placed = place(work, caller, false, zoom, 700.);
+        let placed = place(work, caller, false, zoom, zoom, 700.);
         assert!(placed.size.height >= px(220. * zoom));
         assert!(placed.top() >= work.top() && placed.bottom() <= work.bottom());
     }

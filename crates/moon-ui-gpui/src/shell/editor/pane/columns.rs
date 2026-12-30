@@ -108,8 +108,8 @@ pub(super) enum Label {
 }
 
 impl Label {
-    /// Keep a full hover label for clipped names and explain the last-column guard.
-    fn render(self, i: usize, locked: bool, p: moon_ui::MoonPalette) -> (String, Div) {
+    /// Keep the venue and account in the inspector's scale and preserve their full hover label.
+    fn render(self, i: usize, locked: bool, p: moon_ui::MoonPalette, cx: &App) -> (String, Div) {
         match self {
             Self::Column(name) => {
                 let tip = if locked {
@@ -133,7 +133,7 @@ impl Label {
                 format!("{title} · {core}"),
                 h_flex()
                     .w_full()
-                    .gap(px(6.))
+                    .gap(design::ui_px(cx, 6.))
                     .child(covers::covered_if(
                         private,
                         div()
@@ -233,6 +233,7 @@ pub(in crate::shell::editor) struct Reorder {
     scroll: ScrollHandle,
     top: Pixels,
     pointer: Pixels,
+    pitch: f32,
     from: usize,
     len: usize,
 }
@@ -246,7 +247,7 @@ impl Reorder {
     /// The highlight and release both use the current content offset, including a stationary drag.
     fn target(&self) -> usize {
         let y = self.pointer - self.top - self.scroll.offset().y;
-        ((y.as_f32() / ROW) as usize).min(self.len.saturating_sub(1))
+        ((y.as_f32() / self.pitch) as usize).min(self.len.saturating_sub(1))
     }
 
     /// A cancelled drag and a press without displacement add no history.
@@ -280,11 +281,12 @@ fn list(form: &mut Form<'_>, title: String, rows: Rows, names: Vec<Label>) {
     let p = form.p;
     let len = names.len();
     let rows = Rc::new(rows);
+    let pitch = design::ui_value(form.cx, ROW);
     form.add(
         div()
             .flex_none()
-            .mt(px(10.))
-            .mb(px(6.))
+            .mt(design::ui_px(form.cx, 10.))
+            .mb(design::ui_px(form.cx, 6.))
             .text_color(rgb(p.text_muted))
             .child(title),
     );
@@ -299,7 +301,7 @@ fn list(form: &mut Form<'_>, title: String, rows: Rows, names: Vec<Label>) {
     let scroll = form.screen.read(form.cx).pane.form.clone();
     for (i, label) in names.into_iter().enumerate() {
         let (on, locked) = rows.state(i);
-        let (tooltip, caption) = label.render(i, locked, p);
+        let (tooltip, caption) = label.render(i, locked, p, form.cx);
         let state = form.screen.read(form.cx);
         let selected = matches!(&state.gesture,Some(Gesture::Reorder(r)) if r.target() == i);
         let disabled = locked || form.editor.saving;
@@ -319,7 +321,7 @@ fn list(form: &mut Form<'_>, title: String, rows: Rows, names: Vec<Label>) {
         let top = origin.clone();
         let grip = h_flex()
             .id(("editor-grip", i))
-            .w(px(25.))
+            .w(design::ui_px(form.cx, 25.))
             .h_full()
             .justify_center()
             .items_center()
@@ -339,6 +341,7 @@ fn list(form: &mut Form<'_>, title: String, rows: Rows, names: Vec<Label>) {
                             scroll: s.pane.form.clone(),
                             top: top.get(),
                             pointer: ev.position.y,
+                            pitch,
                             from: i,
                             len,
                         }));
@@ -350,11 +353,11 @@ fn list(form: &mut Form<'_>, title: String, rows: Rows, names: Vec<Label>) {
         form.add(
             h_flex()
                 .w_full()
-                .h(px(ROW))
+                .h(px(pitch))
                 .items_center()
                 .flex_none()
-                .gap(px(7.))
-                .rounded(px(4.))
+                .gap(design::ui_px(form.cx, 7.))
+                .rounded(design::ui_px(form.cx, 4.))
                 .debug_selector(|| format!("editor-row-{i}"))
                 .when(i == 0, |row| {
                     let origin = origin.clone();

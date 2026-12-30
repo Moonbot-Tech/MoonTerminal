@@ -3,6 +3,34 @@
 use super::resizing;
 use gpui::{Edges, point, px, size};
 
+/// Source contract for the gate and the two appearance files only. GPUI boxes each
+/// registration on every paint, so the hold must reuse the gate's existing listeners.
+#[test]
+fn workspace_appearance_listener_source_contract() {
+    let gate = include_str!("../pointer.rs");
+    for source in [
+        include_str!("../../../../design/window_look.rs"),
+        include_str!("../../../../design/window_look/press.rs"),
+    ] {
+        assert!(!source.contains("on_mouse_event") && !source.contains("window_mouse_hook"));
+    }
+    assert_eq!(
+        gate.matches(".on_mouse_event::<").count(),
+        4,
+        "generic hook plus down, move and exit"
+    );
+    assert_eq!(
+        gate.matches("listen::<").count(),
+        5,
+        "the five shielded events"
+    );
+    assert_eq!(
+        gate.matches("window_mouse_hook(").count(),
+        1,
+        "one mouse-up"
+    );
+}
+
 /// Test corners, edges, the first client pixel and a tiled side independently.
 #[test]
 fn edges_free_inside_the_actual_frame_only() {

@@ -20,6 +20,8 @@ use crate::persistence::chart_persist::StackOrientation;
 use crate::shell::Shell;
 use crate::test_support::fixtures;
 
+mod window_look;
+
 /// The chart Main holds while another tab covers it.
 const MAIN: (CoreId, &str) = (1, "XDELTAUSDT");
 const FIRST: (CoreId, &str) = (2, "XALPHAUSDT");

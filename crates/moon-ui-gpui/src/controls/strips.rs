@@ -117,16 +117,36 @@ fn wheel_step_dir(modifiers: Modifiers, delta: ScrollDelta) -> Option<bool> {
     Some(dy > 0.0)
 }
 
+/// Keep the previous window of F1–F6 cells until a slot outside it needs to be seen.
+/// Reveal the input last so it stays mounted when both targets cannot fit together.
+pub(super) fn size_slots(
+    first: usize,
+    count: usize,
+    selected: usize,
+    editing: Option<usize>,
+) -> std::ops::Range<usize> {
+    let count = count.min(6);
+    if count == 0 {
+        return 0..0;
+    }
+    let reveal = |start: usize, slot: usize| {
+        let slot = slot.min(5);
+        start.clamp((slot + 1).saturating_sub(count), slot.min(6 - count))
+    };
+    let start = reveal(first, selected);
+    let start = editing.map_or(start, |slot| reveal(start, slot));
+    start..start + count
+}
+
 /// Preset items fitted by MoonUI before the toolbar computes its row budget.
 ///
 /// Rendering and budgeting consume the same resolved items, so Terminal does not mirror segment
-/// padding, gaps, selected text weight, truncation, or pixel rounding. Only the first `count` are
-/// drawn and budgeted: Lite shows the first N buttons of a strip (`chrome::lite::LiteView`), Full
-/// shows all six.
+/// padding, gaps, selected text weight, truncation, or pixel rounding. The size strip keeps
+/// the same addresses while the selected amount and inline editor remain visible.
 pub(super) struct FittedCells {
     items: [MoonSegmentItem; 6],
-    /// How many leading cells the strip draws, `0..=6`.
-    count: usize,
+    /// One mapping for measurement, rendering, tooltips and input. Slot numbers never change.
+    slots: std::ops::Range<usize>,
     /// Density the items were fitted at. The control must use the same one.
     density: MoonSegmentDensity,
 }
@@ -170,7 +190,7 @@ impl FittedCells {
                     .density(density)
                     .fit_width(cx, MIN_CELL_W, MAX_CELL_W)
             }),
-            count: count.min(6),
+            slots: 0..count.min(6),
             density,
         }
     }
@@ -187,17 +207,49 @@ impl FittedCells {
     pub(super) fn with_count(&self, count: usize) -> Self {
         Self {
             items: self.items.clone(),
-            count: count.min(self.count),
+            slots: 0..count.min(self.count()),
             density: self.density,
         }
     }
 
-    /// How many leading cells are drawn.
+    /// Select the visible cells after this contraction has set their count.
+    pub(super) fn for_size(
+        mut self,
+        first: usize,
+        selected: usize,
+        editing: Option<usize>,
+    ) -> Self {
+        self.slots = size_slots(first, self.count(), selected, editing);
+        self
+    }
+
+    /// An empty row has no new address to remember.
+    pub(super) fn first_slot(&self) -> Option<usize> {
+        self.slots.clone().next()
+    }
+
+    /// Both the caption and its F-key tooltip name the real slot, even in a one-cell strip.
+    pub(super) fn size_items(
+        &self,
+        sel: usize,
+        interactive: bool,
+    ) -> impl Iterator<Item = MoonSegmentItem> + '_ {
+        let unit = super::toolbar::SIZE_UNIT;
+        self.slots.clone().map(move |index| {
+            self.items[index]
+                .clone()
+                .selected(sel == index)
+                .disabled(!interactive)
+                .tooltip(t!("toolbar.size_hint", n = index + 1, unit = unit).to_string())
+        })
+    }
+
+    /// How many cells are drawn.
     ///
     /// Returns:
-    ///     The drawn prefix length, `0..=6`.
+    ///     The drawn range length, `0..=6`.
     pub(super) fn count(&self) -> usize {
-        self.count
+        self.slots.len()
     }
 
     /// Return the exact total width consumed by the drawn cells.
@@ -205,7 +257,7 @@ impl FittedCells {
     /// Returns:
     ///     Combined fitted width in rendered pixels.
     pub(super) fn total_width(&self) -> f32 {
-        self.items[..self.count]
+        self.items[self.slots.clone()]
             .iter()
             .map(MoonSegmentItem::resolved_width)
             .sum()
@@ -279,22 +331,20 @@ pub(super) fn size_strip(
     shell: Entity<Shell>,
 ) -> impl IntoElement {
     let interactive = target.is_some();
-    let unit = super::toolbar::SIZE_UNIT;
-    let items = (0..cells.count).map(|index| {
-        cells.items[index]
-            .clone()
-            .selected(sel == index)
-            .disabled(!interactive)
-            .tooltip(t!("toolbar.size_hint", n = index + 1, unit = unit).to_string())
-    });
+    let items = cells.size_items(sel, interactive);
 
     let click_backend = backend.clone();
     let click_target = target.clone();
+    let click_slots = cells.slots.clone();
+    let wheel_slots = cells.slots.clone();
     let mut segment = MoonSegmentedControl::new("toolbar-size-presets")
         .accent(MoonAccent::Amber)
         .density(cells.density)
         .items(items)
-        .on_click(move |index, event, window, app| {
+        .on_click(move |cell, event, window, app| {
+            let Some(index) = click_slots.clone().nth(cell) else {
+                return;
+            };
             let Some(group) = preset_group(click_target.as_ref(), click_backend.read(app), false)
             else {
                 return;
@@ -310,7 +360,10 @@ pub(super) fn size_strip(
                 }
             }
         })
-        .on_scroll(move |index, event, _, app| {
+        .on_scroll(move |cell, event, _, app| {
+            let Some(index) = wheel_slots.clone().nth(cell) else {
+                return;
+            };
             let Some(up) = wheel_step_dir(event.modifiers, event.delta) else {
                 return;
             };
@@ -333,9 +386,10 @@ pub(super) fn size_strip(
             });
         });
 
-    if let Some(index) = edit_ix.filter(|index| *index < cells.count) {
+    if let Some(cell) = edit_ix.and_then(|index| cells.slots.clone().position(|slot| slot == index))
+    {
         segment = segment.replace_item(
-            index,
+            cell,
             MoonInput::new("toolbar-size-edit")
                 .state(input)
                 .size(design::INPUT_SIZE),
@@ -371,7 +425,7 @@ pub(super) fn sell_strip(
     shell: Entity<Shell>,
 ) -> impl IntoElement {
     let interactive = target.is_some();
-    let items = (0..cells.count).map(|index| {
+    let items = (0..cells.count()).map(|index| {
         let mut item = cells.items[index]
             .clone()
             .selected(sel_slot == Some(index + 1))
@@ -431,7 +485,7 @@ pub(super) fn sell_strip(
             });
         });
 
-    if let Some(index) = edit_ix.filter(|index| interactive && *index < cells.count) {
+    if let Some(index) = edit_ix.filter(|index| interactive && *index < cells.count()) {
         segment = segment.replace_item(
             index,
             crate::problem_report::covers::covered_input(
@@ -456,7 +510,7 @@ impl FittedCells {
 
     /// The drawn cells, in order.
     pub(super) fn drawn_items(&self) -> impl Iterator<Item = MoonSegmentItem> + '_ {
-        self.items[..self.count].iter().cloned()
+        self.items[self.slots.clone()].iter().cloned()
     }
 }
 

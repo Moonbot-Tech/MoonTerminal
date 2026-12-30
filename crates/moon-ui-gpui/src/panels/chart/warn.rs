@@ -229,11 +229,10 @@ pub(super) struct WarnState {
 impl ChartPanel {
     /// Schedule this chart's warning read when its server or warning revisions move, and restyle the
     /// cached clusters when only the theme changes. SQLite, sorting, and clustering stay off-thread.
-    pub(super) fn sync_warn_marks(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn sync_warn_marks(&mut self, amber: u32, cx: &mut Context<Self>) -> bool {
         let Some((core, _market)) = self.chart.active_target() else {
             return self.clear_warn(cx);
         };
-        let amber = MoonPalette::active(cx).amber;
         let (ip, rev, store_rev) = {
             let b = self.backend.read(cx);
             let ip = b
@@ -570,14 +569,12 @@ impl ChartPanel {
         let slot_h = slot.1 as f32 / sf;
         let card_w = f32::from(design::ui_px(cx, CARD_W));
         let left = (cursor_x / sf - card_w * 0.5).clamp(0.0, (slot_w - card_w).max(0.0));
-        let axis_h = if self.time_axis_visible {
-            moon_chart::TIME_AXIS_H
-        } else {
-            0.0
-        };
-        let bottom = axis_h
-            + moon_chart::news_marks::mark_center_offset(true) * 2.0
-            + f32::from(design::ui_px(cx, CARD_GAP));
+        let bottom = super::news::mark_card_bottom(
+            self.time_axis_visible,
+            self.last_ppp,
+            sf,
+            f32::from(design::ui_px(cx, CARD_GAP)),
+        );
         let max_h = (slot_h - bottom - CARD_TOP_INSET).max(CARD_MIN_H);
 
         let now_ms = now_unix_ms_i64();

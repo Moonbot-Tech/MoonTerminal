@@ -137,7 +137,7 @@ pub use lite::LiteCfg;
 pub use news_tags::NewsTagSettings;
 pub use orders::{LineStyle, OrdersStyle, OrdersStyleSet};
 pub use quiet::{QuietCfg, QuietWarnBypass};
-pub use schema::{TelegramConfig, UiThemeMode};
+pub use schema::{TelegramConfig, UiThemeMode, repair_ui_scale};
 pub use secrets::Secret;
 pub use servers::{
     ChartBucket, CoreSortMode, FeedFlags, LiveScope, MANUAL_STRAT_SLOTS, ManualStratState,
@@ -1078,7 +1078,12 @@ impl AppConfig {
     /// Chosen by the MODE through [`ChartColorSet::for_mode`], never by `is_light()`: a bool
     /// cannot name the `[obsidian]` table and would hand the Obsidian theme the dark one.
     pub fn chart_theme(&self) -> &ChartTheme {
-        self.theme.for_mode(self.ui_theme_mode)
+        self.chart_theme_for(self.ui_theme_mode)
+    }
+
+    /// Select the chart table for a workspace without changing the app's selected theme.
+    pub fn chart_theme_for(&self, mode: UiThemeMode) -> &ChartTheme {
+        self.theme.for_mode(mode)
     }
 
     /// Mutable counterpart of [`Self::chart_theme`]: the table the Appearance editors write.

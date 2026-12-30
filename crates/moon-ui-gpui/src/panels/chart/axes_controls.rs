@@ -95,13 +95,16 @@ impl ChartPanel {
         self.chart.pane_ticker()
     }
 
-    /// Starts the accent border flash for a chart that just arrived in a stack slot.
+    /// Starts a live chart's arrival border. Editor snapshots share the stack's saved
+    /// hold setting but have no arrival, even when the stack refreshes its colours.
     ///
     /// Deliberately takes no `cx` and issues no notify: the flash is drawn and paced by the chart's
     /// own pass. Repainting the owning stack instead would re-render every chart panel in the tab
     /// ten times a second, which is the cost this exists to avoid.
     pub fn set_arrival_pulse(&mut self, at: Option<std::time::Instant>, accent: u32, hold: bool) {
-        self.chart.set_arrival_pulse(at, accent, hold);
+        if !self.preview {
+            self.chart.set_arrival_pulse(at, accent, hold);
+        }
     }
 
     /// Supplies the comparison anchor's latest price for the large broom-mode delta below a peer's
@@ -203,16 +206,7 @@ impl ChartPanel {
             return;
         }
         self.default_kind = kind;
-        let settings_sig = {
-            let b = self.backend.read(cx);
-            chart_settings_sig(
-                b,
-                self.chart_graphics,
-                self.candle_view,
-                self.chart_labels.clone(),
-                kind,
-            )
-        };
+        let settings_sig = self.chart_settings_sig(self.backend.read(cx));
         if settings_sig == self.settings_sig {
             return;
         }

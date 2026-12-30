@@ -4,7 +4,13 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::{PRESET_FORMAT_VERSION, Preset, PresetName, Sections, codec};
+use super::sections::look::{LOOK_FORMAT, LookSection};
+use super::{Preset, PresetName, Sections, codec};
+
+/// Format three belongs to the local draft journal, never to portable definitions.
+pub(super) fn portable_version(version: u32) -> bool {
+    matches!(version, 1 | 2 | LOOK_FORMAT)
+}
 
 /// Bound the work and allocation of parsing an imported file.
 pub const MAX_PRESET_BYTES: usize = 1 << 20;
@@ -83,11 +89,16 @@ fn parse_envelope(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError>
     }
     let version: Version =
         serde_json::from_str(text).map_err(|e| PresetError::Malformed(e.to_string()))?;
-    if !(1..=PRESET_FORMAT_VERSION).contains(&version.format) {
+    if !portable_version(version.format) {
         return Err(PresetError::UnsupportedFormat(version.format));
     }
     let mut file: PresetFile =
         serde_json::from_str(text).map_err(|e| PresetError::Malformed(e.to_string()))?;
+    if file.format < LOOK_FORMAT {
+        file.preset
+            .sections
+            .retain(|key, _| !LookSection::is_key(key));
+    }
     let (PresetName::Text(name) | PresetName::Key(name)) = &file.preset.name;
     if name.chars().count() > 64 {
         return Err(PresetError::Malformed("name exceeds 64 characters".into()));
@@ -106,6 +117,9 @@ fn parse_envelope(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError>
                 key: key.clone(),
                 reason,
             })?;
+            if key == LookSection::key(file.preset.mode) {
+                section.sanitize(value);
+            }
         }
     }
     widened.sort_unstable();

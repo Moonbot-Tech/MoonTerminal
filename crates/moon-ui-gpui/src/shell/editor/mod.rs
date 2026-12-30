@@ -8,6 +8,7 @@ mod overlay;
 mod pane;
 mod preferences;
 pub(crate) mod preview;
+mod scale;
 mod scene;
 pub(crate) mod session;
 mod strip;
@@ -60,8 +61,11 @@ impl Screen {
             window,
             |this, _, event: &EditorEvent, window, cx| {
                 match event {
-                    EditorEvent::Selected => this.pane.selection_changed(),
+                    EditorEvent::Selected => this
+                        .pane
+                        .selection_changed(this.editor.read(cx).selected.is_some()),
                     EditorEvent::Changed => this.dirty = true,
+                    EditorEvent::ScaleRefused => this.select_page(true, window, cx),
                     EditorEvent::Closed => return,
                 }
                 this.strip.sync(&this.editor, window, cx);
@@ -71,7 +75,12 @@ impl Screen {
         .detach();
         cx.observe_in(&editor, window, |this, _, window, cx| {
             this.strip.sync(&this.editor, window, cx);
+            this.pane.sync_look(&this.editor, window, cx);
             cx.notify();
+        })
+        .detach();
+        cx.observe_global_in::<moon_ui::MoonTheme>(window, |this, window, cx| {
+            this.pane.sync_look(&this.editor, window, cx);
         })
         .detach();
         cx.subscribe_in(&editor, window, |this, _, event: &Shortcut, window, cx| {
@@ -104,11 +113,13 @@ impl Screen {
             },
         )
         .detach();
+        let mut pane = pane::Pane::new(width, window, cx);
+        pane.sync_look(&editor, window, cx);
         Self {
             shell,
             editor,
             strip,
-            pane: pane::Pane::new(width, window, cx),
+            pane,
             preferences: preferences::Preferences::default(),
             previews: None,
             dirty: true,
@@ -191,6 +202,8 @@ pub(crate) struct Editor {
     pub selected: Option<String>,
     /// The one line of trouble in the strip, gone with its cause.
     pub issue: Option<Issue>,
+    /// Scale admission and its local explanation are independent of save failures.
+    scale: scale::ScaleFit,
     pub saving: bool,
     /// Source name only. The copy field and its proposed name live in the strip.
     pub name: String,
@@ -200,6 +213,8 @@ pub(crate) struct Editor {
 pub(crate) enum EditorEvent {
     Changed,
     Selected,
+    /// Done found that even the minimum zoom would clip the fixed controls.
+    ScaleRefused,
     Closed,
 }
 

@@ -21,6 +21,8 @@ use crate::hotkeys::WARNED;
 use crate::panels::chart::BookOrderSent;
 use crate::test_support::fixtures::{self, in_own_data_dir};
 
+mod window_look;
+
 const GROUP: &str = "UNIT_01";
 /// The Main chart is on another core than the fixture's only book, which is core 2.
 const MAIN: (CoreId, &str) = (1, "MAIN-1");
@@ -166,8 +168,10 @@ impl Stand {
                             backend.clone(),
                             GROUP.into(),
                             "ExchangeBooks".into(),
-                            panel.clone().into(),
-                            None,
+                            |_, _| crate::panels::registry::DetachedContent {
+                                view: panel.clone().into(),
+                                widths_reset: None,
+                            },
                             window,
                             cx,
                         )

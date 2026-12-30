@@ -12,9 +12,7 @@ pub(super) fn panel(
 ) -> gpui::AnyView {
     let group = format!("GROUP_{suffix}");
     let name = "News";
-    let content = registry::find(name)
-        .unwrap()
-        .build_detached(&backend, &group, window, cx);
+    let panel = registry::find(name).expect("registered News panel");
     backend.update(cx, |b, _| {
         b.detached_panel_windows.insert(
             (group.clone(), name.into()),
@@ -23,11 +21,10 @@ pub(super) fn panel(
     });
     cx.new(|cx| {
         DetachedWindow::new(
-            backend,
-            group,
+            backend.clone(),
+            group.clone(),
             name.into(),
-            content.view,
-            content.widths_reset,
+            |window, cx| panel.build_detached(&backend, &group, window, cx),
             window,
             cx,
         )

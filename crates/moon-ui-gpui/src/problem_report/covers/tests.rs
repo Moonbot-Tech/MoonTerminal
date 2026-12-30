@@ -61,6 +61,39 @@ impl Render for Host {
     }
 }
 
+/// The native reader can return either painted frame. Neither the inventory theme nor
+/// the latest repaint supplies the colours of an earlier accepted stamp.
+#[test]
+fn each_stamp_keeps_the_palette_of_its_own_frame() {
+    use moon_core::config::UiThemeMode;
+    use moon_ui::{MoonTheme, MoonThemeConfig};
+    let mut app = TestAppContext::single();
+    let host = app.open_window(size(px(400.), px(200.)), |_, cx| Host(cx.new(|_| Row), 0.));
+    app.update_window(host.into(), |_, window, cx| {
+        MoonTheme::install_config(MoonThemeConfig::moon_light(), cx);
+        let request = arm(window, cx).unwrap();
+        let numbers = request.numbers.clone();
+        MoonTheme::install_config(MoonThemeConfig::moon_obsidian(), cx);
+        let _ = window.draw(cx);
+        let first = numbers.latest();
+        MoonTheme::install_config(MoonThemeConfig::moon_graphite(), cx);
+        let _ = window.draw(cx);
+        let second = numbers.latest();
+        assert_ne!(first, second);
+        assert_eq!(numbers.theme(first), Some(UiThemeMode::Obsidian));
+        assert_eq!(numbers.theme(second), Some(UiThemeMode::Graphite));
+        assert_eq!(numbers.theme(0), None);
+        let map = request.take_union(window, cx).unwrap();
+        assert_eq!(map.frames, [first, second]);
+        assert_eq!(
+            numbers.theme(first),
+            None,
+            "a retired guard cannot certify a replay"
+        );
+    })
+    .unwrap();
+}
+
 /// Missing refresh, using unclipped bounds or keeping only the latest draw all expose the row.
 #[test]
 fn refreshes_cached_rows_and_unions_their_visible_pixels() {

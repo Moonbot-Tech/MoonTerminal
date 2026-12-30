@@ -4,6 +4,22 @@ use super::*;
 use crate::panels::instance::PanelSubscription as _;
 
 impl ChartPanel {
+    /// The backend observers have no ambient host. Use one palette for both sets of GPU marks.
+    pub(super) fn sync_chart_marks(&mut self, cx: &mut Context<Self>) {
+        let palette = match &self.workspace_group {
+            Some(group) => self
+                .backend
+                .read(cx)
+                .appearance_at(Some(group), self.input_host)
+                .look
+                .palette(cx),
+            None => moon_ui::MoonPalette::active(cx),
+        };
+        self.sync_news_marks(palette, cx);
+        self.sync_warn_marks(palette.amber, cx);
+    }
+
+    /// Refresh the order and marker overlays after a backend notification.
     pub(super) fn sync_orders_from_backend_notify(&mut self, cx: &mut Context<Self>) -> bool {
         crate::diag::bump(&crate::diag::CHART_ORDER_SYNC);
         {
@@ -37,8 +53,7 @@ impl ChartPanel {
         // News arrives on the same observer; the signature gate makes the common case a no-op. Its
         // gems are own-pass and present themselves, so a news item never wakes the GPUI scene — an
         // open hover card catches up on the next repaint.
-        self.sync_news_marks(cx);
-        self.sync_warn_marks(cx);
+        self.sync_chart_marks(cx);
         // Auto figures ride the same observer: a key evaluation per row, a detector run only when
         // a key moved (a candle of the row's timeframe closed, a setting, the market).
         self.sync_auto_figures(cx);
@@ -181,9 +196,13 @@ impl ChartPanel {
         kind: moon_core::config::ChartTabKind,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut chart = ChartEngine::new(epoch, theme);
-        chart.set_market_source(Some(backend.read(cx).session.market_source()));
-        chart.set_figures_store(backend.read(cx).figures.clone());
+        let (mut chart, settings_sig) = Self::live_engine(
+            backend.read(cx),
+            workspace_group.as_deref(),
+            epoch,
+            theme,
+            kind,
+        );
         if let Some((core, market)) = &focus_open {
             chart.open(*core, market);
             backend.update(cx, |b, _| {
@@ -191,14 +210,6 @@ impl ChartPanel {
                 b.retain_chart_orderbook(*core, market);
             });
         }
-        // A fresh panel holds no override yet, so its effective values ARE its kind's defaults.
-        let settings_sig = {
-            let b = backend.read(cx);
-            if let Some(group) = &workspace_group {
-                chart.set_default_x_ppm(b.layout.chart_x_ppm_by_group.get(group).copied());
-            }
-            chart_settings_sig(b, None, None, None, kind)
-        };
         Self::from_chart(
             backend,
             workspace_group,
@@ -209,6 +220,30 @@ impl ChartPanel {
             None,
             cx,
         )
+    }
+
+    /// A stack can outlive a look or open a pane before its next notification. Check its
+    /// initial colours against the owner at the last handoff, before the first GPU frame.
+    fn live_engine(
+        backend: &Backend,
+        group: Option<&str>,
+        epoch: f64,
+        seed: ChartTheme,
+        kind: moon_core::config::ChartTabKind,
+    ) -> (ChartEngine, ChartSettingsSig) {
+        let settings = chart_settings_sig(backend, group, None, None, None, kind);
+        let theme = if group.is_some() && settings.theme != seed {
+            settings.theme.clone()
+        } else {
+            seed
+        };
+        let mut chart = ChartEngine::new(epoch, theme);
+        chart.set_market_source(Some(backend.session.market_source()));
+        chart.set_figures_store(backend.figures.clone());
+        if let Some(group) = group {
+            chart.set_default_x_ppm(backend.layout.chart_x_ppm_by_group.get(group).copied());
+        }
+        (chart, settings)
     }
 
     /// All live charts observe the same inputs, including a tile kept off screen.
@@ -250,7 +285,22 @@ impl ChartPanel {
         .detach();
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
-            this.requery_trade_history_on_core_scope(cx);
+            let b = this.backend.read(cx);
+            // A rail or core selection still invalidates history, but does not usually
+            // change this chart's look. Keep that path free of settings clones.
+            if this
+                .workspace_group
+                .as_deref()
+                .is_none_or(|group| b.workspace_look(group) == this.settings_sig.presentation)
+            {
+                this.requery_trade_history_on_core_scope(cx);
+                return;
+            }
+            let settings = this.chart_settings_sig(b);
+            if !this.apply_settings_signature(settings, cx) {
+                this.requery_trade_history_on_core_scope(cx);
+            }
+            this.sync_chart_marks(cx);
         })
         .detach();
         let market_catalog_revision = backend.read(cx).market_catalog_revision();
@@ -285,13 +335,7 @@ impl ChartPanel {
                 );
                 (
                     sig,
-                    chart_settings_sig(
-                        b,
-                        this.chart_graphics,
-                        this.candle_view,
-                        this.chart_labels.clone(),
-                        this.default_kind,
-                    ),
+                    this.chart_settings_sig(b),
                     b.manual.panic_rev(),
                     b.fav_rev,
                     this.ban_lists_rev(b),
@@ -354,12 +398,12 @@ impl ChartPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let b = backend.read(cx);
-        let mut chart = ChartEngine::new(b.epoch, b.config.chart_theme().clone());
+        let sig = chart_settings_sig(b, Some(group), None, None, None, kind);
+        let mut chart = ChartEngine::new(b.epoch, sig.theme.clone());
         chart.set_market_source(Some(b.session.market_source()));
         chart.set_figures_store(b.figures.clone());
         chart.set_default_x_ppm(b.layout.chart_x_ppm_by_group.get(group).copied());
         chart.open(target.0, &target.1);
-        let sig = chart_settings_sig(b, None, None, None, kind);
         let mut panel = Self::display(
             backend.clone(),
             Some(group.into()),
@@ -517,15 +561,8 @@ impl ChartPanel {
         kind: moon_core::config::ChartTabKind,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut chart = ChartEngine::new(epoch, theme);
-        chart.set_market_source(Some(backend.read(cx).session.market_source()));
-        chart.set_figures_store(backend.read(cx).figures.clone());
-        // A fresh panel holds no override yet, so its effective values ARE the global defaults.
-        let settings_sig = {
-            let b = backend.read(cx);
-            chart.set_default_x_ppm(b.layout.chart_x_ppm_by_group.get(&workspace_group).copied());
-            chart_settings_sig(b, None, None, None, kind)
-        };
+        let (chart, settings_sig) =
+            Self::live_engine(backend.read(cx), Some(&workspace_group), epoch, theme, kind);
         Self::from_chart(
             backend,
             Some(workspace_group),

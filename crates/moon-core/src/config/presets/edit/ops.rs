@@ -9,6 +9,7 @@ use super::super::{
     sections::{
         blocks::{BlockEntry, BlockSettings},
         chart_tabs::TabKind,
+        look::LookSection,
     },
 };
 use super::{EditView, fold, view::main_tab};
@@ -71,6 +72,7 @@ pub enum EditOp {
         entry: Box<BlockEntry>,
     },
     RailWidth(f32),
+    Look(LookSection),
     Replace(Sections),
 }
 

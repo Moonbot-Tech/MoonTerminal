@@ -608,6 +608,21 @@ impl Backend {
         Some((group, self.group_windows.is_empty()))
     }
 
+    /// Keep a closed or disabled group and the fallback offered when no server is active.
+    /// A removed group must not pass its look to a future group with the same name.
+    pub(super) fn retain_window_looks(&mut self) {
+        let groups = crate::window::group_window::groups(&self.config);
+        self.window_looks.retain(|group, _| {
+            self.group_windows.contains_key(group)
+                || groups.contains(group)
+                || self
+                    .config
+                    .servers
+                    .iter()
+                    .any(|server| server.group == *group)
+        });
+    }
+
     /// Publish one final combined config and group-window lifecycle transition.
     ///
     /// Args:
@@ -621,6 +636,7 @@ impl Backend {
         closed_groups: &[String],
         cx: &mut Context<Self>,
     ) {
+        self.retain_window_looks();
         let focus_valid = self.workspace_focus.as_ref().is_none_or(|focus| {
             self.group_is_configured(focus.group())
                 && !closed_groups.iter().any(|group| group == focus.group())

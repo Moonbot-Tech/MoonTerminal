@@ -2196,6 +2196,75 @@ fn check_controls(cx: &mut TestAppContext, mode: UiThemeMode, width: f32, detach
     visual.update(|window, _| window.remove_window());
 }
 
+/// A price-like prefix is worse than no label. Check both the constrained absence and the
+/// natural rendered width of a full amount in real dock and detached headers at 200%.
+#[test]
+fn preset_look_books_order_amount_is_whole_or_absent() {
+    use gpui::AppContext as _;
+    crate::test_support::fixtures::on_visual_stack(|| {
+        crate::test_locale::warm();
+        let mut cx = TestAppContext::single();
+        cx.update(moon_ui::init);
+        let mode = UiThemeMode::Obsidian;
+        for language in Language::ALL {
+            let _guard = crate::test_locale::force(language.code());
+            for detached in [false, true] {
+                let mut visible = Vec::new();
+                for width in [190., 320., 460., 900.] {
+                    let win = cx.open_window(size(px(width * 2.), px(840.)), |window, cx| {
+                        MoonTheme::set_window_config(
+                            window,
+                            Some(crate::startup::moon_theme_config_for_presentation(mode, 2.)),
+                            cx,
+                        );
+                        Host(cx.new(|c| {
+                            let mut probe = Probe::with_controls(
+                                if detached { width } else { width - 2. },
+                                detached,
+                                mode,
+                                c,
+                            );
+                            probe.books.pair = "SYMBOL-USDT".into();
+                            probe.books.size = Some(250.);
+                            probe
+                        }))
+                    });
+                    let v = &mut VisualTestContext::from_window(win.into(), &cx);
+                    draw(v);
+                    assert_eq!(v.update(|w, _| w.content_zoom()), 2.);
+                    let amount = v.debug_bounds("books-order-size");
+                    visible.push(amount.is_some());
+                    if let Some(amount) = amount {
+                        let short = t!("exchange_books.order", size = "250").to_string();
+                        let full = t!("exchange_books.order", size = view::order_size(Some(250.)))
+                            .to_string();
+                        let expected = if width == 900. { &full } else { &short };
+                        let measured = v.update(|_, c| {
+                            design::ui_text_width_zoomed(
+                                c,
+                                expected,
+                                design::BODY_TEXT - 4.,
+                                400.,
+                                true,
+                            )
+                        });
+                        assert!(
+                            amount.size.width.as_f32() + 0.5 >= measured,
+                            "{expected} in {amount:?}"
+                        );
+                        inside(bounds(v, "books-market"), amount);
+                        assert!(amount.right() <= bounds(v, "books-switch").left());
+                    }
+                    v.update(|w, _| w.remove_window());
+                }
+                assert_eq!(visible.first(), Some(&false));
+                assert_eq!(visible.last(), Some(&true));
+            }
+        }
+        cx.quit();
+    });
+}
+
 /// The dictionary and both presentation themes must be installed before any localized frame.
 fn run_layout() {
     crate::test_locale::warm();

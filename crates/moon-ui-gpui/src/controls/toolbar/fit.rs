@@ -233,13 +233,29 @@ pub(super) struct TailHide {
     pub(super) max: bool,
     /// The leverage button is omitted, and MAX with it.
     pub(super) lev: bool,
-    /// How many size cells are omitted from the right of the drawn prefix.
+    /// How many size cells are omitted around the active amount.
     pub(super) size_drop: usize,
     /// The own-trade switch is omitted.
     pub(super) own: bool,
 }
 
 impl TailHide {
+    /// A preset with its own scale must leave both stop controls and one complete amount.
+    /// Reuse the normal contraction order, reserving those three controls from omission.
+    fn omit_optional(self, shape: RowShape, size_n: usize, sell_n: usize) -> Option<Self> {
+        let reserved = Self {
+            sl: true,
+            sl_toggle: true,
+            ..self
+        };
+        let next = reserved.omit_next(shape, size_n.saturating_sub(1), sell_n)?;
+        Some(Self {
+            sl: false,
+            sl_toggle: false,
+            ..next
+        })
+    }
+
     /// Nothing omitted.
     ///
     /// Returns:
@@ -648,6 +664,43 @@ fn widest_gap(lo: f32, hi: f32, fits: impl Fn(f32) -> bool) -> Option<f32> {
     Some(lo)
 }
 
+/// Ask the same row budget for its last legal contraction. Width zero forces every
+/// launcher to fold, so only the selected size, stop controls and overflow remain.
+pub(super) fn minimum_width(
+    cx: &App,
+    size_labels: [String; 6],
+    selected: usize,
+    shape: RowShape,
+) -> f32 {
+    let compact = moon_ui::MoonSegmentDensity::Compact;
+    let size =
+        strips::FittedCells::fit_density(cx, size_labels, 1, compact).for_size(0, selected, None);
+    let mut hide = TailHide::none();
+    while let Some(next) = hide.omit_optional(shape, 1, 0) {
+        hide = next;
+    }
+    let budget = RowBudget {
+        rule_gap: 0.,
+        inner_gap: 0.,
+        hide,
+        size_n: 1,
+        sell_n: 0,
+    };
+    row_fit(
+        cx,
+        0.,
+        &size,
+        &size.with_count(0),
+        [0.; 4],
+        "",
+        "",
+        shape,
+        budget,
+    )
+    .launchers
+    .width
+}
+
 /// Choose the row that fits, giving way in steps and dropping a control only as the last one.
 ///
 /// A row that fits at regular density and [`design::CHROME_GAP`] is returned as-is, so a wide
@@ -661,7 +714,11 @@ fn widest_gap(lo: f32, hi: f32, fits: impl Fn(f32) -> bool) -> Option<f32> {
 ///     chrome_width: Available toolbar width in logical pixels.
 ///     size_labels: The six order-size labels.
 ///     sell_labels: The six sell-percentage labels.
-///     size_n: How many leading size cells Lite draws.
+///     size_n: How many size cells Lite draws.
+///     first_size: First slot in the last nonempty row, shared by every trial width.
+///     selected_size: The slot the next order will use.
+///     editing_size: The input that must stay mounted across a shortcut or contraction.
+///     own_scale: A preset-specific scale additionally reserves both stop controls.
 ///     sell_n: How many leading sell cells Lite draws.
 ///     launchers: Localized labels of the four labeled trailing launchers.
 ///     max_order_caption: Localized caption naming the exchange max-order readout.
@@ -677,6 +734,10 @@ pub(super) fn resolve_row(
     size_labels: [String; 6],
     sell_labels: [String; 6],
     size_n: usize,
+    first_size: usize,
+    selected_size: usize,
+    editing_size: Option<usize>,
+    own_scale: bool,
     sell_n: usize,
     launchers: LauncherLabels<'_>,
     max_order_caption: &str,
@@ -723,7 +784,11 @@ pub(super) fn resolve_row(
     };
 
     let full = design::CHROME_GAP;
-    let size = strips::FittedCells::fit(cx, size_labels.clone(), size_n);
+    let size = strips::FittedCells::fit(cx, size_labels.clone(), size_n).for_size(
+        first_size,
+        selected_size,
+        editing_size,
+    );
     let sell = strips::FittedCells::fit(cx, sell_labels.clone(), sell_n);
     let fit = measure(&size, &sell, (full, full), TailHide::none());
     if !fit.launchers.pinned {
@@ -735,7 +800,9 @@ pub(super) fn resolve_row(
     let sell_c = strips::FittedCells::fit_density(cx, sell_labels, sell_n, compact);
     let mut hide = TailHide::none();
     loop {
-        let size = size_c.with_count(size_n.saturating_sub(hide.size_drop));
+        let size = size_c
+            .with_count(size_n.saturating_sub(hide.size_drop))
+            .for_size(first_size, selected_size, editing_size);
         let sell = sell_c.with_count(sell_n.saturating_sub(hide.sell_drop));
         let fits =
             |rule: f32, inner: f32| !measure(&size, &sell, (rule, inner), hide).launchers.pinned;
@@ -748,7 +815,11 @@ pub(super) fn resolve_row(
             .or_else(|| {
                 widest_gap(0.0, INNER_GAP_MIN, |inner| fits(0.0, inner)).map(|inner| (0.0, inner))
             });
-        let next = hide.omit_next(shape, size_n, sell_n);
+        let next = if own_scale {
+            hide.omit_optional(shape, size_n, sell_n)
+        } else {
+            hide.omit_next(shape, size_n.saturating_sub(1), sell_n)
+        };
         match (gaps, next) {
             (None, Some(next)) => hide = next,
             (gaps, _) => {

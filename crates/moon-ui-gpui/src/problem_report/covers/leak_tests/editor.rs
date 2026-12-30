@@ -190,6 +190,98 @@ fn edited_window_covers_every_private_caption() {
     );
 }
 
+/// The same name is drawn in the common strip and in the zoomed workspace header.
+/// A second conversion of the inspector's coordinates exposes the private account.
+#[test]
+fn mixed_scale_covers_reach_the_drawn_editor_ink() {
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::mixed_scale_covers_reach_the_drawn_editor_ink"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                use super::{Draw, arm, recorder};
+                use gpui::{px, size};
+                use moon_core::config::{
+                    UiThemeMode,
+                    presets::{EditOp, sections::look::LookSection},
+                };
+
+                let _en = crate::test_locale::force("en");
+                let (mut app, glyphs) = recorder(1.);
+                let handle = app
+                    .open_window(size(px(2600.), px(1600.)), |w, cx| {
+                        let backend = super::super::tests::dock_backend(false, cx);
+                        cx.observe_new::<Editor>(|editor, _, cx| {
+                            editor
+                                .apply(
+                                    EditOp::Look(LookSection::new(
+                                        Some(UiThemeMode::Obsidian),
+                                        Some(200),
+                                    )),
+                                    cx,
+                                )
+                                .unwrap();
+                        })
+                        .detach();
+                        let shell = resume("Orders~copy", &backend, w, cx);
+                        client_root(shell, w, cx)
+                    })
+                    .unwrap();
+                app.run_until_parked();
+                app.update_window(handle.into(), |_, w, cx| {
+                    w.draw(cx).clear();
+                    assert_eq!(w.content_zoom(), 2.);
+                    assert_eq!(
+                        moon_ui::MoonPalette::active(cx),
+                        moon_ui::MoonPalette::OBSIDIAN
+                    );
+                    let capture = arm(w, cx).unwrap();
+                    w.draw(cx).clear();
+                    w.render_to_image().expect("editor image");
+                    let map = capture.take_union(w, cx).expect("complete capture");
+                    assert_eq!((map.width, map.height), (5200, 3200));
+                    let scene = Draw {
+                        glyphs: glyphs.take(),
+                        plates: map.plates,
+                    };
+                    let names: std::collections::HashSet<_> = scene
+                        .glyphs
+                        .iter()
+                        .filter(|g| g.index == 0 && g.text.contains("DRAFT_A"))
+                        .map(|g| g.edges[1])
+                        .collect();
+                    assert!(
+                        names.len() >= 2,
+                        "missing common or workspace name: {names:?}"
+                    );
+                    let inspector_left = map.width - 312 * 2;
+                    assert!(
+                        scene
+                            .glyphs
+                            .iter()
+                            .any(|g| g.text.contains("CORE_A") && g.edges[0] >= inspector_left),
+                        "the inspector must draw the selected account"
+                    );
+                    for glyph in scene
+                        .glyphs
+                        .iter()
+                        .filter(|g| g.text.contains("DRAFT_A") || g.text.contains("CORE_A"))
+                    {
+                        assert!(scene.covers(glyph), "uncovered ink: {glyph:?}");
+                    }
+                    w.remove_window();
+                })
+                .unwrap();
+                app.run_until_parked();
+                app.advance_clock(std::time::Duration::from_secs(5));
+                app.run_until_parked();
+            });
+        },
+    );
+}
+
 /// Keep all four registered clients alive while each produces its own covered frame.
 #[test]
 fn tool_captures_keep_their_own_stamps_beside_an_edited_group() {

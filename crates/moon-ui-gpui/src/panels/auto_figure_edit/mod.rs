@@ -115,13 +115,12 @@ pub struct AutoFigureEditState {
     /// One input per numeric field, created up front: which ones are SHOWN depends on the detector
     /// kind, and switching kinds must not need a window to build new ones.
     nums: Vec<(NumField, Entity<MoonInputState>)>,
-    /// The chart theme the dialog was opened under, for the preview's and the swatch's colours.
-    theme: ChartTheme,
+    /// Read the actual host's theme while the dialog is open, including a change on another window.
+    backend: Entity<Backend>,
     /// The demo series' reference time, fixed at open so the preview does not drift while edited.
     demo_now_ms: f64,
-    /// The preview's summary and the sanitized row it was computed for; recomputed only when an
-    /// edit moved that row, never on a repaint. `None` inside for a row there is nothing to run.
-    preview: Option<(AutoFigureRow, Option<preview::PreviewSummary>)>,
+    /// A differently coloured preview needs a new plot even when the row is unchanged.
+    preview: Option<(AutoFigureRow, ChartTheme, Option<preview::PreviewSummary>)>,
     /// The preview's plot, showing the row in `preview`.
     chart: MiniChart,
     on_done: Rc<dyn Fn(AutoFigureRow, &mut App)>,
@@ -139,8 +138,8 @@ impl AutoFigureEditState {
     }
 
     /// The preview for the row as it stands: its summary, with [`Self::chart`] showing it. Computed
-    /// at most once per distinct sanitized row.
-    fn preview(&mut self) -> Option<preview::PreviewSummary> {
+    /// at most once per distinct sanitized row and chart theme.
+    fn preview(&mut self, theme: &ChartTheme) -> Option<preview::PreviewSummary> {
         let mut key = self.row.clone();
         key.sanitize();
         // The preview draws the detector's lines on demo candles in the row's style, selected by
@@ -150,17 +149,18 @@ impl AutoFigureEditState {
         key.preset = None;
         key.caption = LineCaption::default();
         key.events = EventMarks::default();
-        if let Some((cached, summary)) = &self.preview
+        if let Some((cached, colors, summary)) = &self.preview
             && *cached == key
+            && colors == theme
         {
             return *summary;
         }
-        let (spec, summary) = match preview::compute(&key, self.demo_now_ms, &self.theme) {
+        let (spec, summary) = match preview::compute(&key, self.demo_now_ms, theme) {
             Some(data) => (data.spec, Some(data.summary)),
             None => (MiniChartSpec::default(), None),
         };
         self.chart.edit(|shown| *shown = spec);
-        self.preview = Some((key, summary));
+        self.preview = Some((key, theme.clone(), summary));
         summary
     }
 }
@@ -325,15 +325,7 @@ fn open_editor(
     on_done: impl Fn(AutoFigureRow, &mut App) + 'static,
     on_dismiss: impl Fn(&mut App) + 'static,
 ) {
-    // The theme the chart draws with: the Settings draft while one is open, as the chart reads it.
-    let theme = {
-        let b = backend.read(cx);
-        b.preview
-            .as_ref()
-            .unwrap_or(&b.config)
-            .chart_theme()
-            .clone()
-    };
+    let backend = backend.clone();
     let name_input = cx.new(|cx| MoonInputState::new(window, cx));
     name_input.update(cx, |st, c| st.set_value(row.name.clone(), window, c));
     let mut sanitized = row.clone();
@@ -390,7 +382,7 @@ fn open_editor(
             row,
             name_input,
             nums,
-            theme,
+            backend,
             demo_now_ms: crate::chartdx::now_unix_ms(),
             preview: None,
             chart: MiniChart::default(),
@@ -438,8 +430,14 @@ fn open_editor(
                 dismiss(cx);
                 true
             })
-            .content(move |content, _window, cx| {
-                content.child(body::dialog_body(&content_state, width, max_body_h, cx))
+            .content(move |content, window, cx| {
+                content.child(body::dialog_body(
+                    &content_state,
+                    width,
+                    max_body_h,
+                    window,
+                    cx,
+                ))
             })
             .footer(dialog_footer(footer_state, p))
     });
