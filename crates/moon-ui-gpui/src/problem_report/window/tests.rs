@@ -5,6 +5,28 @@ use crate::problem_report::model::{self, Preview, Update, Work};
 use gpui::{Bounds, TestAppContext, point, px, size};
 use std::sync::mpsc;
 
+/// Waiting for the last offer would delay the editor when later windows stall.
+#[test]
+fn first_capture_releases_the_editor_before_the_full_inventory() {
+    let (worker, updates) = model::updates();
+    let mut draft = Draft::new(
+        0,
+        None,
+        false,
+        Work {
+            commands: mpsc::channel().0,
+            updates,
+        },
+    );
+    assert!(!super::ready_to_open(&mut draft));
+    worker.send(Update::Captured).unwrap();
+    assert!(super::ready_to_open(&mut draft));
+    assert!(!draft.offered);
+    worker.send(Update::Offers(0, vec![], vec![])).unwrap();
+    assert!(super::ready_to_open(&mut draft));
+    assert!(draft.offered);
+}
+
 /// Use the actual report and its focus path. The headless platform has no native DWM handle.
 fn show_report(automatic: bool, window: &mut gpui::Window, cx: &mut gpui::App) {
     use gpui::AppContext as _;

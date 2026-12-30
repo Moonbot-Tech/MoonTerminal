@@ -3,6 +3,41 @@
 use super::*;
 use image::Rgb;
 
+/// Sharing one short click budget loses every window on a loaded desktop.
+#[test]
+fn loaded_five_window_capture() {
+    let press = Instant::now();
+    let clock = std::cell::Cell::new(press);
+    let mut accepted = Vec::new();
+    for (i, ms) in [60, 80, 90, 100, 70].into_iter().enumerate() {
+        let armed = clock.get();
+        let frames = FrameNumbers::default();
+        let paint = armed + Duration::from_millis(ms);
+        let result = capture_with_pause(
+            Turn::new(press, armed),
+            &frames,
+            || {
+                let mut image = stamped();
+                image.put_pixel(4, 4, Rgb([42; 3]));
+                Ok((clock.get(), image))
+            },
+            |image| verify(image, 1., &|n| frames.contains(n)),
+            || clock.get(),
+            |delay| {
+                clock.set(clock.get() + delay);
+                if clock.get() >= paint {
+                    frames.publish(1);
+                }
+            },
+        );
+        if result.is_ok() {
+            accepted.push(i);
+        }
+    }
+    assert_eq!(accepted, [0, 1, 2, 3, 4]);
+    assert_eq!(clock.get() - press, Duration::from_millis(400));
+}
+
 /// A live sender with no pixels must not stall the draft or trigger a stale-frame retry.
 #[test]
 fn missing_client_bytes_are_unreadable() {
@@ -13,9 +48,9 @@ fn missing_client_bytes_are_unreadable() {
     ));
 }
 
-/// One client has the full click budget.
+/// A client armed immediately has its whole individual interval.
 fn single(start: Instant) -> Turn {
-    Turn::share(start, start, 1)
+    Turn::new(start, start)
 }
 
 /// Simulate a uniformly coloured client bearing a valid frame 1 stamp at 100% DPI.
@@ -158,7 +193,7 @@ fn stale_presentations_are_paced_until_the_deadline() {
 #[test]
 fn deadline_is_at_native_completion() {
     let start = Instant::now();
-    let late = || Ok((start + Duration::from_millis(250), ()));
+    let late = || Ok((start + Duration::from_secs(1), ()));
     let frames = FrameNumbers::stamped(1);
     assert!(
         capture(single(start), &frames, late, |_| -> Option<()> {
@@ -168,7 +203,7 @@ fn deadline_is_at_native_completion() {
     );
     let mut image = stamped();
     image.put_pixel(4, 4, Rgb([42; 3]));
-    let timely = || Ok((start + Duration::from_millis(249), image.clone()));
+    let timely = || Ok((start + Duration::from_millis(999), image.clone()));
     assert!(capture(single(start), &frames, timely, Some).is_ok());
 }
 
@@ -201,9 +236,9 @@ fn one_worker_finishes_each_window_before_reading_the_next() {
     let events = std::cell::RefCell::new(Vec::new());
     pictures(
         Instant::now(),
-        [1, 2].into_iter(),
+        [1, 2].into_iter().map(|id| (Instant::now(), id)),
         |job, id| {
-            assert!(Job::start(job.turn.pressed).is_none());
+            assert!(Job::start(job.turn.armed).is_none());
             events.borrow_mut().push(*id);
         },
         |id, _| events.borrow_mut().push(-id),
@@ -213,7 +248,7 @@ fn one_worker_finishes_each_window_before_reading_the_next() {
     assert!(Job::start(Instant::now()).is_some());
 }
 
-/// An unseen first client gives back time to three fresh clients without sleeping.
+/// A silent or foreign first frame costs one turn, leaving the next clients intact.
 #[test]
 fn silent_or_stale_client_cannot_starve_the_next_three() {
     use std::cell::Cell;
@@ -226,7 +261,7 @@ fn silent_or_stale_client_cannot_starve_the_next_three() {
         }
         let reads = Cell::new(0);
         let stale = capture_with_pause(
-            Turn::share(start, start, 4),
+            Turn::new(start, start),
             &frames,
             || {
                 assert!(painted);
@@ -248,15 +283,9 @@ fn silent_or_stale_client_cannot_starve_the_next_three() {
             }
         );
         assert_eq!(reads.get() > 0, painted);
-        assert!(clock.get() <= start + BUDGET / 4);
-        for remaining in (1..=3).rev() {
-            let turn = Turn::share(start, clock.get(), remaining);
-            if remaining == 1 {
-                assert_eq!(turn.retry_until, start + BUDGET);
-            }
-            if remaining == 2 {
-                assert!(turn.retry_until - clock.get() > BUDGET / 4);
-            }
+        assert_eq!(clock.get() - start, Duration::from_secs(1));
+        for _ in 0..3 {
+            let turn = Turn::new(start, clock.get());
             let mut next = stamped();
             next.put_pixel(4, 4, Rgb([42; 3]));
             let current = FrameNumbers::stamped(1);
@@ -276,25 +305,38 @@ fn silent_or_stale_client_cannot_starve_the_next_three() {
     }
 }
 
-/// An in-flight first request still has the rest of the click, including on AppKit.
+/// A late or pre-arm still cannot borrow validity from the next window or a later stamp.
 #[test]
-fn the_turn_only_limits_the_start_of_another_read() {
+fn native_replies_must_belong_to_the_armed_interval() {
     let at = Instant::now();
-    let turn = Turn::share(at, at, 4);
-    let late_in_turn = at + Duration::from_millis(100);
-    assert!(late_in_turn > turn.retry_until);
-    assert_eq!(turn.reply_left(late_in_turn), Duration::from_millis(150));
-    assert!(turn.reply_left(at + BUDGET).is_zero());
-    assert_eq!(
-        capture_with_pause(
+    let armed = at + Duration::from_millis(3900);
+    let turn = Turn::new(at, armed);
+    for (ms, expected) in [
+        (3899, Err(NoPicture::OutOfTime)),
+        (3999, Ok(1)),
+        (4000, Err(NoPicture::OutOfTime)),
+    ] {
+        let result = capture_with_pause(
             turn,
             &FrameNumbers::stamped(1),
-            || Ok((late_in_turn, 1)),
+            || Ok((at + Duration::from_millis(ms), 1)),
             Some,
-            || at,
-            |_| panic!("unexpected retry")
+            || armed,
+            |_| panic!("unexpected retry"),
+        );
+        assert_eq!(result, expected);
+    }
+    let expired = at + Duration::from_secs(4);
+    assert_eq!(
+        capture_with_pause(
+            Turn::new(at, expired),
+            &FrameNumbers::stamped(1),
+            || panic!("read past the set limit"),
+            Some::<()>,
+            || expired,
+            |_| panic!("late wait")
         ),
-        Ok(1)
+        Err(NoPicture::OutOfTime)
     );
 }
 
@@ -304,7 +346,7 @@ fn unavailable_and_late_reads_have_different_reasons() {
     let at = Instant::now();
     for (read, expected) in [
         (Err(NoPicture::NotReadable), NoPicture::NotReadable),
-        (Ok((at + BUDGET, ())), NoPicture::OutOfTime),
+        (Ok((at + WINDOW_LIMIT, ())), NoPicture::OutOfTime),
     ] {
         let result = capture_with_pause(
             single(at),

@@ -1,4 +1,4 @@
-//! Four isolated native 1440p clients share one real press and one 250 ms budget.
+//! Four isolated native 1440p clients share one real press and one set deadline.
 use super::*;
 use crate::{
     problem_report::{covers, probe},
@@ -174,7 +174,7 @@ fn four_windows() {
                 });
                 let counts = cx
                     .background_spawn(async move {
-                        let shots = shots::capture_all(&ui, windows, start, 0);
+                        let shots = shots::capture_all(&ui, windows, start, 0, || {});
                         for shot in &shots {
                             assert_eq!(shot.body.is_some(), shot.offer.picture.is_ok());
                         }

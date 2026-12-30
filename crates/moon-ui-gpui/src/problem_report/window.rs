@@ -120,7 +120,7 @@ fn place(
     }
 }
 
-/// Start gathering before opening the window so it cannot cover its own subject.
+/// Only registered clients are captured, independently of the editor's position.
 pub(crate) fn open(press: Press, window: &mut Window, cx: &mut App) {
     open_local(press, None, window, cx);
 }
@@ -179,7 +179,7 @@ fn open_local(
             at,
             local_fault,
             automatic,
-            super::work::begin(press.clone(), cx),
+            super::work::begin(press.clone(), Some(window.window_handle()), cx),
         );
         draft.source = Some(press);
         draft.frozen = frozen;
@@ -200,6 +200,18 @@ fn open_local(
         watchdog::send_report,
         open_native,
     );
+}
+
+/// A first validated capture can end the opening wait before the worker has
+/// produced any selectable offers. Keep later updates queued for the editor.
+fn ready_to_open(draft: &mut Draft) -> bool {
+    while let Some(update) = draft.receive() {
+        if matches!(update, super::model::Update::Captured) {
+            return true;
+        }
+        draft.update(update);
+    }
+    draft.offered || draft.failed
 }
 
 /// Keep the same guard lifecycle for a reused editor and a new native window.
@@ -260,15 +272,8 @@ fn show(
                 .deadline
                 .is_some_and(|end| std::time::Instant::now() < end)
         }) {
-            {
-                let mut state = session.borrow_mut();
-                let d = &mut state.draft;
-                while let Some(update) = d.receive() {
-                    d.update(update);
-                }
-                if d.offered || d.failed {
-                    break;
-                }
+            if ready_to_open(&mut session.borrow_mut().draft) {
+                break;
             }
             cx.background_executor()
                 .timer(Duration::from_millis(10))
@@ -451,7 +456,7 @@ impl Report {
             .filter(|h| cx.windows().contains(h))
             .or_else(|| front::fallback(cx));
         let fresh = restart(&self.session.borrow().draft, retry, from, |press| {
-            super::work::begin(press, cx)
+            super::work::begin(press, from, cx)
         });
         if let Some((_, number)) = receipt {
             fresh.pin(Some(number));

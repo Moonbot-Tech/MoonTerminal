@@ -542,7 +542,7 @@ fn drive(
     }
     let ui = ui::Ui::new(backend.clone(), snap.history_seed(), cx);
     let shots = if timing {
-        shots::capture_all(&ui, windows, started, at)
+        shots::capture_all(&ui, windows, started, at, || {})
     } else {
         synthetic_shots(at)
     };

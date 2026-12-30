@@ -98,7 +98,7 @@ pub(super) fn retake(
             chart.retaken_ms = Some(at);
         }
     }
-    Some((target, capture_all(ui, windows, pressed, at)))
+    Some((target, capture_all(ui, windows, pressed, at, || {})))
 }
 
 /// A closed or minimized opening owner cannot be the default for an incident retake.
@@ -128,12 +128,13 @@ pub(super) fn capture_all(
     windows: Vec<Candidate>,
     pressed: Instant,
     at: i64,
+    first_picture: impl FnOnce(),
 ) -> Vec<ShotBody> {
     #[cfg(any(windows, target_os = "macos"))]
-    let mut results = read(ui, &windows, pressed);
+    let mut results = read(ui, &windows, pressed, first_picture);
     #[cfg(not(any(windows, target_os = "macos")))]
     let mut results = {
-        let _ = (ui, pressed);
+        let _ = (ui, pressed, first_picture);
         Vec::<Result<ClientFrame, NoPicture>>::new()
     };
     let mut images = results.drain(..);
@@ -202,31 +203,55 @@ fn native(window: &gpui::Window) -> Result<Native, NoPicture> {
         .ok_or(NoPicture::NotReadable)
 }
 
-/// Return immediately after arming. The native reader alone waits for the painted stamp.
+/// Bound foreground round trips too. RestoreLayouts retires a guard even if the
+/// worker has already stopped waiting when the UI finally consumes this request.
+#[cfg(any(windows, target_os = "macos"))]
+fn on_ui<T: Send + 'static>(
+    ui: &Ui,
+    end: Instant,
+    request: impl FnOnce(&mut super::ui::Local, &mut gpui::App) -> Result<T, NoPicture> + Send + 'static,
+) -> Result<T, NoPicture> {
+    if Instant::now() >= end {
+        return Err(NoPicture::OutOfTime);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.post(move |local, cx| {
+        if Instant::now() < end {
+            let _ = tx.send(request(local, cx));
+        } else {
+            let _ = tx.send(Err(NoPicture::OutOfTime));
+        }
+    });
+    rx.recv_timeout(end.saturating_duration_since(Instant::now()))
+        .unwrap_or_else(|e| {
+            Err(match e {
+                std::sync::mpsc::RecvTimeoutError::Timeout => NoPicture::OutOfTime,
+                std::sync::mpsc::RecvTimeoutError::Disconnected => NoPicture::NotReadable,
+            })
+        })
+}
+
+/// Start the individual clock on the UI thread, alongside the guard's refresh.
 #[cfg(any(windows, target_os = "macos"))]
 fn arm(
     ui: &Ui,
     handle: gpui::AnyWindowHandle,
-    pressed: Instant,
-) -> Result<(Native, f32, covers::FrameNumbers), NoPicture> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    ui.post(move |local, cx| {
-        let _ = handle.update(cx, |_, window, cx| {
-            let request = native(window).and_then(|native| {
+    end: Instant,
+) -> Result<(Instant, Native, f32, covers::FrameNumbers), NoPicture> {
+    on_ui(ui, end, move |local, cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                let native = native(window)?;
+                if Instant::now() >= end {
+                    return Err(NoPicture::OutOfTime);
+                }
                 let guard = adapter::start(window, cx)?;
+                let armed = Instant::now();
                 let numbers = guard.numbers.clone();
                 local.armed = Some(guard);
-                Ok((native, window.scale_factor(), numbers))
-            });
-            let _ = tx.send(request);
-        });
-    });
-    let left = capture::BUDGET.saturating_sub(pressed.elapsed());
-    rx.recv_timeout(left).unwrap_or_else(|e| {
-        Err(match e {
-            std::sync::mpsc::RecvTimeoutError::Timeout => NoPicture::OutOfTime,
-            std::sync::mpsc::RecvTimeoutError::Disconnected => NoPicture::NotReadable,
-        })
+                Ok((armed, native, window.scale_factor(), numbers))
+            })
+            .map_err(|_| NoPicture::NotReadable)?
     })
 }
 
@@ -248,48 +273,55 @@ impl Drop for RestoreLayouts<'_> {
 
 /// Hand raw results back one by one. Encoding must not consume another window's budget.
 #[cfg(any(windows, target_os = "macos"))]
-fn read(ui: &Ui, windows: &[Candidate], pressed: Instant) -> Vec<Result<ClientFrame, NoPicture>> {
+fn read(
+    ui: &Ui,
+    windows: &[Candidate],
+    pressed: Instant,
+    first_picture: impl FnOnce(),
+) -> Vec<Result<ClientFrame, NoPicture>> {
     let mut results = Vec::new();
-    // Count only readable clients. The lazy map still arms one client at a time.
-    let eligible = windows
-        .iter()
-        .filter(|w| w.refusal.is_none())
-        .collect::<Vec<_>>();
+    let end = pressed + capture::SET_LIMIT;
+    let mut first_picture = Some(first_picture);
     let mut restore = None;
-    let requests = eligible.into_iter().map(|w| {
-        let handle = w.handle;
-        let armed = if pressed.elapsed() >= capture::BUDGET {
-            Err(NoPicture::OutOfTime)
-        } else {
-            restore.get_or_insert_with(|| RestoreLayouts(ui));
-            arm(ui, handle, pressed)
-        };
-        (handle, w.identity.clone(), armed)
+    let requests = windows.iter().filter(|w| w.refusal.is_none()).map(|w| {
+        restore.get_or_insert_with(|| RestoreLayouts(ui));
+        let armed = arm(ui, w.handle, end);
+        (
+            armed.as_ref().map_or(end, |a| a.0),
+            (w.handle, w.identity.clone(), armed),
+        )
     });
     let _ = capture::pictures(
         pressed,
         requests,
         |job, (_, _, armed)| {
-            let (native, scale, numbers) = armed.as_ref().map_err(Clone::clone)?;
+            let (_, native, scale, numbers) = armed.as_ref().map_err(Clone::clone)?;
             super::attempt(|| adapter::picture(job, native, *scale, numbers))
                 .unwrap_or(Err(NoPicture::NotReadable))
         },
         |(handle, identity, armed), image| {
-            let union = ui.read(move |local, cx| {
+            if let Err(reason) = armed {
+                results.push(Err(reason));
+                return;
+            }
+            let union = on_ui(ui, end, move |local, cx| {
                 let guard = local.armed.take().ok_or(NoPicture::NotReadable)?;
                 identity.verify_live(local.backend.read(cx), handle.window_id(), cx)?;
                 handle
                     .update(cx, |_, window, cx| adapter::finish(guard, window, cx))
                     .map_err(|_| NoPicture::NotReadable)?
             });
-            results.push(armed.and_then(|_| match union {
-                Some(Ok(map)) => image.map(|pixels| (pixels, map)),
-                Some(Err(NoPicture::NotReadable)) => {
-                    Err(image.err().unwrap_or(NoPicture::NotReadable))
-                }
-                Some(Err(reason)) => Err(reason),
-                None => Err(NoPicture::NotReadable),
-            }));
+            let result = match union {
+                Ok(map) => image.map(|pixels| (pixels, map)),
+                Err(NoPicture::NotReadable) => Err(image.err().unwrap_or(NoPicture::NotReadable)),
+                Err(reason) => Err(reason),
+            };
+            if result.is_ok()
+                && let Some(signal) = first_picture.take()
+            {
+                signal();
+            }
+            results.push(result);
         },
     );
     drop(restore);
