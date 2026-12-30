@@ -16,6 +16,7 @@ fn action_label(action: &str) -> String {
         "trading" => t!("station_mcp.action.trading"),
         "autodetect" => t!("station_mcp.action.autodetect"),
         "settings_patch" => t!("station_mcp.action.settings_patch"),
+        "temp_blacklist" => t!("station_mcp.action.temp_blacklist"),
         "order_place" => t!("station_mcp.action.order_place"),
         "order_cancel" => t!("station_mcp.action.order_cancel"),
         "order_move" => t!("station_mcp.action.order_move"),
