@@ -122,7 +122,7 @@ impl AnalyticsView {
         self.tape_downloads_moved(cx);
     }
 
-    /// An AI client changed the sets.
+    /// The sets were changed from outside the page: by an AI client, or by a piece cut on a live chart.
     fn sets_changed_outside(&mut self, change: &SetsChange, cx: &mut Context<Self>) {
         for &set in &change.gone {
             self.drop_cut_of(set);
