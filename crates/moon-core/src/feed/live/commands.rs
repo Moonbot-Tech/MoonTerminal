@@ -396,8 +396,8 @@ fn handle_strategies_action(
 }
 
 /// Start reapplies the entire checked set. Permit it only on a running engine when the
-/// sole membership change would be dropping this ID. Unconfirmed edits, missing rows
-/// and changes on another client can invalidate the UI's decision before dequeue.
+/// sole membership change would be dropping this ID. Its timed-out edit cannot
+/// affect the remaining selection, but an open edit on any sibling still can.
 fn disable_running_strategy(
     wire: &impl StrategyWire,
     guard: &mut SelectionGuard,
@@ -418,7 +418,10 @@ fn disable_running_strategy(
             || !expected_active.contains(&id)
             || view.strategies_running() != Some(true)
             || view.active_strategy_ids().as_deref() != Some(expected_active)
-            || view.open_edits().next().is_some()
+            || view.open_edits().any(|(edited, _, _)| {
+                edited != id
+                    || view.edit_status(id) != Some(moonproto::StrategyEditStatus::TimedOut)
+            })
         {
             return None;
         }

@@ -110,6 +110,43 @@ fn a_confirmed_purge_stays_with_one_revision_and_process() {
     );
 }
 
+/// Treating every open edit as pending would block a purge even after the edit timed out.
+#[test]
+fn only_a_pending_edit_of_the_confirmed_strategy_blocks_purge() {
+    use super::{ConfirmedStrategy, PurgeStep};
+    use moon_core::feed::{FeedMsg, StrategyEditPhase, StrategyEditRow, StrategyEditSnapshot};
+
+    for (id, phase, expected) in [
+        (7, StrategyEditPhase::Pending, Err(PurgeFail::TargetChanged)),
+        (7, StrategyEditPhase::TimedOut, Ok(())),
+        (8, StrategyEditPhase::Pending, Ok(())),
+        (8, StrategyEditPhase::TimedOut, Ok(())),
+    ] {
+        let mut core = moon_core::session::store::CoreData::new();
+        core.apply(FeedMsg::Strategies(vec![strategy(7, ""), strategy(8, "")]));
+        let target = ConfirmedStrategy {
+            group: None,
+            connection: (core.operation_incarnation(), core.conn_epoch),
+            row: core.strategies[0].delete_target(),
+        };
+        core.apply(FeedMsg::StrategyEdits(StrategyEditSnapshot {
+            open: vec![StrategyEditRow {
+                id,
+                phase,
+                submitted_at_ms: 1,
+                fields: vec![("Comment".into(), "draft".into())],
+            }],
+            resolved: vec![],
+        }));
+
+        let disable = target.check(&core, PurgeStep::Disable);
+        let delete = target.check(&core, PurgeStep::Delete);
+        core.apply(FeedMsg::Strategies(vec![strategy(8, "")]));
+        let rows = target.check(&core, PurgeStep::Rows);
+        assert_eq!([disable, delete, rows], [expected; 3], "{id} {phase:?}");
+    }
+}
+
 /// A stopped row for purge confirmation.
 fn strategy(id: u64, folder_path: &str) -> StrategyRow {
     StrategyRow {

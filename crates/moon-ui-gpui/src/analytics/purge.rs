@@ -428,6 +428,8 @@ struct ConfirmedStrategy {
 }
 
 impl ConfirmedStrategy {
+    /// Recheck the confirmed revision and connection at each step. A timed-out edit
+    /// can stay open until a late reply, but only a pending edit blocks the purge.
     fn check(
         &self,
         core: &moon_core::session::store::CoreData,
@@ -440,7 +442,7 @@ impl ConfirmedStrategy {
         }
         let row = core.strategies.iter().find(|row| row.id == self.row.id);
         if row.is_some_and(|row| !row.matches_delete_target(&self.row) || step == PurgeStep::Rows)
-            || core.strategy_edit(self.row.id).is_some()
+            || core.pending_strategy_edit(self.row.id).is_some()
         {
             return Err(PurgeFail::TargetChanged);
         }
