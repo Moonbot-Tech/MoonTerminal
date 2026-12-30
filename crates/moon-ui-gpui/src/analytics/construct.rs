@@ -171,6 +171,7 @@ impl AnalyticsView {
             this.drain_strategy_copies(window, cx);
             this.catch_up_with_cleaning(cx);
             this.name_core_exchanges(cx);
+            this.ensure_untraded(cx);
         })
         .detach();
 
@@ -422,6 +423,7 @@ impl AnalyticsView {
             compare_prev: session.compare_prev,
             sel_strategy: None,
             sel_extra: Vec::new(),
+            untraded: tuner::Untraded::default(),
             strat_search: String::new(),
             strat_type: None,
             strat_active_only: true,

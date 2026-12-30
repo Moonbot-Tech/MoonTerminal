@@ -65,7 +65,7 @@ pub(super) use coins::picker::CoinListsState;
 pub(super) use coins::state::CoinsState;
 pub(super) use filter::state::TunerState;
 pub(super) use list::{
-    Conditions, StratListFilter, VisibleRows, core_names_changed, published_groups,
+    Conditions, StratListFilter, Untraded, VisibleRows, core_names_changed, published_groups,
     restore_strat_sort,
 };
 pub(super) use ticks::axis::{PerAxis, TicksAxis};
@@ -577,16 +577,24 @@ impl AnalyticsView {
     ///     cx: GPUI context used to start replacement axis reads and repaint.
     fn selection_scope_changed(&mut self, cx: &mut Context<Self>) {
         self.cancel_axis_reads();
+        self.forget_parked_choice();
+        self.retire_report_axes();
+        self.ticks[TicksAxis::Backtest].invalidate();
+        self.reload_axis(self.strat_mode, cx);
+        cx.notify();
+    }
+
+    /// Retire what every axis over the report's trades holds of the selection before. "Backtest"
+    /// is not one of them.
+    fn retire_report_axes(&mut self) {
         self.tuner.invalidate();
         self.time_tuner.invalidate();
         // The coin table's numbers AND its lists are scoped to the whole selection, so
         // adding or removing a strategy retires both — including any unsaved tick, whose
         // baseline (the union of the selected strategies' saved lists) just changed.
         self.coins.invalidate();
-        self.ticks.invalidate();
+        self.ticks[TicksAxis::Model].invalidate();
         self.coin_lists.invalidate();
-        self.reload_axis(self.strat_mode, cx);
-        cx.notify();
     }
 
     /// Plain click: single-select this row (clear the multi-set). Clicking the current anchor
@@ -689,13 +697,7 @@ impl AnalyticsView {
     ///     name: Its display name, already through `strat_display`.
     ///     cx: GPUI context used to start replacement axis reads and repaint.
     fn select_range(&mut self, key: String, name: String, cx: &mut Context<Self>) {
-        // The drawn order is read out in full before the mutation below, so no borrow into
-        // `strategy_data` is alive while `self` is mutated.
-        let order = self
-            .strategy_data
-            .data()
-            .map(|d| list::drawn_order(&d.strategies, self.visible_indices()))
-            .unwrap_or_default();
+        let order = self.drawn_rows();
         let anchor = self.sel_strategy.as_ref().map(|(k, _)| k.as_str());
         let outcome = list::range_extras(anchor, &key, &order);
         match outcome {
@@ -737,7 +739,9 @@ impl AnalyticsView {
         }
         self.retire_hidden_tuner_reads();
         self.turn_from_big_chart(mode);
+        let from = self.strat_mode;
         self.strat_mode = mode;
+        self.carry_choice(from);
         self.backend.update(cx, |backend, _| {
             backend.ui_session.analytics.strat_mode = mode;
         });
@@ -1021,6 +1025,7 @@ impl AnalyticsView {
         show_overlay: bool,
         cx: &mut Context<Self>,
     ) {
+        self.park_untraded();
         match mode {
             StratMode::Filters => self.reload_tuner_after_report(show_overlay, cx),
             StratMode::Time => self.reload_time_after_report(show_overlay, cx),

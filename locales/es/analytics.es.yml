@@ -505,6 +505,9 @@ analytics.strat.active_only: "Solo habilitadas"
 analytics.strat.active_only_tip: "Mostrar solo las estrategias cuya casilla está marcada en el núcleo."
 analytics.strat.active_only_unavailable: "Aún no se ha recibido la réplica de estrategias de los núcleos seleccionados: no se puede determinar cuáles están habilitadas. El filtro no se aplica temporalmente."
 analytics.strat.no_match: "sin coincidencias — ajusta el filtro/búsqueda"
+analytics.strat.no_trades_tip: "El informe no tiene operaciones de esta estrategia en el período elegido con los filtros de arriba. Se puede pasar por las cintas como cualquier otra."
+analytics.strat.untraded_disabled: "Mostrar las deshabilitadas sin operaciones: %{n}"
+analytics.strat.untraded_disabled_tip: "Quita la marca de «%{filter}»."
 analytics.strat.scope_all: "todas las estrategias"
 # Multi-selection aggregates numbers across the ENTIRE set, so the heading shows its count; naming
 # one strategy above a sum covering N strategies would be misleading.

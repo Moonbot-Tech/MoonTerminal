@@ -112,6 +112,8 @@ impl AnalyticsView {
         });
         self.poll_suggest_progress(handle.clone(), cx);
         let worker = handle.clone();
+        // It may end beside another choice.
+        let source = self.pick_source_label();
         self.spawn_db(
             false,
             cx,
@@ -258,7 +260,7 @@ impl AnalyticsView {
                         this.tuner.inputs.remove(&format!("tv0f{fi}a"));
                         this.tuner.inputs.remove(&format!("tv0f{fi}b"));
                     }
-                    this.tuner.last_pick = Some(this.pick_source_label());
+                    this.tuner.last_pick = Some(source);
                     this.tuner.sample_snapshot =
                         super::super::freshness::SampleSnapshot::from_count(
                             res.sample_n,

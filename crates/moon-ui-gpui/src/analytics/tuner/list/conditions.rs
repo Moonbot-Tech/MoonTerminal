@@ -100,6 +100,11 @@ fn cell_value(group: &GroupStat, column: usize) -> Option<f64> {
     number(&prefix)
 }
 
+/// Whether any condition is in force: an empty or malformed one is not.
+pub(super) fn any_applied(conditions: &[Condition]) -> bool {
+    conditions.iter().any(|row| number(&row.number).is_some())
+}
+
 /// Invalid conditions are ignored individually; every valid condition must match.
 pub(super) fn keeps(group: &GroupStat, conditions: &[Condition]) -> bool {
     conditions.iter().all(|condition| {

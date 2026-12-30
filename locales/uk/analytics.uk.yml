@@ -505,6 +505,9 @@ analytics.strat.active_only: "Лише увімкнені"
 analytics.strat.active_only_tip: "Показувати лише стратегії, у яких стоїть галочка на ядрі."
 analytics.strat.active_only_unavailable: "Репліка стратегій вибраних ядер ще не отримана: не можна визначити, які стратегії увімкнені. Фільтр тимчасово не застосовується."
 analytics.strat.no_match: "немає збігів — змініть фільтр/пошук"
+analytics.strat.no_trades_tip: "У звіті немає угод цієї стратегії: за вибраний період і з фільтрами зверху. На стрічках її можна прогнати, як будь-яку іншу."
+analytics.strat.untraded_disabled: "Показати вимкнені без угод: %{n}"
+analytics.strat.untraded_disabled_tip: "Зніме галочку «%{filter}»."
 analytics.strat.scope_all: "усі стратегії"
 # Multi-selection aggregates numbers across the ENTIRE set, so the heading shows its count; naming
 # one strategy above a sum covering N strategies would be misleading.
