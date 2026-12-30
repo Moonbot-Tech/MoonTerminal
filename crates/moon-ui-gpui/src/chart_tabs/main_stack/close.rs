@@ -244,9 +244,17 @@ impl MainChartStack {
             .filter(|(g, _)| *g == group)
             .map(|(_, h)| *h)
             .collect();
-        let chart_focused = chart_handles
-            .into_iter()
-            .any(|h| h.is_active(cx).unwrap_or(false));
+        let preset_focused = cx.active_window().is_some_and(|handle| {
+            let b = self.backend.read(cx);
+            b.preset_windows
+                .live
+                .get(&handle.window_id())
+                .is_some_and(|host| host.binding.group == group && host.current(b))
+        });
+        let chart_focused = preset_focused
+            || chart_handles
+                .into_iter()
+                .any(|h| h.is_active(cx).unwrap_or(false));
         if chart_focused {
             self.backend.update(cx, |b, bcx| {
                 b.note_main_input(&group);

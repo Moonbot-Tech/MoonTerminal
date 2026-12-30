@@ -1,7 +1,7 @@
 //! Unfinished work belongs to the local journal, never to a live section or portable preset.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 
@@ -37,6 +37,21 @@ pub fn definition_hash(preset: &Preset) -> String {
     format!("{:x}", Sha256::digest(to_json(&definition).as_bytes()))
 }
 
+/// A provisional capture can outlive its native handle before the first desktop switch.
+/// These local addresses stay with undo history and never enter a portable definition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CapturedWindow {
+    Panel {
+        group: String,
+        panel: String,
+    },
+    Chart {
+        group: String,
+        address: super::sections::windows::session::ChartOrigin,
+    },
+}
+
 /// One provisional or saved identity, with the most recently typed name and full history.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +61,8 @@ pub struct KeptDraft {
     /// A new preset has no definition. Its live source remains selected until commit.
     pub previous: Option<PresetId>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub captured: BTreeMap<uuid::Uuid, CapturedWindow>,
     /// Cloning the journal for a picker or autosave must not copy every undo frame.
     pub record: Arc<DraftRecord>,
     /// Only the open strip consults this comparison. It has no wire representation.
@@ -60,6 +77,7 @@ impl Clone for KeptDraft {
             group: self.group.clone(),
             previous: self.previous.clone(),
             name: self.name.clone(),
+            captured: self.captured.clone(),
             record: self.record.clone(),
             reset: Default::default(),
         }
@@ -79,6 +97,7 @@ impl KeptDraft {
             group,
             previous,
             name,
+            captured: BTreeMap::new(),
             record: Arc::new(record),
             reset: Default::default(),
         }
@@ -133,6 +152,7 @@ impl PartialEq for KeptDraft {
         self.group == other.group
             && self.previous == other.previous
             && self.name == other.name
+            && self.captured == other.captured
             && (Arc::ptr_eq(&self.record, &other.record)
                 || serde_json::to_value(&self.record).ok()
                     == serde_json::to_value(&other.record).ok())

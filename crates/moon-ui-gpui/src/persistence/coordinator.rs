@@ -17,7 +17,7 @@ use moon_core::figures::FigureSnapshot;
 use crate::persistence::auto_dock_persist::StoredAutoDock;
 use crate::persistence::chart_persist::ChartTabSpec;
 use crate::persistence::dock_persist::DockMap;
-use crate::persistence::preset_commit::Commit;
+use crate::persistence::preset_commit::{Commit, Desktop};
 use crate::window::detached::DetachedSpec;
 
 #[cfg(test)]
@@ -40,6 +40,8 @@ pub(crate) struct PersistenceSnapshot {
     presets: Option<PresetState>,
     /// A failed selection write can delay its docks only until the next live flush.
     after_switch: bool,
+    /// Also true for the last switch out, whose journal no longer has a claim.
+    desktop: bool,
     /// Chart specifications captured before any later tab edits.
     charts: Option<Vec<ChartTabSpec>>,
     /// Local drawings, including unknown types retained from newer builds.
@@ -65,6 +67,7 @@ impl PersistenceSnapshot {
             detects: None,
             presets: None,
             after_switch: false,
+            desktop: false,
             charts: None,
             figures: None,
             badges: None,
@@ -137,6 +140,21 @@ impl PersistenceSnapshot {
         self
     }
 
+    /// Link the pending native pair to its journal, including a retry after the last exit.
+    pub(crate) fn with_desktop(mut self, dirty: bool) -> Self {
+        self.desktop = dirty;
+        self
+    }
+
+    /// A shutdown can overtake the acknowledgement of a switch. Its complete graph still
+    /// belongs together even if the UI has already cleared the dirty bit.
+    fn stages_desktop(&self) -> bool {
+        self.desktop
+            || (self.classic.is_some()
+                && self.charts.is_some()
+                && self.presets.as_ref().is_some_and(Desktop::managed))
+    }
+
     /// Mark only the snapshot carrying a newly published selection, never its retry.
     pub(crate) fn after_switch(mut self, switched: bool) -> Self {
         self.after_switch = switched;
@@ -196,6 +214,7 @@ impl PersistenceSnapshot {
     ///     Class mask copied into the eventual acknowledgement.
     fn classes(&self) -> PersistenceClasses {
         PersistenceClasses {
+            desktop: self.stages_desktop(),
             layout: self.layout.is_some(),
             classic: self.classic.is_some(),
             auto: self.auto.is_some(),
@@ -217,6 +236,7 @@ impl PersistenceSnapshot {
     /// Returns:
     ///     Snapshot containing exactly the authorities that still need a quit-only retry.
     fn retain_classes(mut self, classes: PersistenceClasses) -> Self {
+        self.desktop = classes.desktop;
         if !classes.layout {
             self.layout = None;
         }
@@ -254,6 +274,7 @@ impl PersistenceSnapshot {
 /// Persistence classes carried by a request or acknowledgement.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct PersistenceClasses {
+    pub(crate) desktop: bool,
     /// Whether `layout.toml` belongs to the request.
     pub(crate) layout: bool,
     /// Whether the paired Classic state belongs to the request.
@@ -294,6 +315,7 @@ impl PersistenceAck {
     ///     Selected classes whose background writer reported failure.
     pub(crate) fn failed(self) -> PersistenceClasses {
         PersistenceClasses {
+            desktop: self.classes.desktop && !self.succeeded.desktop,
             layout: self.classes.layout && !self.succeeded.layout,
             classic: self.classes.classic && !self.succeeded.classic,
             auto: self.classes.auto && !self.succeeded.auto,
@@ -310,6 +332,14 @@ impl PersistenceAck {
 
 /// Blocking persistence implementation owned exclusively by the worker thread.
 trait PersistenceSink: Send + 'static {
+    /// Never acknowledge just one member of a desktop.
+    fn save_desktop(
+        &mut self,
+        state: &PresetState,
+        desktop: &Desktop,
+        charts: &[ChartTabSpec],
+    ) -> bool;
+
     /// Persist one complete layout snapshot.
     ///
     /// Args:
@@ -364,6 +394,20 @@ trait PersistenceSink: Send + 'static {
 struct FilePersistenceSink;
 
 impl PersistenceSink for FilePersistenceSink {
+    /// The five file classes share one recovery marker on this worker.
+    fn save_desktop(
+        &mut self,
+        state: &PresetState,
+        desktop: &Desktop,
+        charts: &[ChartTabSpec],
+    ) -> bool {
+        if let Err(error) = super::preset_commit::save_desktop(state, desktop, charts) {
+            log::warn!("could not save preset desktop: {error:#}");
+            return false;
+        }
+        true
+    }
+
     /// Write the preset store through its atomic writer.
     fn save_presets(&mut self, presets: &PresetState) -> bool {
         super::preset_commit::ready_for_write() && presets.save()
@@ -377,7 +421,7 @@ impl PersistenceSink for FilePersistenceSink {
     /// Returns:
     ///     `true` only when the atomic layout write succeeds.
     fn save_layout(&mut self, layout: &WindowLayout) -> bool {
-        layout.save()
+        super::preset_commit::ready_for_write() && layout.save()
     }
 
     /// Persist Classic dock and detached ownership through their joint journal.
@@ -394,12 +438,12 @@ impl PersistenceSink for FilePersistenceSink {
 
     /// Persist `auto_dock.json` through its canonical atomic writer.
     fn save_auto(&mut self, topology: &StoredAutoDock) -> bool {
-        super::auto_dock_persist::save(topology)
+        super::preset_commit::ready_for_write() && super::auto_dock_persist::save(topology)
     }
 
     /// Use the canonical atomic writer on the existing serial persistence thread.
     fn save_detects(&mut self, detects: &DetectViewFile) -> bool {
-        detects.save()
+        super::preset_commit::ready_for_write() && detects.save()
     }
 
     /// Serialize and atomically write chart specifications on this worker.
@@ -481,6 +525,9 @@ impl PendingInstalls {
         sink: &mut dyn PersistenceSink,
         mut snapshot: PersistenceSnapshot,
     ) -> PersistenceAck {
+        if snapshot.stages_desktop() {
+            return self.persist_desktop(sink, snapshot);
+        }
         let installed = snapshot.presets.as_ref().is_some_and(|journal| {
             (self.auto.as_ref() == Some(&journal.active_auto) && !journal.pending_auto_apply)
                 || self.manual.iter().any(|(group, id)| {
@@ -517,6 +564,54 @@ impl PendingInstalls {
         }
         ack
     }
+
+    /// The selection, its windows and its controls form one transaction. Other stores such
+    /// as drawings are independent, including during a final retry on quit.
+    fn persist_desktop(
+        &mut self,
+        sink: &mut dyn PersistenceSink,
+        mut snapshot: PersistenceSnapshot,
+    ) -> PersistenceAck {
+        let classes = snapshot.classes();
+        let parts = (
+            snapshot.presets.take(),
+            snapshot.classic.take(),
+            snapshot.charts.take(),
+        );
+        let auto = snapshot.auto.take();
+        let layout = snapshot.layout.take().map(Box::new);
+        let detects = snapshot.detects.take();
+        snapshot.desktop = false;
+        let mut ack = persist_snapshot(sink, &snapshot);
+        ack.classes = classes;
+        ack.retry_install = true;
+        let (Some(journal), Some((docks, detached)), Some(charts)) = parts else {
+            log::warn!("incomplete preset desktop snapshot");
+            return ack;
+        };
+        if sink.save_desktop(
+            &journal,
+            &Desktop {
+                docks,
+                detached,
+                auto,
+                layout,
+                detects,
+            },
+            &charts,
+        ) {
+            self.capture(&journal);
+            ack.succeeded.desktop = true;
+            ack.succeeded.presets = true;
+            ack.retry_install = false;
+            ack.succeeded.layout = classes.layout;
+            ack.succeeded.detects = classes.detects;
+            ack.succeeded.classic = true;
+            ack.succeeded.charts = true;
+            ack.succeeded.auto = classes.auto;
+        }
+        ack
+    }
 }
 
 /// Commands consumed in order by the single persistence worker.
@@ -543,7 +638,7 @@ enum WorkerCommand {
 }
 
 /// Until the worker takes the draft a newer turn can replace it without growing the queue.
-type DraftSlot = Arc<Mutex<Option<Box<PresetState>>>>;
+type DraftSlot = Arc<Mutex<Option<Box<PersistenceSnapshot>>>>;
 
 /// Wake the editor directly from the writer. Closing either side cannot strand a waiting task.
 #[derive(Default)]
@@ -653,11 +748,11 @@ impl PersistenceCoordinator {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .take();
                             if let Some(mut snapshot) = next {
-                                pending.protect(&mut snapshot);
-                                let written = sink.save_presets(&snapshot);
-                                if written {
-                                    pending.capture(&snapshot);
+                                if let Some(journal) = snapshot.presets.as_mut() {
+                                    pending.protect(journal);
                                 }
+                                let written =
+                                    pending.persist(&mut *sink, *snapshot).succeeded.presets;
                                 failed.store(!written, Ordering::Release);
                             }
                         }
@@ -762,7 +857,34 @@ impl PersistenceCoordinator {
     }
 
     /// Queue the most recent immutable edit behind all preceding profile writes.
+    #[cfg(test)]
     pub(crate) fn queue_draft(&mut self, snapshot: PresetState) -> bool {
+        self.queue_snapshot(PersistenceSnapshot::empty().with_presets(snapshot))
+    }
+
+    /// Never coalesce a newer draft across a desktop switch without the matching live files.
+    pub(crate) fn queue_live_draft(&mut self, b: &crate::Backend) -> bool {
+        let mut snapshot = PersistenceSnapshot::empty().with_presets(b.presets.clone());
+        if b.preset_windows.files_dirty || self.has_pending_desktop() {
+            let desktop = Desktop::capture(b);
+            snapshot.layout = desktop.layout.map(|layout| *layout);
+            snapshot.detects = desktop.detects;
+            snapshot = snapshot
+                .with_classic(desktop.docks, desktop.detached)
+                .with_charts(b.chart_specs.clone())
+                .with_desktop(true);
+            snapshot = snapshot.with_quit_auto(
+                b.auto_dock_topology.as_ref(),
+                b.auto_dock_automatic_persistence_allowed,
+                b.auto_dock_dirty,
+                self.has_pending_auto(),
+            );
+        }
+        self.queue_snapshot(snapshot)
+    }
+
+    /// Coalesce only immutable images which have not yet started to write.
+    fn queue_snapshot(&mut self, snapshot: PersistenceSnapshot) -> bool {
         if self.committing() {
             return false;
         }
@@ -941,6 +1063,15 @@ impl PersistenceCoordinator {
         self.in_flight.is_some_and(|classes| classes.auto)
     }
 
+    /// A draft or quit that overtakes an unacknowledged desktop needs the whole snapshot.
+    pub(crate) fn has_pending_desktop(&self) -> bool {
+        self.in_flight.is_some_and(|c| c.desktop)
+            || self
+                .committing
+                .as_ref()
+                .is_some_and(|(c, _)| c.desktop.is_some())
+    }
+
     /// Include in-flight presets on quit in case the worker fails before acknowledging them.
     pub(crate) fn has_pending_presets(&self) -> bool {
         self.committing()
@@ -1112,6 +1243,7 @@ fn persist_snapshot(
         classes,
         retry_install: false,
         succeeded: PersistenceClasses {
+            desktop: false,
             layout,
             classic,
             auto,

@@ -2,9 +2,9 @@
 
 use gpui::{prelude::FluentBuilder, *};
 use moon_core::config::presets::{
-    PresetMode, PresetNode,
+    DockId, PresetMode, PresetNode,
     allocate::TAB_HEIGHT,
-    edit::{Area, Divider, NodePath},
+    edit::{Divider, NodePath},
     ids::{BlockKind, kind_of},
 };
 use moon_ui::{
@@ -15,8 +15,8 @@ use rust_i18n::t;
 use std::collections::HashMap;
 
 use super::{
-    Editor, GAP, Screen, Shell, dividers, drag, empty, gate, overlay, pane, preview::Previews,
-    strip,
+    Editor, Screen, Shell, dividers, drag, empty, float::Projection, gate, overlay, pane,
+    preview::Previews, strip,
 };
 use crate::{
     chrome::lite::LiteView,
@@ -84,6 +84,7 @@ pub(in crate::shell) fn mount(
         let mut previews = screen
             .update(cx, |state, _| state.previews.take())
             .unwrap_or_else(|| Previews::new(shell, cx));
+        previews.opened = screen.read(cx).desk.opened;
         previews.sync(&editor, window, cx);
         #[cfg(test)]
         super::tests::SYNCS.with(|n| n.set(n.get() + 1));
@@ -272,17 +273,22 @@ fn surface(screen: Entity<Screen>, p: MoonPalette) -> Div {
         .child(
             canvas(
                 move |frame, window, cx| {
-                    let area = Area {
-                        size: [frame.size.width.as_f32(), frame.size.height.as_f32()],
-                        gap: GAP,
-                    };
+                    let main = Projection::main(frame.size);
+                    let floating = Projection::floating(screen.read(cx), frame.size, cx);
                     let editor = screen.read(cx).editor.clone();
-                    let changed = editor.read(cx).area != area;
-                    if changed {
-                        editor.update(cx, |e, _| e.area = area);
+                    let focused = editor.read(cx).record.draft.focused_window();
+                    let active = floating.filter(|f| f.target == focused).unwrap_or(main);
+                    if screen.read(cx).bounds.size != frame.size
+                        || editor.read(cx).area != active.area
+                        || active.target != focused
+                    {
+                        editor.update(cx, |e, c| {
+                            let _ = e.record.draft.set_main_area(main.area);
+                            e.focus_surface(active, c);
+                        });
                     }
                     let mut counters = counters(&screen, window, cx);
-                    let layout = Layout::measure(editor.read(cx), &counters, cx);
+                    let layout = Layout::measure(editor.read(cx), main, floating, &counters, cx);
                     let selected = editor.read(cx).selected.clone();
                     let previous = screen.read(cx).layout.navigation(selected.as_deref());
                     screen.update(cx, |state, cx| {
@@ -343,13 +349,21 @@ pub(crate) fn chart_strip(name: &str, window: &Window, cx: &App) -> Option<AnyEl
                         local.origin -= state.bounds.origin;
                         let leaf = state.layout.leaves.iter().find(|l| l.name == name)?;
                         local = local.intersect(&leaf.rect);
-                        let controls = pane::chart::controls(
+                        let scale = leaf.scale;
+                        let mut controls = pane::chart::controls(
                             state.editor.read(cx),
                             &name,
-                            local,
+                            local.map_size(|v| v / scale),
                             state.adding_tab.as_ref() == Some(&name),
                             cx,
                         );
+                        if scale < 1. {
+                            for control in &mut controls {
+                                control.rect.origin -= local.origin;
+                                control.rect = control.rect.map(|v| v * scale);
+                                control.rect.origin += local.origin;
+                            }
+                        }
                         let p = MoonPalette::active(cx);
                         let mut row = div()
                             .relative()
@@ -454,6 +468,13 @@ fn counters(
 #[derive(Default)]
 pub(super) struct Layout {
     pub leaves: Vec<Leaf>,
+    surfaces: Vec<Surface>,
+}
+
+/// A front-to-back hit must stop at the floating window even where its dock is empty.
+pub(super) struct Surface {
+    pub projection: Projection,
+    pub leaves: std::ops::Range<usize>,
     pub dividers: Vec<Divider>,
 }
 
@@ -467,6 +488,7 @@ pub(super) struct Tab {
 
 /// A visible slot with its own dock strip and, optionally, chart-tab controls.
 pub(super) struct Leaf {
+    pub scale: f32,
     pub rect: Bounds<Pixels>,
     pub path: NodePath,
     pub name: String,
@@ -501,65 +523,82 @@ impl Layout {
     }
 
     /// Resolve allocator paths rather than replaying split calculations in the UI.
-    fn measure(editor: &Editor, counters: &HashMap<String, Counter>, cx: &App) -> Self {
+    fn measure(
+        editor: &Editor,
+        main: Projection,
+        floating: Option<Projection>,
+        counters: &HashMap<String, Counter>,
+        cx: &App,
+    ) -> Self {
         let draft = &editor.record.draft;
-        let leaves = draft
-            .slots(editor.area)
-            .into_iter()
-            .filter_map(|slot| {
-                let mut node = &draft.view().dock.center;
-                for &index in &slot.path {
-                    let PresetNode::Split { children, .. } = node else {
-                        return None;
-                    };
-                    node = &children.get(index as usize)?.0;
-                }
-                let rect = bounds(slot.rect);
-                if rect.is_empty() {
-                    return None;
-                }
-                let (names, active, bare) = match node {
-                    PresetNode::Panel { name, bare, .. } => {
-                        (std::slice::from_ref(name), name, *bare)
-                    }
-                    PresetNode::Tabs { panels, active } => (
-                        panels.as_slice(),
-                        active
-                            .as_ref()
-                            .filter(|n| panels.contains(n))
-                            .or_else(|| panels.first())?,
-                        false,
-                    ),
-                    _ => return None,
-                };
-                let entry = draft.view().blocks.entries.get(active);
-                let strip = names.len() > 1
-                    || crate::panels::instance::editor_header(
-                        active,
-                        bare,
-                        entry.and_then(|e| e.header),
-                    );
-                let (tabs, overflow) = if strip {
-                    tab_layout(editor, names, active, rect, counters, cx)
-                } else {
-                    (vec![], None)
-                };
-                Some(Leaf {
-                    rect,
-                    path: slot.path,
-                    name: active.clone(),
-                    bare,
-                    members: names.to_vec(),
-                    tabs,
-                    overflow,
-                    chart: Vec::new(),
-                })
-            })
-            .collect();
-        Self {
-            leaves,
-            dividers: draft.dividers(editor.area),
+        let mut layout = Layout::default();
+        for projection in std::iter::once(main).chain(floating) {
+            let start = layout.leaves.len();
+            layout.leaves.extend(
+                draft
+                    .slots_for(projection.target, projection.area)
+                    .into_iter()
+                    .filter_map(|slot| {
+                        let mut node = &draft.view().dock_for(projection.target)?.center;
+                        for &index in &slot.path {
+                            let PresetNode::Split { children, .. } = node else {
+                                return None;
+                            };
+                            node = &children.get(index as usize)?.0;
+                        }
+                        let rect = bounds(slot.rect);
+                        if rect.is_empty() {
+                            return None;
+                        }
+                        let (names, active, bare) = match node {
+                            PresetNode::Panel { name, bare, .. } => {
+                                (std::slice::from_ref(name), name, *bare)
+                            }
+                            PresetNode::Tabs { panels, active } => (
+                                panels.as_slice(),
+                                active
+                                    .as_ref()
+                                    .filter(|n| panels.contains(n))
+                                    .or_else(|| panels.first())?,
+                                false,
+                            ),
+                            _ => return None,
+                        };
+                        let entry = draft.view().blocks.entries.get(active);
+                        let strip = names.len() > 1
+                            || crate::panels::instance::editor_header(
+                                active,
+                                bare,
+                                entry.and_then(|e| e.header),
+                            );
+                        // The controls and their text do not scale with the panel preview.
+                        // Measure visible slots and place the overflow button in painted pixels.
+                        let rect = projection.project(rect);
+                        let (tabs, overflow) = if strip {
+                            tab_layout(editor, names, active, rect, counters, cx)
+                        } else {
+                            (vec![], None)
+                        };
+                        Some(Leaf {
+                            scale: projection.scale,
+                            rect,
+                            path: slot.path,
+                            name: active.clone(),
+                            bare,
+                            members: names.to_vec(),
+                            tabs,
+                            overflow,
+                            chart: Vec::new(),
+                        })
+                    }),
+            );
+            layout.surfaces.push(Surface {
+                projection,
+                leaves: start..layout.leaves.len(),
+                dividers: draft.dividers_for(projection.target, projection.area),
+            });
         }
+        layout
     }
 
     /// The same leaves and gaps serve the input dispatcher until the next paint.
@@ -571,21 +610,47 @@ impl Layout {
         cx: &App,
     ) -> Div {
         let mut scene = div().relative().size_full().overflow_hidden();
-        if self.leaves.is_empty() {
-            return scene.child(empty::workspace(state.bounds.size.height, p, cx));
-        }
-        for leaf in &self.leaves {
-            scene = scene.child(leaf.draw(state, counters, p, cx));
-        }
-        for (index, gap) in self.dividers.iter().enumerate() {
-            scene = scene.child(dividers::gap(index, gap, state, p));
+        for surface in &self.surfaces {
+            let projection = surface.projection;
+            scene = scene.children(projection.chrome(state, p, cx));
+            if surface.leaves.is_empty() {
+                scene = scene.child(
+                    at(projection.body)
+                        .overflow_hidden()
+                        .child(empty::workspace(projection.body.size.height, p, cx)),
+                );
+            }
+            for leaf in &self.leaves[surface.leaves.clone()] {
+                scene = scene.child(leaf.draw(state, counters, p, cx));
+            }
+            for (index, gap) in surface.dividers.iter().enumerate() {
+                scene = scene.child(dividers::gap(projection, index, gap, state, p));
+            }
+            scene = scene.children(projection.grips(state, p, cx));
+            scene = scene.children(projection.readout(state, p, cx));
         }
         scene
     }
 
+    /// Hit the frame first. A press on a header can never touch the dock underneath.
+    pub fn surface(&self, pos: Point<Pixels>) -> Option<&Surface> {
+        self.surfaces
+            .iter()
+            .rev()
+            .find(|s| s.projection.frame().contains(&pos))
+    }
+
+    /// Resolve a delayed release by dock identity, independent of the current pointer.
+    pub fn dock(&self, target: DockId) -> Option<&Surface> {
+        self.surfaces.iter().find(|s| s.projection.target == target)
+    }
+
     /// Ignore split containers and unused gutter pixels when finding a drop target.
     pub fn hit(&self, pos: Point<Pixels>) -> Option<&Leaf> {
-        self.leaves.iter().find(|leaf| leaf.rect.contains(&pos))
+        let surface = self.surface(pos)?;
+        self.leaves[surface.leaves.clone()]
+            .iter()
+            .find(|leaf| leaf.rect.contains(&pos))
     }
 }
 
@@ -595,7 +660,7 @@ pub(super) fn title(editor: &Editor, name: &str, names: &[String], cx: &App) -> 
     // for the public ordinal, including in the inspector and the overflow picker.
     if crate::problem_report::covers::active() {
         let title = panel_meta::panel_title(name);
-        let panels = editor.record.draft.view().dock.panel_names();
+        let panels = editor.record.draft.view().panel_names();
         if let Some(n) = twin_label::ordinal(name, panels.iter()) {
             return format!("{title} · {n}").into();
         }
@@ -739,7 +804,10 @@ impl Leaf {
         } else {
             33.
         };
-        if self.rect.size.width < px(130.) || self.rect.size.height < px(top + 24.) {
+        if self.rect.size.width < px(130.)
+            || self.rect.size.height < px(top + 24.)
+            || self.scale < 0.7
+        {
             return None;
         }
         Some(Bounds::new(
@@ -780,10 +848,10 @@ impl Leaf {
             (room >= px(56.) && self.rect.size.height >= px(TAB_HEIGHT))
                 .then_some((book, left, room))
         });
-        let head = if self.tabs.is_empty() && book_header.is_none() {
+        let head = if self.tabs.is_empty() && book_header.is_none() && self.overflow.is_none() {
             0.
         } else {
-            TAB_HEIGHT
+            TAB_HEIGHT.min(self.rect.size.height.as_f32())
         };
         let body = div()
             .absolute()
@@ -801,7 +869,7 @@ impl Leaf {
         let mut layer = shield()
             .cursor_grab()
             .debug_selector(|| format!("editor-outline-{}", self.name));
-        if !self.tabs.is_empty() {
+        if !self.tabs.is_empty() || self.overflow.is_some() {
             layer = layer.child(
                 div()
                     .absolute()
@@ -872,7 +940,7 @@ impl Leaf {
                     .left(left - self.rect.left())
                     .top_0()
                     .w(room)
-                    .h(px(TAB_HEIGHT))
+                    .h(px(head))
                     .overflow_hidden()
                     .child(book.read(cx).scene_header(room.as_f32(), cx))
                     .child(shield()),

@@ -1,6 +1,9 @@
 //! The click transfers small facts and catalogue handles. All history belongs to the worker.
 mod past;
 
+#[cfg(test)]
+mod tests;
+
 use super::{known, model::Press, work::attempt};
 use crate::{Backend, panels::OrdersPanel};
 use gpui::{App, WindowId};
@@ -427,7 +430,7 @@ pub(super) fn tails(b: &Backend, ids: &[u64]) -> Vec<Vec<moon_core::feed::CoreLo
 /// Public source names are shared by hotkey attribution and the inventory of visible windows.
 /// The caller may refine a trade view to its market after the input listener releases its lease.
 pub(super) fn window_source(b: &Backend, id: WindowId) -> Window {
-    if let Some((group, _)) = b.group_windows.iter().find(|(_, w)| w.window_id() == id) {
+    if let Some(group) = b.terminal_group(id) {
         let mode = b.workspace_mode(group).into();
         let layout = match b.presets.active(group, mode).0.as_str() {
             "builtin.style_moonbot" => Layout::Classic,

@@ -1,0 +1,307 @@
+# id row x y width height controls > menu
+0 Header 0 0 1094 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy quiet clock window_buttons
+1 Toolbar 0 35 1094 35 sizes(6) leverage stop_loss take_profit sells(6) live > profit-monitor screener strategies analytics settings
+2 ChartStrip 347 103 746 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+3 Header 0 0 1094 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy ticker quiet clock window_buttons
+4 Header 0 0 960 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy quiet window_buttons
+5 Toolbar 0 35 960 35 sizes(6) leverage stop_loss take_profit sells(6) > profit-monitor screener strategies analytics settings
+6 ChartStrip 321 103 638 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+7 Header 0 0 960 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy quiet clock window_buttons
+8 Header 0 0 1280 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy ticker quiet clock window_buttons
+9 Toolbar 0 35 1280 35 sizes(6) leverage stop_loss take_profit sells(6) live profit_monitor screener strategies > analytics settings
+10 ChartStrip 347 103 932 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+11 Toolbar 0 35 1280 35 sizes(6) leverage stop_loss take_profit sells(6) live profit_monitor screener > strategies analytics settings
+12 Header 0 0 1600 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy ticker quiet clock window_buttons
+13 Toolbar 0 35 1600 35 sizes(6) leverage stop_loss take_profit sells(6) live profit_monitor screener strategies analytics settings
+14 ChartStrip 347 103 1252 31 timeframes fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+15 Header 0 0 2560 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy ticker quiet clock window_buttons
+16 Toolbar 0 35 2560 35 sizes(6) leverage stop_loss take_profit sells(6) live profit_monitor screener strategies analytics settings
+17 ChartStrip 347 103 2212 31 timeframes fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+18 Header 0 0 547 70 workspace_mode preset window_buttons logo core trade_mode core_gear manual_strategy
+19 Toolbar 0 70 547 35 sizes(6) leverage stop_loss > profit-monitor screener strategies analytics settings
+20 ChartStrip 104 138 442 31 coin_search scale candles graphics history labels auto_figures volumes layout
+21 Header 0 0 480 70 workspace_mode preset window_buttons logo core trade_mode core_gear manual_strategy
+22 Toolbar 0 70 480 35 sizes(6) leverage stop_loss > profit-monitor screener strategies analytics settings
+23 ChartStrip 92 138 387 31 coin_search scale candles graphics history labels auto_figures volumes layout
+24 Header 0 0 640 35 logo workspace_mode preset core trade_mode core_gear manual_strategy window_buttons
+25 Toolbar 0 35 640 35 sizes(6) leverage stop_loss > profit-monitor screener strategies analytics settings
+26 ChartStrip 119 103 520 31 coin_search scale candles graphics history labels auto_figures volumes layout
+27 Header 0 0 800 35 logo workspace_mode preset core trade_mode core_gear manual_strategy window_buttons
+28 Toolbar 0 35 800 35 sizes(6) leverage stop_loss take_profit sells(3) > profit-monitor screener strategies analytics settings
+29 ChartStrip 161 103 638 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+30 Header 0 0 800 35 logo workspace_mode preset core market_badge trade_mode core_gear manual_strategy quiet window_buttons
+31 Header 0 0 1094 35 logo workspace_mode preset core market_badge trade_mode balance window_buttons
+32 Toolbar 0 35 1094 35 sizes(3) leverage stop_loss sells(3) live screener strategies settings
+33 ChartStrip 347 103 746 31 coin_search scale
+34 Header 0 0 960 35 logo workspace_mode preset core market_badge trade_mode balance window_buttons
+35 Toolbar 0 35 960 35 sizes(3) leverage stop_loss sells(3) live screener strategies settings
+36 ChartStrip 321 103 638 31 coin_search scale
+37 Header 0 0 1280 35 logo workspace_mode preset core market_badge trade_mode balance window_buttons
+38 Toolbar 0 35 1280 35 sizes(3) leverage stop_loss sells(3) live screener strategies settings
+39 ChartStrip 347 103 932 31 coin_search scale
+40 Header 0 0 1600 35 logo workspace_mode preset core market_badge trade_mode balance window_buttons
+41 Toolbar 0 35 1600 35 sizes(3) leverage stop_loss sells(3) live screener strategies settings
+42 ChartStrip 347 103 1252 31 coin_search scale
+43 Header 0 0 2560 35 logo workspace_mode preset core market_badge trade_mode balance window_buttons
+44 Toolbar 0 35 2560 35 sizes(3) leverage stop_loss sells(3) live screener strategies settings
+45 ChartStrip 347 103 2212 31 coin_search scale
+46 Header 0 0 547 70 workspace_mode preset window_buttons logo core trade_mode
+47 Toolbar 0 70 547 35 sizes(3) leverage stop_loss sells(3) > screener strategies settings
+48 ChartStrip 104 138 442 31 coin_search scale
+49 Header 0 0 480 70 workspace_mode preset window_buttons logo core trade_mode
+50 Toolbar 0 70 480 35 sizes(3) leverage stop_loss sells(1) > screener strategies settings
+51 ChartStrip 92 138 387 31 coin_search scale
+52 Header 0 0 640 35 logo workspace_mode preset core market_badge trade_mode window_buttons
+53 Toolbar 0 35 640 35 sizes(3) leverage stop_loss sells(3) live > screener strategies settings
+54 ChartStrip 119 103 520 31 coin_search scale
+55 Header 0 0 640 35 logo workspace_mode preset core market_badge trade_mode balance window_buttons
+56 Header 0 0 800 35 logo workspace_mode preset core market_badge trade_mode balance window_buttons
+57 Toolbar 0 35 800 35 sizes(3) leverage stop_loss sells(3) live screener > strategies settings
+58 ChartStrip 161 103 638 31 coin_search scale
+59 Toolbar 0 35 800 35 sizes(3) leverage stop_loss sells(3) live > screener strategies settings
+60 ChartStrip 195 103 638 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+61 ChartStrip 119 135 840 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+62 ChartStrip 347 103 638 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+63 ChartStrip 347 103 848 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+64 ChartStrip 347 103 1808 31 timeframes fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+65 ChartStrip 104 169 442 31 coin_search scale candles graphics history labels auto_figures volumes layout
+66 ChartStrip 92 170 387 31 coin_search scale candles graphics history labels auto_figures volumes layout
+67 ChartStrip 119 135 520 31 coin_search scale candles graphics history labels auto_figures volumes layout
+68 Header 0 0 640 70 workspace_mode preset window_buttons logo core trade_mode core_gear manual_strategy
+69 Toolbar 0 70 640 35 sizes(6) leverage stop_loss > profit-monitor screener strategies analytics settings
+70 ChartStrip 119 170 520 31 coin_search scale candles graphics history labels auto_figures volumes layout
+71 ChartStrip 119 135 680 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+72 ChartStrip 195 103 638 31 coin_search scale
+73 ChartStrip 119 135 840 31 coin_search scale
+74 ChartStrip 347 103 638 31 coin_search scale
+75 ChartStrip 347 103 848 31 coin_search scale
+76 ChartStrip 347 103 1808 31 coin_search scale
+77 ChartStrip 104 169 442 31 coin_search scale
+78 ChartStrip 92 170 387 31 coin_search scale
+79 ChartStrip 119 135 520 31 coin_search scale
+80 ChartStrip 119 135 680 31 coin_search scale
+81 ChartStrip 1 71 688 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+82 ChartStrip 1 71 638 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+83 ChartStrip 1 71 874 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+84 ChartStrip 1 71 1194 31 timeframes fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+85 ChartStrip 1 71 2154 31 timeframes fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+86 ChartStrip 1 138 545 31 coin_search scale candles graphics history labels auto_figures volumes layout
+87 ChartStrip 1 138 478 31 coin_search scale candles graphics history labels auto_figures volumes layout
+88 ChartStrip 1 103 638 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+89 ChartStrip 1 138 638 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+90 ChartStrip 1 103 798 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+91 Header 0 0 1094 35 logo workspace_mode preset core market_badge trade_mode core_gear balance ticker quiet clock window_buttons
+92 Toolbar 0 35 1094 35 sizes(6) stop_loss take_profit sells(6) screener settings
+93 Header 0 0 960 35 logo workspace_mode preset core market_badge trade_mode core_gear balance quiet clock window_buttons
+94 Toolbar 0 35 960 35 sizes(6) stop_loss take_profit sells(6) > screener settings
+95 Header 0 0 960 35 logo workspace_mode preset core market_badge trade_mode core_gear balance quiet window_buttons
+96 Header 0 0 1280 35 logo workspace_mode preset core market_badge trade_mode core_gear balance ticker quiet clock window_buttons
+97 Toolbar 0 35 1280 35 sizes(6) stop_loss take_profit sells(6) screener settings
+98 Header 0 0 1600 35 logo workspace_mode preset core market_badge trade_mode core_gear balance ticker quiet clock window_buttons
+99 Toolbar 0 35 1600 35 sizes(6) stop_loss take_profit sells(6) screener settings
+100 Header 0 0 2560 35 logo workspace_mode preset core market_badge trade_mode core_gear balance ticker quiet clock window_buttons
+101 Toolbar 0 35 2560 35 sizes(6) stop_loss take_profit sells(6) screener settings
+102 Header 0 0 547 70 workspace_mode preset window_buttons logo core trade_mode core_gear
+103 Toolbar 0 70 547 35 sizes(6) stop_loss > screener settings
+104 Header 0 0 480 70 workspace_mode preset window_buttons logo core trade_mode core_gear
+105 Toolbar 0 70 480 35 sizes(6) stop_loss > screener settings
+106 Header 0 0 640 35 logo workspace_mode preset core trade_mode core_gear window_buttons
+107 Toolbar 0 35 640 35 sizes(6) stop_loss take_profit sells(1) > screener settings
+108 Header 0 0 800 35 logo workspace_mode preset core market_badge trade_mode core_gear quiet window_buttons
+109 Toolbar 0 35 800 35 sizes(6) stop_loss take_profit sells(5) > screener settings
+110 Header 0 0 800 35 logo workspace_mode preset core market_badge trade_mode core_gear balance quiet window_buttons
+111 Panels 341 103 752 31 detects_gear
+112 Header 0 0 1094 35 logo workspace_mode preset core ticker quiet clock window_buttons
+113 ChartStrip 341 103 752 31 fig_tools coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+114 Panels 341 103 618 31 detects_gear
+115 Header 0 0 960 35 logo workspace_mode preset core ticker quiet clock window_buttons
+116 ChartStrip 341 103 618 31 coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+117 Panels 341 103 938 31 detects_gear
+118 Header 0 0 1280 35 logo workspace_mode preset core ticker quiet clock window_buttons
+119 ChartStrip 341 103 938 31 fig_tools coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+120 Panels 341 103 1258 31 detects_gear
+121 Header 0 0 1600 35 logo workspace_mode preset core ticker quiet clock window_buttons
+122 ChartStrip 341 103 1258 31 timeframes fig_tools coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+123 Panels 341 103 2218 31 detects_gear
+124 Header 0 0 2560 35 logo workspace_mode preset core ticker quiet clock window_buttons
+125 ChartStrip 341 103 2218 31 timeframes fig_tools coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+126 Panels 128 138 418 32 detects_gear
+127 Header 0 0 547 70 workspace_mode preset window_buttons logo core
+128 ChartStrip 128 138 418 31 coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+129 Panels 61 138 418 32 detects_gear
+130 Header 0 0 480 70 workspace_mode preset window_buttons logo core
+131 ChartStrip 61 138 418 31 coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+132 Panels 221 103 418 32 detects_gear
+133 Header 0 0 640 35 logo workspace_mode preset core quiet window_buttons
+134 ChartStrip 221 103 418 31 coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+135 Header 0 0 640 35 logo workspace_mode preset core quiet clock window_buttons
+136 Panels 341 103 458 32 detects_gear
+137 Header 0 0 800 35 logo workspace_mode preset core quiet clock window_buttons
+138 ChartStrip 341 103 458 31 coin_search history_all_cores scale candles graphics history labels auto_figures volumes layout
+139 Header 0 0 800 35 logo workspace_mode preset core ticker quiet clock window_buttons
+140 Panels 341 103 938 32 detects_gear
+141 Header 0 0 1094 35 logo workspace_mode preset core window_buttons
+142 ChartStrip 341 103 752 31 coin_search scale
+143 Header 0 0 960 35 logo workspace_mode preset core window_buttons
+144 ChartStrip 341 103 618 31 coin_search scale
+145 Header 0 0 1280 35 logo workspace_mode preset core window_buttons
+146 ChartStrip 341 103 938 31 coin_search scale
+147 Header 0 0 1600 35 logo workspace_mode preset core window_buttons
+148 ChartStrip 341 103 1258 31 coin_search scale
+149 Header 0 0 2560 35 logo workspace_mode preset core window_buttons
+150 ChartStrip 341 103 2218 31 coin_search scale
+151 ChartStrip 128 138 418 31 coin_search scale
+152 ChartStrip 61 138 418 31 coin_search scale
+153 Header 0 0 640 35 logo workspace_mode preset core window_buttons
+154 ChartStrip 221 103 418 31 coin_search scale
+155 Header 0 0 800 35 logo workspace_mode preset core window_buttons
+156 ChartStrip 341 103 458 31 coin_search scale
+157 ChartStrip 341 103 752 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+158 Header 0 0 1094 35 logo workspace_mode preset core market_badge trade_mode core_gear balance manual_strategy quiet window_buttons
+159 ChartStrip 341 103 618 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+160 Header 0 0 960 35 logo workspace_mode preset core market_badge trade_mode core_gear manual_strategy quiet window_buttons
+161 ChartStrip 341 103 938 31 fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+162 ChartStrip 341 103 1258 31 timeframes fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+163 ChartStrip 341 103 2218 31 timeframes fig_tools coin_search scale candles graphics history labels auto_figures volumes layout
+164 ChartStrip 128 138 418 31 coin_search scale candles graphics history labels auto_figures volumes layout
+165 ChartStrip 61 138 418 31 coin_search scale candles graphics history labels auto_figures volumes layout
+166 ChartStrip 221 103 418 31 coin_search scale candles graphics history labels auto_figures volumes layout
+167 ChartStrip 341 103 458 31 coin_search scale candles graphics history labels auto_figures volumes layout
+# preset scope choice width zoom languages header trading chart detects
+style_moonbot manual full 1094 100 ru,en,es,uk,tr,pt,vi 0 1 2 -
+style_moonbot manual full 1094 100 zh 3 1 2 -
+style_moonbot manual full 960 100 ru,en,es,uk,tr,pt,vi 4 5 6 -
+style_moonbot manual full 960 100 zh 7 5 6 -
+style_moonbot manual full 1280 100 tr,vi 8 11 10 -
+style_moonbot manual full 1280 100 ru,en,es,uk,pt,zh 8 9 10 -
+style_moonbot manual full 1600 100 ru,en,es,uk,tr,pt,vi,zh 12 13 14 -
+style_moonbot manual full 2560 100 ru,en,es,uk,tr,pt,vi,zh 15 16 17 -
+style_moonbot manual full 1094 200 ru,en,es,uk,tr,pt,vi,zh 18 19 20 -
+style_moonbot manual full 960 200 ru,en,es,uk,tr,pt,vi,zh 21 22 23 -
+style_moonbot manual full 1280 200 ru,en,es,uk,tr,pt,vi,zh 24 25 26 -
+style_moonbot manual full 1600 200 ru,en,es,tr,pt 27 28 29 -
+style_moonbot manual full 1600 200 uk,vi,zh 30 28 29 -
+style_moonbot manual full 2560 200 tr,vi 8 11 10 -
+style_moonbot manual full 2560 200 ru,en,es,uk,pt,zh 8 9 10 -
+style_moonbot manual lite 1094 100 ru,en,es,uk,tr,pt,vi,zh 31 32 33 -
+style_moonbot manual lite 960 100 ru,en,es,uk,tr,pt,vi,zh 34 35 36 -
+style_moonbot manual lite 1280 100 ru,en,es,uk,tr,pt,vi,zh 37 38 39 -
+style_moonbot manual lite 1600 100 ru,en,es,uk,tr,pt,vi,zh 40 41 42 -
+style_moonbot manual lite 2560 100 ru,en,es,uk,tr,pt,vi,zh 43 44 45 -
+style_moonbot manual lite 1094 200 ru,en,es,uk,tr,pt,vi,zh 46 47 48 -
+style_moonbot manual lite 960 200 ru,en,es,uk,tr,pt,vi,zh 49 50 51 -
+style_moonbot manual lite 1280 200 ru,en,es,uk,tr,pt,vi 52 53 54 -
+style_moonbot manual lite 1280 200 zh 55 53 54 -
+style_moonbot manual lite 1600 200 ru,en,es,uk,pt,zh 56 57 58 -
+style_moonbot manual lite 1600 200 tr,vi 56 59 58 -
+style_moonbot manual lite 2560 200 ru,en,es,uk,tr,pt,vi,zh 37 38 39 -
+arbitrage manual full 1094 100 ru,en,es,uk,tr,pt,vi 0 1 60 -
+arbitrage manual full 1094 100 zh 3 1 60 -
+arbitrage manual full 960 100 ru,en,es,uk,tr,pt,vi 4 5 61 -
+arbitrage manual full 960 100 zh 7 5 61 -
+arbitrage manual full 1280 100 tr,vi 8 11 62 -
+arbitrage manual full 1280 100 ru,en,es,uk,pt,zh 8 9 62 -
+arbitrage manual full 1600 100 ru,en,es,uk,tr,pt,vi,zh 12 13 63 -
+arbitrage manual full 2560 100 ru,en,es,uk,tr,pt,vi,zh 15 16 64 -
+arbitrage manual full 1094 200 ru,en,es,uk,tr,pt,vi,zh 18 19 65 -
+arbitrage manual full 960 200 ru,en,es,uk,tr,pt,vi,zh 21 22 66 -
+arbitrage manual full 1280 200 ru,en,es,uk,pt,vi,zh 24 25 67 -
+arbitrage manual full 1280 200 tr 68 69 70 -
+arbitrage manual full 1600 200 ru,en,es,uk,tr,pt,vi 27 28 71 -
+arbitrage manual full 1600 200 zh 30 28 71 -
+arbitrage manual full 2560 200 tr,vi 8 11 62 -
+arbitrage manual full 2560 200 ru,en,es,uk,pt,zh 8 9 62 -
+arbitrage manual lite 1094 100 ru,en,es,uk,tr,pt,vi,zh 31 32 72 -
+arbitrage manual lite 960 100 ru,en,es,uk,tr,pt,vi,zh 34 35 73 -
+arbitrage manual lite 1280 100 ru,en,es,uk,tr,pt,vi,zh 37 38 74 -
+arbitrage manual lite 1600 100 ru,en,es,uk,tr,pt,vi,zh 40 41 75 -
+arbitrage manual lite 2560 100 ru,en,es,uk,tr,pt,vi,zh 43 44 76 -
+arbitrage manual lite 1094 200 ru,en,es,uk,tr,pt,vi,zh 46 47 77 -
+arbitrage manual lite 960 200 ru,en,es,uk,tr,pt,vi,zh 49 50 78 -
+arbitrage manual lite 1280 200 ru,en,es,uk,tr,pt,vi 52 53 79 -
+arbitrage manual lite 1280 200 zh 55 53 79 -
+arbitrage manual lite 1600 200 ru,en,es,uk,pt,zh 56 57 80 -
+arbitrage manual lite 1600 200 tr,vi 56 59 80 -
+arbitrage manual lite 2560 200 ru,en,es,uk,tr,pt,vi,zh 37 38 74 -
+scalping manual full 1094 100 ru,en,es,uk,tr,pt,vi 0 1 81 -
+scalping manual full 1094 100 zh 3 1 81 -
+scalping manual full 960 100 ru,en,es,uk,tr,pt,vi 4 5 82 -
+scalping manual full 960 100 zh 7 5 82 -
+scalping manual full 1280 100 tr,vi 8 11 83 -
+scalping manual full 1280 100 ru,en,es,uk,pt,zh 8 9 83 -
+scalping manual full 1600 100 ru,en,es,uk,tr,pt,vi,zh 12 13 84 -
+scalping manual full 2560 100 ru,en,es,uk,tr,pt,vi,zh 15 16 85 -
+scalping manual full 1094 200 ru,en,es,uk,tr,pt,vi,zh 18 19 86 -
+scalping manual full 960 200 ru,en,es,uk,tr,pt,vi,zh 21 22 87 -
+scalping manual full 1280 200 ru,en,es,uk,pt,vi,zh 24 25 88 -
+scalping manual full 1280 200 tr 68 69 89 -
+scalping manual full 1600 200 ru,en,es,uk,tr,pt,vi 27 28 90 -
+scalping manual full 1600 200 zh 30 28 90 -
+scalping manual full 2560 200 tr,vi 8 11 83 -
+scalping manual full 2560 200 ru,en,es,uk,pt,zh 8 9 83 -
+scalping manual lite 1094 100 ru,en,es,uk,tr,pt,vi,zh 91 92 81 -
+scalping manual lite 960 100 ru,uk,pt,vi,zh 93 94 82 -
+scalping manual lite 960 100 en,es,tr 95 94 82 -
+scalping manual lite 1280 100 ru,en,es,uk,tr,pt,vi,zh 96 97 83 -
+scalping manual lite 1600 100 ru,en,es,uk,tr,pt,vi,zh 98 99 84 -
+scalping manual lite 2560 100 ru,en,es,uk,tr,pt,vi,zh 100 101 85 -
+scalping manual lite 1094 200 ru,en,es,uk,tr,pt,vi,zh 102 103 86 -
+scalping manual lite 960 200 ru,en,es,uk,tr,pt,vi,zh 104 105 87 -
+scalping manual lite 1280 200 ru,en,es,uk,tr,pt,vi,zh 106 107 88 -
+scalping manual lite 1600 200 ru,en,es,uk,tr,pt,vi 108 109 90 -
+scalping manual lite 1600 200 zh 110 109 90 -
+scalping manual lite 2560 200 ru,en,es,uk,tr,pt,vi,zh 96 97 83 -
+full_auto overview full 1094 100 ru,en,es,uk,tr,pt,vi,zh 112 1 113 111
+full_auto overview full 960 100 ru,en,es,uk,tr,pt,vi,zh 115 5 116 114
+full_auto overview full 1280 100 tr,vi 118 11 119 117
+full_auto overview full 1280 100 ru,en,es,uk,pt,zh 118 9 119 117
+full_auto overview full 1600 100 ru,en,es,uk,tr,pt,vi,zh 121 13 122 120
+full_auto overview full 2560 100 ru,en,es,uk,tr,pt,vi,zh 124 16 125 123
+full_auto overview full 1094 200 ru,en,es,uk,tr,pt,vi,zh 127 19 128 126
+full_auto overview full 960 200 ru,en,es,uk,tr,pt,vi,zh 130 22 131 129
+full_auto overview full 1280 200 ru,en,es,uk,tr,pt,vi 133 25 134 132
+full_auto overview full 1280 200 zh 135 25 134 132
+full_auto overview full 1600 200 ru,en,es,uk,tr,pt,vi 137 28 138 136
+full_auto overview full 1600 200 zh 139 28 138 136
+full_auto overview full 2560 200 tr,vi 118 11 119 140
+full_auto overview full 2560 200 ru,en,es,uk,pt,zh 118 9 119 140
+full_auto overview lite 1094 100 ru,en,es,uk,tr,pt,vi,zh 141 32 142 -
+full_auto overview lite 960 100 ru,en,es,uk,tr,pt,vi,zh 143 35 144 -
+full_auto overview lite 1280 100 ru,en,es,uk,tr,pt,vi,zh 145 38 146 -
+full_auto overview lite 1600 100 ru,en,es,uk,tr,pt,vi,zh 147 41 148 -
+full_auto overview lite 2560 100 ru,en,es,uk,tr,pt,vi,zh 149 44 150 -
+full_auto overview lite 1094 200 ru,en,es,uk,tr,pt,vi,zh 127 47 151 -
+full_auto overview lite 960 200 ru,en,es,uk,tr,pt,vi,zh 130 50 152 -
+full_auto overview lite 1280 200 ru,en,es,uk,tr,pt,vi,zh 153 53 154 -
+full_auto overview lite 1600 200 ru,en,es,uk,pt,zh 155 57 156 -
+full_auto overview lite 1600 200 tr,vi 155 59 156 -
+full_auto overview lite 2560 200 ru,en,es,uk,tr,pt,vi,zh 145 38 146 -
+full_auto core full 1094 100 ru,en,uk,tr,pt,vi 0 1 157 111
+full_auto core full 1094 100 es 158 1 157 111
+full_auto core full 1094 100 zh 3 1 157 111
+full_auto core full 960 100 es,tr 160 5 159 114
+full_auto core full 960 100 ru,en,uk,pt,vi 4 5 159 114
+full_auto core full 960 100 zh 7 5 159 114
+full_auto core full 1280 100 tr,vi 8 11 161 117
+full_auto core full 1280 100 ru,en,es,uk,pt,zh 8 9 161 117
+full_auto core full 1600 100 ru,en,es,uk,tr,pt,vi,zh 12 13 162 120
+full_auto core full 2560 100 ru,en,es,uk,tr,pt,vi,zh 15 16 163 123
+full_auto core full 1094 200 ru,en,es,uk,tr,pt,vi,zh 18 19 164 126
+full_auto core full 960 200 ru,en,es,uk,tr,pt,vi,zh 21 22 165 129
+full_auto core full 1280 200 ru,en,es,uk,tr,pt,vi,zh 24 25 166 132
+full_auto core full 1600 200 en,es,tr,pt,vi 27 28 167 136
+full_auto core full 1600 200 ru,uk,zh 30 28 167 136
+full_auto core full 2560 200 tr,vi 8 11 161 140
+full_auto core full 2560 200 ru,en,es,uk,pt,zh 8 9 161 140
+full_auto core lite 1094 100 ru,en,es,uk,tr,pt,vi,zh 31 32 142 -
+full_auto core lite 960 100 ru,en,es,uk,tr,pt,vi,zh 34 35 144 -
+full_auto core lite 1280 100 ru,en,es,uk,tr,pt,vi,zh 37 38 146 -
+full_auto core lite 1600 100 ru,en,es,uk,tr,pt,vi,zh 40 41 148 -
+full_auto core lite 2560 100 ru,en,es,uk,tr,pt,vi,zh 43 44 150 -
+full_auto core lite 1094 200 ru,en,es,uk,tr,pt,vi,zh 46 47 151 -
+full_auto core lite 960 200 ru,en,es,uk,tr,pt,vi,zh 49 50 152 -
+full_auto core lite 1280 200 ru,en,es,uk,tr,pt,vi 52 53 154 -
+full_auto core lite 1280 200 zh 55 53 154 -
+full_auto core lite 1600 200 ru,en,es,uk,pt,zh 56 57 156 -
+full_auto core lite 1600 200 tr,vi 56 59 156 -
+full_auto core lite 2560 200 ru,en,es,uk,tr,pt,vi,zh 37 38 146 -

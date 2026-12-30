@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "Окна"
+editor.windows.include: "Окна в пресете"
+editor.windows.main: "Главное окно"
+editor.windows.add: "Добавить окно"
+editor.windows.open: "Открыть для правки"
+editor.windows.close: "Закрыть просмотр"
+editor.windows.monitor: "Монитор %{n}"
+editor.windows.screen: "Монитор"
+editor.windows.missing: "Монитора нет, откроется на основном"
+editor.windows.offline: "Не подключён"
+editor.windows.name: "Название окна"
+editor.windows.automatic: "Автоматически"
+editor.windows.position: "Положение"
+editor.windows.size: "Размер"
+editor.windows.invalid: "Проверьте название и размеры окна."
+editor.windows.display_error: "Нет доступного монитора."
+editor.windows.last_main: "Оставьте главный график в каждом окне с графиками."
+editor.windows.maximum: "Максимальный размер"
+editor.windows.capture_error: "Не удалось прочитать открытые окна."
+
 editor.close_tab: "Закрыть вкладку"
 editor.last_column: "Последняя колонка остаётся"
 
@@ -96,7 +116,6 @@ editor.green: "Зелёный"
 editor.blue: "Акцент"
 editor.amber: "Янтарный"
 
-editor.windows: "Окна"
 editor.arrow_up: "Стрелка вверх"
 editor.arrow_down: "Стрелка вниз"
 editor.bell: "Колокольчик"

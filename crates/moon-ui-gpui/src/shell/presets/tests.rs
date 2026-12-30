@@ -31,8 +31,9 @@ mod profile_golden;
 mod restart;
 mod strip;
 mod switch_golden;
-pub(in crate::shell) mod terminal;
+pub(crate) mod terminal;
 mod upgrade;
+pub(crate) mod windows;
 
 impl super::Shell {
     /// Apply a sibling's AUTO switch through the same pending-tab decision as the picker.

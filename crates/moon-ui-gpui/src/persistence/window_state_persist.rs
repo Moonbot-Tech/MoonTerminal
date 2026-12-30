@@ -36,15 +36,37 @@ pub(crate) fn load_all() -> (DockMap, Vec<DetachedSpec>) {
     (snapshot.docks, detached::deduplicated(snapshot.detached))
 }
 
-/// Read and replay one pending snapshot from exact paths.
-///
-/// Args:
-///     pending_path: Journal file that makes an interrupted two-file commit recoverable.
-///     docks_path: Public Classic dock-state destination.
-///     detached_path: Public Classic detached-spec destination.
-///
-/// Returns:
-///     Parsed authoritative snapshot when a valid journal exists, otherwise `None`.
+/// Never let an older pending pair overwrite an acknowledged preset stage on the next boot.
+pub(super) fn finish_previous() -> anyhow::Result<()> {
+    let pending = paths::window_state_pending_path();
+    if pending.try_exists()? {
+        anyhow::ensure!(
+            std::fs::symlink_metadata(&pending)?.is_file(),
+            "not a Classic desktop marker"
+        );
+        if recover_pending(&pending, &paths::docks_path(), &paths::detached_path()).is_none() {
+            // A malformed or unreadable older marker has no replayable snapshot. Preserve
+            // each original, without moving a valid pair whose public files are merely busy.
+            let mut aside = pending.with_extension("invalid");
+            let mut suffix = 0u32;
+            while aside.try_exists()? {
+                suffix = suffix
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow::anyhow!("too many pending snapshots"))?;
+                aside = pending.with_extension(format!("invalid.{suffix}"));
+            }
+            std::fs::rename(&pending, &aside)?;
+            log::warn!("set aside unreadable Classic desktop marker");
+        }
+        anyhow::ensure!(
+            !pending.try_exists()?,
+            "previous Classic desktop is still pending"
+        );
+    }
+    Ok(())
+}
+
+/// Read, validate and finish the older two-file desktop if present.
 fn recover_pending(
     pending_path: &Path,
     docks_path: &Path,
@@ -73,13 +95,14 @@ fn recover_pending(
 /// Returns:
 ///     `true` only when the journal, both public files, and journal removal all succeed.
 pub(crate) fn save_all(docks: &DockMap, detached_specs: &[DetachedSpec]) -> bool {
-    save_all_to_paths(
-        docks,
-        detached_specs,
-        &paths::window_state_pending_path(),
-        &paths::docks_path(),
-        &paths::detached_path(),
-    )
+    super::preset_commit::ready_for_write()
+        && save_all_to_paths(
+            docks,
+            detached_specs,
+            &paths::window_state_pending_path(),
+            &paths::docks_path(),
+            &paths::detached_path(),
+        )
 }
 
 /// Write one pending snapshot, then finish both public file replacements.

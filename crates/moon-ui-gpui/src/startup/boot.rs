@@ -39,6 +39,8 @@ pub(super) struct BootInput {
     pub chart_specs: Vec<chart_persist::ChartTabSpec>,
     /// A stalled rollback supplies the matching pre-save journal and user definitions.
     pub read_only_presets: Option<Box<moon_core::config::presets::PresetState>>,
+    /// A failed rollback must also read the dock pair from the same before-image.
+    pub read_only_desktop: Option<crate::persistence::preset_commit::Desktop>,
     /// User chart figures read alongside the layout.
     pub figures: moon_core::figures::FigureStore,
     /// Shared time origin for sessions and chart views.
@@ -67,6 +69,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let BootInput {
         mut layout,
         read_only_presets,
+        read_only_desktop,
         chart_specs: saved_chart_specs,
         figures,
         epoch,
@@ -100,10 +103,25 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     install_moon_theme_for_config(&cfg, cx);
     let persistence = Rc::new(RefCell::new(PersistenceCoordinator::start()));
 
-    let (dock_states, detached) = crate::persistence::window_state_persist::load_all();
-    let auto_dock_startup = crate::persistence::auto_dock_persist::load().into_startup_state();
+    let detects_view = read_only_desktop
+        .as_ref()
+        .and_then(|desktop| desktop.detects.clone())
+        .unwrap_or_else(moon_core::config::DetectViewFile::load);
+    let ((dock_states, detached), auto_dock_startup) = if let Some(desktop) = read_only_desktop {
+        (
+            (desktop.docks, desktop.detached),
+            crate::persistence::auto_dock_persist::AutoDockStartupState {
+                topology: desktop.auto,
+                automatic_persistence_allowed: false,
+            },
+        )
+    } else {
+        (
+            crate::persistence::window_state_persist::load_all(),
+            crate::persistence::auto_dock_persist::load().into_startup_state(),
+        )
+    };
 
-    let detects_view = moon_core::config::DetectViewFile::load();
     let report_migrated =
         crate::panels::ReportPanel::migrate_ctx_visible(&mut layout, "report-table-v2");
     let StartupPresets {
@@ -554,6 +572,7 @@ pub(crate) fn new_backend(
         warn_persisted_rev: 0,
         reconnect_request: Vec::new(),
         group_windows: HashMap::new(),
+        preset_windows: Default::default(),
         window_looks,
         opening_group_windows: HashSet::new(),
         settings_window: None,
@@ -784,23 +803,6 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
         // Return (detached windows to close, whether the app should quit).
         let (to_close, quit) = quit_backend.update(app, |b, bcx| {
             crate::shell::editor::gate::closed(b, closed_id, bcx);
-            b.chart_pointer_guard.clear(closed_id);
-            // A detached chart may be kept alive for repinning. It cannot remain the keyboard
-            // target of the window it left while awaiting its first hit in the new host.
-            if let Some((owner, chart)) = b
-                .last_chart
-                .iter()
-                .find(|(w, _)| w.window_id() == closed_id)
-            {
-                let owner = *owner;
-                if b.hovered_chart
-                    .as_ref()
-                    .is_some_and(|hover| hover.entity_id() == chart.entity_id())
-                {
-                    b.hovered_chart = None;
-                }
-                b.last_chart.remove(&owner);
-            }
             if let Some((group, last_group_window)) = b.close_group_window(closed_id, bcx) {
                 b.presets.drafts.open.remove(&group);
                 if last_group_window {
@@ -883,7 +885,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     cx.on_app_quit(move |cx| {
         drop(chart_files.take());
         moon_core::detect_diag::line("[quit] on_app_quit → сохраняю charts.json");
-        let final_persistence = app_quit_backend.update(cx, |b, _| {
+        let final_persistence = app_quit_backend.update(cx, |b, c| {
+            crate::shell::presets::windows::flush_moves(b, c);
             b.quitting = true;
             b.telegram.request_stop();
             // One of the two DEBOUNCED flush sites; the other is the coordinator tick below.
@@ -910,6 +913,10 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                 .with_updates(moon_core::config::CoreUpdateHistory {
                     records: b.session.core_update_history().iter().cloned().collect(),
                 });
+            let desktop = b.presets_writable
+                && (b.preset_windows.files_dirty || b.persistence.borrow().has_pending_desktop());
+            b.presets_dirty |= desktop;
+            snapshot = snapshot.with_desktop(desktop);
             if b.presets_writable
                 && (b.presets_dirty || b.persistence.borrow().has_pending_presets())
             {
@@ -1211,6 +1218,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     let telemetry_tick = b.warn.tick_due(elapsed_ms);
                     b.observe_warning_commit();
                     if telemetry_tick {
+                        crate::shell::presets::windows::display_tick(b, cx);
                         if b.session.refresh_link_warnings(Instant::now()) {
                             b.mark_backend_dirty(cx);
                         }

@@ -17,6 +17,17 @@ use moon_core::config::presets::{
 };
 use serde::Deserialize;
 
+/// A standalone book can have its own inherited style, even while the main dock is focused.
+fn book_style(
+    draft: &moon_core::config::presets::edit::Draft,
+    name: &str,
+) -> Option<moon_core::config::BookKind> {
+    let view = draft.view();
+    moon_core::config::presets::sections::windows::docks(Some(&view.dock), view.windows.as_ref())
+        .find(|d| d.tree.panel_names().iter().any(|panel| panel == name))
+        .map_or(view.dock.exchange_books, |d| d.tree.exchange_books)
+}
+
 /// Project the same draft sources as the inspector, without changing the saved set address.
 pub(super) fn resolve<'a>(
     tables: &Tables<'a>,
@@ -67,7 +78,7 @@ pub(super) fn resolve<'a>(
         if name == BlockKind::Books.panel_name()
             && let Some(BlockSettings::Books(books)) = entry.settings.as_ref()
             && books.style.is_none()
-            && let Some(style) = draft.view().dock.exchange_books
+            && let Some(style) = book_style(draft, name)
         {
             return Cow::Owned(BlockEntry {
                 settings: Some(BlockSettings::Books(BooksBlock {
@@ -119,7 +130,7 @@ fn fallback(tables: &Tables<'_>, name: &str, kind: BlockKind) -> Option<BlockSet
         }
         _ if name != kind.panel_name() => None,
         BlockKind::Books => Some(BlockSettings::Books(BooksBlock {
-            style: draft.view().dock.exchange_books,
+            style: book_style(draft, name),
             coin: CoinRef::Shared,
             venues: None,
         })),

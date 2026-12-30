@@ -247,7 +247,7 @@ fn submit(shell: &mut Shell, mut plan: Plan, window: &mut Window, cx: &mut Conte
                 .unwrap_or(false);
             if !delivered && success {
                 backend.update(app, |b, c| {
-                    b.presets = plan.publish(b);
+                    b.presets = plan.publish(b, c);
                     crate::panels::instance::own::slots::republish(b, c);
                     if matches!(plan.effect, Effect::Apply | Effect::Navigate) {
                         plan.take_install().postpone(b);
@@ -273,7 +273,15 @@ fn apply(shell: &mut Shell, plan: &mut Plan, window: &mut Window, cx: &mut Conte
     let mut peers = plan.take_install();
     let id = &plan.id;
     let mut state = shell.backend.update(cx, |b, c| {
-        let state = plan.publish(b);
+        let state = plan.publish(b, c);
+        if plan.place_owner {
+            b.preset_windows
+                .place_main
+                .insert(window.window_handle().window_id(), (mode, id.clone()));
+            if plan.effect == Effect::Close {
+                crate::shell::presets::windows::schedule(b, c);
+            }
+        }
         b.presets.users.clone_from(&state.users);
         b.presets.library.clone_from(&state.library);
         b.presets.refresh_removed_blocks();

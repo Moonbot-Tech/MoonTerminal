@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "Cửa sổ"
+editor.windows.include: "Cửa sổ trong mẫu"
+editor.windows.main: "Cửa sổ chính"
+editor.windows.add: "Thêm cửa sổ"
+editor.windows.open: "Mở để chỉnh sửa"
+editor.windows.close: "Đóng bản xem trước"
+editor.windows.monitor: "Màn hình %{n}"
+editor.windows.screen: "Màn hình"
+editor.windows.missing: "Thiếu màn hình. Sẽ mở trên màn hình chính."
+editor.windows.offline: "Đã ngắt kết nối"
+editor.windows.name: "Tên cửa sổ"
+editor.windows.automatic: "Tự động"
+editor.windows.position: "Vị trí"
+editor.windows.size: "Kích thước"
+editor.windows.invalid: "Kiểm tra tên và kích thước cửa sổ."
+editor.windows.display_error: "Không có màn hình khả dụng."
+editor.windows.last_main: "Giữ một thẻ chính trong mỗi cửa sổ có biểu đồ."
+editor.windows.maximum: "Kích thước tối đa"
+editor.windows.capture_error: "Không thể đọc các cửa sổ đang mở."
+
 editor.close_tab: "Đóng thẻ"
 editor.last_column: "Phải giữ lại ít nhất một cột"
 
@@ -96,7 +116,6 @@ editor.green: "Xanh lá"
 editor.blue: "Nhấn mạnh"
 editor.amber: "Hổ phách"
 
-editor.windows: "Cửa sổ"
 editor.arrow_up: "Mũi tên lên"
 editor.arrow_down: "Mũi tên xuống"
 editor.bell: "Chuông"

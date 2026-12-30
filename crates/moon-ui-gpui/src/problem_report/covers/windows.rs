@@ -39,7 +39,7 @@ pub(crate) fn kind_of(backend: &Backend, handle: AnyWindowHandle) -> ReportWindo
     let Some(root) = handle.downcast::<Root>() else {
         return ReportWindow::Never;
     };
-    if backend.group_windows.values().any(|w| *w == root) {
+    if backend.terminal_group(root.window_id()).is_some() {
         return ReportWindow::Group;
     }
     if backend.detached_panel_windows.values().any(|w| *w == root) {

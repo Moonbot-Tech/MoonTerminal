@@ -127,7 +127,7 @@ impl Reader {
             cx.observe_window_activation(window, Self::visibility_changed)
                 .until_release(cx);
             cx.observe_in(&clock, window, |this, _, window, cx| {
-                this.set_visibility(super::minimized(window, cx), cx);
+                this.set_visibility(super::hidden(window, this.face.backend.read(cx), cx), cx);
             })
             .until_release(cx);
         } else {
@@ -139,7 +139,9 @@ impl Reader {
             cx.observe(&revision, |this, _, cx| this.refresh(cx))
                 .until_release(cx);
             cx.observe(&face.backend, |this, _, cx| {
-                if this.scope != this.face.scope(cx) {
+                if this.retired(cx) {
+                    this.set_visibility(true, cx);
+                } else if !this.suspended && this.scope != this.face.scope(cx) {
                     this.refresh(cx);
                 }
             })
@@ -161,16 +163,23 @@ impl Reader {
 
     /// Bounds and activation changes can arrive even if the host stops receiving frames.
     fn visibility_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let minimized = super::minimized(window, cx);
-        if self.suspended != minimized {
-            self.set_visibility(minimized, cx);
+        let hidden = super::hidden(window, self.face.backend.read(cx), cx);
+        if self.suspended != hidden {
+            self.set_visibility(hidden, cx);
         }
     }
 
-    /// Release retries, daily demand and the last query handle while the host is minimized.
-    fn set_visibility(&mut self, minimized: bool, cx: &mut Context<Self>) {
-        self.suspended = minimized;
-        if minimized {
+    /// A workspace can change before the platform closes the old surface.
+    fn retired(&self, cx: &App) -> bool {
+        self.host.is_some_and(|host| {
+            crate::window::preset_window::retired(self.face.backend.read(cx), host)
+        })
+    }
+
+    /// Release retries, daily demand and the last query handle while the host is hidden.
+    fn set_visibility(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.suspended = hidden;
+        if hidden {
             self.report = None;
         } else {
             self.refresh(cx);
@@ -179,6 +188,9 @@ impl Reader {
 
     /// Equal numbers with different coverage, reasons or line samples still need a paint.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.retired(cx) {
+            self.set_visibility(true, cx);
+        }
         if self.suspended {
             return;
         }
@@ -197,6 +209,10 @@ impl Reader {
         let b = face.backend.read(cx);
         let tile = &face.tile;
         let now = moon_core::util::time::now_unix_secs() as i64;
+        #[cfg(test)]
+        if let Some(host) = self.host {
+            super::tests::sampled(host);
+        }
         let reading = live::resolve(b, &face.group, tile, now);
         let mut detail = labels::scope(b, &face.group, tile, &reading);
         let mut warning = None;
@@ -239,7 +255,8 @@ impl Reader {
                         .card
                         .is_none()
                         .then(|| cx.observe(&read, |this, _, cx| this.refresh(cx)));
-                    let demand = read.update(cx, |state, cx| state.watch(self.host, daily, cx));
+                    let host = self.host.map(|window| (window, face.backend.downgrade()));
+                    let demand = read.update(cx, |state, cx| state.watch(host, daily, cx));
                     self.report = Some(ReportBinding {
                         read: read.clone(),
                         _subscription: sub,
@@ -343,7 +360,7 @@ impl Number {
 impl RenderOnce for Face {
     /// A frame-local reader allows a covered tab or a dismissed inspector to release its query.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if super::minimized(window, cx) {
+        if super::hidden(window, self.backend.read(cx), cx) {
             return Display::default().draw(self.id, &self.tile, self.card, cx);
         }
         let key = SharedString::from(format!("{}:reader:{:?}", self.id, self.backend.entity_id()));

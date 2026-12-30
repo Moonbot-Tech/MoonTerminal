@@ -147,6 +147,27 @@ fn a_repeat_after_its_arm_was_cleared_is_not_a_fresh_press() {
     );
 }
 
+/// A new foreground window cannot inherit a physically held key after focus or host loss.
+#[test]
+fn repeats_cannot_authorize_a_different_or_retired_window() {
+    for clear in [false, true] {
+        let (mut hold, now) = armed_hold();
+        if clear {
+            hold.clear();
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                hold.press(Some(HoldKey::Tab), 8, true, now),
+                PressKind::Repeat
+            );
+            assert!(!hold.poll(now, true, Some(true)));
+            assert!(!hold.poll(now, true, None));
+        }
+        hold.press(Some(HoldKey::Tab), 8, false, now);
+        assert!(hold.poll(now, true, Some(true)));
+    }
+}
+
 /// `hotkeys/cancel_hold.rs:is_cancellable_status` must allow only None and BuySet; accepting
 /// BuyDone would send a command MoonProto drops silently while the user sees no cancellation.
 #[test]

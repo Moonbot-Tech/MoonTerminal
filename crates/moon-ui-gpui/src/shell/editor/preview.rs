@@ -6,9 +6,9 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{AnyView, AnyWeakView, App, Context, Entity, EntityId, WeakEntity, Window};
+use gpui::{AnyView, AnyWeakView, App, Context, Entity, EntityId, WeakEntity, Window, WindowId};
 use moon_core::config::presets::{
-    PresetNode,
+    DockId, PresetNode,
     edit::{BlockState, Draft},
     ids::{BlockKind, kind_of},
     library::OwnBlock,
@@ -63,6 +63,10 @@ pub(crate) struct Previews {
     backend: Entity<Backend>,
     editor: Option<EntityId>,
     mounted: HashMap<String, Mount>,
+    /// Only the open child is part of the preview scene. Its charts never drive a main book.
+    pub(super) opened: Option<uuid::Uuid>,
+    child: HashSet<String>,
+    child_charts: Vec<WeakEntity<ChartTabs>>,
     /// Ordered visible neighbours for a book carried over this scene.
     pub(super) charts: Vec<WeakEntity<ChartTabs>>,
 }
@@ -76,6 +80,9 @@ impl Previews {
             backend: shell.backend.clone(),
             editor: None,
             mounted: HashMap::new(),
+            opened: None,
+            child: HashSet::new(),
+            child_charts: Vec::new(),
             charts: Vec::new(),
         }
     }
@@ -85,22 +92,22 @@ impl Previews {
         self.sync_editor(editor, None, Vec::new(), window, cx);
         // A dragged card has a separate preview. Only this complete scene may set
         // the editor's target, and only a borrowed visible host can retain a live mark.
-        let market = self.button_market(cx);
+        let owner = window.window_handle();
+        let market = self.button_market(owner.window_id(), cx);
         self.backend.update(cx, |b, c| {
-            super::gate::set_scene_market(
-                b,
-                window.window_handle(),
-                super::gate::SceneMarket(market),
-                c,
-            );
+            super::gate::set_scene_market(b, owner, super::gate::SceneMarket(market), c);
         });
     }
 
     /// One draft chart can supply a market without publishing a host or changing
-    /// the real pointer mark. Multiple charts require the original mark in the scene.
-    fn button_market(&self, cx: &App) -> Option<(moon_core::session::CoreId, String)> {
+    /// the real pointer mark. Only a mark in the editor's own window can name a borrowed chart.
+    fn button_market(
+        &self,
+        owner: WindowId,
+        cx: &App,
+    ) -> Option<(moon_core::session::CoreId, String)> {
         if let Some(hosts) = self.backend.read(cx).preset_charts.get(&self.group)
-            && let Some(chart) = hosts.active()
+            && let Some(chart) = hosts.active_in(Some(owner))
             && let Some(host) = hosts.named(&chart.host)
             && self
                 .charts
@@ -140,8 +147,22 @@ impl Previews {
             self.mounted.clear();
             self.editor = Some(editor.entity_id());
         }
-        let plan = self.plan(&editor.read(cx).record.draft, single, cx);
+        let draft = &editor.read(cx).record.draft;
+        self.child = self
+            .opened
+            .and_then(|id| draft.view().dock_for(DockId::Window(id)))
+            .map(|dock| dock.panel_names().into_iter().collect())
+            .unwrap_or_default();
+        let plan = self.plan(draft, single, cx);
         self.reconcile(plan, charts, window, cx);
+    }
+
+    /// A carried book starts with the visible charts of its destination only.
+    pub(super) fn neighbors(&self, target: DockId) -> Vec<WeakEntity<ChartTabs>> {
+        match target {
+            DockId::Main => self.charts.clone(),
+            DockId::Window(_) => self.child_charts.clone(),
+        }
     }
 
     /// A dock panel can disappear between planning and painting.
@@ -177,7 +198,8 @@ impl Previews {
                 return;
             };
             // A book's market and style depend on the scene even if its own entry did not change.
-            let source = if kind != BlockKind::Books
+            let source = if !self.child.contains(name)
+                && kind != BlockKind::Books
                 && !kind.is_own()
                 && state == BlockState::Unchanged
                 && let Some(view) = live::active_view(self.dock, name, cx)
@@ -217,6 +239,11 @@ impl Previews {
             include(name, true);
         } else {
             visit(&draft.view().dock.center, &mut include);
+            if let Some(id) = self.opened
+                && let Some(dock) = draft.view().dock_for(DockId::Window(id))
+            {
+                visit(&dock.center, &mut include);
+            }
         }
         wanted
     }
@@ -232,7 +259,10 @@ impl Previews {
         let names: HashSet<_> = wanted.iter().map(|w| w.name.as_str()).collect();
         self.mounted.retain(|name, _| names.contains(name.as_str()));
         let mut books = Vec::new();
+        let mut children = Vec::new();
+        let mut child_charts = Vec::new();
         for item in wanted {
+            let child = self.child.contains(&item.name);
             let kind = item.kind;
             let visible = item.visible;
             let view = self.mount(item, window, cx);
@@ -240,12 +270,20 @@ impl Previews {
                 match kind {
                     BlockKind::Chart => {
                         if let Ok(chart) = view.downcast::<ChartTabs>() {
-                            charts.push(chart.downgrade());
+                            if child {
+                                child_charts.push(chart.downgrade());
+                            } else {
+                                charts.push(chart.downgrade());
+                            }
                         }
                     }
                     BlockKind::Books => {
                         if let Ok(book) = view.downcast::<ExchangeBooksPanel>() {
-                            books.push(book);
+                            if child {
+                                children.push(book);
+                            } else {
+                                books.push(book);
+                            }
                         }
                     }
                     _ => {}
@@ -253,7 +291,9 @@ impl Previews {
             }
         }
         ExchangeBooksPanel::set_scene_charts(books, &charts, cx);
+        ExchangeBooksPanel::set_scene_charts(children, &child_charts, cx);
         self.charts = charts;
+        self.child_charts = child_charts;
     }
 
     /// Keep a generation alive through presentation edits and moves between tabs.

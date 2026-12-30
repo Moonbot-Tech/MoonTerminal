@@ -201,7 +201,7 @@ fn card(
         let target = screen.downgrade();
         button = button.on_click(move |_, _, cx| {
             let _ = target.update(cx, |state, cx| {
-                if !state.pane.look.open {
+                if !state.pane.appearance_open() {
                     return;
                 }
                 state.editor.update(cx, |e, cx| {

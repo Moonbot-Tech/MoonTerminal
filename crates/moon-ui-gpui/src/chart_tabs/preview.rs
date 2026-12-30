@@ -155,9 +155,15 @@ impl ChartTabs {
         let symbolic = !matches!(tab.coin, CoinRef::Stack);
         let (markets, selected) = if symbolic {
             (
-                blocks::symbolic_market(b, &self.group, &tab.coin, &tab.core)
-                    .into_iter()
-                    .collect(),
+                blocks::symbolic_market(
+                    b,
+                    &self.group,
+                    b.group_window_id(&self.group),
+                    &tab.coin,
+                    &tab.core,
+                )
+                .into_iter()
+                .collect(),
                 None,
             )
         } else {

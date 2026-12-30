@@ -1,6 +1,26 @@
 # In-window preset editor and block settings.
 _version: 1
 
+editor.windows: "Ventanas"
+editor.windows.include: "Ventanas en el preajuste"
+editor.windows.main: "Ventana principal"
+editor.windows.add: "Añadir ventana"
+editor.windows.open: "Abrir para editar"
+editor.windows.close: "Cerrar vista previa"
+editor.windows.monitor: "Monitor %{n}"
+editor.windows.screen: "Monitor"
+editor.windows.missing: "Sin monitor, se abrirá en el principal"
+editor.windows.offline: "Sin conexión"
+editor.windows.name: "Nombre de la ventana"
+editor.windows.automatic: "Automático"
+editor.windows.position: "Posición"
+editor.windows.size: "Tamaño"
+editor.windows.invalid: "Comprueba el nombre y las dimensiones."
+editor.windows.display_error: "No hay ningún monitor disponible."
+editor.windows.last_main: "Conserva una pestaña principal en cada ventana con gráficos."
+editor.windows.maximum: "Tamaño máximo"
+editor.windows.capture_error: "No se han podido leer las ventanas abiertas."
+
 editor.close_tab: "Cerrar pestaña"
 editor.last_column: "Debe quedar al menos una columna visible"
 
@@ -96,7 +116,6 @@ editor.green: "Verde"
 editor.blue: "Acento"
 editor.amber: "Ámbar"
 
-editor.windows: "Ventanas"
 editor.arrow_up: "Flecha hacia arriba"
 editor.arrow_down: "Flecha hacia abajo"
 editor.bell: "Campana"

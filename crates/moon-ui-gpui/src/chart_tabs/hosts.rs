@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, Context, Entity, WeakEntity};
+use gpui::{AnyWindowHandle, App, Context, Entity, WeakEntity, WindowId};
 use moon_core::config::{ChartBucket, presets::drafts::KeptDraft};
 use moon_core::session::CoreId;
 
@@ -30,6 +30,7 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct HostState {
     pub view: Option<WeakEntity<ChartTabs>>,
+    pub window: Option<AnyWindowHandle>,
     pub visible: bool,
     /// Includes anchored comparisons, which can lead the header like Main.
     pub numbered: bool,
@@ -59,10 +60,15 @@ pub(crate) struct ChartHosts {
     pub visible_book: Option<WeakEntity<crate::panels::ExchangeBooksPanel>>,
     pub by_name: HashMap<String, HostState>,
     pub rested: Option<ActiveChart>,
+    pub(super) secondary_rests: HashMap<WindowId, ActiveChart>,
     pub revision: u64,
     next_custom: u32,
     pub(super) cursors: HashMap<CoreId, u64>,
-    multiple_visible: bool,
+    /// One rest per window, newest last. Keys and books still use only their local rest.
+    pub(super) rest_order: Vec<WindowId>,
+    /// The rest may stay put while its last visible neighbour goes away.
+    pub(super) last_mark: Option<(AnyWindowHandle, gpui::EntityId)>,
+    pub(super) multiple_visible: bool,
     pub(super) waiting: Vec<Transfer>,
     /// A declaration occupying a borrowed address cannot displace the lender's coins.
     pub(super) loans: Vec<Stack>,
@@ -78,6 +84,12 @@ pub(crate) struct ChartHosts {
 }
 
 impl ChartHosts {
+    /// Expire a pointer rest before the next owner can publish panes under the same names.
+    pub(crate) fn forget_window(&mut self, id: WindowId) {
+        self.secondary_rests.remove(&id);
+        self.rest_order.retain(|w| *w != id);
+    }
+
     /// Resolve a live member without retaining a parked panel.
     pub(crate) fn named(&self, name: &str) -> Option<Entity<ChartTabs>> {
         self.live()
@@ -108,10 +120,19 @@ impl ChartHosts {
 
     /// Restoration and preset binding must both wait for a live set to return.
     pub(super) fn has_set(&self, origin: &str, num: u32, bucket: &ChartBucket) -> bool {
+        self.tracked_set(origin, num, bucket).is_some()
+    }
+
+    /// A borrowed set may have moved to another strip while its window was open.
+    pub(super) fn tracked_set(
+        &self,
+        origin: &str,
+        num: u32,
+        bucket: &ChartBucket,
+    ) -> Option<Entity<AddChartStack>> {
         self.sets
             .get(&(origin.to_owned(), num, bucket.clone()))
             .and_then(WeakEntity::upgrade)
-            .is_some()
     }
 
     /// The first docked strip serves legacy consumers.
@@ -133,28 +154,65 @@ impl ChartHosts {
         })
     }
 
-    /// Covered and parked strips cannot provide a window command target.
+    /// Geometry, keyboard focus and chart commands never cross native coordinate spaces.
+    /// No handle means a group-wide reader such as the report's copy numbering.
+    pub(crate) fn live_in(
+        &self,
+        window: Option<WindowId>,
+    ) -> impl Iterator<Item = (&str, &HostState)> {
+        self.live().filter(move |(_, state)| {
+            window.is_none_or(|id| state.window.is_some_and(|handle| handle.window_id() == id))
+        })
+    }
+
+    /// Keep a group-wide view for callers looking up a known pane identity.
     pub(crate) fn visible_panes(&self) -> impl Iterator<Item = &ActiveChart> {
-        self.live()
+        self.panes_in(None)
+    }
+
+    /// Covered and parked strips cannot provide a window command target.
+    pub(crate) fn panes_in(&self, window: Option<WindowId>) -> impl Iterator<Item = &ActiveChart> {
+        self.live_in(window)
             .filter(|(_, s)| s.visible)
             .flat_map(|(_, s)| &s.panes)
     }
 
-    /// A remembered identity suppresses fallback even if the pane is no longer visible.
-    pub(crate) fn active(&self) -> Option<&ActiveChart> {
-        let mut panes = self.visible_panes();
-        if let Some(last) = &self.rested {
+    /// A vanished mark suppresses fallback until the next rest, only in its own window.
+    pub(super) fn rest_in(&self, window: Option<WindowId>) -> Option<&ActiveChart> {
+        if let Some(mark) = window.and_then(|id| self.secondary_rests.get(&id)) {
+            return Some(mark);
+        }
+        let mark = self.rested.as_ref()?;
+        let owner = self.by_name.get(&mark.host).and_then(|state| state.window);
+        window
+            .is_none_or(|id| owner.is_none_or(|h| h.window_id() == id))
+            .then_some(mark)
+    }
+
+    /// Resolve a remembered pane or the only possible local choice.
+    pub(crate) fn active_in(&self, window: Option<WindowId>) -> Option<&ActiveChart> {
+        let mut panes = self.panes_in(window);
+        if let Some(last) = self.rest_in(window) {
             return panes.find(|p| p.same(last));
         }
         let first = panes.next()?;
         panes.next().is_none().then_some(first)
     }
 
+    /// A single-window stand can inspect the publication before the handle is registered.
+    #[cfg(test)]
+    pub(crate) fn active(&self) -> Option<&ActiveChart> {
+        self.active_in(None)
+    }
+
     /// With multiple hosts, count visible panes even if just one host is uncovered.
-    pub(crate) fn window_target(&self) -> (WindowTarget, ExitScope) {
-        let mut panes = self.visible_panes();
+    pub(crate) fn window_target(&self, window: Option<WindowId>) -> (WindowTarget, ExitScope) {
+        let mut panes = self.panes_in(window);
         match (panes.next(), panes.next()) {
-            (None, _) if self.live().nth(1).is_some() && self.live().all(|(_, s)| !s.visible) => {
+            (None, _)
+                if self.live_in(window).nth(1).is_some()
+                    && self.live_in(window).all(|(_, s)| !s.visible) =>
+            {
                 (WindowTarget::NoChart, ExitScope::Covered)
             }
             (None, _) => (WindowTarget::NoChart, ExitScope::Workspace),
@@ -191,29 +249,6 @@ impl ChartHosts {
     /// Waiting charts can outlive an empty dock whose order is already up to date.
     pub(crate) fn ready(&self) -> bool {
         !self.waiting.is_empty() && self.live().next().is_some()
-    }
-
-    /// A pane can disappear or change markets without a new pointer rest. Refresh button
-    /// targets independently of the accent, without invalidating every chart's data.
-    pub(crate) fn refresh_mark(
-        &mut self,
-        window: Option<gpui::AnyWindowHandle>,
-        cx: &mut Context<Backend>,
-    ) {
-        let multiple = self
-            .live()
-            .filter(|(_, s)| s.visible)
-            .flat_map(|(_, s)| &s.panes)
-            .nth(1)
-            .is_some();
-        let changed = std::mem::replace(&mut self.multiple_visible, multiple) != multiple;
-        let Some(window) = window else { return };
-        cx.emit(super::active::ActiveChartChanged(window.window_id()));
-        if changed && self.rested.is_some() {
-            cx.defer(move |app| {
-                let _ = window.update(app, |_, window, _| window.refresh());
-            });
-        }
     }
 
     /// Keep the window watermark independent of observer order and panel lifetime.
@@ -375,6 +410,7 @@ impl ChartTabs {
                 self.host.clone(),
                 HostState {
                     view: Some(view),
+                    window: Some(self.window_handle),
                     visible: true,
                     open,
                     ..Default::default()
@@ -402,7 +438,14 @@ impl ChartTabs {
                 {
                     hosts.by_name.remove(&this.host);
                 }
+                // A replacement in the same window still inherits the released charts.
+                // A new secondary dock owns its reserved strip even before its first draw.
                 if !b.quitting
+                    && !b
+                        .preset_windows
+                        .reserved
+                        .get(&this.group)
+                        .is_some_and(|names| names.contains(&this.host))
                     && b.group_windows
                         .get(&this.group)
                         .is_some_and(|window| window.window_id() == this.window_handle.window_id())
@@ -416,7 +459,7 @@ impl ChartTabs {
                     let backend = c.entity();
                     c.defer(move |app| handover(&backend, &group, Vec::new(), app));
                 }
-                hosts.refresh_mark(b.group_windows.get(&this.group).copied().map(Into::into), c);
+                b.refresh_chart_mark(&this.group, c);
                 b.refresh_chart_window(&this.group, true);
             });
         })
@@ -443,12 +486,20 @@ impl ChartTabs {
             .read(cx)
             .preset_charts
             .get(&self.group)
-            .is_some_and(|h| h.order.contains(&self.host))
+            .is_some_and(|h| {
+                h.order.contains(&self.host)
+                    && h.by_name
+                        .get(&self.host)
+                        .is_some_and(|s| s.window == Some(self.window_handle))
+            })
     }
 
     /// Use the same selection for opens, rail changes and untargeted detects.
     pub(super) fn owns_main(&self, cx: &App) -> bool {
-        self.backend.read(cx).main_host(&self.group) == Some(&self.host)
+        self.backend
+            .read(cx)
+            .main_host_in(&self.group, Some(self.window_handle.window_id()))
+            == Some(&self.host)
     }
 
     /// Multiple hosts consume a numbered detect exactly once.
@@ -457,7 +508,11 @@ impl ChartTabs {
             .read(cx)
             .preset_charts
             .get(&self.group)
-            .is_some_and(|h| h.live().nth(1).is_some())
+            .is_some_and(|h| {
+                h.live_in(Some(self.window_handle.window_id()))
+                    .nth(1)
+                    .is_some()
+            })
     }
 
     /// Rank across all strips before using dock order to break ties. An earlier
@@ -475,7 +530,7 @@ impl ChartTabs {
         let mut own = None;
         let mut held = None;
         let mut fallback = ordinary.clone();
-        for (name, state) in hosts.live() {
+        for (name, state) in hosts.live_in(Some(self.window_handle.window_id())) {
             let key = match detect_bucket(b, &self.group, name, n, core) {
                 DetectRoute::Declared(bucket) => return (name == self.host).then_some(bucket),
                 DetectRoute::Fallback(bucket) => bucket,
@@ -577,13 +632,10 @@ impl ChartTabs {
                 state.tab = Some(TabCharts { keys, books });
             }
             if changed {
-                hosts.refresh_mark(
-                    b.group_windows.get(&self.group).copied().map(Into::into),
-                    bcx,
-                );
-            }
-            if changed && hosts.live().any(|(_, state)| state.shared) {
-                bcx.notify();
+                if hosts.live().any(|(_, state)| state.shared) {
+                    bcx.notify();
+                }
+                b.refresh_chart_mark(&self.group, bcx);
             }
             b.refresh_chart_window(&self.group, initial);
         });

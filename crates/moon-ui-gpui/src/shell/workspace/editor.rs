@@ -132,7 +132,7 @@ impl Shell {
     /// Resolve the shared Auto tree without consulting a particular window's measured bases.
     pub(super) fn auto_wish(&mut self, cx: &App) -> Option<PresetTopology> {
         let mut tree = self.editor_wish(PresetMode::Auto, cx)?;
-        manual_dock::available(&mut tree, &[], true);
+        manual_dock::available(&mut tree, &self.preset_detached(cx), true);
         Some(tree)
     }
 
@@ -206,7 +206,11 @@ impl Shell {
                 PresetMode::Auto => &mut group.live_auto.blocks.shown,
             };
             let present = layout.panel_names();
-            shown.retain(|n| !strip.contains(n) && present.contains(n));
+            let secondary = b.preset_windows.reserved.get(&self.group);
+            shown.retain(|n| {
+                !strip.contains(n)
+                    && (present.contains(n) || secondary.is_some_and(|panels| panels.contains(n)))
+            });
             shown.push(name.into());
             b.presets_dirty |= b.presets_writable;
         });
@@ -217,6 +221,7 @@ impl Shell {
         &mut self,
         id: &PresetId,
         sections: &Sections,
+        detached: &[String],
         extent: [f32; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -227,7 +232,7 @@ impl Shell {
             && let Some(value) = sections.get("manual_dock")
             && let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone())
         {
-            manual_dock::available(&mut tree, &self.preset_detached(cx), false);
+            manual_dock::available(&mut tree, detached, false);
             if previous.tree == tree && previous.extent == extent {
                 let layout = previous.layout.clone();
                 let generation = self.begin_auto_topology_application();
@@ -275,7 +280,6 @@ impl Shell {
         self.header_core_selector_open = false;
         self.dock.update(cx, |dock, app| {
             dock.set_layout_editable(true, app);
-            dock.set_detach_allowed(false, app);
             dock.set_close_allowed(true, app);
         });
         self.sync_editor_auto(tree, None, true, window, cx);
@@ -402,8 +406,16 @@ impl Shell {
         if let Some(name) = reveal
             && !tree.panel_names().iter().any(|n| n == name)
         {
-            reveal_tab(&mut tree, name);
-            self.publish_editor_auto(tree.clone(), cx);
+            if self.backend.read(cx).is_detached(&self.group, name) {
+                if !crate::window::detached::raise_existing(&self.backend, &self.group, name, cx)
+                    && name == crate::workspace::AutoWorkspaceSurface::Assets.panel_name()
+                {
+                    self.reveal_reserved_assets(cx);
+                }
+            } else {
+                reveal_tab(&mut tree, name);
+                self.publish_editor_auto(tree.clone(), cx);
+            }
         }
         let layout = self.editor_layout(PresetMode::Auto, &tree, extent, cx);
         if activate {
@@ -421,7 +433,9 @@ impl Shell {
         let mut extra = self.auto_only_panels.clone();
         self.push_missing_auto_topology_panels(&layout, &mut extra, window, cx);
         let generation = self.begin_auto_topology_application();
+        let detach = crate::shell::presets::windows::can_detach(self.backend.read(cx), &self.group);
         self.dock.update(cx, |dock, app| {
+            dock.set_detach_allowed(detach, app);
             dock.set_pinned_leading_panels(Vec::new(), app);
             park_for_layout(
                 dock,

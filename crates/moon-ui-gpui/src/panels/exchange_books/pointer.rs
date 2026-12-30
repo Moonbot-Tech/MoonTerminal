@@ -71,7 +71,7 @@ impl Spot {
     }
 
     /// The window that drew this area last.
-    fn window(&self) -> Option<AnyWindowHandle> {
+    pub(super) fn window(&self) -> Option<AnyWindowHandle> {
         self.0.borrow().as_ref().map(|(window, _)| *window)
     }
 

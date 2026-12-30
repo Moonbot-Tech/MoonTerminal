@@ -223,6 +223,21 @@ pub(crate) fn raise_existing(
     panel: &str,
     app: &mut App,
 ) -> bool {
+    let registry = &backend.read(app).preset_windows;
+    if let Some(host) = registry
+        .panel_window(group, panel)
+        .and_then(|id| registry.live.get(&id))
+    {
+        super::preset_window::reveal(host.handle, panel.to_owned(), true, app);
+        return true;
+    }
+    if registry
+        .reserved
+        .get(group)
+        .is_some_and(|names| names.contains(panel))
+    {
+        return false;
+    }
     let Some(handle) = backend
         .read(app)
         .detached_panel_windows

@@ -1,5 +1,13 @@
 _version: 1
 
+presets.exported: "“%{name}” dışa aktarıldı"
+presets.export_blocks_one: "%{n} blok"
+presets.export_blocks_few: "%{n} blok"
+presets.export_blocks_many: "%{n} blok"
+presets.export_windows_one: "%{n} pencere"
+presets.export_windows_few: "%{n} pencere"
+presets.export_windows_many: "%{n} pencere"
+
 presets.cores_widened: "%{names} artık tüm çekirdekleri gösteriyor"
 
 presets.skipped: "Atlandı: %{names} — bu sürümde kullanılamıyor"
@@ -65,3 +73,7 @@ presets.missing_group: "Bu pencerenin grubu kullanılamıyor."
 presets.mode_changed: "Çalışma alanı modu değişti."
 presets.restored_as: "“%{name}” adıyla geri yüklendi"
 presets.restored_only: "“%{name}” geri yüklendi. Geçerli pencere değişmedi."
+presets.window.assets_owner: "Varlıklar panelini bu ön ayarın pencerelerini yöneten terminalde açın."
+presets.window.empty: "Boş pencere"
+presets.window.more: "%{names} ve %{count} tane daha"
+presets.window.buttons: "Düğmeler"

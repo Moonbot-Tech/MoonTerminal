@@ -5,7 +5,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::sections::look::{LOOK_FORMAT, LookSection};
-use super::{Preset, PresetName, Sections, codec};
+use super::{
+    Preset, PresetName, SectionCodec, Sections, codec,
+    sections::{bars, windows},
+};
 
 /// The first reader that resolves shared tile and button definitions.
 pub(super) const OWN_FORMAT: u32 = 7;
@@ -15,7 +18,10 @@ pub(super) const OWN_BLOCKS: &str = "own_blocks";
 
 /// Version three belongs only to drafts. Never silently accept a reserved section format.
 pub(super) fn portable_version(version: u32) -> bool {
-    matches!(version, 1 | 2 | LOOK_FORMAT | OWN_FORMAT)
+    matches!(
+        version,
+        1 | 2 | bars::FORMAT | windows::FORMAT | LOOK_FORMAT | OWN_FORMAT
+    )
 }
 
 /// Bound the work and allocation of parsing an imported file.
@@ -55,7 +61,7 @@ impl std::error::Error for PresetError {}
 /// External files may supply user text, never a reserved identity or a translation key.
 pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
     let (mut preset, _, _) = parse_user_file(text)?;
-    sanitize_blocks(&mut preset);
+    sanitize_import(&mut preset);
     Ok(preset)
 }
 
@@ -85,7 +91,6 @@ pub fn parse_local_preset(text: &str) -> Result<Preset, PresetError> {
 /// Apply file-only constraints at the envelope's declared version, leaving
 /// legacy definitions and in-memory repair of old drafts independent.
 fn parse_envelope(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError> {
-    use super::SectionCodec;
     use super::sections::blocks::{AUTO_BLOCKS, BLOCKS};
     if text.len() > MAX_PRESET_BYTES {
         return Err(PresetError::Malformed("preset exceeds 1 MiB".into()));
@@ -113,6 +118,12 @@ fn parse_envelope(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError>
     }
     let mut widened = Vec::new();
     for (key, value) in &mut file.preset.sections {
+        if windows::is_absent(key, value) {
+            return Err(PresetError::InvalidSection {
+                key: key.clone(),
+                reason: "expected a window list".into(),
+            });
+        }
         if let Some(section) = codec(key) {
             let blocks = [&BLOCKS, &AUTO_BLOCKS].into_iter().find(|c| c.key() == key);
             if let Some(blocks) = blocks.filter(|_| file.format >= 2) {
@@ -141,14 +152,35 @@ fn parse_envelope(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError>
     }
     widened.sort_unstable();
     widened.dedup();
+    let mode = file.preset.mode;
+    windows::validate_workspace(&file.preset.sections, mode).map_err(|(key, reason)| {
+        PresetError::InvalidSection {
+            key: key.into(),
+            reason,
+        }
+    })?;
+    bars::reconcile_stored(&mut file.preset.sections, mode).map_err(|reason| {
+        PresetError::InvalidSection {
+            key: bars::for_mode(mode).key().into(),
+            reason,
+        }
+    })?;
     Ok((file.preset, file.format, widened))
 }
 
-/// Only imported definitions lose machine-specific instance preferences.
-pub(super) fn sanitize_blocks(preset: &mut Preset) {
-    use super::SectionCodec;
+/// Strip private block preferences, window titles and unrecognized button keys only on import.
+pub(super) fn sanitize_import(preset: &mut Preset) {
+    use super::sections::bars::{AUTO_BARS, BARS};
     use super::sections::blocks::{AUTO_BLOCKS, BLOCKS};
-    for section in [&BLOCKS, &AUTO_BLOCKS] {
+    use super::sections::windows::{AUTO_WINDOWS, WINDOWS};
+    for section in [
+        &BLOCKS as &dyn SectionCodec,
+        &AUTO_BLOCKS,
+        &BARS,
+        &AUTO_BARS,
+        &WINDOWS,
+        &AUTO_WINDOWS,
+    ] {
         if let Some(value) = preset.sections.get_mut(section.key()) {
             section.sanitize(value);
         }
@@ -168,10 +200,12 @@ pub fn format_of(sections: &Sections) -> u32 {
 pub(super) fn without_implicit(preset: &Preset) -> std::borrow::Cow<'_, Preset> {
     let mut result = std::borrow::Cow::Borrowed(preset);
     for (key, value) in &preset.sections {
-        if codec(key)
-            .and_then(|c| c.implicit(&preset.sections))
-            .as_ref()
-            == Some(value)
+        if bars::is_marker(key, value)
+            || windows::is_absent(key, value)
+            || codec(key)
+                .and_then(|c| c.implicit(&preset.sections))
+                .as_ref()
+                == Some(value)
         {
             result.to_mut().sections.remove(key);
         }

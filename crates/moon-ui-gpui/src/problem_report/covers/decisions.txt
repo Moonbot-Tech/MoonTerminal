@@ -704,6 +704,8 @@ shell/core_settings_popup/widgets.rs stretch_field input tracked-popover
 shell/lite_popup.rs lite_columns .child(name public-control-label
 shell/lite_popup.rs lite_columns .child(name public-control-label
 shell/lite_popup.rs lite_row .child(name public-control-label
+shell/editor/float.rs chrome .child(label covered-window-caption
+shell/editor/float.rs chrome .child(title covered-window-caption
 shell/editor/pane/cards.rs card .child(label public-panel-type
 shell/editor/pane/cards.rs library .child(title public-section
 shell/editor/pane/cards.rs library input covered-search
@@ -718,6 +720,12 @@ shell/editor/pane/look/view.rs heading .child(label public-section
 shell/editor/pane/own_cards.rs draw .child(title public-creation-type
 shell/editor/pane/own_form.rs render input covered-input
 shell/editor/pane/own_form/button.rs actions .child(group public-action-category
+shell/editor/pane/monitor_map.rs display .child(label public-monitor-number
+shell/editor/pane/windows/controls.rs monitors .label(label public-monitor-state
+shell/editor/pane/windows/controls.rs monitors .label(name public-monitor-resolution
+shell/editor/pane/windows/controls.rs row .child(label covered-window-caption
+shell/editor/pane/windows/controls.rs row .child(title covered-window-caption
+shell/editor/pane/windows/fields.rs cell input covered-window-name-public-position-and-size
 shell/editor/strip.rs bar .child(name covered-editor-input
 shell/editor/strip.rs name input covered-editor-input
 shell/lite_popup/picker.rs entry_with_actions .child(name covered-picker-row

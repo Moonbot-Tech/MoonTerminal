@@ -2,7 +2,7 @@
 
 use super::{Button, Library, LibraryId, OwnBlock};
 use crate::config::presets::{
-    Draft, PresetId, PresetMode, PresetState, PresetTopology, Sections,
+    Draft, PresetId, PresetMode, PresetState, PresetTopology, Sections, WindowsSection,
     ids::{BlockKind, kind_of},
     sections::blocks::{BlockEntry, BlocksSection},
 };
@@ -78,16 +78,38 @@ impl Library {
         if names.is_empty() {
             return;
         }
+        let prune = |dock: &mut PresetTopology| {
+            if dock.engine.is_none() || !dock.panel_names().iter().any(|name| names.contains(name))
+            {
+                return false;
+            }
+            dock.retain_panels(|name| !names.contains(name));
+            true
+        };
         for key in ["manual_dock", "auto_dock"] {
             if let Some(value) = sections.get_mut(key) {
                 if let Ok(mut dock) = PresetTopology::deserialize(&*value) {
-                    if dock.engine.is_some()
-                        && dock.panel_names().iter().any(|name| names.contains(name))
-                    {
-                        dock.retain_panels(|name| !names.contains(name));
+                    if prune(&mut dock) {
                         *value = serde_json::json!(dock);
                     }
                 }
+            }
+        }
+        // A sparse AUTO override can mask another placement until the next reset.
+        // Prune both layers, retaining the dock identity and the rest of the window.
+        for key in ["windows", "auto_windows"] {
+            let Some(value) = sections.get_mut(key) else {
+                continue;
+            };
+            let Ok(mut set) = WindowsSection::deserialize(&*value) else {
+                continue;
+            };
+            let mut changed = false;
+            for child in &mut set.windows {
+                changed |= prune(&mut child.dock);
+            }
+            if changed {
+                *value = serde_json::json!(set);
             }
         }
         for key in LAYERS {

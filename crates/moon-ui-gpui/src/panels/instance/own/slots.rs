@@ -2,6 +2,7 @@
 //! A panel may not even exist yet, so the incoming layout is the authority here.
 
 use gpui::{App, Context, EntityId, Global};
+use moon_core::config::presets::sections::windows::{DockPlacement, WorkspaceDocks, placed_docks};
 use moon_core::config::{
     KeySlot,
     presets::{
@@ -43,19 +44,19 @@ pub(super) fn set(id: EntityId, block: &BlockCx, active: bool, app: &mut App) {
 }
 
 /// Consult only the effective entry for a placement. A local AUTO override masks the shared row.
-fn collect(
+fn collect<'a>(
     b: &Backend,
-    tree: &PresetTopology,
+    docks: impl Iterator<Item = DockPlacement<'a>>,
     local: &BlocksSection,
     shared: Option<&BlocksSection>,
 ) -> Vec<KeySlot> {
     let mut keys = Vec::new();
-    if tree.engine.is_none() {
-        return keys;
-    }
     // A placed button grants its slot even when another tab covers it. Only hit
     // testing depends on visibility. Tab navigation must never change order size.
-    for name in tree.panel_names() {
+    for name in docks
+        .filter(|d| d.enabled && d.tree.engine.is_some())
+        .flat_map(|d| d.tree.panel_names())
+    {
         if kind_of(&name) == Some(BlockKind::Button)
             && let Some(id) = effective(shared, local, &name).and_then(|entry| entry.library_id())
             && let Some(OwnBlock::Button(button)) = b.presets.library.get(id)
@@ -91,15 +92,26 @@ fn resolved(
         fallback = b.presets.resolved(group, id, |_| Sections::new());
         &fallback
     };
-    let Some(tree) = sections
-        .get(dock)
-        .and_then(|v| PresetTopology::deserialize(v).ok())
-    else {
+    let Ok(layout) = WorkspaceDocks::read(sections, mode) else {
         return Vec::new();
     };
-    if tree.engine.is_none() {
-        return Vec::new();
-    }
+    // Incoming selections precede the election. Afterwards only the elected owner
+    // can expose a secondary button, even if a peer is using the same preset.
+    let live = crate::shell::presets::windows::session(&b.presets, group, mode).filter(|s| {
+        boot && b.group_windows.contains_key(group)
+            && s.claim.as_ref().is_some_and(|claim| &claim.preset == id)
+    });
+    let keys = |local: &BlocksSection, shared: Option<&BlocksSection>| {
+        if let Some(session) = live {
+            let docks = placed_docks(
+                layout.main.as_ref(),
+                session.open.iter().map(|item| &item.window),
+            );
+            collect(b, docks, local, shared)
+        } else {
+            collect(b, layout.iter(), local, shared)
+        }
+    };
     let group_state = b.presets.groups.get(group);
     let local = group_state.map(|g| match mode {
         PresetMode::Manual => &g.live_manual.blocks,
@@ -116,7 +128,7 @@ fn resolved(
                     PresetMode::Auto => b.presets.pending_auto_apply,
                 }))
     {
-        return collect(b, &tree, local, shared);
+        return keys(local, shared);
     }
     let decode = |key: &str| {
         incoming
@@ -130,7 +142,7 @@ fn resolved(
     } else {
         None
     };
-    collect(b, &tree, &local, shared.as_ref())
+    keys(&local, shared.as_ref())
 }
 
 /// Bound the selection after both the new placements and Lite policy have been installed.
@@ -164,7 +176,18 @@ pub(crate) fn manual_edit(
     cx: &mut Context<Backend>,
 ) {
     if let Some(owner) = b.presets.groups.get(group) {
-        let keys = collect(b, tree, &owner.live_manual.blocks, None);
+        let windows = owner
+            .live_manual
+            .window_session
+            .iter()
+            .flat_map(|session| &session.open)
+            .map(|item| &item.window);
+        let keys = collect(
+            b,
+            placed_docks(Some(tree), windows),
+            &owner.live_manual.blocks,
+            None,
+        );
         b.set_own_button_slots(group, keys.into_iter());
         bound(b, cx);
     }

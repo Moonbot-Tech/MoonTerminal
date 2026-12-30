@@ -77,6 +77,7 @@ const SPLIT_SOURCES: &[(&str, &[&str])] = &[
             "chart_tabs/hosts.rs",
             "chart_tabs/handover.rs",
             "chart_tabs/active.rs",
+            "chart_tabs/active/button.rs",
             "chart_tabs/blocks.rs",
             "chart_tabs/displaced.rs",
         ],

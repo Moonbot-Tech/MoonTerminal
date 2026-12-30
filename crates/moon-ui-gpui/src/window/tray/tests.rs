@@ -5,6 +5,31 @@ use moon_core::local_core::State;
 use super::{menu_id, parse, runs_on};
 use crate::backend::local_core::LocalAct;
 
+/// Silent teardown must not be recorded as the trader closing a preset window.
+#[test]
+fn tray_reopens_the_preset_with_the_new_group_shell() {
+    use crate::shell::presets::tests::windows;
+    windows::run(
+        concat!(
+            module_path!(),
+            "::tray_reopens_the_preset_with_the_new_group_shell"
+        ),
+        |t| {
+            let old = windows::before_rebuild(t);
+            t.cx.update(|app| {
+                app.set_global(super::Tray::default());
+                super::hide(&t.backend, app);
+            });
+            t.cx.run_until_parked();
+            t.cx.update(|app| {
+                assert!(app.windows().is_empty());
+                super::show(&t.backend, app);
+            });
+            windows::after_rebuild(t, old);
+        },
+    );
+}
+
 /// Catches the close hiding the terminal with nothing left to watch, or quitting over a core that
 /// runs on unseen. A core counts unless it is being stopped or removed, or the system said it is
 /// stopped while nothing was being done with it.

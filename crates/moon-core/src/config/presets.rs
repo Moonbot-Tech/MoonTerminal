@@ -29,6 +29,7 @@ pub use model::{
     BUILTIN_FULL_AUTO, MINE_AUTO, MINE_MANUAL, Preset, PresetId, PresetMode, PresetName, Sections,
     mode_default,
 };
+pub use sections::windows::{DockId, PresetWindow, WindowsSection};
 pub use state::{GroupPresets, LiveWorkspace, LoadResult, PresetState, UndoEntry};
 pub use topology::{Axis, DockEngine, PresetNode, PresetTopology, frac_from_px, px_from_frac};
 

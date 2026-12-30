@@ -5,7 +5,7 @@ use moon_core::config::{
     AUTO_WORKSPACE_RAIL_WIDTH_MIN, clamp_auto_workspace_rail_width,
     presets::{
         Axis, PresetMode,
-        edit::{Area, Divider, EditOp},
+        edit::{Divider, EditOp},
     },
 };
 use moon_ui::{MoonPalette, h_flex};
@@ -14,6 +14,7 @@ use rust_i18n::t;
 use super::{
     GAP, Screen,
     drag::Gesture,
+    float::Projection,
     pane,
     scene::{at, bounds},
 };
@@ -53,11 +54,23 @@ pub(super) fn rail_grip(p: MoonPalette) -> Div {
 }
 
 /// The gap is the whole drag target. No border is deducted from the adjacent previews.
-pub(super) fn gap(index: usize, gap: &Divider, state: &Screen, p: MoonPalette) -> Div {
-    let active = matches!(&state.gesture,Some(Gesture::Resize(Resize::Split{press,..}))
-        if press.path==gap.path && press.index==gap.index);
-    at(bounds(gap.rect))
-        .debug_selector(|| format!("editor-gap-{index}"))
+pub(super) fn gap(
+    surface: Projection,
+    index: usize,
+    gap: &Divider,
+    state: &Screen,
+    p: MoonPalette,
+) -> Div {
+    let active = matches!(&state.gesture,Some(Gesture::Resize(Resize::Split{press,projection,..}))
+        if projection.target==surface.target && press.path==gap.path && press.index==gap.index);
+    at(surface.project(bounds(gap.rect)))
+        .debug_selector(|| {
+            if surface.target == moon_core::config::presets::DockId::Main {
+                format!("editor-gap-{index}")
+            } else {
+                format!("editor-win-gap-{index}")
+            }
+        })
         .bg(rgb(if active { p.accent } else { p.gutter }))
         .when(gap.movable(), |d| {
             d.cursor(if gap.axis == Axis::Horizontal {
@@ -73,7 +86,7 @@ pub(super) fn gap(index: usize, gap: &Divider, state: &Screen, p: MoonPalette) -
 pub(super) enum Resize {
     Split {
         press: Divider,
-        area: Area,
+        projection: Projection,
         origin: f32,
         limited: bool,
     },
@@ -105,11 +118,11 @@ impl Resize {
                 e.begin_resize(press.path.clone(), press.index, cx)
             })
             .ok()?;
-        let area = state.editor.read(cx).area;
+        let projection = state.layout.surface(pos - state.bounds.origin)?.projection;
         let origin = coordinate(pos, press.axis);
         Some(Self::Split {
             press,
-            area,
+            projection,
             origin,
             limited: false,
         })
@@ -144,15 +157,19 @@ impl Resize {
         match self {
             Self::Split {
                 press,
-                area,
+                projection,
                 origin,
                 limited,
             } => {
-                if state.editor.read(cx).area != *area {
+                if state
+                    .layout
+                    .dock(projection.target)
+                    .is_none_or(|s| s.projection != *projection)
+                {
                     return;
                 }
                 let edge = press.rect[usize::from(press.axis == Axis::Vertical)];
-                let requested = edge + coordinate(pos, press.axis) - *origin;
+                let requested = edge + (coordinate(pos, press.axis) - *origin) / projection.scale;
                 let to = requested.clamp(press.limits[0], press.limits[1]);
                 *limited = to != requested;
                 let _ = state.editor.update(cx, |e, cx| {
@@ -190,9 +207,16 @@ impl Resize {
     /// Returning to the press restores the previous redo branch as well as the visible geometry.
     pub fn finish(self, state: &mut Screen, commit: bool, cx: &mut App) {
         match self {
-            Self::Split { press, area, .. } => {
+            Self::Split {
+                press, projection, ..
+            } => {
+                let area = projection.area;
+                let changed = state
+                    .layout
+                    .dock(projection.target)
+                    .is_none_or(|s| s.projection != projection);
                 state.editor.update(cx, |e, cx| {
-                    if !commit || e.area != area {
+                    if !commit || changed || e.area != area {
                         let current = e.area;
                         e.area = area;
                         let edge = press.rect[usize::from(press.axis == Axis::Vertical)];
@@ -236,13 +260,20 @@ fn coordinate(pos: Point<Pixels>, axis: Axis) -> f32 {
 
 /// Read the actual adjacent lengths, even when several neighbours funded the movement.
 pub(super) fn readout(state: &Screen, p: MoonPalette, cx: &App) -> Option<AnyElement> {
-    let Some(Gesture::Resize(Resize::Split { press, limited, .. })) = &state.gesture else {
+    let Some(Gesture::Resize(Resize::Split {
+        press,
+        limited,
+        projection,
+        ..
+    })) = &state.gesture
+    else {
         return None;
     };
     let editor = state.editor.read(cx);
     let slots = editor.record.draft.slots(editor.area);
     let gap = state
         .layout
+        .dock(projection.target)?
         .dividers
         .iter()
         .find(|d| d.path == press.path && d.index == press.index)?;
@@ -260,7 +291,7 @@ pub(super) fn readout(state: &Screen, p: MoonPalette, cx: &App) -> Option<AnyEle
     let width = design::mono_caption_text_width(cx, &left, 600.)
         + design::mono_caption_text_width(cx, &right, 600.)
         + 38.;
-    let mid = state.bounds.origin + bounds(gap.rect).center();
+    let mid = state.bounds.origin + projection.project(bounds(gap.rect)).center();
     let x = (mid.x.as_f32() - width / 2.).clamp(
         state.bounds.left().as_f32(),
         (state.bounds.right().as_f32() - width).max(state.bounds.left().as_f32()),

@@ -484,7 +484,13 @@ impl ExchangeBooksPanel {
         let current_band = self.current_band(&selected);
         let backend = self.backend.upgrade()?;
         let sent = backend.update(cx, |b, bcx| {
-            if !self.installed(b) {
+            if !self.installed(b)
+                || self
+                    .areas
+                    .body
+                    .window()
+                    .is_some_and(|owner| crate::shell::editor::gate::is_edited(b, owner))
+            {
                 return None;
             }
             let intent = intent(self, b)?;

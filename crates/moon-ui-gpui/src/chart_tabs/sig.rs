@@ -14,8 +14,10 @@ use crate::Backend;
 ///     A cheap deterministic signature for early-return comparisons.
 pub(super) fn chart_tabs_sig(b: &Backend, group: &str, host: &str) -> u64 {
     let mut sig = 0u64;
-    if b.main_host(group) == Some(host) {
+    if b.requested_host(group, false) == Some(host) {
         sig = b.pending_open_main_revision_for_group(group);
+    }
+    if b.requested_host(group, true) == Some(host) {
         let compare_revision = b.pending_open_compare_revision_for_group(group);
         if compare_revision != 0 {
             sig = sig.wrapping_mul(31).wrapping_add(compare_revision);

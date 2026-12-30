@@ -8,7 +8,7 @@ use crate::{
     shell::{Shell, editor::gate},
 };
 
-/// A detached panel uses its owner's chart and window. A retired or reassigned panel has no vote.
+/// A retired or reassigned panel has no vote, even if its old group still owns a chart.
 pub(super) fn dispatch(
     activation: &Activation,
     backend: &Entity<Backend>,
@@ -26,28 +26,35 @@ pub(super) fn dispatch(
     {
         return false;
     }
-    if source == activation.owner {
-        return in_owner(activation, backend, window, cx);
-    }
-    if !b.detached_panel_windows.iter().any(|((group, _), handle)| {
-        group == &activation.group && handle.window_id() == source.window_id()
-    }) && !b.detached_chart_windows.iter().any(|(group, handle)| {
-        group == &activation.group && handle.window_id() == source.window_id()
-    }) {
+    if source != activation.owner
+        && b.terminal_group(source.window_id()) != Some(activation.group.as_str())
+        && !b.detached_panel_windows.iter().any(|((group, _), handle)| {
+            group == &activation.group && handle.window_id() == source.window_id()
+        })
+        && !b.detached_chart_windows.iter().any(|(group, handle)| {
+            group == &activation.group && handle.window_id() == source.window_id()
+        })
+    {
         return false;
     }
-    activation
-        .owner
-        .update(cx, |_, owner, cx| {
-            let handled = in_owner(activation, backend, owner, cx);
-            owner.refresh();
+    // Scale, tab events and captures need the native window containing the marked pane.
+    let destination = activation
+        .mark()
+        .map_or(activation.owner, |mark| mark.window);
+    if source == destination {
+        return in_destination(activation, backend, window, cx);
+    }
+    destination
+        .update(cx, |_, target, cx| {
+            let handled = in_destination(activation, backend, target, cx);
+            target.refresh();
             handled
         })
         .unwrap_or(false)
 }
 
 /// Window launches follow the toolbar. Trading routes check the snapshot inside their send borrow.
-fn in_owner(
+fn in_destination(
     activation: &Activation,
     backend: &Entity<Backend>,
     window: &mut Window,

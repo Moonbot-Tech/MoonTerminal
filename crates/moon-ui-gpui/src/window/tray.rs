@@ -421,6 +421,11 @@ pub(crate) fn hide(backend: &Entity<Backend>, cx: &mut App) {
         close.extend(b.detached_chart_windows.drain(..).map(|(_, h)| h));
         b.chart_repin_request.clear();
         close.extend(detached::take_windows(b, |_| true));
+        close.extend(crate::shell::presets::windows::retire_groups(
+            b,
+            |_| true,
+            cx,
+        ));
         detached::prune_requests(b, |_| true);
         let main: Vec<_> = b.group_windows.values().copied().collect();
         for handle in &main {

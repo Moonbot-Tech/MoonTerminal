@@ -14,9 +14,7 @@ use moon_core::session::CoreId;
 
 /// Return whether ChartTabs may create a new independent chart window in this workspace mode.
 ///
-/// Auto permits in-window dock editing but owns all navigation through the shared main window, so
-/// its independent chart detach path must stop before geometry lookup, window creation, or spec
-/// mutation. Existing detached windows and their persistence remain untouched.
+/// Only Classic can detach without a separate editor-owned window policy.
 pub(super) fn chart_detach_allowed(mode: WorkspaceMode) -> bool {
     mode != WorkspaceMode::AutoTrading
 }
@@ -27,7 +25,7 @@ pub(super) fn chart_detach_allowed(mode: WorkspaceMode) -> bool {
 /// treating it as a remembered position would answer "primary" for every first detach and hide the
 /// monitor the group window is actually on. [`ChartWindowPlacement::geom`] being `None` is what says
 /// "no real position", and this is materialized only after that question is answered.
-const FIRST_DETACH_GEOM: chart_persist::WinGeom = chart_persist::WinGeom {
+pub(super) const FIRST_DETACH_GEOM: chart_persist::WinGeom = chart_persist::WinGeom {
     x: 200,
     y: 160,
     w: 900,
@@ -83,14 +81,22 @@ impl ChartTabs {
     ///     cx: Parent context used to open the window and synchronize active state.
     ///
     /// Returns:
-    ///     Nothing; Auto, Main, missing tabs, and failed window creation are ignored.
+    ///     Nothing; ordinary Auto, Main, missing tabs, and failed window creation are ignored.
     pub(super) fn detach(
         &mut self,
         tab: Tab,
         owner_display: Option<DisplayId>,
         cx: &mut Context<Self>,
     ) {
-        if !chart_detach_allowed(self.backend.read(cx).workspace_mode(&self.group)) {
+        let b = self.backend.read(cx);
+        if (!chart_detach_allowed(b.workspace_mode(&self.group))
+            && !b.editor_chart_layout(&self.group))
+            || !crate::shell::presets::windows::can_detach(b, &self.group)
+            || b.quitting
+            || cx.has_active_drag()
+            || b.preset_guards.blocked(&self.group)
+            || crate::shell::editor::gate::is_edited(b, self.window_handle)
+        {
             return;
         }
         let (n, bucket, is_custom) = match tab.clone() {
@@ -111,42 +117,33 @@ impl ChartTabs {
         // The geometry the window ACTUALLY opened with, which is not the requested one for a first
         // detach: its cascade point is resolved onto the chosen display. Persisting the request
         // instead would move the window on the next launch.
-        let Some((geom, window)) = self.open_chart_window(
-            n,
-            panel.clone(),
-            bucket.clone(),
-            ChartWindowPlacement {
-                geom,
-                owner_display,
-            },
-            cx,
-        ) else {
+        let opened = if crate::shell::presets::windows::claimed(b, &self.group) {
+            if !self.move_into_preset(n, &bucket, &panel, owner_display, cx) {
+                return;
+            }
+            None
+        } else {
+            let Some(opened) = self.open_chart_window(
+                n,
+                panel.clone(),
+                bucket.clone(),
+                ChartWindowPlacement {
+                    geom,
+                    owner_display,
+                },
+                cx,
+            ) else {
+                return;
+            };
+            Some(opened)
+        };
+        let origin = panel.read(cx).origin_host.clone();
+        self.lend_stack(is_custom, pos, opened.is_none(), cx);
+        let Some((geom, window)) = opened else {
+            self.publish_host(true, cx);
+            cx.notify();
             return;
         };
-        // A visible detached tab retains its own order-book demand, so clear the suspend gate.
-        panel.update(cx, |p, pcx| {
-            p.set_orderbook_suspended(false, pcx);
-            p.set_scene_visible(false, pcx);
-        });
-        if is_custom {
-            self.custom
-                .retain(|(num, c, _)| !(*num == n && *c == bucket));
-        } else {
-            self.add.remove(pos);
-            self.reoffer_loans(cx);
-        }
-        // The panel now follows the WINDOW default rather than the strip's, and only this
-        // bookkeeping knows it moved.
-        panel.update(cx, |s, c| s.set_detached(true, c));
-        let origin = panel.read(cx).origin_host.clone();
-        self.detached.push((n, bucket.clone(), panel));
-        if self.active == tab {
-            self.active = Tab::Main;
-            self.select_available();
-            self.sync_seen_for_active(cx);
-            self.sync_inactive_chart_visibility(cx);
-            self.sync_main_chart_target(cx);
-        }
         // Mark the tab detached in `charts.json` so it restores as a window next launch.
         super::common::upsert_spec(&self.backend, &self.group, &origin, n, &bucket, cx, |s| {
             s.detached = Some(geom)
@@ -162,6 +159,42 @@ impl ChartTabs {
         cx.notify();
     }
 
+    /// The original strip retains the live stack while its tab is represented by a window.
+    /// A managed window paints its own block, so suspend its lender's order book too.
+    pub(super) fn lend_stack(
+        &mut self,
+        custom: bool,
+        pos: usize,
+        suspend: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (num, bucket, panel) = if custom {
+            self.custom.remove(pos)
+        } else {
+            let stack = self.add.remove(pos);
+            self.reoffer_loans(cx);
+            stack
+        };
+        panel.update(cx, |p, c| {
+            p.set_orderbook_suspended(suspend, c);
+            p.set_scene_visible(false, c);
+            p.set_detached(true, c);
+        });
+        let tab = if custom {
+            Tab::Custom(num, bucket.clone())
+        } else {
+            Tab::Add(num, bucket.clone())
+        };
+        self.detached.push((num, bucket, panel));
+        if self.active == tab {
+            self.active = Tab::Main;
+            self.select_available();
+            self.sync_seen_for_active(cx);
+            self.sync_inactive_chart_visibility(cx);
+            self.sync_main_chart_target(cx);
+        }
+    }
+
     /// Open an OS window for a detached tab during either detachment or startup restoration.
     /// The panel remains in `detached` so ordinary Add tabs receive ingest by number/core, while
     /// Custom tabs seed from their specs and the `gpu_canvas` moves with the window's GPUI scene.
@@ -173,7 +206,7 @@ impl ChartTabs {
     /// with its handle, or `None` when the window could not be created. The handle goes back to the caller
     /// rather than being raised here, because only the caller knows whether a gesture asked for this
     /// window and whether the move it belongs to has finished.
-    fn open_chart_window(
+    pub(super) fn open_chart_window(
         &mut self,
         n: u32,
         panel: Entity<AddChartStack>,
@@ -276,6 +309,7 @@ impl ChartTabs {
         let backend = self.backend.clone();
         let group = self.group.clone();
         let host_bucket = bucket.clone();
+        let address = super::desktop::Detached::new(n, &bucket, &panel, cx);
         let open_span =
             crate::diag::stall::span(crate::diag::stall::StallKind::Open, "chart:detach");
         let opened = cx.open_window(opts, move |window, cx| {
@@ -294,8 +328,10 @@ impl ChartTabs {
                 // Independent, not owned: `detached_chart_window_options`.
                 crate::window::titles::track(handle.into(), false, title, cx);
                 let group = self.group.clone();
-                self.backend.update(cx, |b, _| {
+                self.backend.update(cx, |b, c| {
+                    b.preset_windows.charts.insert(handle.window_id(), address);
                     b.detached_chart_windows.push((group, handle));
+                    b.refresh_chart_mark(&self.group, c);
                 });
                 Some((geom, handle))
             }
@@ -312,7 +348,7 @@ impl ChartTabs {
     }
 
     /// Return the persisted geometry for a detached tab window, if present in `charts.json`.
-    fn spec_geom(
+    pub(super) fn spec_geom(
         &self,
         cx: &App,
         num: u32,
@@ -466,6 +502,21 @@ impl ChartTabs {
         let this = cx.entity();
         cx.defer(move |app| {
             this.update(app, |this, cx| {
+                let backend = this.backend.read(cx);
+                if backend.quitting || crate::shell::presets::windows::claimed(backend, &this.group)
+                {
+                    return;
+                }
+                if cx.has_active_drag() {
+                    if backend
+                        .chart_specs
+                        .iter()
+                        .any(|s| s.group == this.group && s.detached.is_some())
+                    {
+                        super::desktop::resume(&this.backend, &this.group, cx);
+                    }
+                    return;
+                }
                 if !this.docked(cx) {
                     this.parked = true;
                     return;
@@ -473,7 +524,7 @@ impl ChartTabs {
                 this.restore_absent_sets(cx);
                 let b = this.backend.read(cx);
                 let hosts = b.preset_charts.get(&this.group);
-                let main = this.owns_main(cx);
+                let main = b.main_host(&this.group) == Some(&this.host);
                 let pending: Vec<_> = b
                     .chart_specs
                     .iter()
@@ -482,7 +533,10 @@ impl ChartTabs {
                             && s.num >= 1
                             && (s.host == this.host
                                 || (main && hosts.is_some_and(|h| !h.owns_strip(&s.host))))
-                            && !hosts.is_some_and(|h| h.has_set(&s.host, s.num, &s.bucket()))
+                            && (this
+                                .detached_slot(&s.host, s.num, &s.bucket(), cx)
+                                .is_some()
+                                || !hosts.is_some_and(|h| h.has_set(&s.host, s.num, &s.bucket())))
                     })
                     .filter_map(|s| Some((s.host.clone(), s.num, s.bucket(), s.detached?, s.scale)))
                     .collect();
@@ -490,18 +544,38 @@ impl ChartTabs {
                 // Detached charts are always independent because ownership would raise Main when
                 // clicking a chart on another display. Policy plus a Windows fallback hides taskbar entries.
                 for (owner, n, bucket, geom, scale) in pending {
-                    if this.detached_slot(&owner, n, &bucket, cx).is_some()
-                        || this.peer_strips(cx).iter().any(|peer| {
-                            peer.read(cx)
-                                .detached_slot(&owner, n, &bucket, cx)
-                                .is_some()
-                        })
-                        || this
-                            .backend
-                            .read(cx)
-                            .preset_charts
-                            .get(&this.group)
-                            .is_some_and(|h| h.holds_detached(&owner, n, &bucket, cx))
+                    if this.has_native_chart(&owner, n, &bucket, cx) {
+                        continue;
+                    }
+                    if let Some(pos) = this.detached_slot(&owner, n, &bucket, cx) {
+                        let panel = this.detached[pos].2.clone();
+                        if this
+                            .open_chart_window(
+                                n,
+                                panel.clone(),
+                                bucket,
+                                ChartWindowPlacement {
+                                    geom: Some(geom),
+                                    owner_display,
+                                },
+                                cx,
+                            )
+                            .is_some()
+                        {
+                            panel.update(cx, |p, c| p.set_orderbook_suspended(false, c));
+                        }
+                        continue;
+                    }
+                    if this.peer_strips(cx).iter().any(|peer| {
+                        peer.read(cx)
+                            .detached_slot(&owner, n, &bucket, cx)
+                            .is_some()
+                    }) || this
+                        .backend
+                        .read(cx)
+                        .preset_charts
+                        .get(&this.group)
+                        .is_some_and(|h| h.holds_detached(&owner, n, &bucket, cx))
                     {
                         continue;
                     }

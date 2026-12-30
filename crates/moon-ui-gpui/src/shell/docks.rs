@@ -269,25 +269,32 @@ impl Shell {
     /// Returns:
     ///     The default Classic centre tree.
     pub(super) fn default_classic_center(
-        charts: Rc<dyn PanelView>,
-        detects: Rc<dyn PanelView>,
+        charts: impl Into<Option<Rc<dyn PanelView>>>,
+        detects: impl Into<Option<Rc<dyn PanelView>>>,
         bottom_tabs: Vec<Rc<dyn PanelView>>,
         weak: &WeakEntity<DockArea>,
         window: &mut Window,
         cx: &mut App,
     ) -> DockItem {
-        charts.on_added_to(weak.clone(), window, cx);
-        detects.on_added_to(weak.clone(), window, cx);
-        let chart_item = DockItem::panel(charts);
-        let right = DockItem::panel(detects);
-        let top = DockItem::split_with_sizes(
-            Axis::Horizontal,
-            vec![chart_item, right],
-            vec![None, Some(px(CLASSIC_PANEL_EXTENT))],
-            weak,
-            window,
-            cx,
-        );
+        let mut attached = |panel: Rc<dyn PanelView>| {
+            panel.on_added_to(weak.clone(), window, cx);
+            DockItem::panel(panel)
+        };
+        let top = match (charts.into(), detects.into()) {
+            (Some(chart), Some(feed)) => DockItem::split_with_sizes(
+                Axis::Horizontal,
+                vec![attached(chart), attached(feed)],
+                vec![None, Some(px(CLASSIC_PANEL_EXTENT))],
+                weak,
+                window,
+                cx,
+            ),
+            (Some(panel), None) | (None, Some(panel)) => attached(panel),
+            (None, None) => return DockItem::tabs(bottom_tabs, weak, window, cx),
+        };
+        if bottom_tabs.is_empty() {
+            return top;
+        }
         let bottom = DockItem::tabs(bottom_tabs, weak, window, cx);
         DockItem::split_with_sizes(
             Axis::Vertical,
@@ -383,6 +390,10 @@ impl Shell {
         activate: bool,
         cx: &mut Context<Self>,
     ) {
+        if super::presets::windows::managed(self.backend.read(cx), &self.group) {
+            self.detach_in_preset(panel_name, activate, cx);
+            return;
+        }
         if !crate::workspace::should_persist_normal_dock(
             self.backend.read(cx).workspace_mode(&self.group),
         ) {
@@ -397,7 +408,8 @@ impl Shell {
             let _ = handle.update(app, move |_, window, app| {
                 if !crate::workspace::should_persist_normal_dock(
                     backend.read(app).workspace_mode(&group),
-                ) {
+                ) || super::presets::windows::managed(backend.read(app), &group)
+                    || backend.read(app).preset_guards.blocked(&group) || app.has_active_drag() {
                     return;
                 }
                 // A detach deferred across the final save would create — and raise — a native window
@@ -662,7 +674,9 @@ impl Shell {
         // before taking anything. `dump` is a read, so a resolution failure here leaves the live
         // dock and `Backend`'s persisted layout untouched.
         let state = self.dock.update(cx, |dock, dock_cx| dock.dump(dock_cx));
-        let charts_rebuilt = if dumped_panel(&state, "ChartTabs").is_some() {
+        let charts_rebuilt = if dumped_panel(&state, "ChartTabs").is_some()
+            || self.backend.read(cx).is_detached(&group, "ChartTabs")
+        {
             None
         } else {
             let Some(panel) = rebuild_classic_named_panel("ChartTabs", &group, window, cx) else {
@@ -670,7 +684,9 @@ impl Shell {
             };
             Some(panel)
         };
-        let detects_rebuilt = if dumped_panel(&state, "Detects").is_some() {
+        let detects_rebuilt = if dumped_panel(&state, "Detects").is_some()
+            || self.backend.read(cx).is_detached(&group, "Detects")
+        {
             None
         } else {
             let Some(panel) = rebuild_classic_named_panel("Detects", &group, window, cx) else {
@@ -705,12 +721,7 @@ impl Shell {
             }
             (charts, detects)
         });
-        // Both were already confirmed resolvable above (live per the earlier `dump`, or already
-        // rebuilt), and nothing that runs between that confirmation and this take can change the
-        // dock, so this is unreachable in practice — kept as a typed fallback, not a real path.
-        let (Some(charts), Some(detects)) = (charts, detects) else {
-            return;
-        };
+        // A missing chart or feed can be owned by a different native window.
 
         let backend = self.backend.clone();
         let mut bottom_tabs = Vec::new();

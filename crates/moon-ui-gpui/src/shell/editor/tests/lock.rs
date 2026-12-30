@@ -16,6 +16,7 @@ use crate::test_support::HOVERED;
 use crate::test_support::fixtures;
 
 mod books;
+mod desktop;
 mod detached;
 mod dialogs;
 mod figures;

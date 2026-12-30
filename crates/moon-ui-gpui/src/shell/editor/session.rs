@@ -172,6 +172,9 @@ pub(crate) fn open(shell: &mut Shell, entry: Entry, window: &mut Window, cx: &mu
     if shell.editing.is_some() {
         return;
     }
+    shell
+        .backend
+        .update(cx, crate::shell::presets::windows::flush_moves);
     let b = shell.backend.read(cx);
     let mode = shell.applied_workspace_mode.into();
     let active = b.presets.active(&shell.group, mode);
@@ -222,6 +225,11 @@ pub(crate) fn open(shell: &mut Shell, entry: Entry, window: &mut Window, cx: &mu
         return;
     }
     item.group = (mode == PresetMode::Manual).then(|| shell.group.clone());
+    crate::shell::presets::windows::remember_sources(
+        shell.backend.read(cx),
+        &shell.group,
+        &mut item,
+    );
     if let PresetName::Key(_) = &item.preset().name {
         item.name = label(&item.preset().name);
     } else {
@@ -278,7 +286,8 @@ fn flush(backend: &Entity<Backend>, cx: &mut App) {
             if b.presets_writable
                 && b.persist_allowed
                 && b.presets_dirty
-                && queue.queue_draft(b.presets.clone())
+                && queue.queue_live_draft(b)
+                && !b.preset_windows.files_dirty
                 && !b.preset_switch_pending
             {
                 b.presets_dirty = false;
@@ -311,6 +320,7 @@ pub(crate) fn remember(editor: &Editor, cx: &mut App) {
         }
         item.record = Arc::new(editor.record.clone());
         item.name.clone_from(&editor.name);
+        crate::shell::presets::windows::remember_sources(b, &editor.group, &mut item);
         b.presets.drafts.put(item);
         if renamed {
             remember_settings(b, c);
@@ -333,6 +343,7 @@ fn close(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     gate::end(&shell.backend, window, cx);
     editor.update(cx, |_, cx| cx.emit(EditorEvent::Closed));
     window.focus(&shell.focus, cx);
+    shell.defer_first_preset(window, cx);
     cx.notify();
 }
 

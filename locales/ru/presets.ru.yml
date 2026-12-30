@@ -1,5 +1,13 @@
 _version: 1
 
+presets.exported: "Экспорт «%{name}»"
+presets.export_blocks_one: "%{n} блок"
+presets.export_blocks_few: "%{n} блока"
+presets.export_blocks_many: "%{n} блоков"
+presets.export_windows_one: "%{n} окно"
+presets.export_windows_few: "%{n} окна"
+presets.export_windows_many: "%{n} окон"
+
 presets.cores_widened: "Теперь по всем ядрам в таблицах %{names}"
 
 presets.skipped: "Пропущено: %{names} — нет в этой версии"
@@ -65,3 +73,7 @@ presets.missing_group: "Группа окна недоступна."
 presets.mode_changed: "Режим окна изменился."
 presets.restored_as: "Пресет восстановлен как «%{name}»"
 presets.restored_only: "«%{name}» восстановлен. Текущее окно не изменилось."
+presets.window.assets_owner: "Откройте «Активы» в терминале, который управляет окнами этого пресета."
+presets.window.empty: "Пустое окно"
+presets.window.more: "%{names} и ещё %{count}"
+presets.window.buttons: "Кнопки"

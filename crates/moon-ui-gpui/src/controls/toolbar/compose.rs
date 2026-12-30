@@ -604,6 +604,8 @@ pub fn toolbar(
         .rev()
         .map(|&launcher| launch(launcher))
         .collect();
+    #[cfg(test)]
+    let menu = folded.iter().map(|target| target.id).collect();
     let shows_any = |set: &[Launcher]| set.iter().any(|&l| folds.shows(l));
     let row = row
         .child(div().flex_1())
@@ -669,6 +671,9 @@ pub fn toolbar(
             },
         );
     crate::diag::record_us(&crate::diag::TOOLBAR_LAUNCH_US, phase_us);
+    #[cfg(test)]
+    let row =
+        crate::chrome::tests::record::trading(row, menu, size_cells.count(), sell_cells.count());
     row
 }
 

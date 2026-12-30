@@ -267,14 +267,12 @@ impl Backend {
     pub(crate) fn chart_appearance_in(&self, window: &Window) -> ChartAppearance<'_> {
         let id = window.window_handle().window_id();
         let group = self
-            .group_windows
-            .iter()
-            .chain(
+            .terminal_group(id)
+            .or_else(|| {
                 self.detached_chart_windows
                     .iter()
-                    .map(|(group, w)| (group, w)),
-            )
-            .find_map(|(group, w)| (w.window_id() == id).then_some(group.as_str()))
+                    .find_map(|(group, w)| (w.window_id() == id).then_some(group.as_str()))
+            })
             .or_else(|| {
                 self.detached_panel_windows
                     .iter()

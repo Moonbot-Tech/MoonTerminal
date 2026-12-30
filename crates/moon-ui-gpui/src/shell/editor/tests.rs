@@ -3,6 +3,21 @@
 mod lock;
 mod screen;
 
+/// GPUI's fixture platform supplies one display. The map can see alternate work
+/// areas without changing the actual display used by the terminal fixture.
+pub(super) struct TestMonitors(
+    pub Vec<moon_core::config::presets::sections::windows::placement::Monitor>,
+);
+
+impl gpui::Global for TestMonitors {}
+
+/// Work areas measured in physical desktop pixels, paired with TestMonitors by UUID.
+pub(super) struct TestPhysical(
+    pub Vec<moon_core::config::presets::sections::windows::placement::Monitor>,
+);
+
+impl gpui::Global for TestPhysical {}
+
 thread_local! {
     /// Counts are local to the fixture's dedicated visual thread.
     pub(super) static DECODE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

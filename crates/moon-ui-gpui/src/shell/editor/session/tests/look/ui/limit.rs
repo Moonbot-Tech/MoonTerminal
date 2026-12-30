@@ -24,7 +24,7 @@ pub(super) fn narrow(t: &mut Terminal) -> (Entity<Editor>, VisualTestContext) {
     editor.update(&mut t.cx, |e, cx| {
         e.rename("A workspace with a long title".into(), cx)
     });
-    click(&mut v, "moon-tab:1", 0.5);
+    click(&mut v, "moon-tab:2", 0.5);
     click(&mut v, "editor-scale-source", 0.8);
     t.settle();
     v.simulate_resize(size(px(NARROW), px(1300.)));
@@ -244,7 +244,7 @@ fn only_appearance_or_an_owned_scale_probes_the_toolbar() {
             let (_, mut v) = enter(t, SIZE);
             t.settle();
             assert_eq!(SCALE_PROBES.get(), 0);
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             t.settle();
             assert!(SCALE_PROBES.get() > 0);
             click(&mut v, "moon-tab:0", 0.5);
@@ -499,7 +499,7 @@ fn redo_and_kept_draft_refit_the_thumb_without_an_undo_loop() {
                 open(s, Entry::Resume, w, c);
                 s.editing.clone().expect("kept draft")
             });
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             t.settle();
             assert_eq!(painted_preview(&mut v), ceiling);
             assert_eq!(look(t, &resumed).scale(), Some(200));

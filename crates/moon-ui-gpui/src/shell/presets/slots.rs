@@ -167,7 +167,7 @@ pub(crate) fn remember_book(
 /// Return `live` with every detached panel in the slot it has in `reference`, the last layout of
 /// the preset that still held it. A layout the user has not touched since is `reference` itself,
 /// so neither a size nor a selected tab is lost.
-pub(super) fn keep(
+pub(in crate::shell) fn keep(
     mut live: PresetTopology,
     mut reference: PresetTopology,
     detached: &[String],
@@ -220,7 +220,11 @@ pub(super) fn keep(
     if missing.iter().any(|name| name == "ExchangeBooks") {
         live.exchange_books = reference.exchange_books;
     }
-    restore(&reference.center, &missing, &mut live);
+    if matches!(&reference.center, Node::Panel { name, .. } if missing.contains(name)) {
+        add_row(&mut live, reference.center, None);
+    } else {
+        restore(&reference.center, &missing, &mut live);
+    }
     let PresetTopology {
         left,
         right,

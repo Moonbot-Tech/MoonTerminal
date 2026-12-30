@@ -24,6 +24,64 @@ fn own(mode: PresetMode) -> Sections {
     ])
 }
 
+/// A desktop-only command and tile need both definitions after export or an immediate re-import.
+#[test]
+fn secondary_library_links_survive_the_combined_file_and_import() {
+    for mode in [PresetMode::Manual, PresetMode::Auto] {
+        let (dock, key) = match mode {
+            PresetMode::Manual => ("manual_dock", "windows"),
+            PresetMode::Auto => ("auto_dock", "auto_windows"),
+        };
+        let mut sections = own(mode);
+        let child = sections.remove(dock).unwrap();
+        sections.insert(
+            dock.into(),
+            json!({"engine":"editor","center":{"kind":"panel","name":"Log"}}),
+        );
+        sections.insert(
+            key.into(),
+            json!({"windows":[{
+                "id":"00000000-0000-4000-8000-000000000030","enabled":true,
+                "rect":{"x":14,"y":22,"w":720,"h":540},"dock":child
+            }]}),
+        );
+        sections.insert(
+            sections::look::LookSection::key(mode).into(),
+            json!({"theme":"obsidian","scale":125}),
+        );
+        sections.insert("own_blocks".into(),json!({
+            "00000000-0000-4000-8000-000000000001": {"block":{"kind":"button"}},
+            "00000000-0000-4000-8000-000000000002": {"block":{"kind":"tile", "cores":"all", "figure":{"source":"open_orders"}}}
+        }));
+        let original = user::snapshot("Desktop", mode, sections).unwrap();
+        let mut state = PresetState::default();
+        let (installed, transfer) = state
+            .prepare_import(original, &[])
+            .expect("secondary placements");
+        assert_eq!((transfer.blocks, transfer.own), (3, 2));
+        let (file, facts) = state.library.for_export(&installed).unwrap();
+        assert_eq!(facts, transfer);
+        let bytes = to_json(&file);
+        let wire: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+        assert_eq!(wire["format"], 7);
+        let mut next = PresetState::default();
+        let (again, facts) = next
+            .prepare_import(parse_preset(&bytes).unwrap(), &[])
+            .unwrap();
+        assert_eq!(facts, transfer);
+        assert_eq!(again.sections[key], installed.sections[key]);
+        let mut without = again.sections.clone();
+        without.remove("blocks");
+        without.remove("auto_blocks");
+        assert_eq!(format_of(&without), 7);
+        without.get_mut(key).unwrap()["windows"][0]["dock"]["center"] =
+            json!({"kind":"panel","name":"News"});
+        assert_eq!(format_of(&without), 6);
+        without.remove(sections::look::LookSection::key(mode));
+        assert_eq!(format_of(&without), 5);
+    }
+}
+
 /// A reader unable to resolve the library must leave the entire choice untouched.
 #[test]
 fn own_entries_round_trip_at_their_minimum_file_number() {

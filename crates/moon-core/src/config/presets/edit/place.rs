@@ -1,10 +1,11 @@
 //! Simulate a complete placement against the tree the user saw before the drag.
 
 use super::super::{
-    Axis, PresetNode as Node,
+    Axis, DockId, PresetNode as Node,
     allocate::{minimum, need, set_lengths},
     ids::{BlockKind, issue, kind_of},
     sections::blocks::{BlockEntry, BlockSettings, BooksBlock, CoinRef},
+    sections::windows::MAX_BLOCKS,
 };
 use super::{
     Area, EditView, Landing, Refusal, Side, Source, Target, fold,
@@ -318,18 +319,23 @@ impl EditView {
         source: &Source,
         names: &Names<'_>,
     ) -> Result<(BlockKind, String), Refusal> {
-        let kind = match source {
-            Source::New(k) | Source::Library(k, _) => *k,
+        let (kind, origin) = match source {
+            Source::New(k) | Source::Library(k, _) => (*k, None),
             Source::Existing(p) | Source::Copy(p) => {
-                path_for(&self.dock.center, p)?;
-                kind_of(p).ok_or(Refusal::UnknownBlock)?
+                let owner = self.owner_of(p).ok_or(Refusal::UnknownBlock)?;
+                (
+                    kind_of(p).ok_or(Refusal::UnknownBlock)?,
+                    self.dock_for(owner),
+                )
             }
         };
         if let Source::Existing(p) = source {
             return Ok((kind, p.clone()));
         }
-        let taken = self.dock.panel_names();
-        if taken.len() + names.detached.iter().filter(|p| !taken.contains(p)).count() >= 64 {
+        let book_style = origin.and_then(|dock| dock.exchange_books);
+        let taken = self.panel_names();
+        if taken.len() + names.detached.iter().filter(|p| !taken.contains(p)).count() >= MAX_BLOCKS
+        {
             return Err(Refusal::Limit);
         }
         let name = issue(kind, names.seed, &|p| {
@@ -338,10 +344,7 @@ impl EditView {
         self.blocks.entries.remove(&name);
         if let Source::Copy(from) = source {
             let mut original = self.blocks.entries.get(from).cloned();
-            if let (true, Some(style)) = (
-                from == BlockKind::Books.panel_name(),
-                self.dock.exchange_books,
-            ) {
+            if let (true, Some(style)) = (from == BlockKind::Books.panel_name(), book_style) {
                 let entry = original.get_or_insert_default();
                 if let BlockSettings::Books(book) =
                     entry
@@ -367,6 +370,7 @@ impl EditView {
     /// Take out a moving name, resolve surviving anchors, then allocate exactly once for the result.
     pub(super) fn place(
         &mut self,
+        dock: DockId,
         source: &Source,
         target: Option<&Target>,
         layout: Layout<'_>,
@@ -374,7 +378,20 @@ impl EditView {
     ) -> Result<String, Refusal> {
         let area = layout.area;
         let (kind, name) = self.source(source, names)?;
-        let root = &mut self.dock.center;
+        let moving = matches!(source, Source::Existing(_)).then_some(&name);
+        if let Some(p) = moving {
+            let origin = self.owner_of(p).ok_or(Refusal::UnknownBlock)?;
+            if origin != dock {
+                let from = self.dock_mut(origin)?;
+                fold::prune(&mut from.center, std::slice::from_ref(p), None);
+                if p == BlockKind::Books.panel_name() {
+                    let style = from.exchange_books.take();
+                    self.dock_mut(dock)?.exchange_books = style;
+                }
+            }
+            self.blocks.shown.retain(|s| s != p);
+        }
+        let root = &mut self.dock_mut(dock)?.center;
         let picked;
         let target = match target {
             Some(t) => t,
@@ -383,11 +400,10 @@ impl EditView {
                 &picked
             }
         };
-        let moving = matches!(source, Source::Existing(_)).then_some(&name);
+        let moving = moving.filter(|name| fold::contains(root, name));
         let anchors = destination(root, target, moving)?;
         if let Some(p) = moving {
             fold::prune(root, std::slice::from_ref(p), None);
-            self.blocks.shown.retain(|s| s != p);
         }
         let path = if anchors.is_empty() {
             vec![]

@@ -605,6 +605,8 @@ impl LiteView {
         el: impl IntoElement,
         cx: &App,
     ) -> AnyElement {
+        #[cfg(test)]
+        let el = super::tests::record::target(target, el);
         if let Some(hold) = self.tour.as_ref().filter(|hold| hold.target == target) {
             return crate::tour::frame(hold, el, cx);
         }

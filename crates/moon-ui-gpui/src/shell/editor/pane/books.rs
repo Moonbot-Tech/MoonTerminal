@@ -171,7 +171,7 @@ pub(super) fn fields(form: &mut Form<'_>) {
         _ => defaults(),
     };
     let legacy = (form.name == BlockKind::Books.panel_name())
-        .then_some(form.editor.record.draft.view().dock.exchange_books)
+        .then_some(form.editor.record.draft.active_dock().exchange_books)
         .flatten();
     let style = form
         .screen

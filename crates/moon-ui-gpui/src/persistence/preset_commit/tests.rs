@@ -10,6 +10,7 @@ use moon_core::config::{
 mod library;
 mod own_stage;
 mod rollback;
+mod windows;
 
 /// Simulate the last gesture sharing a turn with Done, before the queued draft has reached disk.
 fn with_last_edit(commit: &mut Commit) -> PresetId {
@@ -81,6 +82,7 @@ fn example() -> (Commit, Vec<PathBuf>) {
         definition: Some(next),
         expected: Some(definition_hash(&p)),
         charts: Some(vec![spec, copy]),
+        desktop: None,
         first_copy: 1,
         completed: None,
     };

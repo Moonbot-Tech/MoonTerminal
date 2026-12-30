@@ -134,9 +134,8 @@ fn live_layout_classic_and_auto_persistence_only_dispatch_to_the_worker() {
     );
 }
 
-/// `startup.rs:apply_persistence_ack` must re-dirty retryable failures, while
-/// `startup.rs:dispatch_live_persistence` must not clear a later mutation from a stale success;
-/// deleting either rule loses the latest layout or Classic authority after restart.
+/// Only writable authorities can retry. A sealed AUTO file must not drive a repeat
+/// save, and an older acknowledgement must not erase a later mutation.
 #[test]
 fn failed_or_stale_background_persistence_keeps_dirty_state_for_retry() {
     let startup = code_only(&read_startup());
@@ -153,11 +152,15 @@ fn failed_or_stale_background_persistence_keeps_dirty_state_for_retry() {
         apply,
         "if failed.classic && !is_sealed(&paths::docks_path()) && !is_sealed(&paths::detached_path())",
     );
+    let auto = braced_body(
+        apply,
+        "if failed.auto && !is_sealed(&paths::auto_dock_path())",
+    );
     assert!(
         layout.contains("backend.layout_dirty = true;")
             && classic.contains("backend.dock_dirty = true;")
             && classic.contains("backend.detached_dirty = true;")
-            && braced_body(apply, "if failed.auto {").contains("backend.auto_dock_dirty = true;"),
+            && auto.contains("backend.auto_dock_dirty = true;"),
         "a failed acknowledgement must re-dirty every writable authority"
     );
     assert!(

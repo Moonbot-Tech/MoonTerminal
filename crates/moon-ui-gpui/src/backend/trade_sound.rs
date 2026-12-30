@@ -59,10 +59,31 @@ impl PendingTradeSound {
 /// One unseen trade and the window that was active when the player started it.
 pub(crate) struct TradeSoundToast {
     pub(crate) window: AnyWindowHandle,
+    pub(crate) owner: AnyWindowHandle,
     pub(crate) core: CoreId,
     pub(crate) core_name: String,
     pub(crate) core_group: String,
     pub(crate) event: TradeSound,
+}
+
+impl TradeSoundToast {
+    /// A disappearing child has a durable recipient. Ordinary changes of focus still
+    /// discard the notification, even when another terminal is now active.
+    pub(crate) fn destination(
+        &self,
+        b: &Backend,
+        active: Option<AnyWindowHandle>,
+    ) -> Option<AnyWindowHandle> {
+        if self.owner != self.window
+            && b.preset_windows
+                .live
+                .get(&self.window.window_id())
+                .is_none_or(|h| !h.current(b))
+        {
+            return Some(self.owner);
+        }
+        active.filter(|window| *window == self.window)
+    }
 }
 
 /// The newest trade edge waiting behind the clip on the device, in a slot of its own so that
@@ -145,10 +166,11 @@ impl Backend {
         cx: &Context<Self>,
     ) -> Option<TradeSoundToast> {
         let window = cx.active_window()?;
-        let (group, _) = self
-            .group_windows
-            .iter()
-            .find(|(_, handle)| AnyWindowHandle::from(**handle) == window)?;
+        let (group, owner) = if let Some(binding) = self.preset_windows.binding(window) {
+            (binding.group.as_str(), binding.owner.into())
+        } else {
+            (self.terminal_group(window.window_id())?, window)
+        };
         if self.workspace_mode(group) != WorkspaceMode::AutoTrading {
             // Classic Orders and Report have independent panel-local filters.
             return None;
@@ -158,6 +180,7 @@ impl Backend {
         let session = self.session.sessions().iter().find(|s| s.id == core)?;
         Some(TradeSoundToast {
             window,
+            owner,
             core,
             core_name: session.name.clone(),
             core_group: session.group.clone(),
@@ -165,18 +188,18 @@ impl Backend {
         })
     }
 
-    /// Drain the single slot only from its matched active Shell, discarding it on focus changes.
+    /// Only the shell captured at playback time can spend this slot.
     pub(crate) fn take_trade_sound_toast(
         &mut self,
         window: AnyWindowHandle,
         active: Option<AnyWindowHandle>,
     ) -> Option<TradeSoundToast> {
-        if Some(self.trade_sound_toast.as_ref()?.window) != active {
-            self.trade_sound_toast = None;
+        if self.trade_sound_toast.as_ref()?.owner != window {
+            return None;
         }
-        (Some(window) == active)
-            .then(|| self.trade_sound_toast.take())
-            .flatten()
+        self.trade_sound_toast
+            .take()
+            .filter(|toast| toast.destination(self, active).is_some())
     }
 
     /// Check that the captured core still has a selectable row in a live Auto destination.

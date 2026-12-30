@@ -537,7 +537,7 @@ impl SettingsView {
         cx: &mut App,
         open: impl Fn(&mut App, &Entity<crate::Backend>, String, f32, bool),
     ) {
-        let (close, groups, gone_groups) = backend.update(cx, |b, _| {
+        let (close, groups, gone_groups) = backend.update(cx, |b, c| {
             let groups = crate::window::group_window::groups(&b.config);
             let intended: HashSet<&str> = groups.iter().map(String::as_str).collect();
             let mut gone_groups: Vec<String> = b
@@ -548,6 +548,11 @@ impl SettingsView {
                 .collect();
             gone_groups.sort();
             let mut close: Vec<WindowHandle<Root>> = b.group_windows.values().copied().collect();
+            close.extend(crate::shell::presets::windows::retire_groups(
+                b,
+                |_| true,
+                c,
+            ));
             b.group_windows.clear();
             // The close callback can no longer look up a group by its old window id.
             b.presets.drafts.open.clear();
@@ -609,7 +614,7 @@ impl SettingsView {
     /// cores, preserving open tabs and layout across server membership changes. Config invalidation,
     /// removals, and new windows are coalesced into one publication after the final registry state.
     fn reconcile_group_windows(&mut self, cx: &mut Context<Self>) {
-        let (close, spawn_groups, gone_groups) = self.backend.update(cx, |b, _| {
+        let (close, spawn_groups, gone_groups) = self.backend.update(cx, |b, c| {
             let want = crate::window::group_window::groups(&b.config);
             let want_set: HashSet<&str> = want.iter().map(String::as_str).collect();
             // Collect windows belonging to groups that no longer exist.
@@ -625,7 +630,13 @@ impl SettingsView {
                 .filter(|g| !want_set.contains(g.as_str()))
                 .cloned()
                 .collect();
+            close.extend(crate::shell::presets::windows::retire_groups(
+                b,
+                |group| gone.contains(group),
+                c,
+            ));
             b.group_windows.retain(|g, _| want_set.contains(g.as_str()));
+            b.preset_charts.retain(|g, _| want_set.contains(g.as_str()));
             b.presets
                 .drafts
                 .open

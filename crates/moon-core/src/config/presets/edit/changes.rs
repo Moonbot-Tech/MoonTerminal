@@ -1,11 +1,12 @@
 //! Per-instance save patches and the chart set addresses held by open drafts.
 
 use super::super::{
-    PresetMode, PresetTopology, Sections,
+    PresetMode, PresetTopology, SectionCodec, Sections,
     ids::BlockKind,
     sections::{
         blocks::{BlockEntry, BlockSettings, BlocksSection, ChartBlock},
         chart_tabs::TabKind,
+        windows::{self, AUTO_WINDOWS, WINDOWS},
     },
 };
 use super::{EditError, EditView, Refusal, history::Journal, view};
@@ -101,7 +102,7 @@ pub(super) fn copy_sets(
 /// List owners in dock order so editing a header cannot exchange two imported tabs.
 fn owners(view: &EditView) -> BTreeMap<u32, Vec<(String, String)>> {
     let mut result: BTreeMap<u32, Vec<(String, String)>> = BTreeMap::new();
-    let mut names = view.dock.panel_names();
+    let mut names = view.panel_names();
     for host in view.blocks.entries.keys() {
         if !names.contains(host) {
             names.push(host.clone());
@@ -202,6 +203,8 @@ pub struct Changes {
     /// Only a projected legacy strip can supply a selection without an explicit entry.
     legacy_navigation: bool,
     retired: BTreeSet<String>,
+    /// Omission in a partial live capture means "unchanged". A deliberate disable needs a marker.
+    disable_windows: Option<&'static str>,
 }
 
 impl Changes {
@@ -223,17 +226,28 @@ impl Changes {
 
     /// Keep navigation private while collecting the settings that every window must adopt.
     pub(super) fn between(j: &Journal, view: &EditView) -> Self {
+        use super::super::sections::bars;
         let start = &j.start.sections;
         let current = &j.current.sections;
         let mut result = Self::default();
         for (k, v) in current {
-            if start.get(k) != Some(v) {
+            if !bars::same(k, start.get(k), Some(v)) {
                 result.changed.insert(k.clone(), v.clone());
             }
         }
-        result
-            .removed
-            .extend(start.keys().filter(|k| !current.contains_key(*k)).cloned());
+        result.removed.extend(
+            start
+                .iter()
+                .filter(|(k, v)| !current.contains_key(*k) && !bars::is_marker(k, v))
+                .map(|(k, _)| k.clone()),
+        );
+        if view.windows.is_none()
+            && [WINDOWS.key(), AUTO_WINDOWS.key()]
+                .iter()
+                .any(|&k| result.removed.contains(k))
+        {
+            result.disable_windows = Some(windows::for_mode(view.mode).key());
+        }
         let initial = j.visible(start, &j.detached).ok();
         for key in ["blocks", "auto_blocks"] {
             let before: BlocksSection = view::decode(start, key).unwrap_or_default();
@@ -281,17 +295,14 @@ impl Changes {
             result.entries.insert(key.into(), names);
         }
         if j.start.mode == PresetMode::Auto {
-            let names = view.dock.panel_names();
+            let names = view.panel_names();
             result
                 .drop_local
                 .extend(j.current.identity.added.keys().cloned());
             if let Some(old) = initial {
-                result.retired.extend(
-                    old.dock
-                        .panel_names()
-                        .into_iter()
-                        .filter(|p| !names.contains(p)),
-                );
+                result
+                    .retired
+                    .extend(old.panel_names().into_iter().filter(|p| !names.contains(p)));
                 result.drop_local.extend(result.retired.iter().cloned());
             }
         }
@@ -393,6 +404,12 @@ impl Changes {
         for key in &self.removed {
             live.remove(key);
         }
+        // A live drag can add a local override after the shared editor took its snapshot.
+        if self.changed.contains_key(AUTO_WINDOWS.key())
+            || self.removed.contains(AUTO_WINDOWS.key())
+        {
+            live.remove(WINDOWS.key());
+        }
         live.extend(update);
         if !self.navigation.is_empty() && live.contains_key("manual_dock") {
             let mut dock: PresetTopology = view::decode(live, "manual_dock")?;
@@ -403,6 +420,10 @@ impl Changes {
                 }
                 live.insert("manual_dock".into(), serde_json::json!(dock));
             }
+        }
+        if let Some(key) = self.disable_windows {
+            live.remove(WINDOWS.key());
+            live.insert(key.into(), serde_json::Value::Null);
         }
         if !self.chart_navigation.is_empty() {
             let mut local: BlocksSection = view::decode(live, "blocks")?;

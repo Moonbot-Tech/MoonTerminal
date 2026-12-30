@@ -10,6 +10,11 @@ pub(crate) mod samples;
 
 pub(crate) use face::Face;
 
+/// Windows awaiting native retirement can still receive frames and timer wakes.
+fn hidden(window: &gpui::Window, backend: &crate::Backend, cx: &gpui::App) -> bool {
+    crate::window::preset_window::retired(backend, window.window_handle()) || minimized(window, cx)
+}
+
 use moon_core::config::presets::library::{Figure, ReportMetric};
 use moon_core::db::QuoteCurrency;
 
@@ -107,4 +112,4 @@ impl Number {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -71,7 +71,7 @@ fn appearance_clears_the_block_and_delete_has_no_target() {
             click(&mut v, "editor-block-Orders", 0.5);
             t.settle();
             bounds(&mut v, "editor-back");
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             t.settle();
             bounds(&mut v, "editor-appearance");
             v.simulate_keystrokes("delete");
@@ -106,7 +106,7 @@ fn appearance_page_spacing_ignores_the_workspace_zoom() {
         ),
         |t| {
             let (_, mut v) = enter(t, [2600., 1300.]);
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             for percent in [50, 200] {
                 edit(t, EditOp::Look(LookSection::new(None, Some(percent))));
                 let zoom = percent as f32 / 100.;
@@ -115,7 +115,10 @@ fn appearance_page_spacing_ignores_the_workspace_zoom() {
                 let page = bounds(&mut v, "editor-page");
                 let first = bounds(&mut v, "moon-tab:0");
                 let second = bounds(&mut v, "moon-tab:1");
+                let third = bounds(&mut v, "moon-tab:2");
                 assert!(((second.left() - first.right()) * zoom - px(2.)).abs() <= px(0.5));
+                assert!(((third.left() - second.right()) * zoom - px(2.)).abs() <= px(0.5));
+                assert!(third.right() <= pane.right());
                 assert!(((page.left() - pane.left()) * zoom - px(1.)).abs() <= px(0.5));
             }
         },
@@ -168,7 +171,7 @@ fn preset_look_minimum_window_in_every_language() {
             });
             let (editor, mut v) = enter(t, [1094., 606.]);
             assert_eq!(v.update(|w, _| w.viewport_size()), size(px(547.), px(303.)));
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             t.settle();
             take_sent_core_commands();
             for lang in Language::ALL {
@@ -259,7 +262,7 @@ fn scrolled_appearance_anchors_the_drag_between_opposite_zooms() {
                 w.set_content_zoom(2., c);
             });
             let (editor, mut v) = enter(t, [1094., 606.]);
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             reach(&mut v, "editor-scale-source");
             click(&mut v, "editor-scale-source", 0.8);
             t.settle();
@@ -322,7 +325,7 @@ fn preset_look_clicks_slider_undo_and_independent_inheritance() {
         |t| {
             let (editor, mut v) = enter(t, [2100., 1300.]);
             take_sent_core_commands();
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             click(&mut v, "editor-theme-source", 0.8);
             click(&mut v, "editor-theme-card-obsidian", 0.5);
             t.settle();
@@ -378,7 +381,7 @@ fn preset_look_slider_tracks_a_fast_exit_and_cancels_with_the_editor() {
         ),
         |t| {
             let (editor, mut v) = enter(t, [2100., 1300.]);
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             click(&mut v, "editor-scale-source", 0.8);
             t.settle();
             take_sent_core_commands();
@@ -439,7 +442,7 @@ fn preset_look_thumb_follows_only_an_inherited_scale() {
                 })
             });
             let (editor, mut v) = enter(t, [2700., 1500.]);
-            click(&mut v, "moon-tab:1", 0.5);
+            click(&mut v, "moon-tab:2", 0.5);
             let thumb = opened
                 .borrow()
                 .as_ref()

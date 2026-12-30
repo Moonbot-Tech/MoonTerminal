@@ -12,6 +12,28 @@ use super::{core_delta, prune_orphaned_chart_specs};
 use crate::persistence::chart_persist::ChartTabSpec;
 use moon_core::config::{ChartBucket, ServerConfig};
 
+/// Rebuilding Connections must retire native children before replacing their parent.
+#[test]
+fn rebuilt_group_owns_a_fresh_preset_host() {
+    use crate::shell::presets::tests::windows;
+    windows::run(
+        concat!(module_path!(), "::rebuilt_group_owns_a_fresh_preset_host"),
+        |t| {
+            let old = windows::before_rebuild(t);
+            t.cx.update(|app| {
+                super::SettingsView::rebuild_with(
+                    &t.backend,
+                    &Default::default(),
+                    false,
+                    app,
+                    crate::window::group_window::spawn_group_window,
+                );
+            });
+            windows::after_rebuild(t, old);
+        },
+    );
+}
+
 /// Rebuilding the registry must leave an unsaved New preset available to the replacement shell.
 #[test]
 fn settings_rebuild_releases_the_old_draft_owner_and_allows_resume() {
@@ -144,6 +166,7 @@ fn settings_prunes_copied_comparisons_before_late_publication() {
                     definition: None,
                     expected: None,
                     charts: Some(vec![copy, empty]),
+                    desktop: None,
                     first_copy: 0,
                     completed: None,
                 };

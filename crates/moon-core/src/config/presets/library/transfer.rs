@@ -10,9 +10,10 @@ use super::{
     user,
 };
 use crate::config::presets::{
-    Preset, PresetTopology, Sections,
+    Preset, PresetMode, Sections,
     format::{OWN_BLOCKS as CARDS, export_preset},
     ids::{BlockKind, kind_of},
+    sections::windows::WorkspaceDocks,
 };
 
 type Cards = BTreeMap<LibraryId, PortableBlock>;
@@ -24,22 +25,13 @@ pub struct Transfer {
     pub own: usize,
 }
 
-/// Only marked docks can host linked placements. Unknown v1 panels keep their original treatment.
-fn layout(sections: &Sections) -> Option<PresetTopology> {
-    PresetTopology::deserialize(
-        sections
-            .get("manual_dock")
-            .or_else(|| sections.get("auto_dock"))?,
-    )
-    .ok()
-}
-
-/// A copy is another placement, while a second use of its library id needs no extra definition.
-fn names(sections: &Sections) -> HashSet<String> {
-    layout(sections)
-        .filter(|dock| dock.engine.is_some())
-        .into_iter()
-        .flat_map(|dock| dock.panel_names())
+/// A disabled dock still needs every shared definition when it is re-enabled.
+fn names(sections: &Sections, mode: PresetMode) -> HashSet<String> {
+    let workspace = WorkspaceDocks::read(sections, mode).unwrap_or_default();
+    workspace
+        .all()
+        .filter(|d| d.tree.engine.is_some())
+        .flat_map(|d| d.tree.panel_names())
         .filter(|name| kind_of(name).is_some_and(BlockKind::is_own))
         .collect()
 }
@@ -72,14 +64,14 @@ fn remap(sections: &mut Sections, map: &BTreeMap<LibraryId, LibraryId>) -> Resul
 }
 
 /// Reject unbound, unplaced and wrong-kind records before importing even the first command.
-fn checked(sections: &Sections) -> Result<Cards, PresetError> {
+fn checked(sections: &Sections, mode: PresetMode) -> Result<Cards, PresetError> {
     let cards = Cards::deserialize(
         sections
             .get(CARDS)
             .ok_or_else(|| invalid("missing own blocks"))?,
     )
     .map_err(invalid)?;
-    let placed = names(sections);
+    let placed = names(sections, mode);
     let mut resolved = HashSet::new();
     let mut used = HashSet::new();
     for (name, kind, id) in links(sections) {
@@ -103,7 +95,7 @@ impl Library {
     pub fn has_links(preset: &Preset) -> bool {
         preset.sections.contains_key(CARDS)
             || links(&preset.sections).next().is_some()
-            || !names(&preset.sections).is_empty()
+            || !names(&preset.sections, preset.mode).is_empty()
     }
 
     /// Keep a symbolic notice for each widened scope while discarding all incoming uids.
@@ -111,7 +103,7 @@ impl Library {
         preset: &mut Preset,
         widened: &mut Vec<String>,
     ) -> Result<(), PresetError> {
-        let cards = checked(&preset.sections)?;
+        let cards = checked(&preset.sections, preset.mode)?;
         for (name, _, id) in links(&preset.sections) {
             if cards.get(&id).is_some_and(|card| card.widened) {
                 widened.push(name.to_owned());
@@ -136,7 +128,7 @@ impl Library {
         let mut copy = export_preset(preset);
         let sections = &mut copy.sections;
         sections.remove(CARDS);
-        let mut missing = names(sections);
+        let mut missing = names(sections, preset.mode);
         let mut cards = Cards::new();
         let mut map = BTreeMap::new();
         let mut omit = HashSet::new();
@@ -160,12 +152,14 @@ impl Library {
         Self::remove_names(sections, &omit);
         remap(sections, &map)?;
         let facts = Transfer {
-            blocks: layout(sections).map_or(0, |dock| dock.panel_names().len()),
+            blocks: WorkspaceDocks::read(sections, preset.mode)
+                .map_err(invalid)?
+                .enabled_count(),
             own: cards.len(),
         };
         if !cards.is_empty() {
             sections.insert(CARDS.into(), serde_json::json!(cards));
-            checked(sections)?;
+            checked(sections, preset.mode)?;
         }
         Ok((copy, facts))
     }
@@ -175,7 +169,7 @@ impl Library {
         &self,
         preset: &mut Preset,
     ) -> Result<(Self, Transfer), PresetError> {
-        let cards = checked(&preset.sections)?;
+        let cards = checked(&preset.sections, preset.mode)?;
         let mut local = self.clone();
         let mut map = BTreeMap::new();
         for (id, card) in cards {
@@ -186,7 +180,9 @@ impl Library {
         Ok((
             local,
             Transfer {
-                blocks: layout(&preset.sections).map_or(0, |dock| dock.panel_names().len()),
+                blocks: WorkspaceDocks::read(&preset.sections, preset.mode)
+                    .map_err(invalid)?
+                    .enabled_count(),
                 own: map.len(),
             },
         ))

@@ -14,7 +14,7 @@ fn unknown_section_protects_the_whole_definition_after_v1() {
     });
     let legacy = document.to_string();
     assert_eq!(parse_preset(&legacy).expect("legacy").sections.len(), 2);
-    for version in [2, 6, 7] {
+    for version in [2, 4, 5, 6, 7] {
         document["format"] = json!(version);
         let text = document.to_string();
         std::fs::write(&path, &text).expect("definition");
@@ -54,7 +54,7 @@ fn unknown_section_seals_the_journal_in_every_memory_scope() {
     .into_iter()
     .enumerate()
     {
-        for version in [1, 2, 3, 6, 7] {
+        for version in [1, 2, 3, 4, 5, 6, 7] {
             journal["format"] = json!(version);
             journal["drafts"] = json!({"records":[]});
             let path = dir.path().join(format!("journal-{index}-{version}.json"));

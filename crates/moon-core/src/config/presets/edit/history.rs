@@ -1,10 +1,19 @@
 //! Reversible section deltas. Only the two endpoints own complete snapshots.
 
-use super::super::{MAX_PRESET_BYTES, Preset, PresetTopology, Sections, ids::kind_of, to_json};
+use super::super::{
+    DockId, MAX_PRESET_BYTES, Preset, PresetTopology, SectionCodec, Sections, WindowsSection,
+    ids::kind_of,
+    sections::{
+        bars,
+        windows::{AUTO_WINDOWS, WINDOWS, WorkspaceDocks},
+    },
+    to_json,
+};
 use super::{Drawn, EditError, EditView, view};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 pub(super) const HISTORY: usize = 64;
 
@@ -23,6 +32,31 @@ pub(super) struct Identity {
     pub name: Option<String>,
     pub added: BTreeMap<String, u64>,
     pub copies: Vec<(u32, u32)>,
+    /// Only a deliberate map move can position a running terminal on Done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_drag: Option<MainDrag>,
+}
+
+/// Returning the terminal to its real position also restores an absent or stale saved hint.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MainDrag {
+    pub previous: Option<crate::config::layout::GeomRect>,
+}
+
+/// Keep return reservations past the undo bound without duplicating them in every delta.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WindowHome {
+    pub taken: BTreeSet<String>,
+    pub sections: Sections,
+}
+
+impl WindowHome {
+    /// Old drafts and edits without captured panels keep their exact journal shape.
+    fn is_empty(&self) -> bool {
+        self.taken.is_empty() && self.sections.is_empty()
+    }
 }
 
 /// Lengths belong to this window and disappear on restart.
@@ -31,8 +65,44 @@ pub(super) struct Identity {
 pub(super) struct Frame {
     pub sections: Sections,
     pub identity: Identity,
+    #[serde(default, skip_serializing_if = "WindowHome::is_empty")]
+    pub home: Arc<WindowHome>,
     #[serde(skip)]
     pub drawn: Drawn,
+    #[serde(skip)]
+    pub window_drawn: BTreeMap<uuid::Uuid, Drawn>,
+}
+
+impl Frame {
+    /// Divider paths start at zero in every dock. Release lengths never cross that boundary.
+    pub fn lengths(&self, target: DockId) -> &Drawn {
+        static EMPTY: Drawn = Drawn::new();
+        match target {
+            DockId::Main => &self.drawn,
+            DockId::Window(id) => self.window_drawn.get(&id).unwrap_or(&EMPTY),
+        }
+    }
+
+    /// Keep a divider release with its dock until that split changes.
+    pub fn lengths_mut(&mut self, target: DockId) -> &mut Drawn {
+        match target {
+            DockId::Main => &mut self.drawn,
+            DockId::Window(id) => self.window_drawn.entry(id).or_default(),
+        }
+    }
+
+    /// A cross-window move can collapse splits at both ends.
+    pub fn retain_drawn(&mut self, before: &EditView, after: &EditView) {
+        super::ops::retain_drawn(&mut self.drawn, &before.dock.center, &after.dock.center);
+        self.window_drawn.retain(|id, held| {
+            let target = DockId::Window(*id);
+            if let (Some(a), Some(b)) = (before.dock_for(target), after.dock_for(target)) {
+                super::ops::retain_drawn(held, &a.center, &b.center);
+                return !held.is_empty();
+            }
+            false
+        });
+    }
 }
 
 /// Absence is distinct from a JSON null in an opaque section.
@@ -42,8 +112,12 @@ pub(super) struct Delta {
     pub put: Sections,
     pub remove: BTreeSet<String>,
     identity: Option<Identity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    home: Option<Arc<WindowHome>>,
     #[serde(skip)]
     drawn: Drawn,
+    #[serde(skip)]
+    window_drawn: BTreeMap<uuid::Uuid, Drawn>,
 }
 
 impl Delta {
@@ -63,7 +137,9 @@ impl Delta {
                 .cloned()
                 .collect(),
             identity: (from.identity != to.identity).then(|| to.identity.clone()),
+            home: (from.home != to.home).then(|| to.home.clone()),
             drawn: to.drawn.clone(),
+            window_drawn: to.window_drawn.clone(),
         }
     }
 
@@ -76,7 +152,11 @@ impl Delta {
         if let Some(identity) = &self.identity {
             to.identity.clone_from(identity);
         }
+        if let Some(home) = &self.home {
+            to.home.clone_from(home);
+        }
         to.drawn.clone_from(&self.drawn);
+        to.window_drawn.clone_from(&self.window_drawn);
     }
 
     /// Skip one intermediate frame without losing the route to the original.
@@ -95,6 +175,9 @@ impl Delta {
         );
         if self.identity.is_none() {
             self.identity.clone_from(&earlier.identity);
+        }
+        if self.home.is_none() {
+            self.home.clone_from(&earlier.home);
         }
     }
 }
@@ -120,10 +203,9 @@ pub(super) struct Journal {
 /// Validate names independently of whether a detached panel has a known home.
 pub(super) fn check_detached(detached: &[String]) -> Result<(), EditError> {
     if detached.len() > 64
-        || detached
-            .iter()
-            .enumerate()
-            .any(|(i, n)| kind_of(n).is_none() || detached[..i].contains(n))
+        || detached.iter().enumerate().any(|(i, n)| {
+            (kind_of(n).is_none() && !bars::panel_name(n)) || detached[..i].contains(n)
+        })
     {
         return Err(EditError::InvalidDetached);
     }
@@ -131,6 +213,46 @@ pub(super) fn check_detached(detached: &[String]) -> Result<(), EditError> {
 }
 
 impl Journal {
+    /// A measured f32 becomes an exact f64 in a JSON value. Reading the journal's decimal
+    /// spelling can shift that value by one f64 unit. Recover the native geometry only if
+    /// serializing it and parsing it again reproduces the complete input, omissions included.
+    pub fn recover_window_lengths(&mut self) {
+        if !self
+            .versions()
+            .any(|s| s.contains_key(WINDOWS.key()) || s.contains_key(AUTO_WINDOWS.key()))
+        {
+            return;
+        }
+        let layout = view::keys(self.start.mode).0;
+        let recover = |sections: &mut Sections| {
+            for key in [layout, WINDOWS.key(), AUTO_WINDOWS.key()] {
+                let Some(raw) = sections.get_mut(key) else {
+                    continue;
+                };
+                let typed = if key == layout {
+                    PresetTopology::deserialize(&*raw).and_then(serde_json::to_value)
+                } else {
+                    WindowsSection::deserialize(&*raw).and_then(serde_json::to_value)
+                };
+                let Ok(native) = typed else { continue };
+                if native != *raw
+                    && serde_json::from_str::<Value>(&native.to_string()).is_ok_and(|v| v == *raw)
+                {
+                    *raw = native;
+                }
+            }
+        };
+        recover(&mut self.start.sections);
+        recover(&mut self.current.sections);
+        recover(&mut Arc::make_mut(&mut self.current.home).sections);
+        for delta in self.undo.iter_mut().chain(&mut self.redo) {
+            recover(&mut delta.put);
+            if let Some(home) = &mut delta.home {
+                recover(&mut Arc::make_mut(home).sections);
+            }
+        }
+    }
+
     /// Coalesce keystrokes without copying the section payload. A suggested suffix can
     /// refine the latest typed label, but never absorb an intervening layout gesture.
     pub fn rename(&mut self, name: Option<String>, continuing: bool) -> bool {
@@ -160,7 +282,9 @@ impl Journal {
                 put: Sections::new(),
                 remove: BTreeSet::new(),
                 identity: Some(current.clone()),
+                home: None,
                 drawn: self.current.drawn.clone(),
+                window_drawn: self.current.window_drawn.clone(),
             });
             self.bound();
             self.redo.clear();
@@ -214,13 +338,11 @@ impl Journal {
     pub fn reserved(&self) -> BTreeSet<String> {
         let j = self;
         let mut names = BTreeSet::new();
+        names.extend(j.detached.iter().filter(|n| bars::panel_name(n)).cloned());
         for version in j.versions() {
-            let key = view::keys(j.start.mode).0;
-            if let Some(dock) = version
-                .get(key)
-                .and_then(|v| PresetTopology::deserialize(v).ok())
-            {
-                names.extend(dock.panel_names());
+            names.extend(bars::reserved_panels(version).cloned());
+            if let Ok(workspace) = WorkspaceDocks::read(version, j.start.mode) {
+                names.extend(workspace.all().flat_map(|d| d.tree.panel_names()));
             }
             for k in ["blocks", "auto_blocks"] {
                 if let Some(entries) = version
@@ -284,7 +406,25 @@ impl Journal {
             .map_err(|_| EditError::InvalidSection("library".into()))?;
         self.check(&frame.sections)?;
         let view = EditView::visible(self.start.mode, &frame.sections, &[])?;
-        let names = view.dock.panel_names();
+        if !frame.home.is_empty() {
+            if view.windows.is_none()
+                || frame.home.taken.len() > super::super::sections::windows::MAX_BLOCKS
+                || frame
+                    .home
+                    .taken
+                    .iter()
+                    .any(|name| !super::super::sections::valid_identifier(name))
+                || frame
+                    .home
+                    .sections
+                    .keys()
+                    .any(|k| !WindowHome::owns(self.start.mode, k))
+            {
+                return Err(EditError::InvalidDetached);
+            }
+            self.check(&frame.home.sections)?;
+        }
+        let names = view.panel_names();
 
         let mut targets = BTreeSet::new();
         if frame
@@ -356,6 +496,13 @@ impl Journal {
         [&self.start.sections, &self.current.sections]
             .into_iter()
             .chain(self.undo.iter().chain(&self.redo).map(|d| &d.put))
+            .chain(std::iter::once(&self.current.home.sections))
+            .chain(
+                self.undo
+                    .iter()
+                    .chain(&self.redo)
+                    .filter_map(|d| Some(&d.home.as_ref()?.sections)),
+            )
     }
 
     /// Merge the two oldest deltas so undo can still reach the exact start.

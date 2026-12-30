@@ -32,8 +32,10 @@ const BACKGROUND_REVISION_INTERVAL: Duration = Duration::from_secs(60);
 pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: PersistenceAck) {
     use moon_core::config::{is_sealed, paths};
     let failed = acknowledgement.failed();
+    backend.preset_windows.files_dirty |=
+        failed.desktop && !is_sealed(&paths::presets_state_path());
     if acknowledgement.classes.layout {
-        backend.layout_save_failed = failed.layout;
+        backend.layout_save_failed = failed.layout || is_sealed(&paths::layout_path());
     }
     if failed.layout && !is_sealed(&paths::layout_path()) {
         backend.layout_dirty = true;
@@ -42,7 +44,7 @@ pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: Pers
         backend.dock_dirty = true;
         backend.detached_dirty = true;
     }
-    if failed.auto {
+    if failed.auto && !is_sealed(&paths::auto_dock_path()) {
         backend.auto_dock_dirty = true;
     }
     if failed.presets && !is_sealed(&paths::presets_state_path()) {
@@ -53,7 +55,8 @@ pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: Pers
         backend.detects_view_dirty = true;
     }
     // The writer excludes sealed files independently. A writable sibling can still need a retry.
-    if failed.charts {
+    if failed.charts && !(is_sealed(&paths::charts_path()) && is_sealed(&paths::chart_hosts_path()))
+    {
         backend.chart_specs_dirty = true;
     }
     if failed.figures && !is_sealed(&paths::figures_path()) {
@@ -101,9 +104,10 @@ pub(crate) fn dispatch_live_persistence(
     }
 
     let save_layout = backend.layout_dirty;
-    let save_presets = backend.presets_dirty && backend.presets_writable;
+    let desktop = backend.preset_windows.files_dirty && backend.presets_writable;
+    let save_presets = (backend.presets_dirty || desktop) && backend.presets_writable;
     let save_detects = backend.detects_view_dirty;
-    let save_classic = backend.dock_dirty || backend.detached_dirty;
+    let save_classic = desktop || backend.dock_dirty || backend.detached_dirty;
     let auto_topology = (backend.auto_dock_dirty
         && backend.auto_dock_automatic_persistence_allowed)
         .then(|| backend.auto_dock_topology.clone())
@@ -116,6 +120,9 @@ pub(crate) fn dispatch_live_persistence(
         || backend.config_dirty)
         && coordinator.admit_autosave(Instant::now());
     let save_charts = backend.chart_specs_dirty && (autosave_due || backend.preset_switch_pending);
+    // A window transaction includes a clean chart file as well. It may be the last
+    // detached marker removed from an otherwise empty file.
+    let save_charts = save_charts || desktop;
     let save_figures = autosave_due && backend.figures.borrow().dirty;
     let save_badges = autosave_due && backend.tab_badges_dirty;
     let save_updates = autosave_due && backend.core_updates_dirty;
@@ -145,6 +152,7 @@ pub(crate) fn dispatch_live_persistence(
     if save_presets {
         snapshot = snapshot
             .with_presets(backend.presets.clone())
+            .with_desktop(desktop)
             .after_switch(backend.preset_switch_pending);
     }
     if save_detects {
@@ -186,6 +194,7 @@ pub(crate) fn dispatch_live_persistence(
         backend.layout_dirty = false;
     }
     if save_presets {
+        backend.preset_windows.files_dirty = false;
         backend.presets_dirty = false;
         backend.preset_switch_pending = false;
     }
@@ -691,12 +700,18 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     // `AppConfig::load` -> `ChartThemeSet::load`, which WRITES `theme.toml` when it finds none. It
     // is memoized process-wide, so every later first-run default answers from the disk as it was at
     // launch rather than as startup has since left it.
-    let mut layout = WindowLayout::load(moon_core::config::profile_age());
-    seed_tuner_floor(&layout);
-    let (read_only_presets, mut saved_chart_specs) = match recovered {
-        Some(profile) => (Some(profile.presets), profile.charts),
-        None => (None, chart_persist::load_all()),
+    let (read_only_presets, mut read_only_desktop, mut saved_chart_specs) = match recovered {
+        Some(profile) => (Some(profile.presets), profile.desktop, profile.charts),
+        None => (None, None, chart_persist::load_all()),
     };
+    let mut layout = read_only_desktop
+        .as_mut()
+        .and_then(|desktop| desktop.layout.take())
+        .map_or_else(
+            || WindowLayout::load(moon_core::config::profile_age()),
+            |layout| *layout,
+        );
+    seed_tuner_floor(&layout);
 
     // Carry the trade-mark and bottom-volume settings out of `theme.toml` into the per-tab chart
     // graphics config. This has to happen HERE, before `unlock::start` below leads to
@@ -887,6 +902,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
             boot::BootInput {
                 layout,
                 read_only_presets,
+                read_only_desktop,
                 chart_specs: saved_chart_specs,
                 figures,
                 epoch,

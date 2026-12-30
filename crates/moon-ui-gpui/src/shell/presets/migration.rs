@@ -472,6 +472,7 @@ pub(in crate::shell) fn migrate_group(b: &mut crate::Backend, group: &str) {
         }
         // Only the serial writer may settle a failed commit left by another window.
         b.presets_dirty = b.preset_switch_pending
+            || b.preset_windows.files_dirty
             || crate::persistence::preset_commit::unresolved()
             || !b.presets.save();
     }

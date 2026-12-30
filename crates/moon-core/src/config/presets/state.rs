@@ -5,15 +5,25 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::drafts::{Drafts, JOURNAL_FORMAT};
+use super::sections::bars::{self, BarsSection};
 use super::sections::blocks::{AUTO_BLOCKS, BLOCKS, BlocksSection};
 use super::sections::look::{LOOK_FORMAT, LookSection};
-use super::sections::{auto_dock::AUTO_DOCK, manual_dock::MANUAL_DOCK};
+use super::sections::windows::{self, AUTO_WINDOWS, WINDOWS};
+use super::sections::{auto_dock::AUTO_DOCK, manual_dock::MANUAL_DOCK, mode::MODE};
 use super::{CODECS, DockEngine, SectionCodec, format_of};
 use super::{
     MINE_AUTO, MINE_MANUAL, PRESET_FORMAT_VERSION, PresetError, PresetId, PresetMode, SectionScope,
     Sections, codec,
 };
 use crate::config::{paths, toml_io};
+
+/// Built-ins and personal snapshots have no user file to tell us their mode.
+fn auto_preset(defaults: &Sections, id: &PresetId, user: Option<&super::Preset>) -> bool {
+    defaults.contains_key(AUTO_DOCK.key())
+        || id.0 == MINE_AUTO
+        || defaults.get(MODE.key()).and_then(serde_json::Value::as_str) == Some("auto")
+        || user.is_some_and(|p| p.mode == PresetMode::Auto)
+}
 
 /// A legacy dock inherits an explicit choice in its definition. An absent choice
 /// on both sides means follow the chart, including future graphics edits.
@@ -52,11 +62,31 @@ pub enum DockBasis {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LiveWorkspace {
+    /// Only managed desktops need a recovery image. A legacy group keeps its old encoding.
+    #[serde(
+        skip_serializing_if = "windows::session::is_empty",
+        deserialize_with = "windows::session::read_live"
+    )]
+    pub window_session: Option<windows::session::WindowSession>,
     #[serde(deserialize_with = "live_engine")]
     pub engine: Option<DockEngine>,
     #[serde(deserialize_with = "live_blocks")]
     pub blocks: BlocksSection,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "live_bars"
+    )]
+    pub bars: Option<BarsSection>,
     pub pending_add: BTreeSet<String>,
+}
+
+/// A broken live row cannot discard the group's other choices or select a different preset.
+fn live_bars<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<BarsSection>, D::Error> {
+    let raw = serde_json::Value::deserialize(de)?;
+    Ok(Option::<BarsSection>::deserialize(raw).unwrap_or_else(|_| {
+        log::warn!("ignoring invalid live button rows");
+        None
+    }))
 }
 
 /// Ignore an unsupported layout engine without abandoning the group's selection.
@@ -109,6 +139,10 @@ impl LiveWorkspace {
     fn wire_format(&self) -> u32 {
         if self.blocks.uses_library() {
             super::format::OWN_FORMAT
+        } else if !windows::session::is_empty(&self.window_session) {
+            windows::FORMAT
+        } else if self.bars.is_some() {
+            bars::FORMAT
         } else if self.is_empty() {
             1
         } else {
@@ -118,7 +152,11 @@ impl LiveWorkspace {
 
     /// Omit the entire record for untouched legacy workspaces.
     pub fn is_empty(&self) -> bool {
-        self.engine.is_none() && self.blocks.is_empty() && self.pending_add.is_empty()
+        windows::session::is_empty(&self.window_session)
+            && self.bars.is_none()
+            && self.engine.is_none()
+            && self.blocks.is_empty()
+            && self.pending_add.is_empty()
     }
 }
 
@@ -383,7 +421,7 @@ impl PresetState {
 
     /// Keep a failed read or decode protected against subsequent writes.
     pub(super) fn load_from(path: &std::path::Path) -> LoadResult {
-        Self::load_supported(path, PRESET_FORMAT_VERSION.max(JOURNAL_FORMAT))
+        Self::load_supported(path, PRESET_FORMAT_VERSION)
     }
 
     /// An older reader must seal the original file instead of saving its partial projection.
@@ -404,16 +442,17 @@ impl PresetState {
         LoadResult::Unreadable
     }
 
-    /// An older reader repairs missing user selections. Protect the journal whenever
-    /// any referenced definition, memory or live workspace needs a newer reader.
+    /// An older reader must restore every selected definition, live workspace, edit and undo step.
     pub(super) fn wire_format(&self) -> u32 {
         let mut version = self.live_auto.wire_format();
-        for draft in self.drafts.iter() {
+        let mut referenced = HashSet::from([&self.active_auto]);
+        for kept in self.drafts.iter() {
             version = version
                 .max(JOURNAL_FORMAT)
-                .max(draft.record.draft.wire_format());
+                .max(kept.record.draft.wire_format());
+            referenced.insert(&kept.preset().id);
+            referenced.extend(kept.previous.iter());
         }
-        let mut referenced = HashSet::from([&self.active_auto]);
         for group in self.groups.values() {
             version = version
                 .max(group.live_manual.wire_format())
@@ -480,7 +519,7 @@ impl PresetState {
         self.groups.entry(group.to_owned()).or_default()
     }
 
-    /// Resolve legacy display defaults without modifying the original migration snapshot.
+    /// A partial user file can omit its dock. Use the envelope to choose its reset scope.
     pub fn defaults(
         &self,
         group: &str,
@@ -501,14 +540,10 @@ impl PresetState {
         factory: impl Fn(&PresetId) -> Sections,
     ) -> Sections {
         let baseline = self.baselines.get(group).and_then(|items| items.get(id));
+        let user = self.users.iter().find(|p| &p.id == id);
         let mut defaults = baseline
             .cloned()
-            .or_else(|| {
-                self.users
-                    .iter()
-                    .find(|p| &p.id == id)
-                    .map(|p| p.sections.clone())
-            })
+            .or_else(|| user.map(|p| p.sections.clone()))
             .unwrap_or_else(|| factory(id));
         if let Some(shared) = self.auto_baselines.get(id) {
             defaults.extend(shared.clone());
@@ -527,8 +562,8 @@ impl PresetState {
                 }
             }
         }
-        defaults.retain(|key, _| codec(key).is_some());
-        let mode = if defaults.contains_key(AUTO_DOCK.key()) {
+        defaults.retain(|key, value| codec(key).is_some() && !windows::is_absent(key, value));
+        let mode = if auto_preset(&defaults, id, user) {
             PresetMode::Auto
         } else {
             PresetMode::Manual
@@ -569,6 +604,20 @@ impl PresetState {
                 section.merge_shared(local, shared);
             }
         }
+        // A move by an AUTO owner is only an override of a managed set. Rewriting the definition
+        // without windows removes that set for peers that still have an old local rectangle.
+        if !sections.contains_key(AUTO_WINDOWS.key())
+            && !defaults.contains_key(AUTO_WINDOWS.key())
+            && !defaults.contains_key(WINDOWS.key())
+            && !self
+                .groups
+                .get(group)
+                .and_then(|g| g.live_auto.window_session.as_ref())
+                .is_some_and(|s| s.has_panel_change(id))
+            && auto_preset(defaults, id, self.users.iter().find(|p| &p.id == id))
+        {
+            sections.remove(WINDOWS.key());
+        }
         resolve_book_style(&mut sections, defaults);
         sections
     }
@@ -586,7 +635,26 @@ impl PresetState {
 
     /// Save a departing view without changing the selection during a mode flip.
     pub fn remember(&mut self, group: &str, id: &PresetId, captured: Sections) {
+        // A shared disable supersedes every owner's old coordinates. A partial capture that
+        // supplies neither key must not clear anything. Null masks even a built-in definition.
+        if captured
+            .get(AUTO_WINDOWS.key())
+            .is_some_and(serde_json::Value::is_null)
+        {
+            for entry in self.groups.values_mut() {
+                if let Some(local) = entry.memory.get_mut(id) {
+                    local.remove(WINDOWS.key());
+                }
+            }
+        } else if captured.contains_key(AUTO_WINDOWS.key()) && !captured.contains_key(WINDOWS.key())
+        {
+            self.forget_section(group, id, WINDOWS.key());
+        }
         for (key, mut value) in captured {
+            if bars::is_marker(&key, &value) {
+                self.forget_section(group, id, &key);
+                continue;
+            }
             // A partial flush can strand the old dock under the new selection.
             // A mode flip carries no dock and must leave this guard armed.
             if key == MANUAL_DOCK.key()
@@ -617,8 +685,9 @@ impl PresetState {
         }
     }
 
-    /// Resolve a destination without capturing the live view during startup or a mode flip.
-    pub fn resolved(
+    /// Consume explicit window removals only after overlaying the defaults. Retain the marker
+    /// in memory for future switches and for the comparison with the reset target.
+    fn overlay(
         &self,
         group: &str,
         id: &PresetId,
@@ -626,8 +695,76 @@ impl PresetState {
     ) -> Sections {
         let mut apply = self.inherited(group, id, factory);
         apply.extend(self.remembered(group, id, &apply));
+        if apply
+            .get(AUTO_WINDOWS.key())
+            .is_some_and(serde_json::Value::is_null)
+        {
+            apply.remove(WINDOWS.key());
+        }
+        apply.retain(|key, value| !windows::is_absent(key, value));
         self.library.prune(&mut apply);
         apply
+    }
+
+    /// Keep explicit reset requests so an adapter can clear the departing preset's live rows.
+    pub fn resolved(
+        &self,
+        group: &str,
+        id: &PresetId,
+        factory: impl Fn(&PresetId) -> Sections,
+    ) -> Sections {
+        let mut apply = self.overlay(group, id, factory);
+        for mode in [PresetMode::Manual, PresetMode::Auto] {
+            if let Err(error) = bars::reconcile_stored(&mut apply, mode) {
+                log::warn!("ignoring invalid remembered button rows: {error}");
+                apply.remove(bars::for_mode(mode).key());
+            }
+        }
+        apply
+    }
+
+    /// A dock-only reset retains other row edits but retires panels missing from the new layout.
+    /// Run after publication so the live records are the ones installed by the dock adapters.
+    pub fn reconcile_dock_rows(
+        &mut self,
+        group: &str,
+        mode: PresetMode,
+        dock: &Sections,
+        factory: impl Fn(&PresetId) -> Sections,
+    ) {
+        let id = self.active(group, mode);
+        // A layout reset replaces just the main dock. The owner may have a local override
+        // even in AUTO, so assemble the same layers as a normal switch before retiring rows.
+        let mut layout = self.overlay(group, &id, factory);
+        layout.extend(dock.clone());
+        let (memory, live) = match mode {
+            PresetMode::Manual => {
+                let Some(entry) = self.groups.get_mut(group) else {
+                    return;
+                };
+                (&mut entry.memory, &mut entry.live_manual)
+            }
+            PresetMode::Auto => (&mut self.auto_memory, &mut self.live_auto),
+        };
+        let key = bars::for_mode(mode).key();
+        let stored = memory.get_mut(&id).and_then(|s| s.get_mut(key));
+        if stored.is_none() && live.bars.is_none() {
+            return;
+        }
+        let Ok(panels) = bars::dock_panels(&layout, mode) else {
+            log::warn!("cannot reconcile button rows with invalid dock");
+            return;
+        };
+        if let Some(value) = stored {
+            if let Err(error) = bars::reconcile_value(value, &panels) {
+                log::warn!("invalid panel rows during dock reset: {error}");
+            }
+        }
+        if let Some(rows) = &mut live.bars {
+            if let Err(error) = bars::reconcile(rows, &panels) {
+                log::warn!("invalid live panel rows during dock reset: {error}");
+            }
+        }
     }
 
     /// Capture only registered sections and overlay remembered values on the destination.
@@ -648,8 +785,12 @@ impl PresetState {
         if mode == PresetMode::Manual {
             let entry = self.group_mut(group);
             entry.deleted_manual = None;
+            windows::session::expire_delete(entry, mode);
             entry.pending_manual_apply = false;
         } else {
+            for entry in self.groups.values_mut() {
+                windows::session::expire_delete(entry, mode);
+            }
             self.pending_auto_apply = false;
         }
         self.remember(group, &capture_into, captured);
@@ -728,6 +869,17 @@ impl PresetState {
         remembered
             .iter()
             .any(|(key, value)| match defaults.get(key) {
+                base if key == WINDOWS.key() || key == AUTO_WINDOWS.key() => {
+                    let base = base.or_else(|| {
+                        (key == WINDOWS.key())
+                            .then(|| defaults.get(AUTO_WINDOWS.key()))
+                            .flatten()
+                    });
+                    match base {
+                        Some(base) => !WINDOWS.equivalent(base, value),
+                        None => !windows::is_absent(key, value),
+                    }
+                }
                 Some(base) if key == BLOCKS.key() => {
                     !BlocksSection::equivalent_over(base, value, shared)
                 }
@@ -744,11 +896,15 @@ impl PresetState {
                     LookSection::read(value) != LookSection::default()
                 }
                 // Reset cannot change a section omitted by a partial definition.
-                None => defaults.is_empty() && !self.users.iter().any(|p| &p.id == id),
+                None => {
+                    !bars::is_marker(key, value)
+                        && defaults.is_empty()
+                        && !self.users.iter().any(|p| &p.id == id)
+                }
             })
     }
 
-    /// Save a single undo snapshot and return the unedited layout for this window.
+    /// Save one undo snapshot and return the full reset plan, including inherited row requests.
     pub fn reset(
         &mut self,
         group: &str,

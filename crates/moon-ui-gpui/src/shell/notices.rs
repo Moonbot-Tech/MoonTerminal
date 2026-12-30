@@ -339,7 +339,7 @@ fn chart_space(
         .preset_charts
         .get(&shell.group)
         .into_iter()
-        .flat_map(|hosts| hosts.visible_panes());
+        .flat_map(|hosts| hosts.panes_in(Some(shell.window_handle.window_id())));
     let best = plots
         .filter_map(|chart| {
             let panel = chart.pane.upgrade()?;

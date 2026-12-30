@@ -118,6 +118,8 @@ pub struct ExchangeBooksPanel {
     gate: RenderGate,
     focus: FocusHandle,
     dock: Option<WeakEntity<DockArea>>,
+    /// Bounds of different native hosts can overlap even on different displays.
+    host_window: Option<gpui::WindowId>,
     scroll: ScrollHandle,
     menu: Entity<menu::Menu>,
     picker: Option<picker::Opened>,
@@ -222,6 +224,7 @@ impl ExchangeBooksPanel {
             },
         );
         let mut panel = Self::reader(backend.downgrade(), group, kind, cx);
+        panel.host_window = Some(window.window_handle().window_id());
         panel.name = name;
         cx.observe(&panel.block_kind, |this, style, cx| {
             let choice = *style.read(cx);
@@ -400,6 +403,7 @@ impl ExchangeBooksPanel {
             gate: RenderGate::default(),
             focus: cx.focus_handle(),
             dock: None,
+            host_window: None,
             scroll: ScrollHandle::new(),
             menu: cx.new(|cx| {
                 let mut menu = menu::Menu::new(cx);

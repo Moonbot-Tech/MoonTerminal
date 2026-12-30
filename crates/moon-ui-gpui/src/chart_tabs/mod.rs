@@ -1,7 +1,7 @@
 //! Custom chart tab strip ported from the egui chart tabs: Main plus AddToChart-N.
 //! It owns active-tab selection without automatically switching on a detect, chart double-click
-//! routing to Main, and detaching tabs into OS windows when Classic owns the workspace. Auto keeps
-//! its chart tabs inside the group window. The center `DockArea` panel contains this strip and the
+//! routing to Main, and detaching tabs into OS windows for Classic and editor-owned AUTO layouts.
+//! The center `DockArea` panel contains this strip and the
 //! active `ChartPanel`; detects, orders, and lower tabs are separate dock panels.
 //!
 //! The detached-tab OS-window subsystem, including detach, restore, repin, persistence, and
@@ -10,6 +10,7 @@
 pub(crate) mod active;
 mod add_stack;
 pub(crate) mod blocks;
+pub(crate) mod desktop;
 pub(crate) mod handover;
 pub(crate) mod hosts;
 // `pub(crate)` because Backend queues a detached window's ⧉ press as `ApplyAllRequest`.
@@ -870,6 +871,7 @@ impl ChartTabs {
         this.restore_detached(owner_display, cx);
         this.restore_custom_tabs(cx);
         this.sync_block(cx);
+        this.seed_moved_chart(cx);
         this.restore_pending_preset_tabs(cx);
         this.handle_open_request(false, cx);
         this.initialize_main_chart_target(cx);
@@ -966,7 +968,7 @@ impl ChartTabs {
     /// Returns:
     ///     Nothing; requests owned by another group or replaced during the read phase stay intact.
     fn handle_open_request(&mut self, allow_window_activation: bool, cx: &mut Context<Self>) {
-        if !self.owns_main(cx) {
+        if self.backend.read(cx).requested_host(&self.group, false) != Some(&self.host) {
             return;
         }
         let pending = {
@@ -1041,18 +1043,14 @@ impl ChartTabs {
             self.sync_seen_for_active(cx);
             self.sync_super_zoom(cx);
             self.sync_main_chart_target(cx);
-            let group = self.group.clone();
-            self.backend.update(cx, |backend, backend_cx| {
-                backend.request_chart_tabs_after_main_open(&group);
-                backend_cx.notify();
-            });
+            self.reveal_after_click(cx);
         }
     }
 
     /// Drain a detect context-menu request to open a new custom tab in comparison mode.
     /// The Backend atomically revalidates the captured producer authority before consumption.
     fn handle_open_compare_request(&mut self, cx: &mut Context<Self>) {
-        if !self.owns_main(cx) {
+        if self.backend.read(cx).requested_host(&self.group, true) != Some(&self.host) {
             return;
         }
         let req = self.backend.update(cx, |b, _| {
@@ -1424,8 +1422,13 @@ impl ChartTabs {
                 .read(cx)
                 .preset_charts
                 .get(&self.group)
-                .filter(|hosts| hosts.live().nth(1).is_some())
-                .and_then(|hosts| hosts.active())
+                .filter(|hosts| {
+                    hosts
+                        .live_in(Some(self.window_handle.window_id()))
+                        .nth(1)
+                        .is_some()
+                })
+                .and_then(|hosts| hosts.active_in(Some(self.window_handle.window_id())))
                 .filter(|chart| chart.host == self.host)
                 .map(|chart| chart.pane.entity_id());
             let closed = main_surface_active

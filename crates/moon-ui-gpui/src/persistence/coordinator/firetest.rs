@@ -21,6 +21,16 @@ struct SlowFigures {
 }
 
 impl PersistenceSink for SlowFigures {
+    /// The artificial figure delay does not affect desktop atomicity.
+    fn save_desktop(
+        &mut self,
+        state: &PresetState,
+        desktop: &Desktop,
+        charts: &[ChartTabSpec],
+    ) -> bool {
+        FilePersistenceSink.save_desktop(state, desktop, charts)
+    }
+
     /// Keep preset writes on the same worker as the delayed figure store.
     fn save_presets(&mut self, state: &PresetState) -> bool {
         FilePersistenceSink.save_presets(state)

@@ -208,6 +208,7 @@ pub(crate) fn bucket_for(tab: &ChartTab) -> ChartBucket {
 pub(super) fn symbolic_market(
     b: &Backend,
     group: &str,
+    window: Option<gpui::WindowId>,
     reference: &CoinRef,
     source_core: &CoreRef,
 ) -> Option<(CoreId, String)> {
@@ -219,11 +220,18 @@ pub(super) fn symbolic_market(
                 .preset_charts
                 .get(group)
                 .and_then(|h| {
-                    h.active()
+                    h.active_in(window)
                         .filter(|p| h.by_name.get(&p.host).is_some_and(|s| !s.following))
                         .map(|p| p.market.clone())
                 })
-                .or_else(|| b.main_chart_target(group))?;
+                .or_else(|| {
+                    if let Some(id) = window.filter(|id| b.preset_windows.live.contains_key(id)) {
+                        let host = b.main_host_in(group, Some(id))?;
+                        let state = b.preset_charts.get(group)?.by_name.get(host)?;
+                        return state.target.clone().filter(|_| !state.following);
+                    }
+                    b.main_chart_target(group)
+                })?;
             (Some(core), coin)
         }
     };
@@ -774,6 +782,13 @@ impl ChartTabs {
                     .get(&self.group)
                     .is_some_and(|h| h.has_set(&self.host, num, &bucket)))
             && self.detached_slot(&self.host, num, &bucket, cx).is_none()
+            && !crate::shell::presets::windows::held_chart(
+                self.backend.read(cx),
+                &self.group,
+                &self.host,
+                num,
+                &bucket,
+            )
             && !self
                 .backend
                 .read(cx)
@@ -903,7 +918,13 @@ impl ChartTabs {
             .retain(|(key, _)| symbolic.iter().any(|(k, _, _)| k == key));
         for (key, reference, source_core) in symbolic {
             let b = self.backend.read(cx);
-            let Some(target) = symbolic_market(b, &self.group, &reference, &source_core) else {
+            let Some(target) = symbolic_market(
+                b,
+                &self.group,
+                Some(self.window_handle.window_id()),
+                &reference,
+                &source_core,
+            ) else {
                 continue;
             };
             if !self.preserve_displaced(&key, &target, cx) {

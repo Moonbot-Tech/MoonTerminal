@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::sections::{
     auto_dock::AUTO_DOCK,
+    bars::{AUTO_BARS, BARS},
     blocks::{AUTO_BLOCKS, BLOCKS},
     chart_tabs::CHART_TABS,
     chart_view::CHART_VIEW,
@@ -13,6 +14,7 @@ use super::sections::{
     look::{AUTO_LOOK, LOOK},
     manual_dock::MANUAL_DOCK,
     mode::MODE,
+    windows::{AUTO_WINDOWS, WINDOWS},
 };
 use super::{PresetMode, SectionScope, Sections};
 
@@ -67,6 +69,8 @@ pub trait SectionCodec: Sync {
 /// Register each portable section once, independently of UI integration.
 pub static CODECS: &[&dyn SectionCodec] = &[
     &LITE,
+    &BARS,
+    &AUTO_BARS,
     &MODE,
     &LOOK,
     &AUTO_LOOK,
@@ -74,6 +78,8 @@ pub static CODECS: &[&dyn SectionCodec] = &[
     &AUTO_DOCK,
     &BLOCKS,
     &AUTO_BLOCKS,
+    &WINDOWS,
+    &AUTO_WINDOWS,
     &DETECTS,
     &COLUMNS,
     &CHART_TABS,

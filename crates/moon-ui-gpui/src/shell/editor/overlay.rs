@@ -13,6 +13,7 @@ use super::{
     Editor, Screen, Shell, dividers,
     drag::{BlockDrag, Proposal},
     empty,
+    float::Projection,
     preview::Previews,
     scene::{at, bounds},
     strip,
@@ -80,7 +81,7 @@ pub(super) fn prepare(
         state
             .previews
             .as_ref()
-            .map(|p| p.charts.clone())
+            .map(|p| p.neighbors(e.record.draft.focused_window()))
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -179,7 +180,7 @@ fn flyer_rect(
 /// A tab gets a light wash with its label in the strip. A split nearly covers the old panel.
 fn target(
     state: &Screen,
-    proposal: &Proposal,
+    (surface, proposal): (Projection, &Proposal),
     name: &str,
     p: MoonPalette,
     viewport: Size<Pixels>,
@@ -195,7 +196,7 @@ fn target(
     );
     let error = proposal.result.as_ref().err().copied();
     let mut rect = match &proposal.result {
-        Ok(land) if !remove => bounds(land.rect),
+        Ok(land) if !remove => surface.project(bounds(land.rect)),
         Ok(_) => proposal.fallback,
         Err(_) => refused(proposal),
     };
@@ -237,7 +238,12 @@ fn target(
         );
     }
     let (word, dimensions) = if let Some(why) = error {
-        (strip::refusal(why), None)
+        (
+            proposal
+                .refusal
+                .map_or_else(|| strip::refusal(why), super::pane::windows::refusal),
+            None,
+        )
     } else if remove {
         (t!("editor.remove").to_string(), None)
     } else {
@@ -245,8 +251,8 @@ fn target(
             panel_meta::panel_title(name).to_string(),
             Some(format!(
                 "{:.0} × {:.0}",
-                rect.size.width.as_f32(),
-                rect.size.height.as_f32()
+                rect.size.width.as_f32() / surface.scale,
+                rect.size.height.as_f32() / surface.scale
             )),
         )
     };

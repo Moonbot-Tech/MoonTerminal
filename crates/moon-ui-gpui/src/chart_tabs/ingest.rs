@@ -19,7 +19,7 @@ use std::collections::HashSet;
 
 /// A marked layout can have independent feeds. One visible card suffices even if a
 /// different copy hides routed alerts. Legacy and feedless layouts keep the group rule.
-fn shows_routed_alerts(b: &crate::Backend, group: &str) -> bool {
+fn shows_routed_alerts(b: &crate::Backend, group: &str, window: gpui::WindowId) -> bool {
     let legacy = b.detects_view.shows_add_to_chart(group);
     if !crate::shell::presets::marked(&b.presets, group, b.workspace_mode(group).into()) {
         return legacy;
@@ -27,10 +27,21 @@ fn shows_routed_alerts(b: &crate::Backend, group: &str) -> bool {
     let Some(hosts) = b.preset_charts.get(group).filter(|h| !h.detects.is_empty()) else {
         return legacy;
     };
-    hosts.detects.iter().any(|name| {
-        crate::panels::DetectsPanel::view_override(b.block(group, name))
-            .map_or(legacy, |cfg| cfg.show_add_to_chart)
-    })
+    let mut feeds = hosts
+        .detects
+        .iter()
+        .filter(|name| {
+            b.preset_windows
+                .panel_window(group, name)
+                .or_else(|| b.group_window_id(group))
+                .is_none_or(|id| id == window)
+        })
+        .peekable();
+    feeds.peek().is_none() && legacy
+        || feeds.any(|name| {
+            crate::panels::DetectsPanel::view_override(b.block(group, name))
+                .map_or(legacy, |cfg| cfg.show_add_to_chart)
+        })
 }
 
 /// How long a detect's chart lives on Main.
@@ -193,7 +204,7 @@ impl ChartTabs {
             // when the switch is on: an off switch must cost this path nothing.
             let feed = main_on.then(|| {
                 (
-                    shows_routed_alerts(b, &self.group),
+                    shows_routed_alerts(b, &self.group, self.window_handle.window_id()),
                     b.alert_duration_s(),
                     moon_chart::paint::now_unix_ms(),
                 )

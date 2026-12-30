@@ -9,6 +9,8 @@ use moon_core::config::{ChartBucket, WorkspaceMode};
 use moon_core::market::MarketLabel;
 use moon_core::session::CoreId;
 
+pub(crate) mod desktop;
+
 /// A duplicated tab number is legal across buckets. Even the last overflow item must be reachable.
 #[test]
 fn chart_tab_steps_follow_the_strip_across_buckets_without_wrapping() {

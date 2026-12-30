@@ -91,8 +91,10 @@ impl<W: Copy + PartialEq> CancelHold<W> {
             }
             return PressKind::Repeat;
         }
+        // Keep repeat bookkeeping separate after a host change. Without an explicit key-down
+        // here even a positive hardware probe only proves a key went down in some other host.
         self.arm = Some(Arm {
-            key,
+            key: if repeat { None } else { key },
             window,
             last_key_event: now,
             addressed: HashSet::new(),
