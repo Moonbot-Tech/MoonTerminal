@@ -347,6 +347,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::exchange_books::tests::exchange_books_detached_resize_keeps_whole_top_anchored_rows",
     "panels::exchange_books::tests::empty_offline_size_stays_beside_core",
     "panels::exchange_books::tests::exchange_books_reachable_at_maximum_group_zoom",
+    "shell::lite_popup::presets::catalogue::tests::preset_rows_fit_their_visible_lines",
     "shell::lite_popup::presets::tests::first_run_auto_picker_uses_the_profile_provenance",
     "shell::lite_popup::presets::tests::session::active_actions_fit_at_the_resize_floor_in_every_language",
     "shell::lite_popup::presets::tests::arbitrage_refits_on_window_resize",
