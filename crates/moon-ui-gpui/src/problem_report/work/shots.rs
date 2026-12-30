@@ -155,7 +155,8 @@ pub(super) fn capture_all(
                             taken_ms: at,
                             theme: frame.theme,
                         };
-                        Body::cover(frame.image, frame.map, strip).ok_or(NoPicture::NotReadable)
+                        Body::cover(frame.image, frame.map, strip, &ui.history.masks)
+                            .ok_or(NoPicture::NotReadable)
                     })
             };
             let (body, picture) = match result {

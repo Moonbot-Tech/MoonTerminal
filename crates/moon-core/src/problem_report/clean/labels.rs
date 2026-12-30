@@ -7,17 +7,17 @@ use regex::Regex;
 use super::{
     Cleaner, fixed,
     record::{MASK, Record},
-    vocabulary::{GROUP_ALIAS, PRESET_ALIAS, STRATEGY_LABEL},
+    vocabulary::{GROUP_ALIAS, PRESET_ALIAS},
     word,
 };
 
 /// Shared with the credential scan so both agree on the opening delimiter.
 pub(super) static LABELS: LazyLock<Regex> = LazyLock::new(|| {
-    fixed(r"core [0-9\x00]+ «|strat (?:[0-9\x00]+|\?)(?: «)?|(?:group|preset|[0-9\x00]+) «")
+    fixed(r"core [0-9\x00]+ «|strat(?:egy)? (?:[0-9\x00]+|\?)(?: «)?|(?:group|preset|[0-9\x00]+) «")
 });
 
 impl Cleaner {
-    /// Preserve the writer's id even for old names, and never parse a strategy id as a core.
+    /// Resolve the writer's id even for old names, keeping strategy and core numbers distinct.
     pub(super) fn labels(&mut self, record: &mut Record) {
         record.edit(|text, out| {
             for m in LABELS.find_iter(text) {
@@ -53,9 +53,8 @@ impl Cleaner {
                         format!("пресет «{name}»")
                     }
                     "preset" => PRESET_ALIAS.into(),
-                    s if s.starts_with("strat ") => {
-                        format!("{STRATEGY_LABEL} {}", &s["strat ".len()..])
-                    }
+                    s if s.starts_with("strat ") => self.strategy_label(&s["strat ".len()..]),
+                    s if s.starts_with("strategy ") => self.strategy_label(&s["strategy ".len()..]),
                     s => self.core_number(s.strip_prefix("core ").unwrap_or(s)),
                 };
                 out.label(m.start()..end, &alias);

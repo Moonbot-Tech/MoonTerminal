@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::record::{LABEL, MASK, Record, UNIT};
-use super::vocabulary::{GROUP_ALIAS, Kind, PRESET_ALIAS, STRATEGY_LABEL, SUFFIXES, kind};
+use super::vocabulary::{GROUP_ALIAS, Kind, PRESET_ALIAS, SUFFIXES, kind};
 use super::{Cleaner, fixed, word};
 
 /// A header of any class, including innocuous fields that terminate preceding values.
@@ -398,7 +398,7 @@ impl Cleaner {
                         let alias = if kind == Kind::Core {
                             self.core_number(head)
                         } else {
-                            format!("{STRATEGY_LABEL} {head}")
+                            self.strategy_label(head)
                         };
                         out.hide(span.start..span.start + head.len(), &alias);
                     }

@@ -54,9 +54,26 @@ pub struct Cleaned {
 pub struct MaskHistory {
     removed: Arc<Mutex<HashMap<u64, usize>>>,
     strong: Arc<Mutex<HashSet<String>>>,
+    strategies: Arc<Mutex<HashMap<u64, usize>>>,
 }
 
 impl MaskHistory {
+    /// Carry session privacy decisions forward, but start each report's strategy list at one.
+    pub fn for_report(&self) -> Self {
+        Self {
+            strategies: Default::default(),
+            ..self.clone()
+        }
+    }
+
+    /// Plates and terminal labels both carry the public strategy id alone. Assign
+    /// numbers on first use so even a large, unseen catalogue takes no space on a plate.
+    pub fn strategy_number(&self, id: u64) -> usize {
+        let mut numbers = self.strategies.lock().unwrap_or_else(|e| e.into_inner());
+        let next = numbers.len() + 1;
+        *numbers.entry(id).or_insert(next)
+    }
+
     /// Number a removed core only when a record actually refers to it.
     fn removed_alias(&self, uid: u64) -> String {
         let mut gone = self.removed.lock().unwrap_or_else(|e| e.into_inner());
@@ -65,7 +82,7 @@ impl MaskHistory {
     }
 }
 
-/// Holds sensitive literal patterns and stable numbers for cores missing from the snapshot.
+/// Holds sensitive literal patterns and stable core and strategy numbers.
 pub struct Cleaner {
     known: Known,
     secrets: secrets::Patterns,
@@ -92,7 +109,7 @@ impl Cleaner {
         Self::with_history(values, MaskHistory::default())
     }
 
-    /// Share historical core numbers and strong private names across independently compiled dictionaries.
+    /// Keep strategy numbers, historical core numbers and private names across dictionary refreshes.
     pub fn with_history(
         mut values: KnownValues,
         history: MaskHistory,
@@ -207,5 +224,19 @@ impl Cleaner {
             return format!("{CORE_WORD} ?");
         };
         self.known.core_alias(Some(uid))
+    }
+
+    /// Render attached order and trade identities through the same map as log names.
+    pub(super) fn strategy(&self, id: u64) -> String {
+        self.known.strategy_alias(Some(id))
+    }
+
+    /// Preserve the label's lowercase grammar and leave missing or invalid ids unknown.
+    fn strategy_label(&self, digits: &str) -> String {
+        let number = digits.parse::<u64>().map_or_else(
+            |_| "?".to_owned(),
+            |id| self.known.history.strategy_number(id).to_string(),
+        );
+        format!("{} {number}", vocabulary::STRATEGY_LABEL)
     }
 }

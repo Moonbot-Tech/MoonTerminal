@@ -41,12 +41,17 @@ impl fmt::Debug for KnownValues {
     }
 }
 
+/// Keep identities unresolved until the spelling actually occurs in a report.
+enum Alias {
+    Text(String),
+    Core(Option<u64>),
+    Strategy(Option<u64>),
+}
+
 /// A name's alias in prose and its eligibility outside a field or guillemets.
 struct Name {
-    alias: String,
+    alias: Alias,
     weak: bool,
-    strategy_alias: Option<String>,
-    removed_uid: Option<u64>,
 }
 
 /// Retain the field class and any alternative strategy identity across name replacement.
@@ -133,7 +138,7 @@ fn alternatives(keys: &[&str], offset: usize, depth: usize) -> String {
 }
 
 impl Known {
-    /// Keep original spellings of common words while resolving duplicates by folded name.
+    /// Resolve duplicates by folded name without allocating numbers in hash iteration order.
     pub fn new(input: KnownValues, history: super::MaskHistory) -> Result<Self, &'static str> {
         let mut known = Self {
             history,
@@ -174,17 +179,12 @@ impl Known {
         known
             .shipped
             .extend(input.shipped_presets.iter().map(|s| normalized(s)));
-        let mut add = |value: String, alias: String| {
+        let mut add = |value: String, alias: Alias| {
             let weak = value.chars().count() < 3
                 || value.chars().all(char::is_numeric)
                 || !value.chars().any(char::is_alphanumeric)
                 || ordinary.contains(&value);
-            known.names.entry(value).or_insert(Name {
-                alias,
-                weak,
-                strategy_alias: None,
-                removed_uid: None,
-            });
+            known.names.entry(value).or_insert(Name { alias, weak });
         };
         known.cores.extend(input.cores.iter().map(|(uid, _)| *uid));
         for (uid, name) in input.cores.into_iter().chain(input.historical_cores) {
@@ -196,13 +196,7 @@ impl Known {
             }
         }
         for (name, identity) in &known.core_names {
-            add(
-                name.clone(),
-                identity.map_or_else(
-                    || format!("{CORE_WORD} ?"),
-                    |uid| format!("{CORE_WORD} {uid}"),
-                ),
-            );
+            add(name.clone(), Alias::Core(*identity));
         }
         for (uid, id, name) in &input.strategies {
             // A configured slot alone has no numeric identity. Prefer a live or manual
@@ -222,7 +216,7 @@ impl Known {
             }
         }
         for (name, identity) in &known.strategies {
-            add(name.clone(), strategy(*identity));
+            add(name.clone(), Alias::Strategy(identity.map(|(_, id)| id)));
         }
         for (names, alias) in [
             (input.groups, GROUP_ALIAS),
@@ -234,21 +228,7 @@ impl Known {
             (input.logins, "<имя>"),
         ] {
             for name in names {
-                add(normalized(&name), alias.into());
-            }
-        }
-        for (key, name) in &mut known.names {
-            name.removed_uid = known
-                .core_names
-                .get(key)
-                .copied()
-                .flatten()
-                .filter(|uid| !known.cores.contains(uid));
-            if let Some(identity) = known.strategies.get(key) {
-                let alias = strategy(*identity);
-                if name.alias != alias {
-                    name.strategy_alias = Some(alias);
-                }
+                add(normalized(&name), Alias::Text(alias.into()));
             }
         }
         // Boundaries belong inside the search so rejected names cannot shadow shorter matches.
@@ -311,17 +291,27 @@ impl Known {
         }
     }
 
-    /// Avoid allocating an ordinal for every historical core during compilation.
+    /// Only referenced identities need a position in the report.
     fn alias<'a>(&self, name: &'a Name) -> std::borrow::Cow<'a, str> {
-        if let Some(uid) = name.removed_uid {
-            return self.history.removed_alias(uid).into();
+        match &name.alias {
+            Alias::Text(text) => text.as_str().into(),
+            Alias::Core(uid) => self.core_alias(*uid).into(),
+            Alias::Strategy(id) => self.strategy_alias(*id).into(),
         }
-        name.alias.as_str().into()
     }
 
     /// Unknown and ambiguous names must not implicate a specific strategy.
     pub fn strategy(&self, value: &str) -> String {
-        strategy(self.strategies.get(&normalized(value)).copied().flatten())
+        let identity = self.strategies.get(&normalized(value)).copied().flatten();
+        self.strategy_alias(identity.map(|(_, id)| id))
+    }
+
+    /// Standalone names and order facts use the capitalized form.
+    pub(super) fn strategy_alias(&self, id: Option<u64>) -> String {
+        id.map_or_else(
+            || format!("{STRATEGY_LABEL} ?"),
+            |id| format!("{STRATEGY_WORD} {}", self.history.strategy_number(id)),
+        )
     }
 
     /// An internal '>' can belong to a strategy, while a later '>' can be a comparison.
@@ -486,8 +476,13 @@ impl Known {
                 if let Some(class) = class {
                     slots.headers.insert(out.last_slot(), class);
                 }
-                if let Some(alias) = name.and_then(|n| n.strategy_alias.as_ref()) {
-                    slots.strategies.insert(out.last_slot(), alias.clone());
+                if let Some(identity) = self
+                    .strategies
+                    .get(&key)
+                    .filter(|_| matches!(name.map(|n| &n.alias), Some(Alias::Core(_))))
+                {
+                    let alias = self.strategy_alias(identity.map(|(_, id)| id));
+                    slots.strategies.insert(out.last_slot(), alias);
                 }
             }
         });
@@ -512,14 +507,6 @@ fn workspace_segment(mut before: &str, name: &str, after: &str) -> bool {
         }
     }
     false
-}
-
-/// Standalone names use the report's capitalized form, labels have their own grammar.
-fn strategy(identity: Option<(u64, u64)>) -> String {
-    identity.map_or_else(
-        || format!("{STRATEGY_LABEL} ?"),
-        |(_, id)| format!("{STRATEGY_WORD} {id}"),
-    )
 }
 
 /// A private label may consume the currency on either edge of a longer name.

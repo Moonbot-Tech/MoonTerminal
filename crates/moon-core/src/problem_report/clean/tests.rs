@@ -9,6 +9,31 @@ mod matrix;
 mod regression;
 mod surroundings;
 
+/// A refresh must not renumber pictures, nor let another report inherit their sequence.
+#[test]
+fn strategy_numbers_survive_refresh_and_restart_per_report() {
+    let masks = MaskHistory::default();
+    let history = masks.for_report();
+    let mut names = values();
+    names.strategies = vec![(3, 42, "UNIT_01".into()), (3, 99, "UNIT_02".into())];
+    let mut cleaner = Cleaner::with_history(names.clone(), history.clone()).unwrap();
+    assert_eq!(history.strategy_number(99), 1);
+    assert_eq!(cleaner.words("strategy=42"), "strategy=стратегия 2");
+    names.strategies.push((3, 42, "UNIT_03".into()));
+    cleaner.refresh(names).unwrap();
+    assert_eq!(cleaner.quote("UNIT_03 UNIT_02"), "Стратегия 2 Стратегия 1");
+    assert_eq!(
+        cleaner.log("strat 42 «OLD»\n", Source::Own).text,
+        "стратегия 2\n"
+    );
+    assert_eq!(
+        cleaner.log("edit strategy 42 failed\n", Source::Own).text,
+        "edit стратегия 2 failed\n"
+    );
+    assert_eq!(history.strategy_number(42), 2);
+    assert_eq!(masks.for_report().strategy_number(42), 1);
+}
+
 /// Use the same inventory for prose, quotes and log expectations.
 fn values() -> KnownValues {
     KnownValues {
@@ -54,12 +79,12 @@ fn cached_aliases_survive_a_rename_but_raw_names_do_not() {
         cleaner
             .recheck_record(first.text.trim_end(), Source::Own)
             .as_deref(),
-        Some("Ядро 2 lost connection Стратегия 7")
+        Some("Ядро 2 lost connection Стратегия 1")
     );
     for source in [Source::Own, Source::Core] {
         for alias in aliases {
             let row = format!("{alias} | SilverFinch");
-            let expected = format!("{alias} | Стратегия 7");
+            let expected = format!("{alias} | Стратегия 1");
             let checked = cleaner.recheck_record(&row, source).unwrap();
             assert_eq!(checked, expected);
             assert_eq!(cleaner.recheck_record(&checked, source).unwrap(), expected);
@@ -195,7 +220,7 @@ fn golden_own_log() {
         ),
         (
             "manual order refused: core 1 «DESK 1» selects the Manual strategy strat 55 «OLD FOX», which is not in its retained snapshot",
-            "manual order refused: Ядро 1 selects the Manual strategy стратегия 55, which is not in its retained snapshot",
+            "manual order refused: Ядро 1 selects the Manual strategy стратегия 1, which is not in its retained snapshot",
         ),
         (
             "live backend core 19 «OLD CORE» failed: no route; planned",
@@ -203,7 +228,7 @@ fn golden_own_log() {
         ),
         (
             "стратегии(db): core 1 «DESK 1» strat 55 «OLD FOX» → версия 7",
-            "стратегии(db): Ядро 1 стратегия 55 → версия 7",
+            "стратегии(db): Ядро 1 стратегия 1 → версия 7",
         ),
         (
             "core restart not sent to core 19 «OLD CORE»: busy",
@@ -366,11 +391,8 @@ fn writer_labels() {
     words(
         &mut cleaner,
         &[
-            ("strat ? strat 77", "стратегия ? стратегия 77"),
-            (
-                "19 «TEST NAME» strat 19 «TEST NAME»",
-                "Ядро ?1 стратегия 19",
-            ),
+            ("strat ? strat 77", "стратегия ? стратегия 1"),
+            ("19 «TEST NAME» strat 19 «TEST NAME»", "Ядро ?1 стратегия 2"),
             ("core 1 «TEST NAME\nPRIVATE", "<скрыто>"),
             ("password=before core 1 «NAME» after", "password=<ключ>"),
             (
@@ -589,7 +611,7 @@ fn three_mb() {
         let elapsed = start.elapsed();
         eprintln!("{} bytes in {elapsed:?}", log.len());
         assert_eq!(clean.dropped, 0);
-        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>, order sent\n").count(), count * copies);
+        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 1 (48190) size=<сумма>, order sent\n").count(), count * copies);
         assert_eq!(clean.text.matches("password=<ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("password: <ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("core=Ядро ?\n").count(), copies);
@@ -597,7 +619,7 @@ fn three_mb() {
         assert_eq!(
             clean
                 .text
-                .matches("связь прервана Стратегия 499 <ключ>\n")
+                .matches("связь прервана Стратегия 2 <ключ>\n")
                 .count(),
             count * copies
         );

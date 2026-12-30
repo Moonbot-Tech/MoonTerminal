@@ -234,6 +234,8 @@ const COLD_LOOKUPS: &[&str] = &[
     #[cfg(any(windows, target_os = "macos"))]
     "problem_report::picture::tests::png_has_opaque_anonymous_plates_and_two_bounded_lines",
     #[cfg(any(windows, target_os = "macos"))]
+    "problem_report::picture::tests::loaded_strategy_uses_one_number_in_pixels_facts_and_logs",
+    #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::draft::tests::retake_repairs_unselected_failures_and_clears_the_reason",
     #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::draft::tests::group_suffixes_are_local_to_duplicate_offers",
