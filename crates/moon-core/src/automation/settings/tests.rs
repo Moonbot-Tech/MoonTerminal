@@ -69,3 +69,52 @@ fn issue54_compact_settings_keep_values_and_source_with_smaller_page() {
     .unwrap();
     assert_ne!(compact["fields"][39]["path"], next["fields"][0]["path"]);
 }
+
+/// Order protection stays the owner's: no value of it passes, alone or among allowed fields, and
+/// the catalogue says so before a client tries.
+#[test]
+fn order_protection_is_read_only_for_ai_clients() {
+    let config = SharedConfig::default();
+    let path = "trading.orders_control.ignore_protection";
+    for value in [0, 1666] {
+        let changes = BTreeMap::from([
+            ("trading.log_level".into(), json!(3)),
+            (path.into(), json!(value)),
+        ]);
+        let refused = preview(&config, &changes).unwrap_err().to_string();
+        assert!(refused.contains(path), "{refused}");
+    }
+    let row = read(&config, Some(path), 0, false).unwrap();
+    assert_eq!(row["fields"][0]["value"], 0);
+    assert_eq!(row["fields"][0]["schema"]["readOnly"], true);
+}
+
+/// A rule left behind by a renamed SDK field would misname it, or hide it as a view setting.
+#[test]
+fn every_warning_rule_names_a_real_setting() {
+    let named = WARNINGS.iter().flat_map(|(_, rules)| *rules);
+    for rule in named.chain(&VIEW_ONLY) {
+        let known = catalog().keys().any(|path| covers(rule, path));
+        assert!(known, "{rule} matches no setting");
+    }
+}
+
+/// The warning is about the change: a field set to what it already holds raises none, and neither
+/// does one that only draws or logs. A trading field nobody listed still raises one.
+#[test]
+fn preview_warns_about_changed_trading_settings_only() {
+    let config = SharedConfig::default();
+    let warned = |path: &str, value: Value| {
+        let changes = BTreeMap::from([(path.to_owned(), value)]);
+        preview(&config, &changes).unwrap()["warnings"].clone()
+    };
+    let path = "trading.auto_start.sell_all_on_ping";
+    let held = config.trading.auto_start.sell_all_on_ping;
+    assert_eq!(warned(path, json!(!held))[0]["fields"], json!([path]));
+    assert_eq!(warned(path, json!(held)), json!([]));
+    assert_eq!(warned("trading.log_level", json!(3)), json!([]));
+    let unlisted = "trading.auto_close_zero_pos";
+    let value = json!(!config.trading.auto_close_zero_pos);
+    let told = warned(unlisted, value);
+    assert_eq!(told, json!([{"effect":UNNAMED,"fields":[unlisted]}]));
+}
