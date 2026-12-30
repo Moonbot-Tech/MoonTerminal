@@ -27,6 +27,17 @@ use std::{
 #[cfg(windows)]
 mod snapshot;
 
+/// A UTC-only title disagrees with the header in both winter and summer.
+#[test]
+fn loaded_report_clock_matches_the_display_zone() {
+    let zone = moon_core::util::display_time::zone_by_name("Europe/Warsaw").unwrap();
+    let winter = super::clock_in(1_704_067_200_000, &zone);
+    let summer = super::clock_in(1_719_792_000_000, &zone);
+    assert_eq!(winter, "01:00:00");
+    assert_eq!(summer, "02:00:00");
+    assert_eq!(super::clock_in(i64::MAX, &zone), "--:--:--");
+}
+
 const STATES: &[&str] = &[
     "default",
     "empty",
