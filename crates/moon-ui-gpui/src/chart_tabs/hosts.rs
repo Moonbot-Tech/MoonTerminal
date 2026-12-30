@@ -193,7 +193,8 @@ impl ChartHosts {
         !self.waiting.is_empty() && self.live().next().is_some()
     }
 
-    /// The accent is window-wide. Redraw it without invalidating the data of every chart.
+    /// A pane can disappear or change markets without a new pointer rest. Refresh button
+    /// targets independently of the accent, without invalidating every chart's data.
     pub(crate) fn refresh_mark(
         &mut self,
         window: Option<gpui::AnyWindowHandle>,
@@ -205,10 +206,10 @@ impl ChartHosts {
             .flat_map(|(_, s)| &s.panes)
             .nth(1)
             .is_some();
-        if std::mem::replace(&mut self.multiple_visible, multiple) != multiple
-            && self.rested.is_some()
-            && let Some(window) = window
-        {
+        let changed = std::mem::replace(&mut self.multiple_visible, multiple) != multiple;
+        let Some(window) = window else { return };
+        cx.emit(super::active::ActiveChartChanged(window.window_id()));
+        if changed && self.rested.is_some() {
             cx.defer(move |app| {
                 let _ = window.update(app, |_, window, _| window.refresh());
             });

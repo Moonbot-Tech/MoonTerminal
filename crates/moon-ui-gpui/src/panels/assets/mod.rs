@@ -25,7 +25,7 @@
 //! [`columns`]; balance aggregation and its trust-aware rendering in [`balances`];
 //! the wallet containers and the drag&drop transfer dialog in [`wallets`].
 
-mod balances;
+pub(in crate::panels) mod balances;
 mod cache;
 mod collect;
 mod columns;

@@ -16,10 +16,12 @@ pub enum BlockKind {
     Detects,
     DetectsStrip,
     News,
+    Tile,
+    Button,
 }
 
 impl BlockKind {
-    /// Registry order also defines the default palette order.
+    /// Built-in palette in registry order. Library cards have their own creation controls.
     pub const ALL: &'static [BlockKind] = &[
         Self::Chart,
         Self::Books,
@@ -35,6 +37,14 @@ impl BlockKind {
         Self::DetectsStrip,
         Self::News,
     ];
+
+    /// A library kind cannot be placed without a definition.
+    pub const OWN: &'static [BlockKind] = &[Self::Tile, Self::Button];
+
+    /// Only these panels require the profile's shared library.
+    pub fn is_own(self) -> bool {
+        Self::OWN.contains(&self)
+    }
 
     /// Persistent dock key, independent of the display title.
     pub const fn panel_name(self) -> &'static str {
@@ -52,12 +62,18 @@ impl BlockKind {
             Self::Detects => "Detects",
             Self::DetectsStrip => "DetectsStrip",
             Self::News => "News",
+            Self::Tile => "Tile",
+            Self::Button => "Button",
         }
     }
 
     /// Resolve only the first instance.
     pub fn from_panel_name(name: &str) -> Option<BlockKind> {
-        Self::ALL.iter().copied().find(|k| k.panel_name() == name)
+        Self::ALL
+            .iter()
+            .chain(Self::OWN)
+            .copied()
+            .find(|k| k.panel_name() == name)
     }
 }
 

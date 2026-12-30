@@ -3,7 +3,7 @@
 use super::*;
 
 /// Open one launcher's singleton window from `window`, exactly as its toolbar button does.
-fn launch_window(
+pub(super) fn launch_window(
     workspace_owner: Option<&str>,
     open: OpenWindow,
     backend: &Entity<Backend>,

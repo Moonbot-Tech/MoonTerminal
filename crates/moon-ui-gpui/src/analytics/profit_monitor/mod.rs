@@ -21,7 +21,7 @@ mod broadcast;
 /// Month report loading and presentation.
 mod days;
 /// Render-free civil month and day aggregation helpers.
-mod days_model;
+pub(crate) mod days_model;
 mod format;
 #[cfg(test)]
 pub(crate) mod leak_fixture;

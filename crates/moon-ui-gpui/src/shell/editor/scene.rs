@@ -3,6 +3,7 @@
 use gpui::{prelude::FluentBuilder, *};
 use moon_core::config::presets::{
     PresetMode, PresetNode,
+    allocate::TAB_HEIGHT,
     edit::{Area, Divider, NodePath},
     ids::{BlockKind, kind_of},
 };
@@ -602,6 +603,14 @@ pub(super) fn title(editor: &Editor, name: &str, names: &[String], cx: &App) -> 
     }
     let entries = &editor.record.draft.view().blocks.entries;
     let b = editor.backend.read(cx);
+    if let Some(title) = twin_label::own_title(name, names, &editor.group, b, |n| {
+        editor
+            .record
+            .draft
+            .own(&b.presets.library, entries.get(n)?.library_id()?)
+    }) {
+        return title;
+    }
     let word = twin_label::distinguish(
         name,
         names,
@@ -646,7 +655,7 @@ fn tab_layout(
         0.
     };
     let room = (length - corner - book - 4.).max(0.);
-    let height = rect.size.height.as_f32().min(30.);
+    let height = rect.size.height.as_f32().min(TAB_HEIGHT);
     let label_size = if moon_ui::MoonTheme::active_tokens(cx).tier() == moon_ui::MoonSize::Xs {
         12.
     } else {
@@ -665,8 +674,8 @@ fn tab_layout(
             (label, width.max(32.) + badge)
         })
         .collect();
-    let crowded =
-        names.len() > 1 && (height < 30. || labels.iter().map(|(_, w)| w).sum::<f32>() > room);
+    let crowded = names.len() > 1
+        && (height < TAB_HEIGHT || labels.iter().map(|(_, w)| w).sum::<f32>() > room);
     let more = if crowded && room >= 24. && height >= 18. {
         24.
     } else {
@@ -679,7 +688,7 @@ fn tab_layout(
         .unwrap_or_default();
     let mut x = rect.left() + px(4.);
     let mut tabs = Vec::new();
-    if height >= 30.
+    if height >= TAB_HEIGHT
         && available >= 32.
         && let Some((_, width)) = labels.get(selected)
     {
@@ -719,7 +728,8 @@ impl Leaf {
 
     /// Preserve a reachable centre even on a compressed one-line strip.
     pub fn strip_hit(&self, pt: Point<Pixels>) -> bool {
-        !self.tabs.is_empty() && pt.y < self.rect.top() + px(30.).min(self.rect.size.height * 0.4)
+        !self.tabs.is_empty()
+            && pt.y < self.rect.top() + px(TAB_HEIGHT).min(self.rect.size.height * 0.4)
     }
 
     /// Place the corner below the chart's tab controls unless the dock already has a title.
@@ -767,12 +777,13 @@ impl Leaf {
                 .quick()
                 .map_or(self.rect.right(), |quick| quick.left() - px(4.));
             let room = right - left;
-            (room >= px(56.) && self.rect.size.height >= px(30.)).then_some((book, left, room))
+            (room >= px(56.) && self.rect.size.height >= px(TAB_HEIGHT))
+                .then_some((book, left, room))
         });
         let head = if self.tabs.is_empty() && book_header.is_none() {
             0.
         } else {
-            30.
+            TAB_HEIGHT
         };
         let body = div()
             .absolute()
@@ -861,7 +872,7 @@ impl Leaf {
                     .left(left - self.rect.left())
                     .top_0()
                     .w(room)
-                    .h(px(30.))
+                    .h(px(TAB_HEIGHT))
                     .overflow_hidden()
                     .child(book.read(cx).scene_header(room.as_f32(), cx))
                     .child(shield()),

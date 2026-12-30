@@ -414,6 +414,10 @@ struct Backend {
     /// It increments for hotkeys, size edits and wheel changes, fixed-sell slot changes, and
     /// fixed-sell percentage edits, as well as direct size selection.
     order_size_rev: u64,
+    /// Extra visible size and sell slots for each group's current workspace.
+    own_button_slots: shell::own_button::VisibleSlots,
+    /// One resolved catalogue label per group, shared by every button on the same market.
+    own_button_labels: shell::own_button::CoinLabels,
     /// Manual trading's own state: optimistic Panic Sell and sell-price overrides, the stops
     /// queued for manual orders, and the bookkeeping of its coordination-tick passes. Kept in one
     /// GUI-free struct, apart from the GPUI-bound fields here, so the manual-trading logic can run

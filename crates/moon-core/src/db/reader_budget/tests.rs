@@ -4,6 +4,18 @@ use std::time::Duration;
 
 use super::*;
 
+/// A pending tile must leave capacity for a foreground Report, even during a backlog.
+#[test]
+fn background_tile_cannot_claim_the_last_report_permit() {
+    let held = (1..READER_BUDGET)
+        .map(|_| acquire(Duration::ZERO).unwrap())
+        .collect::<Vec<_>>();
+    assert!(matches!(try_spare(), AcquireOutcome::Timeout));
+    let report = acquire(Duration::ZERO).expect("reserved Report slot");
+    drop((report, held));
+    assert!(matches!(try_spare(), AcquireOutcome::Permit(_)));
+}
+
 /// `db/reader_budget.rs:acquire` must refuse a ninth concurrent reader.
 ///
 /// Dropping `*slots -= 1` (or the `*slots > 0` guard) from the pre-wait path

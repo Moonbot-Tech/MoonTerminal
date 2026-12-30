@@ -7,6 +7,11 @@ use super::ChartTabs;
 use crate::Backend;
 use crate::panels::ChartPanel;
 
+/// A retained or detached button needs the new target even when no chart follows the mark.
+pub(crate) struct ActiveChartChanged(pub(crate) WindowId);
+
+impl gpui::EventEmitter<ActiveChartChanged> for Backend {}
+
 /// The pane and the market seen at the same instant.
 #[derive(Clone)]
 pub(crate) struct ActiveChart {
@@ -75,6 +80,8 @@ impl ChartTabs {
             // would also wake every pane's axis and orders observers on a mere rest.
             if hosts.live().any(|(_, state)| state.shared) {
                 bcx.notify();
+            } else {
+                bcx.emit(ActiveChartChanged(self.window_handle.window_id()));
             }
             true
         });

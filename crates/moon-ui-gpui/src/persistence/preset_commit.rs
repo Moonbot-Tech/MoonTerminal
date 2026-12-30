@@ -13,6 +13,7 @@ use moon_core::config::{
     presets::{
         Preset, PresetId, PresetMode, PresetState, Sections,
         drafts::definition_hash,
+        library::Library,
         parse_local_preset,
         sections::{columns::ColumnsSection, lite::LiteSectionPayload, look::LookSection},
         to_json, user,
@@ -193,12 +194,14 @@ impl Image {
     }
 }
 
-/// A marker represents one complete choice. All four canonical paths are derived locally.
+/// A marker represents one complete choice. Every canonical path is derived locally.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stage {
     journal: Image,
     definition: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library: Option<Image>,
     charts: Option<Image>,
     hosts: Option<Image>,
 }
@@ -251,6 +254,7 @@ impl Target<'_> {
 enum Step {
     Stage,
     Definition,
+    Library,
     Journal,
     Charts,
     Hosts,
@@ -359,9 +363,21 @@ impl Commit {
                 state.users.push(saved.clone());
             }
             state.user_formats.remove(&saved.id.0);
+            if self.journal.imported.contains(&saved.id) {
+                state.imported.insert(saved.id.clone());
+            }
         }
         let base = &self.base;
         let done = &self.journal;
+        if done.library != base.library {
+            state.library.clone_from(&done.library);
+            if done.pending_auto_apply
+                && !base.pending_auto_apply
+                && state.active_auto == base.active_auto
+            {
+                state.pending_auto_apply = true;
+            }
+        }
         if state.undo == base.undo && done.undo != base.undo {
             state.undo.clone_from(&done.undo);
         }
@@ -404,6 +420,17 @@ impl Commit {
                     || current.pending_first_apply.contains(group)
                     || current.drafts.open.contains_key(group)
                 {
+                    // A catalogue Undo restores links in the peer's current preset.
+                    // A late local edit vetoes a rewrite of that preset, not this restore.
+                    if self.completed.is_none()
+                        && self.definition.is_none()
+                        && done.library != base.library
+                        && planned.pending_manual_apply
+                        && !original.pending_manual_apply
+                        && now.active_manual == original.active_manual
+                    {
+                        now.pending_manual_apply = true;
+                    }
                     if follows {
                         independent.push(group.clone());
                     }
@@ -483,6 +510,7 @@ impl Commit {
         }
         // A late movement can turn a planned follower into an independent window.
         ManualPeer::retain_looks(base, &mut state, &self.group, self.definition.as_ref());
+        state.refresh_removed_blocks();
         state.invalidate_rows();
         (state, independent)
     }
@@ -518,6 +546,9 @@ impl Commit {
                 .get_in(source, self.mode, &self.group)
                 .is_some()
         {
+            if let Some(text) = &journal.original {
+                PresetState::parse_journal(text)?;
+            }
             let original = self.base.journal_bytes()?;
             write_file_atomic(&paths::presets_state_path(), &original, "unfinished preset")?;
             journal.before = Some(hash(&original));
@@ -538,6 +569,23 @@ impl Commit {
         } else {
             None
         };
+        let library = if self.base.library != self.journal.library {
+            let image = Image::capture(&paths::blocks_path(), self.journal.library.to_json()?)?;
+            let previous = image
+                .original
+                .as_deref()
+                .map(Library::parse)
+                .transpose()?
+                .map(|decoded| decoded.library)
+                .unwrap_or_default();
+            ensure!(
+                &previous == self.base.library.as_ref(),
+                "block library changed"
+            );
+            Some(image)
+        } else {
+            None
+        };
         let (charts, hosts) = self
             .charts
             .as_deref()
@@ -547,6 +595,7 @@ impl Commit {
         Ok(Stage {
             journal,
             definition,
+            library,
             charts: charts
                 .map(|text| Image::capture(&paths::charts_path(), text))
                 .transpose()?,
@@ -581,8 +630,22 @@ impl Stage {
                 image,
             });
         }
+        if let Some(image) = &self.library {
+            Library::parse(&image.body)?;
+            if let Some(text) = &image.original {
+                Library::parse(text)?;
+            }
+            files.push(Target {
+                step: Step::Library,
+                path: paths::blocks_path(),
+                image,
+            });
+        }
         let state = serde_json::from_str::<PresetState>(&self.journal.body)?;
         ensure!(state.supported(), "unsupported staged journal");
+        if let Some(text) = &self.journal.original {
+            PresetState::parse_journal(text)?;
+        }
         files.push(Target {
             step: Step::Journal,
             path: paths::presets_state_path(),
@@ -780,7 +843,8 @@ fn read_only(stage: Option<&Stage>) -> ReadOnlyProfile {
             .journal
             .original
             .as_deref()
-            .and_then(|text| serde_json::from_str(text).ok())
+            .and_then(|text| PresetState::parse_journal(text).ok())
+            .map(Box::new)
             .unwrap_or_default(),
         // A broken marker cannot supply trustworthy images. Keep a readable public
         // journal available to the trader, and leave the profile untouched.
@@ -789,8 +853,19 @@ fn read_only(stage: Option<&Stage>) -> ReadOnlyProfile {
             _ => Box::default(),
         },
     };
+    presets.library = match stage.and_then(|s| s.library.as_ref()) {
+        Some(image) => image
+            .original
+            .as_deref()
+            .and_then(|text| Library::parse(text).ok())
+            .map(|decoded| decoded.library)
+            .unwrap_or_default(),
+        None => Library::load(&paths::blocks_path()),
+    }
+    .into();
     for path in [
         paths::presets_state_path(),
+        paths::blocks_path(),
         paths::charts_path(),
         paths::chart_hosts_path(),
     ] {

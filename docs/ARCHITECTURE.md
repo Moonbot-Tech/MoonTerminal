@@ -547,6 +547,15 @@ window's block settings, as in Save as. Rewriting an existing Auto preset update
 settings of the edited blocks and also saves the editing window's current chart view, header
 controls and table columns in the definition.
 
+Format 6 adds optional workspace theme and scale. The editor previews these choices on the
+workspace, including its custom blocks. The editor controls keep the application appearance.
+Each file uses the lowest format that supports all of its saved sections.
+
+Format 7 adds shared tiles and buttons. A placement links by id to the profile library in
+`cfg/blocks.json`. Done commits the library with the definition and journal. Only an explicit
+deletion removes linked placements. A missing library leaves them unavailable for recovery.
+Exports embed just the placed definitions and imports remap their ids into the local library.
+
 ### The venue directory
 
 A core publishes two things about the exchange it is connected to: a platform ordinal

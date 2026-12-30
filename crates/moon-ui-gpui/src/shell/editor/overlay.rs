@@ -34,17 +34,17 @@ pub(super) fn prepare(
     cx: &mut Context<Shell>,
 ) {
     let state = screen.read(cx);
-    let Some(BlockDrag {
-        source: Source::New(kind),
-        ..
-    }) = state.block_drag()
-    else {
+    let Some(BlockDrag { source, .. }) = state.block_drag() else {
         return;
     };
-    if *kind == BlockKind::Chart || state.carried.is_some() {
+    let (kind, op) = match source {
+        Source::New(kind) => (*kind, EditOp::Add(*kind)),
+        Source::Library(kind, id) => (*kind, EditOp::Link(*kind, *id)),
+        Source::Existing(_) | Source::Copy(_) => return,
+    };
+    if kind == BlockKind::Chart || state.carried.is_some() {
         return;
     }
-    let kind = *kind;
     let e = state.editor.read(cx);
     #[cfg(test)]
     super::tests::CARRIED.with(|n| n.set(n.get() + 1));
@@ -52,7 +52,10 @@ pub(super) fn prepare(
     let mut area = e.area;
     let min = need(kind).min;
     area.size = [area.size[0].max(min[0]), area.size[1].max(min[1])];
-    let landing = match record.draft.apply(EditOp::Add(kind), area) {
+    let landing = match record
+        .draft
+        .apply_in(&e.backend.read(cx).presets.library, op, area, |_| None)
+    {
         Ok(landing) => landing,
         Err(why) => {
             screen.update(cx, |state, _| state.carried = Some(Err(why)));
@@ -326,7 +329,7 @@ fn target(
 /// Keep one view per entity. The original slot draws a dimmed placeholder while its panel travels.
 fn carried_view(state: &Screen, source: &Source) -> Option<AnyView> {
     match source {
-        Source::New(_) => {
+        Source::New(_) | Source::Library(..) => {
             let item = state.carried.as_ref()?.as_ref().ok()?;
             item.previews.view(&item.name)
         }
@@ -346,7 +349,7 @@ fn chart_caption(state: &Screen, source: &Source, cx: &App) -> String {
         view.read(cx).scene_market(cx).map(|(_, symbol)| symbol)
     };
     match source {
-        Source::New(_) => state
+        Source::New(_) | Source::Library(..) => state
             .layout
             .leaves
             .iter()
@@ -369,7 +372,7 @@ pub(super) fn paint(
         return dividers::readout(state, p, cx);
     };
     let name = match &block.source {
-        Source::New(kind) => kind.panel_name(),
+        Source::New(kind) | Source::Library(kind, _) => kind.panel_name(),
         Source::Existing(name) | Source::Copy(name) => name,
     };
     let viewport = window.viewport_size();
@@ -443,7 +446,7 @@ pub(super) fn paint(
 /// A carried block keeps its own header preference, including a bare slot's default.
 fn pane_header(state: &Screen, source: &Source, cx: &App) -> bool {
     let (editor, name, bare) = match source {
-        Source::New(kind) => match &state.carried {
+        Source::New(kind) | Source::Library(kind, _) => match &state.carried {
             Some(Ok(item)) => (&item.editor, item.name.as_str(), false),
             _ => return super::pane::header_default(kind.panel_name()),
         },

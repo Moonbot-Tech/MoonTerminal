@@ -38,7 +38,7 @@ pub(super) struct Form<'a> {
     pub kind: BlockKind,
     pub cx: &'a App,
     pub p: MoonPalette,
-    width: f32,
+    pub width: f32,
     rows: Vec<AnyElement>,
 }
 
@@ -78,6 +78,31 @@ impl Form<'_> {
         self.rows.push(element.into_any_element());
     }
 
+    /// Short inspectors can place the same action beside their preview. Its
+    /// keyboard target and translated name stay available in the icon-only form.
+    pub fn back(&self, compact: bool) -> Div {
+        let back = self.screen.read(self.cx).editor.clone();
+        let button = MoonButton::new("editor-back")
+            .small()
+            .ghost()
+            .icon("icons/chevron-left.svg")
+            .disabled(self.editor.saving)
+            .on_click(move |_, w, cx| {
+                w.blur();
+                back.update(cx, |e, cx| e.select(None, cx));
+            });
+        let label = t!("editor.back").to_string();
+        div()
+            .flex_none()
+            .mb(design::ui_px(self.cx, if compact { 0. } else { 6. }))
+            .debug_selector(|| "editor-back".into())
+            .child(if compact {
+                button.tooltip(label)
+            } else {
+                button.label(label)
+            })
+    }
+
     /// A field keeps the larger share of a narrow pane.
     fn label_width(&self) -> f32 {
         (self.width * 0.4)
@@ -99,7 +124,7 @@ impl Form<'_> {
     }
 
     /// Keep a strict 36-pixel pitch. The label can wrap once or reveal its full text on hover.
-    fn row(&mut self, id: &'static str, word: String, field: impl IntoElement) {
+    pub fn row(&mut self, id: &'static str, word: String, field: impl IntoElement) {
         let caption = div()
             .id(SharedString::from(format!("editor-label-{id}")))
             .debug_selector(|| format!("editor-label-{id}"))
@@ -406,38 +431,22 @@ pub(super) fn view(
         width,
         rows: Vec::new(),
     };
-    let back = handle.clone();
-    form.add(
-        div()
-            .flex_none()
-            .mb(design::ui_px(cx, 6.))
-            .debug_selector(|| "editor-back".into())
-            .child(
-                MoonButton::new("editor-back")
-                    .small()
-                    .ghost()
-                    .icon("icons/chevron-left.svg")
-                    .label(t!("editor.back").to_string())
-                    .disabled(editor.saving)
-                    .on_click(move |_, w, cx| {
-                        w.blur();
-                        back.update(cx, |e, cx| e.select(None, cx));
-                    }),
-            ),
-    );
-    let title = scene::title(editor, name, &[], cx);
-    form.add(
-        div()
-            .id("editor-heading")
-            .flex_none()
-            .w_full()
-            .truncate()
-            .mb(design::ui_px(cx, 12.))
-            .text_size(design::t_body_step_px(cx, 1.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .tooltip(text_tooltip(title.clone()))
-            .child(title),
-    );
+    if !kind.is_own() {
+        form.add(form.back(false));
+        let title = scene::title(editor, name, &[], cx);
+        form.add(
+            div()
+                .id("editor-heading")
+                .flex_none()
+                .w_full()
+                .truncate()
+                .mb(design::ui_px(cx, 12.))
+                .text_size(design::t_body_step_px(cx, 1.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .tooltip(text_tooltip(title.clone()))
+                .child(title),
+        );
+    }
     if let Some(leaf) = screen
         .read(cx)
         .layout
@@ -467,6 +476,7 @@ pub(super) fn view(
         BlockKind::Chart => chart::fields(&mut form),
         BlockKind::Books => books::fields(&mut form),
         BlockKind::BtcMini => tables::mini(&mut form),
+        BlockKind::Button | BlockKind::Tile => super::own_form::fields(&mut form),
         BlockKind::Detects | BlockKind::DetectsStrip => tables::detects(&mut form),
         _ => tables::fields(&mut form),
     }

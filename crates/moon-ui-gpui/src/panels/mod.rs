@@ -39,11 +39,13 @@ mod log;
 mod news;
 mod order_edit;
 mod orders;
+pub(crate) mod own_button_block;
 pub(crate) mod price_line;
 pub(crate) mod registry;
 mod report;
 mod stub;
 pub(crate) mod tab_menu;
+pub(crate) mod tile;
 
 pub(crate) use arb_edit::open_arb_edit;
 pub(crate) use auto_figure_edit::{

@@ -28,7 +28,6 @@ pub(super) fn query_totals_attempt(
     include_valuation: bool,
 ) -> rusqlite::Result<ReportTotals> {
     let mut sink = totals::TotalsSink::default();
-    let mut open_groups = Vec::new();
     // Only an empty core list has no cardinality of its own. The distinct set is unioned across
     // sources here, not summed: one core in two sources is still one core.
     let mut counted_cores = std::collections::HashSet::<i64>::new();
@@ -61,6 +60,21 @@ pub(super) fn query_totals_attempt(
             pass.collect_counted_cores(conn, &mut counted_cores)?;
         }
     }
+    let open_groups = open_groups(conn, f, sources, meta)?;
+    Ok(sink.finish(valuation_present, open_groups, counted_cores.len() as u64))
+}
+
+/// One quote ordinal, unrealized amount and position count from a physical source.
+type OpenGroup = (Option<i64>, f64, i64);
+
+/// Keep the same open-position pass for grouped and sliced closed totals.
+fn open_groups(
+    conn: &Connection,
+    f: &ReportFilter,
+    sources: &[ReadSource],
+    meta: &StrategyMeta,
+) -> rusqlite::Result<Vec<OpenGroup>> {
+    let mut open_groups = Vec::new();
     // The open pass: a plain per-quote tally, with no window, no coverage and no volume — none of
     // those mean anything for a position that has not closed. Skipped entirely for a caller that
     // asked for closed rows, which is what keeps chart history and the purge scan on one query.
@@ -86,7 +100,41 @@ pub(super) fn query_totals_attempt(
             }
         }
     }
-    Ok(sink.finish(valuation_present, open_groups, counted_cores.len() as u64))
+    Ok(open_groups)
+}
+
+/// Read a period alongside its closed-row slices from one caller-pinned snapshot.
+/// The complete period is another slice, so the money pass visits each source just once.
+/// Return open positions on the period alone, using the Report footer's independent tally.
+pub fn query_totals_and_slices(
+    conn: &Connection,
+    filter: &ReportFilter,
+    mut slices: Vec<TotalsSlice>,
+) -> ReadResult<(ReportTotals, Vec<ReportTotals>)> {
+    if slices.is_empty() {
+        return Ok((query_totals(conn, filter)?, Vec::new()));
+    }
+    let _money = super::super::pin_money_read(conn);
+    slices.push(TotalsSlice {
+        core_uids: None,
+        date_from: filter.date_from,
+        date_to: filter.date_to,
+    });
+    let closed = ReportFilter {
+        rows: RowScope::Closed,
+        ..filter.clone()
+    };
+    let mut totals = query_totals_sliced(conn, &closed, &slices)?;
+    let mut period = totals.pop().ok_or(crate::db::ReadFail::PeriodOutOfRange)?;
+    if filter.rows != RowScope::Closed {
+        let sources = read_sources_res(conn)?;
+        let meta = report_strategy_meta(conn, filter)
+            .map_err(|error| read_fail_on(conn, "reports: resolve strategy mask", error))?;
+        let groups = open_groups(conn, filter, &sources, &meta)
+            .map_err(|error| read_fail_on(conn, "reports: open positions", error))?;
+        period.open = crate::db::OpenPositions::from_groups(groups);
+    }
+    Ok((period, totals))
 }
 
 /// Everything one Report row pass needs except whether the derived cache may be joined.

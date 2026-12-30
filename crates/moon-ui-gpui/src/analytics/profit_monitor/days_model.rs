@@ -68,7 +68,7 @@ pub(super) fn period_label(month: Date, now: Timestamp, zone: &TimeZone) -> Stri
 }
 
 /// Build clipped civil-day slices using the bot's inclusive bounds, including DST-short days.
-pub(super) fn day_slices(from: i64, to: i64, zone: &TimeZone) -> Vec<(Date, TotalsSlice)> {
+pub(crate) fn day_slices(from: i64, to: i64, zone: &TimeZone) -> Vec<(Date, TotalsSlice)> {
     let mut slices = Vec::new();
     let Some(mut date) = display_time::date(from, zone) else {
         return slices;

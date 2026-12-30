@@ -10,8 +10,8 @@ use super::sections::look::{LOOK_FORMAT, LookSection};
 use super::sections::{auto_dock::AUTO_DOCK, manual_dock::MANUAL_DOCK};
 use super::{CODECS, DockEngine, SectionCodec, format_of};
 use super::{
-    MINE_AUTO, MINE_MANUAL, PRESET_FORMAT_VERSION, PresetId, PresetMode, SectionScope, Sections,
-    codec,
+    MINE_AUTO, MINE_MANUAL, PRESET_FORMAT_VERSION, PresetError, PresetId, PresetMode, SectionScope,
+    Sections, codec,
 };
 use crate::config::{paths, toml_io};
 
@@ -105,6 +105,17 @@ fn live_blocks<'de, D: serde::Deserializer<'de>>(de: D) -> Result<BlocksSection,
 }
 
 impl LiveWorkspace {
+    /// A dock dump has no settings, so even a lone live reference needs a capable journal.
+    fn wire_format(&self) -> u32 {
+        if self.blocks.uses_library() {
+            super::format::OWN_FORMAT
+        } else if self.is_empty() {
+            1
+        } else {
+            2
+        }
+    }
+
     /// Omit the entire record for untouched legacy workspaces.
     pub fn is_empty(&self) -> bool {
         self.engine.is_none() && self.blocks.is_empty() && self.pending_add.is_empty()
@@ -125,6 +136,9 @@ pub struct GroupPresets {
     pub pending_auto_add: bool,
     /// Another window deleted this group's selected Manual preset.
     pub pending_manual_apply: bool,
+    /// Recomputed from live links on load. A dropped card is not a preset switch.
+    #[serde(skip)]
+    pub prune_manual: bool,
     /// Preserve the live Manual departure for another window's delete undo, until its next choice.
     #[serde(skip)]
     pub deleted_manual: Option<(PresetId, Option<Sections>)>,
@@ -149,6 +163,7 @@ impl Default for GroupPresets {
             applied_manual: None,
             pending_auto_add: false,
             pending_manual_apply: false,
+            prune_manual: false,
             deleted_manual: None,
             personal_auto_tab: None,
             manual_basis: DockBasis::Legacy,
@@ -184,6 +199,9 @@ pub enum LoadResult {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, remote = "Self")]
 pub struct PresetState {
+    /// Definitions have a separate protected file. Snapshots share it until a commit changes it.
+    #[serde(skip)]
+    pub library: std::sync::Arc<super::library::Library>,
     /// Drafts never participate in resolving a live workspace.
     #[serde(skip_serializing_if = "Drafts::is_empty")]
     pub drafts: Drafts,
@@ -206,6 +224,9 @@ pub struct PresetState {
     pub active_auto: PresetId,
     /// A missing Auto definition needs one shared layout installation on the next Auto visit.
     pub pending_auto_apply: bool,
+    /// A shared card deletion leaves every window's controls in place.
+    #[serde(skip)]
+    pub prune_auto: bool,
     pub applied_auto: Option<u64>,
     #[serde(skip)]
     pub skip_auto_capture: bool,
@@ -276,6 +297,7 @@ impl Default for PresetState {
     fn default() -> Self {
         Self {
             format: 1,
+            library: Default::default(),
             drafts: Drafts::default(),
             live_auto: LiveWorkspace::default(),
             groups: HashMap::new(),
@@ -286,6 +308,7 @@ impl Default for PresetState {
             revision: 0,
             active_auto: MINE_AUTO.into(),
             pending_auto_apply: false,
+            prune_auto: false,
             applied_auto: None,
             skip_auto_capture: false,
             auto_memory: HashMap::new(),
@@ -315,10 +338,47 @@ impl PresetState {
         Self::load_from(&path)
     }
 
-    /// Only a document carrying editor state can opt into the journal-only format.
+    /// Validate both the declared number and every section before installing a staged journal.
     pub fn supported(&self) -> bool {
-        super::format::portable_version(self.format)
-            || (self.format == JOURNAL_FORMAT && self.drafts.has_records())
+        self.supported_with(self.drafts.has_records())
+    }
+
+    /// A predecessor in a recovery marker must obey the same rules as the profile on disk.
+    pub fn parse_journal(text: &str) -> Result<Self, PresetError> {
+        let state: Self = serde_json::from_str(text)
+            .map_err(|error| PresetError::Malformed(error.to_string()))?;
+        // The last draft can have failed independent recovery. Its enclosing object still
+        // identifies a journal, but it does not excuse a section from another reader.
+        let drafts = state.drafts.has_records()
+            || (state.format == JOURNAL_FORMAT
+                && serde_json::from_str::<serde_json::Value>(text)
+                    .is_ok_and(|v| v.get("drafts").is_some_and(serde_json::Value::is_object)));
+        if !state.supported_with(drafts) {
+            return Err(PresetError::UnsupportedFormat(state.format));
+        }
+        Ok(state)
+    }
+
+    /// Recovery may discard a corrupt draft, but never a feature this build cannot understand.
+    fn supported_with(&self, has_drafts: bool) -> bool {
+        self.format == 1
+            || ((super::format::portable_version(self.format)
+                || (self.format == JOURNAL_FORMAT && has_drafts))
+                && !self.drafts.unknown_sections
+                && self
+                    .saved_sections()
+                    .all(|(_, sections)| sections.keys().all(|key| codec(key).is_some())))
+    }
+
+    /// Version negotiation and reader admission must cover exactly the same saved workspaces.
+    fn saved_sections(&self) -> impl Iterator<Item = (&PresetId, &Sections)> {
+        self.groups
+            .values()
+            .flat_map(|group| &group.memory)
+            .chain(&self.auto_memory)
+            .chain(&self.profile_memory)
+            .chain(&self.auto_baselines)
+            .chain(self.baselines.values().flatten())
     }
 
     /// Keep a failed read or decode protected against subsequent writes.
@@ -333,15 +393,8 @@ impl PresetState {
             Ok(None) => return LoadResult::Absent,
             Err(_) => return LoadResult::Unreadable,
         };
-        match serde_json::from_str::<Self>(&text) {
-            Ok(state)
-                if state.format <= supported
-                    && (state.supported()
-                        || (state.format == JOURNAL_FORMAT
-                            && serde_json::from_str::<serde_json::Value>(&text).is_ok_and(
-                                |v| v.get("drafts").is_some_and(serde_json::Value::is_object),
-                            ))) =>
-            {
+        match Self::parse_journal(&text) {
+            Ok(state) if state.format <= supported => {
                 return LoadResult::Loaded(Box::new(state));
             }
             Ok(state) => log::warn!("unsupported presets.json format {}", state.format),
@@ -354,26 +407,20 @@ impl PresetState {
     /// An older reader repairs missing user selections. Protect the journal whenever
     /// any referenced definition, memory or live workspace needs a newer reader.
     pub(super) fn wire_format(&self) -> u32 {
-        let mut version = if self.live_auto.is_empty() { 1 } else { 2 };
+        let mut version = self.live_auto.wire_format();
         for draft in self.drafts.iter() {
-            version = version.max(draft.record.draft.history_format());
+            version = version
+                .max(JOURNAL_FORMAT)
+                .max(draft.record.draft.wire_format());
         }
         let mut referenced = HashSet::from([&self.active_auto]);
         for group in self.groups.values() {
-            if !group.live_manual.is_empty() || !group.live_auto.is_empty() {
-                version = version.max(2);
-            }
+            version = version
+                .max(group.live_manual.wire_format())
+                .max(group.live_auto.wire_format());
             referenced.insert(&group.active_manual);
         }
-        for (id, sections) in self
-            .groups
-            .values()
-            .flat_map(|g| &g.memory)
-            .chain(&self.auto_memory)
-            .chain(&self.profile_memory)
-            .chain(&self.auto_baselines)
-            .chain(self.baselines.values().flatten())
-        {
+        for (id, sections) in self.saved_sections() {
             referenced.insert(id);
             version = version.max(format_of(sections));
         }
@@ -435,6 +482,19 @@ impl PresetState {
 
     /// Resolve legacy display defaults without modifying the original migration snapshot.
     pub fn defaults(
+        &self,
+        group: &str,
+        id: &PresetId,
+        factory: impl Fn(&PresetId) -> Sections,
+    ) -> Sections {
+        let mut defaults = self.inherited(group, id, factory);
+        self.library.prune(&mut defaults);
+        defaults
+    }
+
+    /// Keep links until after a sparse override has supplied its dock. An early prune
+    /// would leave an inherited tab without the identity needed to remove it.
+    fn inherited(
         &self,
         group: &str,
         id: &PresetId,
@@ -564,8 +624,9 @@ impl PresetState {
         id: &PresetId,
         factory: impl Fn(&PresetId) -> Sections,
     ) -> Sections {
-        let mut apply = self.defaults(group, id, factory);
+        let mut apply = self.inherited(group, id, factory);
         apply.extend(self.remembered(group, id, &apply));
+        self.library.prune(&mut apply);
         apply
     }
 
@@ -617,11 +678,13 @@ impl PresetState {
         factory: impl Fn(&PresetId) -> Sections,
         adjust: impl Fn(&str, &mut serde_json::Value),
     ) -> bool {
-        let mut defaults = self.defaults(group, id, factory);
+        let mut defaults = self.inherited(group, id, factory);
+        let mut remembered = self.remembered(group, id, &defaults);
+        self.library
+            .prune_comparison(&mut defaults, &mut remembered);
         for (key, value) in &mut defaults {
             adjust(key, value);
         }
-        let remembered = self.remembered(group, id, &defaults);
         self.differs(id, &defaults, &remembered)
     }
 
@@ -634,7 +697,7 @@ impl PresetState {
         captured: Sections,
         adjust: impl Fn(&str, &mut serde_json::Value),
     ) -> bool {
-        let mut defaults = self.defaults(group, id, factory);
+        let mut defaults = self.inherited(group, id, factory);
         let mut remembered = self.remembered(group, id, &defaults);
         for (key, value) in captured {
             if codec(&key).is_none()
@@ -649,6 +712,8 @@ impl PresetState {
             remembered.insert(key, value);
         }
         resolve_book_style(&mut remembered, &defaults);
+        self.library
+            .prune_comparison(&mut defaults, &mut remembered);
         for (key, value) in defaults.iter_mut().chain(&mut remembered) {
             adjust(key, value);
         }

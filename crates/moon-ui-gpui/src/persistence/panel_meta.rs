@@ -35,6 +35,8 @@ pub(crate) fn tab_label(name: &str) -> Option<SharedString> {
         "ChartTabs" => t!("dock.tab.charts"),
         "Coins" => t!("dock.tab.coins"),
         "BtcMini" => t!("dock.tab.btc_mini"),
+        "Tile" => t!("dock.tab.tile"),
+        "Button" => t!("dock.tab.button"),
         "DetectsStrip" => t!("dock.tab.detects_strip"),
         "ExchangeBooks" => t!("dock.tab.exchange_books"),
         _ => return None,

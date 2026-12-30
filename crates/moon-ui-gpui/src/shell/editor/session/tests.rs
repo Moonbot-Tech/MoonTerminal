@@ -18,6 +18,9 @@ use crate::{
 mod charts;
 mod columns;
 mod look;
+mod own;
+mod own_base;
+mod own_live;
 mod peers;
 
 const GROUP: &str = "UNIT_01";

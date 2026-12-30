@@ -23,6 +23,7 @@ use moon_ui::{MoonDataTableState, PanelInfo, PanelView};
 
 use crate::Backend;
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::own::OwnPanel;
 use crate::panels::{
     AlertsPanel, AssetsView, BtcMiniPanel, CoinsPanel, CoreStatusView, ExchangeBooksPanel,
     LogPanel, NewsView, OrdersPanel, ReportPanel,
@@ -292,6 +293,11 @@ pub(crate) fn build_copy(
             None,
             LogPanel::set_block,
         ),
+        BlockKind::Tile | BlockKind::Button => block.mount(
+            cx.new(|cx| OwnPanel::new(backend.clone(), block.clone(), kind, cx)),
+            None,
+            OwnPanel::set_block,
+        ),
         BlockKind::BtcMini => block.mount(
             cx.new(|cx| BtcMiniPanel::for_block(backend.clone(), block.clone(), cx)),
             None,
@@ -466,6 +472,28 @@ pub(crate) const DOCK_PANELS: &[DockPanelKind] = &[
             view: cx
                 .new(|cx| BtcMiniPanel::new(b.clone(), g.to_string(), w, cx))
                 .into(),
+            widths_reset: None,
+        },
+    },
+    DockPanelKind {
+        name: "Tile",
+        home_order: None,
+        tab_counters: false,
+        tab_colour_split: false,
+        mk_docked: |b, g, _, _, cx| Rc::new(OwnPanel::first(b, g, BlockKind::Tile, cx)),
+        mk_detached: |b, g, _, cx| DetachedContent {
+            view: OwnPanel::first(b, g, BlockKind::Tile, cx).into(),
+            widths_reset: None,
+        },
+    },
+    DockPanelKind {
+        name: "Button",
+        home_order: None,
+        tab_counters: false,
+        tab_colour_split: false,
+        mk_docked: |b, g, _, _, cx| Rc::new(OwnPanel::first(b, g, BlockKind::Button, cx)),
+        mk_detached: |b, g, _, cx| DetachedContent {
+            view: OwnPanel::first(b, g, BlockKind::Button, cx).into(),
             widths_reset: None,
         },
     },

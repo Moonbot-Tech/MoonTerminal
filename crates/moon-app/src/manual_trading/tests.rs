@@ -697,7 +697,7 @@ fn nonfinite_exit_edits_cannot_poison_the_group_generation() {
 }
 
 /// Regression target: removing the absorbed-branch timestamp insert in
-/// `manual_trading::ManualEdit::panic_sell_hotkey` reanchors a press burst to its first
+/// `manual_trading::ManualEdit::panic_sell_hotkey_result` reanchors a press burst to its first
 /// command, so the 800 ms re-jab executes a disarm while the trader believes it was ignored.
 #[test]
 fn panic_hotkey_bursts_restart_the_debounce_window_after_every_press() {
@@ -727,15 +727,15 @@ fn panic_hotkey_bursts_restart_the_debounce_window_after_every_press() {
 
     let source = include_str!("panic.rs");
     let hotkey = source
-        .split("fn panic_sell_hotkey(")
+        .split("fn panic_sell_hotkey_result(")
         .nth(1)
         .and_then(|tail| tail.split("fn tick_panic_local(").next())
-        .expect("panic_sell_hotkey must remain a distinct manual-trading method");
+        .expect("panic_sell_hotkey_result must remain a distinct manual-trading method");
     let absorbed_branch = hotkey
         .split("if panic_press_absorbed(")
         .nth(1)
         .and_then(|tail| tail.split("let accepted =").next())
-        .expect("panic_sell_hotkey must retain a separate absorbed-press branch");
+        .expect("panic_sell_hotkey_result must retain a separate absorbed-press branch");
     assert!(
         absorbed_branch.contains("self.state.last_panic_press.insert(key, now);"),
         "an absorbed press must become the next debounce anchor"
@@ -754,11 +754,53 @@ fn panic_reconciliation_repaints_from_the_slow_tick() {
     let tick = source
         .split("fn tick_panic_local(")
         .nth(1)
-        .and_then(|tail| tail.split("fn cancel_all_buys_for_core(").next())
+        .and_then(|tail| tail.split("fn cancel_all_buys_for_core_report(").next())
         .expect("tick_panic_local must remain a distinct manual-trading method");
     assert!(
         tick.contains("self.state.panic_rev = self.state.panic_rev.wrapping_add(1);"),
         "settling an override must advance the revision that repaints the control"
+    );
+}
+
+/// An order snapshot can outlive its sender. A failed send must be distinguishable
+/// from an empty market, and a second Panic press must retry immediately.
+#[test]
+fn rejected_trading_commands_do_not_consume_the_panic_guard_or_count_as_sent() {
+    use super::{
+        BuyCancelReport, PanicPress,
+        state::tests::{CORE, Host, MARKET},
+    };
+    use moon_core::feed::{ConnStatus, FeedMsg};
+    let mut host = Host::new(false, false);
+    let store = host.session.store_mut();
+    store.ensure(CORE);
+    let data = store.core_mut(CORE).unwrap();
+    data.status = ConnStatus::Ready;
+    data.apply(FeedMsg::Orders(
+        vec![
+            resting_buy(1, MARKET),
+            resting_buy(2, MARKET),
+            resting_buy(3, "XBETAUSDT"),
+        ]
+        .into(),
+    ));
+    let mut edit = host.edit();
+    for _ in 0..2 {
+        assert_eq!(
+            edit.panic_sell_hotkey_result(CORE, MARKET.into()),
+            PanicPress::Refused
+        );
+    }
+    assert!(!edit.view().is_panic_armed(CORE, MARKET));
+    let failed = BuyCancelReport {
+        attempted: 2,
+        accepted: 0,
+    };
+    assert_eq!(edit.view().cancel_all_buys_for_core_report(CORE), failed);
+    assert_eq!(edit.view().cancel_all_buys_all_cores_report(), failed);
+    assert_eq!(
+        edit.view().cancel_all_buys_for_core_report(CORE + 1),
+        BuyCancelReport::default()
     );
 }
 

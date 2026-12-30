@@ -7,6 +7,8 @@ use moon_core::config::{
     presets::{LoadResult, PresetMode, Sections, user},
 };
 
+mod library;
+mod own_stage;
 mod rollback;
 
 /// Simulate the last gesture sharing a turn with Done, before the queued draft has reached disk.

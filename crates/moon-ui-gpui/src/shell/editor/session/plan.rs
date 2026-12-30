@@ -7,7 +7,7 @@ use gpui::{Context, Window};
 use moon_core::config::{
     ChartBucket, WorkspaceMode,
     presets::{
-        Preset, PresetId, PresetMode, PresetName, PresetState, PresetTopology, Sections,
+        Preset, PresetId, PresetMode, PresetName, PresetState, PresetTopology, Sections, codec,
         drafts::KeptDraft,
         edit::Changes,
         parse_local_preset,
@@ -399,6 +399,10 @@ impl Plan {
             capture::valid(&journal, &item),
             "definition changed during edit"
         );
+        if item.record.draft.library_changed() {
+            journal.library = item.record.draft.library(&base.library)?.into();
+            journal.refresh_removed_blocks();
+        }
         let leaving = journal.active(&group, mode);
         let mut effect = Effect::Apply;
         let own = matches!(original.name, PresetName::Text(_));
@@ -464,7 +468,7 @@ impl Plan {
                     expected = Some(item.record.definition_hash.clone());
                     if let Some(old) = journal.users.iter().find(|p| p.id == id) {
                         for (key, value) in &old.sections {
-                            if !changes.removed.contains(key) {
+                            if codec(key).is_some() && !changes.removed.contains(key) {
                                 merged.entry(key.clone()).or_insert_with(|| value.clone());
                             }
                         }
@@ -559,6 +563,9 @@ impl Plan {
                 }
             }
             pending(&mut journal, &group, mode);
+        }
+        if effect == Effect::Apply {
+            journal.discard_unplaced_buttons();
         }
         if mode == PresetMode::Manual
             && matches!(effect, Effect::Apply | Effect::Navigate)

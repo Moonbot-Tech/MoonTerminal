@@ -500,7 +500,7 @@ fn run(test: &str, check: fn(&mut Terminal)) {
 }
 
 /// Drive the real sibling window and deliver all queued workspace updates.
-fn peer<R>(
+pub(super) fn peer<R>(
     t: &mut Terminal,
     f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R,
 ) -> R {

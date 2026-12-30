@@ -2,7 +2,7 @@
 
 use gpui::{Context, Window};
 use moon_core::config::presets::{
-    Preset, PresetId, PresetMode, PresetName,
+    Preset, PresetError, PresetId, PresetMode, PresetName, Refusal,
     user::{self, NameCheck},
 };
 
@@ -130,6 +130,15 @@ pub(super) fn start(
         None
     };
     let Some((item, changes)) = editor.update(cx, |e, c| {
+        // A peer may have published between the last notification and this click.
+        if e.record
+            .draft
+            .refresh_library(&e.backend.read(c).presets.library)
+            .is_err()
+        {
+            refuse(e, Issue::Refused(Refusal::Invalid), c);
+            return None;
+        }
         let save = match e.record.draft.save(e.area) {
             Ok(save) => save,
             Err(reason) => {
@@ -155,7 +164,11 @@ pub(super) fn start(
         Ok(plan) => submit(shell, plan, window, cx),
         Err(error) => {
             log::warn!("could not prepare preset edit: {error:#}");
-            editor.update(cx, |e, c| refuse(e, Issue::Write, c));
+            let issue = match error.downcast_ref::<PresetError>() {
+                Some(PresetError::Library(reason)) => Issue::Refused(Refusal::Library(*reason)),
+                _ => Issue::Write,
+            };
+            editor.update(cx, |e, c| refuse(e, issue, c));
         }
     }
 }
@@ -227,6 +240,7 @@ fn submit(shell: &mut Shell, mut plan: Plan, window: &mut Window, cx: &mut Conte
                                 return;
                             }
                             apply(s, &mut plan, window, c);
+                            super::catalogue::offer(s, &plan.commit, c);
                         })
                         .is_ok()
                 })
@@ -234,6 +248,7 @@ fn submit(shell: &mut Shell, mut plan: Plan, window: &mut Window, cx: &mut Conte
             if !delivered && success {
                 backend.update(app, |b, c| {
                     b.presets = plan.publish(b);
+                    crate::panels::instance::own::slots::republish(b, c);
                     if matches!(plan.effect, Effect::Apply | Effect::Navigate) {
                         plan.take_install().postpone(b);
                     }
@@ -260,6 +275,8 @@ fn apply(shell: &mut Shell, plan: &mut Plan, window: &mut Window, cx: &mut Conte
     let mut state = shell.backend.update(cx, |b, c| {
         let state = plan.publish(b);
         b.presets.users.clone_from(&state.users);
+        b.presets.library.clone_from(&state.library);
+        b.presets.refresh_removed_blocks();
         b.presets.user_formats.clone_from(&state.user_formats);
         b.presets.drafts.clone_from(&state.drafts);
         b.presets.invalidate_rows();
@@ -267,6 +284,9 @@ fn apply(shell: &mut Shell, plan: &mut Plan, window: &mut Window, cx: &mut Conte
         state
     });
     if plan.effect == Effect::Close {
+        shell
+            .backend
+            .update(cx, crate::panels::instance::own::slots::republish);
         close(shell, window, cx);
         return;
     }
@@ -297,6 +317,7 @@ fn apply(shell: &mut Shell, plan: &mut Plan, window: &mut Window, cx: &mut Conte
         // A guard arrived after staging. Reconciliation applies the already durable choice.
         shell.backend.update(cx, |b, c| {
             b.presets = state;
+            crate::panels::instance::own::slots::republish(b, c);
             if matches!(plan.effect, Effect::Apply | Effect::Navigate) {
                 peers.postpone(b);
             }
@@ -327,6 +348,11 @@ fn apply(shell: &mut Shell, plan: &mut Plan, window: &mut Window, cx: &mut Conte
     }
     ctx.apply_auto_groups(&mut state, id, others);
     ctx.publish(state);
+    if plan.commit.base.library != plan.commit.journal.library {
+        shell
+            .backend
+            .update(cx, crate::panels::instance::own::slots::republish);
+    }
     if plan.effect == Effect::Navigate && mode == PresetMode::Auto {
         // The shared AUTO topology is intentionally untouched. Activate local strips only.
         let shown = shell

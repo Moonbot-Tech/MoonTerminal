@@ -351,8 +351,10 @@ fn preset_look_size_click_wheel_and_inline_use_the_painted_slot() {
                         b,
                         c,
                         GROUP,
-                        None,
-                        Some(1)
+                        crate::shell::own_button::Origin::Key(hotkeys::KeyAim {
+                            target: None,
+                            active_core: Some(1),
+                        })
                     ));
                 });
                 assert_eq!(read(t).1, slot);

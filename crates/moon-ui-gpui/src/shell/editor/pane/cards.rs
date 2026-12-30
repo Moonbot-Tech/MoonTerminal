@@ -15,7 +15,23 @@ fn group(kind: Kind) -> usize {
         Kind::Orders | Kind::Assets | Kind::Figures => 1,
         Kind::Report | Kind::CoreStatus | Kind::Log => 2,
         Kind::Coins | Kind::Detects | Kind::DetectsStrip | Kind::News => 3,
+        Kind::Tile | Kind::Button => 4,
     }
+}
+
+/// Exactly the same grid is used for built-in and custom cards.
+pub(super) fn columns(width: f32, cx: &App) -> (usize, f32, f32) {
+    let columns = if width >= design::ui_value(cx, 400.) {
+        3
+    } else {
+        2
+    };
+    let gap = design::ui_value(cx, 8.);
+    (
+        columns,
+        (width - gap * (columns - 1) as f32) / columns as f32,
+        gap,
+    )
 }
 
 /// A single result spans the row. At the minimum width two ordinary cards still fit.
@@ -50,10 +66,18 @@ pub(super) fn library(screen: &Entity<Screen>, width: f32, p: MoonPalette, cx: &
         t!("editor.trading"),
         t!("editor.tables"),
         t!("editor.market"),
+        t!("editor.own"),
     ]
     .into_iter()
     .enumerate()
     {
+        if index == group(Kind::Button) {
+            if let Some(own) = super::own_cards::section(screen, &title, &query, width, p, cx) {
+                any = true;
+                list = list.child(own);
+            }
+            continue;
+        }
         let mut cards = Kind::ALL
             .iter()
             .copied()
@@ -78,13 +102,7 @@ pub(super) fn library(screen: &Entity<Screen>, width: f32, p: MoonPalette, cx: &
             continue;
         }
         any = true;
-        let columns = if width >= design::ui_value(cx, 400.) {
-            3
-        } else {
-            2
-        };
-        let gap = design::ui_value(cx, 8.);
-        let card_width = (width - gap * (columns - 1) as f32) / columns as f32;
+        let (columns, card_width, gap) = columns(width, cx);
         let mut section = v_flex()
             .gap(design::ui_px(cx, 8.))
             .mb(design::ui_px(cx, 16.))
@@ -384,6 +402,7 @@ fn draw(kind: Kind, rect: Bounds<Pixels>, p: MoonPalette, window: &mut Window) {
                 }
             }
         }
+        Kind::Tile | Kind::Button => {}
         Kind::Report | Kind::Orders | Kind::Coins => {
             bar(0., 0., 130., 10., p.head_row, 1.);
             for (i, y) in [16., 26., 36.].into_iter().enumerate() {

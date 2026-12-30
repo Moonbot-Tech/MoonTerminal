@@ -1,4 +1,4 @@
-//! Where the last 24 hours took a market's price, and by what way.
+//! Where the last 24 hours or a shorter retained window took a market's price.
 //!
 //! The Screener's `24h Delta` is an unsigned range: how far the price travelled, not which way, nor
 //! whether it came back. [`DayMove`] says both, from the core's own 5-minute ring that the Screener's
@@ -53,6 +53,10 @@ const SPLIT_RATIO: f64 = 1.8;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct DayScan {
     from_ms: i64,
+    /// Keep the Screener's allowance for quiet days out of the much shorter hourly windows.
+    reach_slack_ms: i64,
+    /// Only a short window can borrow the last bar immediately before a gap.
+    previous: Option<(f64, f64)>,
     /// The first bar's price, once there is one that reaches back far enough.
     start: Option<f64>,
     /// The first bar opened too late: what is known is less than a day.
@@ -64,9 +68,12 @@ pub(super) struct DayScan {
 }
 
 impl DayScan {
+    /// Keep the Screener's original day, including the first-bar tolerance on quiet markets.
     pub(super) fn new(now_ms: i64) -> Self {
         Self {
             from_ms: now_ms - DAY_MS,
+            reach_slack_ms: REACH_SLACK_MS,
+            previous: None,
             start: None,
             short: false,
             high: f64::MIN,
@@ -75,13 +82,43 @@ impl DayScan {
         }
     }
 
+    /// Include the bar spanning the start of an hourly window and one preceding bar.
+    pub(super) fn for_window(
+        now_ms: i64,
+        window: crate::config::LabelWindow,
+    ) -> Option<(Self, usize)> {
+        use crate::config::LabelWindow::{H1, H3, H24};
+        match window {
+            H24 => Some((Self::new(now_ms), DAY_BARS)),
+            H1 | H3 => Some((
+                Self {
+                    from_ms: now_ms - window.millis(),
+                    reach_slack_ms: 0,
+                    ..Self::new(now_ms)
+                },
+                (window.millis() / BAR_MS) as usize + 2,
+            )),
+            _ => None,
+        }
+    }
+
     /// Take the next bar of the ring, which is stamped with the END of its five minutes.
     pub(super) fn bar(&mut self, closed_ms: i64, low: f64, high: f64) {
-        if closed_ms <= self.from_ms || !(low > 0.0 && high >= low && high.is_finite()) {
+        if !(low > 0.0 && high >= low && high.is_finite()) {
             return;
         }
-        if self.start.is_none() {
-            self.short = closed_ms - BAR_MS > self.from_ms + REACH_SLACK_MS;
+        if closed_ms <= self.from_ms {
+            if self.reach_slack_ms == 0 && closed_ms >= self.from_ms - BAR_MS {
+                self.previous = Some((low, high));
+            }
+            return;
+        }
+        if self.start.is_none() && closed_ms - BAR_MS > self.from_ms + self.reach_slack_ms {
+            if let Some((low, high)) = self.previous.take() {
+                self.take(low, high);
+            } else {
+                self.short = true;
+            }
         }
         self.take(low, high);
     }

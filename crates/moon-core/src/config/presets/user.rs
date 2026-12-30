@@ -1,6 +1,7 @@
 //! File-backed user definitions. No external identifier ever becomes a relative path.
 
 use super::drafts::KeptDraft;
+use super::library::{Library, Transfer};
 use super::{
     MAX_PRESET_BYTES, Preset, PresetError, PresetId, PresetMode, PresetName, PresetState, Sections,
     mode_default, parse_preset, to_export_json, to_json,
@@ -33,8 +34,11 @@ pub fn read(path: &Path) -> Result<Preset, PresetError> {
 
 /// Return the affected instance names separately so the transfer flags expire at import.
 pub fn read_import(path: &Path) -> Result<(Preset, Vec<String>), PresetError> {
-    let (mut preset, _, widened) = read_local(path)?;
+    let (mut preset, _, mut widened) = read_local(path)?;
     super::format::sanitize_blocks(&mut preset);
+    if Library::has_links(&preset) {
+        Library::check_import(&mut preset, &mut widened)?;
+    }
     Ok((preset, widened))
 }
 
@@ -64,13 +68,18 @@ pub fn file(root: &Path, id: &PresetId) -> Result<PathBuf, PresetError> {
     Ok(paths::user_preset_file(root, uuid))
 }
 
-/// Generate a random version-four UUID without requiring another feature or dependency.
+/// Qualify a fresh UUID as a user preset.
 fn new_id() -> Result<PresetId, PresetError> {
+    new_uuid().map(PresetId::user)
+}
+
+/// Issue version-four identities for local presets and library entries alike.
+pub(super) fn new_uuid() -> Result<uuid::Uuid, PresetError> {
     let mut bytes = [0; 16];
     getrandom::getrandom(&mut bytes).map_err(invalid)?;
     bytes[6] = (bytes[6] & 15) | 64;
     bytes[8] = (bytes[8] & 63) | 128;
-    Ok(PresetId::user(uuid::Uuid::from_bytes(bytes)))
+    Ok(uuid::Uuid::from_bytes(bytes))
 }
 
 /// Capture a new definition independently of the source's reserved ID and translated label.
@@ -90,6 +99,19 @@ pub fn export(path: &Path, preset: &Preset) -> Result<(), PresetError> {
     let text = to_export_json(preset);
     parse_preset(&text)?;
     toml_io::write_atomic(path, text.as_bytes(), "preset export").map_err(invalid)
+}
+
+/// Export the library snapshot from the same click as the captured workspace.
+pub fn export_with_library(
+    path: &Path,
+    preset: &Preset,
+    library: &Library,
+) -> Result<Transfer, PresetError> {
+    let (portable, facts) = library.for_export(preset)?;
+    let text = to_json(&portable);
+    parse_preset(&text)?;
+    toml_io::write_atomic(path, text.as_bytes(), "preset export").map_err(invalid)?;
+    Ok(facts)
 }
 
 /// Durable deletion undo also retains any edits made before leaving the deleted selection.
@@ -200,6 +222,25 @@ impl PresetState {
         repaired
     }
 
+    /// Prepare a multi-file import on the private journal passed to the serial writer.
+    /// Foreign preset and library identities never select records on this machine.
+    pub fn prepare_import(
+        &mut self,
+        mut preset: Preset,
+        reserved: &[String],
+    ) -> Result<(Preset, Transfer), PresetError> {
+        super::format::sanitize_blocks(&mut preset);
+        self.resolve_name(&mut preset, reserved)?;
+        preset.id = new_id()?;
+        let (library, facts) = self.library.import_links(&mut preset)?;
+        let (local, _, _) = super::format::parse_user_file(&to_json(&preset))?;
+        self.library = library.into();
+        self.imported.insert(local.id.clone());
+        self.users.push(local.clone());
+        self.invalidate_rows();
+        Ok((local, facts))
+    }
+
     /// Disambiguate names in the destination mode, including localized shipped names.
     pub fn add_user(
         &mut self,
@@ -209,6 +250,9 @@ impl PresetState {
         imported: bool,
     ) -> Result<PresetId, PresetError> {
         if imported {
+            if Library::has_links(&preset) {
+                return Err(invalid("library imports require a staged save"));
+            }
             super::format::sanitize_blocks(&mut preset);
         }
         if let std::borrow::Cow::Owned(compact) = super::format::without_implicit(&preset) {

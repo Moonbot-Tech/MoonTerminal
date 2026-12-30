@@ -5,7 +5,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{MINE_MANUAL, Preset, PresetId, PresetMode, edit::DraftRecord, to_json};
@@ -66,13 +67,14 @@ impl Clone for KeptDraft {
 }
 
 impl KeptDraft {
-    /// Start an independent history with an empty reset comparison.
+    /// Open a journal-compatible history while keeping the original file's identity hash.
     pub fn new(
         group: Option<String>,
         previous: Option<PresetId>,
         name: String,
-        record: DraftRecord,
+        mut record: DraftRecord,
     ) -> Self {
+        record.draft.prepare_for_journal();
         Self {
             group,
             previous,
@@ -138,9 +140,8 @@ impl PartialEq for KeptDraft {
 }
 
 /// Strip only section addresses before an obsolete cross-mode key can invalidate a whole history.
-pub(super) fn discard_legacy_looks(records: &mut [serde_json::Value]) {
+pub(super) fn discard_legacy_looks(records: &mut [Value]) {
     use super::sections::look::LookSection;
-    use serde_json::Value;
     let clean = |value: &mut Value| {
         if let Some(fields) = value.as_object_mut() {
             fields.retain(|key, _| !LookSection::is_key(key));
@@ -170,26 +171,70 @@ pub(super) fn discard_legacy_looks(records: &mut [serde_json::Value]) {
     }
 }
 
-/// One broken history must not discard the user's other unfinished windows.
-fn read_records<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<KeptDraft>, D::Error> {
-    let raw = serde_json::Value::deserialize(de)?;
-    let mut keys = HashSet::new();
-    let mut records = Vec::new();
-    for value in raw.as_array().into_iter().flatten().rev() {
-        if let Ok(item) = KeptDraft::deserialize(value) {
-            let preset = item.preset();
-            let owner = item.group.clone().filter(|_| preset.id.0 == MINE_MANUAL);
-            if (preset.mode == PresetMode::Manual) == item.group.is_some()
-                && keys.insert((preset.id.clone(), preset.mode, owner))
-            {
-                records.push(item);
-                continue;
+/// Inspect the wire keys before per-record repair can discard an unfamiliar history.
+/// Only section maps and removal lists carry keys. Other objects hold arbitrary user data.
+fn unknown_history_section(item: &Value) -> bool {
+    let Some(history) = item.pointer("/record/draft") else {
+        return false;
+    };
+    let unknown = |map: &Value| {
+        map.as_object()
+            .is_some_and(|sections| sections.keys().any(|key| super::codec(key).is_none()))
+    };
+    ["/start/sections", "/current/sections"]
+        .into_iter()
+        .filter_map(|path| history.pointer(path))
+        .any(unknown)
+        || ["undo", "redo"]
+            .into_iter()
+            .filter_map(|key| history.get(key).and_then(Value::as_array))
+            .flatten()
+            .any(|delta| {
+                delta.get("put").is_some_and(unknown)
+                    || delta
+                        .get("remove")
+                        .and_then(Value::as_array)
+                        .is_some_and(|keys| {
+                            keys.iter()
+                                .filter_map(Value::as_str)
+                                .any(|key| super::codec(key).is_none())
+                        })
+            })
+}
+
+/// Retain a capability failure independently of malformed and duplicate draft records.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct StoredDrafts {
+    records: Value,
+    widened: HashSet<PresetId>,
+}
+
+impl From<StoredDrafts> for Drafts {
+    /// One broken history must not discard the user's other unfinished windows.
+    fn from(raw: StoredDrafts) -> Self {
+        let mut keys = HashSet::new();
+        let mut drafts = Self {
+            widened: raw.widened,
+            ..Self::default()
+        };
+        for value in raw.records.as_array().into_iter().flatten().rev() {
+            drafts.unknown_sections |= unknown_history_section(value);
+            if let Ok(item) = KeptDraft::deserialize(value) {
+                let preset = item.preset();
+                let owner = item.group.clone().filter(|_| preset.id.0 == MINE_MANUAL);
+                if (preset.mode == PresetMode::Manual) == item.group.is_some()
+                    && keys.insert((preset.id.clone(), preset.mode, owner))
+                {
+                    drafts.records.push(item);
+                    continue;
+                }
             }
+            log::warn!("ignoring invalid or duplicate preset draft");
         }
-        log::warn!("ignoring invalid or duplicate preset draft");
+        drafts.records.reverse();
+        drafts
     }
-    records.reverse();
-    Ok(records)
 }
 
 /// A frame can reuse both a match and an empty result. The public window registrations
@@ -203,14 +248,16 @@ struct ResumeCache {
 
 /// The last changed draft is offered first. Sanitization provenance survives a restart and undo.
 #[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "StoredDrafts")]
 pub struct Drafts {
     /// Live owners are window registrations only. A restart makes every draft resumable.
     #[serde(skip)]
     pub open: HashMap<String, (PresetId, PresetMode)>,
     #[serde(skip)]
     resume: Mutex<ResumeCache>,
-    #[serde(deserialize_with = "read_records")]
+    /// The enclosing version decides whether legacy opaque keys are allowed.
+    #[serde(skip)]
+    pub(super) unknown_sections: bool,
     records: Vec<KeptDraft>,
     #[serde(skip_serializing_if = "HashSet::is_empty")]
     pub widened: HashSet<PresetId>,
@@ -221,6 +268,7 @@ impl Clone for Drafts {
     fn clone(&self) -> Self {
         Self {
             open: self.open.clone(),
+            unknown_sections: self.unknown_sections,
             records: self.records.clone(),
             widened: self.widened.clone(),
             resume: Default::default(),

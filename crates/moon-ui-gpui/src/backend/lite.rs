@@ -17,11 +17,12 @@
 //! restoring the one Lite displaced.
 
 use moon_core::config::lite::{self, bound_trade_selection};
-use moon_core::config::{GroupConfig, GroupTradeSettings, LiteCfg, WindowLayout};
+use moon_core::config::{GroupConfig, GroupTradeSettings, KeySlot, LiteCfg, WindowLayout};
 
 use crate::Backend;
 use crate::chrome::lite::{LiteControl, stored_hides};
 use crate::hotkeys::HotkeyAction;
+use crate::shell::own_button::VisibleSlots;
 
 impl Backend {
     /// Resolve this group's stored section or the legacy terminal-wide choice.
@@ -85,12 +86,13 @@ impl Backend {
         crate::chrome::lite::publish_change(cx);
     }
 
-    /// Limit both live and preview selections according to each core's owner.
+    /// Limit both live and Settings selections according to each owner's visible slots.
     pub(crate) fn bound_lite_selection(&mut self) -> bool {
         let mut changed = false;
         for config in std::iter::once(&mut self.config).chain(self.preview.as_mut()) {
             changed |= bound_selections(
                 &self.layout,
+                &self.own_button_slots,
                 &mut config.groups,
                 config.servers.iter_mut().filter_map(|server| {
                     server
@@ -109,9 +111,11 @@ impl Backend {
     }
 }
 
-/// A different group's shortcut policy has no bearing on the slots available here.
+/// Wait for the owner's first publication in this mode, then extend each built-in
+/// range only for the exact selection the owner can still see.
 fn bound_selections<'a>(
     layout: &WindowLayout,
+    own: &VisibleSlots,
     groups: &'a mut [GroupConfig],
     servers: impl Iterator<Item = (&'a str, &'a mut GroupTradeSettings)>,
 ) -> bool {
@@ -122,8 +126,19 @@ fn bound_selections<'a>(
         .chain(servers)
     {
         if layout.lite_silences(group)
-            && let Some((sizes, sells)) = lite::lite_limits(layout.lite_for(group))
+            && let Some((mut sizes, mut sells)) = lite::lite_limits(layout.lite_for(group))
+            && let Some(slots) =
+                own.for_group(group, super::workspace_scope::group_mode(layout, group))
         {
+            if slots.contains(&KeySlot::OrderSize(trade.order_size_sel)) {
+                sizes = sizes.max(trade.order_size_sel + 1);
+            }
+            if let Some(slot) = trade.exit.fixed_sell_slot
+                && slot > 0
+                && slots.contains(&KeySlot::SellPreset(slot - 1))
+            {
+                sells = sells.max(slot);
+            }
             changed |= bound_trade_selection(trade, sizes, sells);
         }
     }

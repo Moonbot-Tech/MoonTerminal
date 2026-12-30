@@ -39,7 +39,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, App, Entity};
+use gpui::{App, Entity};
 use moon_ui::MoonWindowExt as _;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 
@@ -100,7 +100,7 @@ pub(super) fn wait_step(drawn: bool, ticks_left: u32) -> WaitStep {
 ///     backend: Application backend, re-consulted before the capture to confirm the chart still
 ///         belongs to this window.
 ///     panel: The chart being photographed.
-///     window: Handle of the OS window the keystroke arrived at.
+///     subject: The original owner and chart selection.
 ///     native: That window's native handle, read by the caller while it still held the `&mut
 ///         Window`.
 ///     gpui_window: The live window, used to schedule the first frame callback.
@@ -108,7 +108,7 @@ pub(super) fn wait_step(drawn: bool, ticks_left: u32) -> WaitStep {
 pub(super) fn begin(
     backend: Entity<Backend>,
     panel: Entity<ChartPanel>,
-    window: AnyWindowHandle,
+    subject: super::Subject,
     native: isize,
     gpui_window: &mut gpui::Window,
     cx: &mut App,
@@ -122,7 +122,7 @@ pub(super) fn begin(
     schedule(
         backend,
         panel,
-        window,
+        subject,
         native,
         generation,
         WAIT_TICKS,
@@ -135,7 +135,7 @@ pub(super) fn begin(
 /// Args:
 ///     backend: Application backend rechecked before the eventual capture.
 ///     panel: Chart whose caption substitution this chain owns.
-///     window: OS window whose chart slot will be captured.
+///     subject: The original owner and chart selection.
 ///     native: Native handle for that window.
 ///     generation: Caption arming generation this chain owns.
 ///     ticks_left: Frame callbacks remaining before the chain refuses the capture.
@@ -144,7 +144,7 @@ pub(super) fn begin(
 fn schedule(
     backend: Entity<Backend>,
     panel: Entity<ChartPanel>,
-    window: AnyWindowHandle,
+    subject: super::Subject,
     native: isize,
     generation: u64,
     ticks_left: u32,
@@ -154,7 +154,7 @@ fn schedule(
         hop(
             backend,
             panel,
-            window,
+            subject,
             native,
             generation,
             ticks_left,
@@ -173,7 +173,7 @@ fn schedule(
 /// Args:
 ///     backend: Application backend rechecked before the eventual capture.
 ///     panel: Chart whose caption substitution this chain owns.
-///     window: OS window whose chart slot will be captured.
+///     subject: The original owner and chart selection.
 ///     native: Native handle for that window.
 ///     generation: Caption arming generation this chain owns.
 ///     ticks_left: Frame callbacks remaining before the chain refuses the capture.
@@ -183,7 +183,7 @@ fn schedule(
 fn hop(
     backend: Entity<Backend>,
     panel: Entity<ChartPanel>,
-    window: AnyWindowHandle,
+    subject: super::Subject,
     native: isize,
     generation: u64,
     ticks_left: u32,
@@ -201,7 +201,7 @@ fn hop(
         WaitStep::Wait => schedule(
             backend,
             panel,
-            window,
+            subject,
             native,
             generation,
             ticks_left - 1,
@@ -214,7 +214,7 @@ fn hop(
             finish(&panel, ShotOutcome::Failed, gpui_window, cx);
         }
         WaitStep::Capture => {
-            let outcome = capture(&backend, &panel, window, native, cx);
+            let outcome = capture(&backend, &panel, &subject, native, cx);
             finish(&panel, outcome, gpui_window, cx);
         }
     }
@@ -226,10 +226,10 @@ fn hop(
 /// all three outcomes.
 ///
 /// Args:
-///     backend: Application backend used to confirm that `window` still owns `panel`.
+///     backend: Application backend used to confirm that the window still owns `panel`.
 ///     panel: Chart being captured.
-///     window: OS window whose client area is captured.
-///     native: Native handle for `window`.
+///     subject: Selection to recheck after the caption wait.
+///     native: Native handle for the owner window.
 ///     cx: Application context used to read chart state.
 ///
 /// Returns:
@@ -237,7 +237,7 @@ fn hop(
 fn capture(
     backend: &Entity<Backend>,
     panel: &Entity<ChartPanel>,
-    window: AnyWindowHandle,
+    subject: &super::Subject,
     native: isize,
     cx: &mut App,
 ) -> ShotOutcome {
@@ -258,7 +258,7 @@ fn capture(
     // (`chart_tabs/windows.rs`), and `Backend::last_chart` is keyed by window. If the chart this
     // shot armed is no longer the one THIS window owns, its geometry now describes a different
     // window's client area and applying it to our HWND would copy whatever happens to sit there.
-    let still_ours = super::resolve(backend, window, cx)
+    let still_ours = super::resolve(backend, subject, cx)
         .is_some_and(|current| current.entity_id() == panel.entity_id());
     if !still_ours {
         log::info!("chart shot: the chart moved to another window mid-shot");
