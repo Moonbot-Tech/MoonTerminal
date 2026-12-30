@@ -223,9 +223,16 @@ type Rows = BTreeMap<BarId, Vec<Item>>;
 const STRIPS: [BarId; 4] = [BarId::Header, BarId::Trading, BarId::Chart, BarId::Detects];
 
 /// An explicit row can be empty, but an absent section always means inheritance.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Rows")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct BarsSection(pub(in crate::config::presets) Rows);
+
+impl<'de> Deserialize<'de> for BarsSection {
+    /// Read the map directly because the settings contract resolves conversion targets as structs.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let rows = Rows::deserialize(deserializer)?;
+        Self::try_from(rows).map_err(serde::de::Error::custom)
+    }
+}
 
 impl TryFrom<Rows> for BarsSection {
     type Error = Refusal;
