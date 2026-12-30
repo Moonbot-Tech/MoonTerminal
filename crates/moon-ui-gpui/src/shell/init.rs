@@ -23,6 +23,9 @@ use crate::shell::core_settings_popup;
 use crate::{Backend, controls};
 use rust_i18n::t;
 
+#[cfg(test)]
+mod tests;
+
 impl Shell {
     /// Construct a group window shell, restore or create its dock, and wire its long-lived inputs.
     ///
@@ -582,6 +585,27 @@ impl Shell {
             cx.notify();
         })
         .detach();
+
+        // The fields outlive their cells. Release the submitting field before the next
+        // keystroke, even when the frame that unmounts it has not been painted yet.
+        for field in [&size_input, &sell_input] {
+            cx.subscribe_in(
+                field,
+                window,
+                |this, input, event: &MoonInputEvent, window, cx| {
+                    if matches!(event, MoonInputEvent::PressEnter { .. })
+                        && !crate::shell::editor::gate::is_edited(
+                            this.backend.read(cx),
+                            this.window_handle,
+                        )
+                    {
+                        crate::hotkeys::release_field_focus(input, window, cx);
+                        crate::hotkeys::restore_root_focus(&this.focus, window, cx);
+                    }
+                },
+            )
+            .detach();
+        }
 
         // Trading-metric popups pair a slider for quick selection with an input for exact values.
         // Bounds come from `controls`; TP has normal and extended sliders selected by `x_tmode`.
