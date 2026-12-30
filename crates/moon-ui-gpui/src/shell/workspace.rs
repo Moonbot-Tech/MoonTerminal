@@ -581,6 +581,7 @@ impl Shell {
         &mut self,
         chrome_width: f32,
         p: MoonPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let extent = self.dock_extent.clone();
@@ -651,10 +652,18 @@ impl Shell {
                             ..design::ui_px(cx, max_rail_width),
                     )
                     .flex_none()
-                    .child(self.workspace_rail(density, p, cx)),
+                    .child(self.workspace_rail(density, p, window, cx)),
             )
             .child(moon_resizable_panel().child(measured_host))
             .into_any_element()
+    }
+
+    /// Keep the list's scroll state and its summary tooltip scoped to the same group.
+    fn rail_ids(&self) -> (String, SharedString) {
+        (
+            format!("workspace-rail-{}", self.group),
+            SharedString::from(format!("workspace-summary-{}", self.group)),
+        )
     }
 
     /// Render the application-wide virtualized core rail for one Auto group window.
@@ -675,6 +684,7 @@ impl Shell {
         &self,
         density: WorkspaceRailDensity,
         p: MoonPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let backend = self.backend.read(cx);
@@ -816,228 +826,243 @@ impl Shell {
                     summary: roster.summary,
                 }
             });
-        let items = roster.items.clone();
-        let run = RailRun {
-            slots: prefs.slots(density),
-            exchange_controls: prefs.exchange_controls,
-        };
-        let item_count = items.len();
-        let row_height = design::ui_value(cx, 30.0);
-        let backend = self.backend.clone();
-        let current_group = self.group.clone();
-        let rail = MoonVirtualList::new(
-            format!("workspace-rail-{}", self.group),
-            item_count,
-            row_height,
-            move |index, _, app| {
-                items
-                    .get(index)
-                    .cloned()
-                    .map(|item| {
-                        render_rail_item(
-                            item,
-                            density,
-                            run,
-                            p,
-                            backend.clone(),
-                            current_group.clone(),
-                            app,
-                        )
-                    })
-                    .unwrap_or_else(|| div().into_any_element())
-            },
-        )
-        .surface(false)
-        .background_policy(MoonBackgroundPolicy::NoFill)
-        .border(false)
-        .radius(0.0)
-        .scrollbar_visibility(MoonScrollbarVisibility::Hover);
+        // Run controls follow their own revisions, independent of the roster.
+        // A pending command also has a wall-clock expiry between notifications.
+        let key = (!self.rail_settings_open && backend.run_pending.is_empty()).then(|| {
+            let cores = backend.config.servers.iter().map(|server| server.id);
+            let revision = crate::controls::core_run::run_scope_rev(&self.backend, cores, cx);
+            (
+                super::regions::Snapshot(roster.clone()),
+                revision,
+                density,
+                prefs,
+            )
+        });
+        // Keep the entire virtual rail lazy, including its summary and settings.
+        let build = move |shell: &mut Self, cx: &mut Context<Self>| {
+            let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
+            let items = roster.items.clone();
+            let run = RailRun {
+                slots: prefs.slots(density),
+                exchange_controls: prefs.exchange_controls,
+            };
+            let item_count = items.len();
+            let row_height = design::ui_value(cx, 30.0);
+            let backend = shell.backend.clone();
+            let current_group = shell.group.clone();
+            let (rail_id, summary_id) = shell.rail_ids();
+            let rail =
+                MoonVirtualList::new(rail_id, item_count, row_height, move |index, _, app| {
+                    items
+                        .get(index)
+                        .cloned()
+                        .map(|item| {
+                            render_rail_item(
+                                item,
+                                density,
+                                run,
+                                p,
+                                backend.clone(),
+                                current_group.clone(),
+                                app,
+                            )
+                        })
+                        .unwrap_or_else(|| div().into_any_element())
+                })
+                .surface(false)
+                .background_policy(MoonBackgroundPolicy::NoFill)
+                .border(false)
+                .radius(0.0)
+                .scrollbar_visibility(MoonScrollbarVisibility::Hover);
 
-        let mut summary = t!(
-            "workspace.summary",
-            configured = roster.summary.configured,
-            ready = roster.summary.ready,
-            problem = roster.summary.problem
-        )
-        .to_string();
-        // The rail's own scope marker: its viewing preset is always Auto, since it only ever
-        // renders inside an Auto window (frozen contract §5, the H3 rule's concrete instance).
-        let marker = crate::workspace::scope_marker::ScopeMarker::new(
-            Some(WorkspaceMode::AutoTrading),
-            roster.summary.configured,
-            roster.summary.configured_total,
-        );
-        let marker_facts = marker.facts();
-        for fact in &marker_facts {
-            summary.push(' ');
-            summary.push_str(fact);
-        }
-        let has_problem = roster.summary.problem > 0;
-        let problem_color = if has_problem {
-            design::danger_color(p)
-        } else {
-            p.text_muted
-        };
-        let marker_tail =
-            (!marker_facts.is_empty()).then(|| format!(" {}", marker_facts.join(" ")));
-        // Rendered as a LIST of segments that the summary's centered wrapper below takes as its
-        // direct children, never as a nested flex row of their own: a nested row measured its
-        // truncating children at zero and collapsed the whole line to "...problems..." at full
-        // rail width (seen live 2026-09-05). The wrapper's row lays the segments out side by side
-        // at their content size, and the shrink priority applies only when it is out of room.
-        let summary_content: Vec<AnyElement> = match density {
-            WorkspaceRailDensity::Icon => {
-                let icon_color = if has_problem {
-                    design::danger_color(p)
-                } else {
-                    p.text_soft
-                };
-                vec![
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_center()
-                        .text_color(rgb(icon_color))
-                        .child(icon_workspace_summary(roster.summary.configured))
-                        .into_any_element(),
-                ]
+            let mut summary = t!(
+                "workspace.summary",
+                configured = roster.summary.configured,
+                ready = roster.summary.ready,
+                problem = roster.summary.problem
+            )
+            .to_string();
+            // The rail's own scope marker: its viewing preset is always Auto, since it only ever
+            // renders inside an Auto window (frozen contract §5, the H3 rule's concrete instance).
+            let marker = crate::workspace::scope_marker::ScopeMarker::new(
+                Some(WorkspaceMode::AutoTrading),
+                roster.summary.configured,
+                roster.summary.configured_total,
+            );
+            let marker_facts = marker.facts();
+            for fact in &marker_facts {
+                summary.push(' ');
+                summary.push_str(fact);
             }
-            WorkspaceRailDensity::Full | WorkspaceRailDensity::Compact => {
-                let cores_ready = format!(
-                    "{}{SUMMARY_SEP}{}{SUMMARY_SEP}",
-                    t!("workspace.summary_cores", n = roster.summary.configured),
-                    t!("workspace.summary_ready", n = roster.summary.ready)
-                );
-                let problem_seg =
-                    t!("workspace.summary_problem", n = roster.summary.problem).to_string();
-                let mut segments = vec![
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(p.text_muted))
-                        .child(cores_ready)
-                        .into_any_element(),
-                    // `RAIL_ALARM_SHRINK` keeps this segment's flex-shrink small against
-                    // `cores_ready`'s default 1.0, so `cores_ready` absorbs essentially all of
-                    // the shrink first and the alarm stays fully visible until the row is
-                    // genuinely out of room. It still shrinks a little rather than 0, so the
-                    // bar's `overflow_hidden()` never hard-clips it without an ellipsis in that
-                    // last resort. The full text is always in the bar's own tooltip.
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .flex_shrink(design::RAIL_ALARM_SHRINK)
-                        .text_color(rgb(problem_color))
-                        .child(problem_seg)
-                        .into_any_element(),
-                ];
-                if let Some(tail) = marker_tail.clone() {
-                    segments.push(
+            let has_problem = roster.summary.problem > 0;
+            let problem_color = if has_problem {
+                design::danger_color(p)
+            } else {
+                p.text_muted
+            };
+            let marker_tail =
+                (!marker_facts.is_empty()).then(|| format!(" {}", marker_facts.join(" ")));
+            // Rendered as a LIST of segments that the summary's centered wrapper below takes as its
+            // direct children, never as a nested flex row of their own: a nested row measured its
+            // truncating children at zero and collapsed the whole line to "...problems..." at full
+            // rail width (seen live 2026-09-05). The wrapper's row lays the segments out side by side
+            // at their content size, and the shrink priority applies only when it is out of room.
+            let summary_content: Vec<AnyElement> = match density {
+                WorkspaceRailDensity::Icon => {
+                    let icon_color = if has_problem {
+                        design::danger_color(p)
+                    } else {
+                        p.text_soft
+                    };
+                    vec![
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_center()
+                            .text_color(rgb(icon_color))
+                            .child(icon_workspace_summary(roster.summary.configured))
+                            .into_any_element(),
+                    ]
+                }
+                WorkspaceRailDensity::Full | WorkspaceRailDensity::Compact => {
+                    let cores_ready = format!(
+                        "{}{SUMMARY_SEP}{}{SUMMARY_SEP}",
+                        t!("workspace.summary_cores", n = roster.summary.configured),
+                        t!("workspace.summary_ready", n = roster.summary.ready)
+                    );
+                    let problem_seg =
+                        t!("workspace.summary_problem", n = roster.summary.problem).to_string();
+                    let mut segments = vec![
                         div()
                             .min_w_0()
                             .truncate()
                             .text_color(rgb(p.text_muted))
-                            .child(tail)
+                            .child(cores_ready)
                             .into_any_element(),
-                    );
-                }
-                segments
-            }
-        };
-        // The closing hint line lives in the tooltip only — Icon density's bare count never gets
-        // it either, since both densities share this one tooltip.
-        let summary = if marker_facts.is_empty() {
-            summary
-        } else {
-            marker.tooltip(std::slice::from_ref(&summary))
-        };
-        let gear = match density {
-            // 52 px holds the count and nothing else; the preferences only govern the dot there anyway.
-            WorkspaceRailDensity::Icon => {
-                // Narrowing to this width drops an open popup without reporting a close, and the
-                // flag would reopen it on the way back out. Cleared once, after this frame.
-                if self.rail_settings_open {
-                    let shell = cx.entity();
-                    cx.defer(move |app| {
-                        shell.update(app, |this, cx| this.set_rail_settings_open(false, cx));
-                    });
-                }
-                None
-            }
-            WorkspaceRailDensity::Full | WorkspaceRailDensity::Compact => {
-                Some(rail_settings::rail_settings_popover(
-                    &cx.entity(),
-                    &self.backend,
-                    self.rail_settings_open,
-                    prefs,
-                    p,
-                    cx,
-                ))
-            }
-        };
-        // Facet skin: the rail paints no fill, so it stands on the window's own ground like the
-        // dock slabs beside it, and its two solid lines — the edge against the dock and the rule
-        // under the summary — become rules that fade toward their ends.
-        let facet = design::is_facet(cx);
-        v_flex()
-            .size_full()
-            .h_full()
-            .w_full()
-            .min_h_0()
-            // The rail reads as its own recessed surface rather than a strip of the window, the way
-            // a desktop navigation pane does. `gutter` is the recessed side-strip token and is the
-            // one that steps AWAY from the chrome and toolbar above (both `shell_high`) in the same
-            // direction in either theme, so the separation survives a runtime theme switch. The
-            // divider uses the stronger `border_hover` token, matching the existing chrome-boundary
-            // convention without turning the rail into a framed card.
-            .border_r_1()
-            .border_color(rgb(p.border_hover))
-            .when(!facet, |rail| rail.bg(rgb(p.gutter)))
-            .when(facet, |rail| {
-                design::facet_right_rule(rail, design::facet_ink(p, design::FACET_CHROME_RULE))
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .h(design::fit_h_px(cx, 38.0, 11.0, 8.0))
-                    .overflow_hidden()
-                    .px(design::ui_px(cx, 8.0))
-                    .flex()
-                    .items_center()
-                    .gap(design::ui_px(cx, 4.0))
-                    .min_w_0()
-                    .text_size(design::t_caption(cx))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .border_b_1()
-                    .border_color(rgb(p.border_soft))
-                    .when(facet, |summary| {
-                        design::facet_bottom_rule(
-                            summary,
-                            design::facet_ink(p, design::FACET_PANEL_RULE),
-                        )
-                    })
-                    .child(
+                        // `RAIL_ALARM_SHRINK` keeps this segment's flex-shrink small against
+                        // `cores_ready`'s default 1.0, so `cores_ready` absorbs essentially all of
+                        // the shrink first and the alarm stays fully visible until the row is
+                        // genuinely out of room. It still shrinks a little rather than 0, so the
+                        // bar's `overflow_hidden()` never hard-clips it without an ellipsis in that
+                        // last resort. The full text is always in the bar's own tooltip.
                         div()
-                            .id(SharedString::from(format!(
-                                "workspace-summary-{}",
-                                self.group
-                            )))
-                            .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .flex()
-                                    .justify_center()
-                                    .children(summary_content),
+                            .truncate()
+                            .flex_shrink(design::RAIL_ALARM_SHRINK)
+                            .text_color(rgb(problem_color))
+                            .child(problem_seg)
+                            .into_any_element(),
+                    ];
+                    if let Some(tail) = marker_tail.clone() {
+                        segments.push(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(p.text_muted))
+                                .child(tail)
+                                .into_any_element(),
+                        );
+                    }
+                    segments
+                }
+            };
+            // The closing hint line lives in the tooltip only — Icon density's bare count never gets
+            // it either, since both densities share this one tooltip.
+            let summary = if marker_facts.is_empty() {
+                summary
+            } else {
+                marker.tooltip(std::slice::from_ref(&summary))
+            };
+            let gear = match density {
+                // 52 px holds the count and nothing else; the preferences only govern the dot there anyway.
+                WorkspaceRailDensity::Icon => {
+                    // Narrowing to this width drops an open popup without reporting a close, and the
+                    // flag would reopen it on the way back out. Cleared once, after this frame.
+                    if shell.rail_settings_open {
+                        let shell = cx.entity();
+                        cx.defer(move |app| {
+                            shell.update(app, |this, cx| this.set_rail_settings_open(false, cx));
+                        });
+                    }
+                    None
+                }
+                WorkspaceRailDensity::Full | WorkspaceRailDensity::Compact => {
+                    Some(rail_settings::rail_settings_popover(
+                        &cx.entity(),
+                        &shell.backend,
+                        shell.rail_settings_open,
+                        prefs,
+                        p,
+                        cx,
+                    ))
+                }
+            };
+            // Facet skin: the rail paints no fill, so it stands on the window's own ground like the
+            // dock slabs beside it, and its two solid lines — the edge against the dock and the rule
+            // under the summary — become rules that fade toward their ends.
+            let facet = design::is_facet(cx);
+            v_flex()
+                .size_full()
+                .h_full()
+                .w_full()
+                .min_h_0()
+                // The rail reads as its own recessed surface rather than a strip of the window, the way
+                // a desktop navigation pane does. `gutter` is the recessed side-strip token and is the
+                // one that steps AWAY from the chrome and toolbar above (both `shell_high`) in the same
+                // direction in either theme, so the separation survives a runtime theme switch. The
+                // divider uses the stronger `border_hover` token, matching the existing chrome-boundary
+                // convention without turning the rail into a framed card.
+                .border_r_1()
+                .border_color(rgb(p.border_hover))
+                .when(!facet, |rail| rail.bg(rgb(p.gutter)))
+                .when(facet, |rail| {
+                    design::facet_right_rule(rail, design::facet_ink(p, design::FACET_CHROME_RULE))
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .h(design::fit_h_px(cx, 38.0, 11.0, 8.0))
+                        .overflow_hidden()
+                        .px(design::ui_px(cx, 8.0))
+                        .flex()
+                        .items_center()
+                        .gap(design::ui_px(cx, 4.0))
+                        .min_w_0()
+                        .text_size(design::t_caption(cx))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .border_b_1()
+                        .border_color(rgb(p.border_soft))
+                        .when(facet, |summary| {
+                            design::facet_bottom_rule(
+                                summary,
+                                design::facet_ink(p, design::FACET_PANEL_RULE),
                             )
-                            .tooltip(crate::panels::common::text_tooltip(summary)),
-                    )
-                    .children(gear),
-            )
-            .child(div().flex_1().min_h_0().child(rail))
-            .into_any_element()
+                        })
+                        .child(
+                            div()
+                                .id(summary_id)
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex()
+                                        .justify_center()
+                                        .children(summary_content),
+                                )
+                                .tooltip(crate::panels::common::text_tooltip(summary)),
+                        )
+                        .children(gear),
+                )
+                .child(div().flex_1().min_h_0().child(rail))
+                .into_any_element()
+        };
+        let owner = cx.entity();
+        super::regions::region("auto-core-rail", key, window, cx)
+            .show(StyleRefinement::default().size_full(), move |_, cx| {
+                owner.update(cx, build)
+            })
     }
 }
 

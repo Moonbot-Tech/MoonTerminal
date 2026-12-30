@@ -57,7 +57,7 @@ fn a_narrow_window_scrolls_instead_of_squeezing(cx: &mut TestAppContext) {
     let mut right = px(0.0);
     for key in DEFAULT_COLS {
         let floor = cx.update(|cx| column_floor(key, cx));
-        let drawn = bounds(&mut visual, cell(0, key));
+        let drawn = layout_fixture::column_bounds(&mut visual, key, cell(0, key));
         assert!(
             drawn.size.width + px(0.5) >= px(floor),
             "{key}: {drawn:?} under {floor}"
@@ -68,7 +68,7 @@ fn a_narrow_window_scrolls_instead_of_squeezing(cx: &mut TestAppContext) {
     let moved = cx.update(|cx| {
         design::ui_text_width(cx, "↑↓ +12.3%", CELL_FONT, CELL_WEIGHT, true) + CELL_PAD_X
     });
-    let drawn = bounds(&mut visual, cell(0, DAY_MOVE_KEY));
+    let drawn = layout_fixture::column_bounds(&mut visual, DAY_MOVE_KEY, cell(0, DAY_MOVE_KEY));
     assert!(drawn.size.width >= px(moved), "{drawn:?} under {moved}");
 }
 
