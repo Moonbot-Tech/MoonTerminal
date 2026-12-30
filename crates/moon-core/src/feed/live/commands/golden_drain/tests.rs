@@ -231,6 +231,54 @@ fn automation_trading_start() {
     golden("automation_trading_start", core);
 }
 
+/// A timeout on the row being removed must not strand it, or bypass a sibling's open edit.
+#[test]
+fn purge_disable_exempts_only_a_timed_out_edit_on_the_target() {
+    use moon_strategy_ops::{recording::WireCall, view::OpenEdit};
+    use moonproto::{MoonTime, StrategyEditStatus};
+
+    let edit = |id, status| OpenEdit {
+        status,
+        submitted_at: MoonTime::from_unix_millis(100),
+        desired: row(id, "changed", ""),
+    };
+    let disable = |state| {
+        let wire = RecordingCore::new(state);
+        let reply = disable_running_strategy(&wire, &mut ready_selection(), 10, &[10, 20]).unwrap();
+        (reply, wire.into_calls())
+    };
+    let mut state = running_pair();
+    state
+        .open_edits
+        .insert(10, edit(10, StrategyEditStatus::Pending));
+    let (reply, calls) = disable(state.clone());
+    assert_eq!(reply, StrategyDisable::Conflict);
+    assert!(calls.is_empty());
+
+    state
+        .open_edits
+        .insert(10, edit(10, StrategyEditStatus::TimedOut));
+    let (reply, calls) = disable(state.clone());
+    assert_eq!(reply, StrategyDisable::Submitted { unchecked: true });
+    assert!(matches!(
+        calls.as_slice(),
+        [
+            WireCall::SetChecked {
+                strategy_id: 10,
+                checked: false
+            },
+            WireCall::Start,
+        ]
+    ));
+
+    state
+        .open_edits
+        .insert(20, edit(20, StrategyEditStatus::Pending));
+    let (reply, calls) = disable(state);
+    assert_eq!(reply, StrategyDisable::Conflict);
+    assert!(calls.is_empty());
+}
+
 /// A timeout permits deleting the stopped sibling, but a global Start still needs a settled set.
 #[test]
 fn a_timed_out_edit_blocks_reapply_until_the_delete_echo() {
