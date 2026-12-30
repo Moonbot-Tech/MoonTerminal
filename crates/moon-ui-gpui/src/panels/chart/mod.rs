@@ -17,6 +17,7 @@ mod arb_open;
 mod auto_figures;
 pub(crate) mod click_series;
 mod core_lines;
+pub(crate) mod cut;
 mod figures;
 mod filter_headers;
 mod geom;
@@ -282,6 +283,8 @@ pub struct ChartPanel {
     trade_hover: trade_history_hover::TradeHoverState,
     /// The percent ruler while the left button holds it; see [`ruler`].
     ruler: Option<ruler::RulerHold>,
+    /// The stretch the cut tool marks while the left button holds it; see [`cut`].
+    cut: Option<cut::CutHold>,
     /// Figure-drawing state for this panel: draft, hover, and drag.
     fig_draft: Option<figures::FigDraft>,
     fig_hover: Option<u64>,

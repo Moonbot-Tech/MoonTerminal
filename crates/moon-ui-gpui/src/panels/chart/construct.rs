@@ -516,6 +516,7 @@ impl ChartPanel {
             core_lines: core_lines::CoreLinesState::default(),
             trade_hover: trade_history_hover::TradeHoverState::default(),
             ruler: None,
+            cut: None,
             fig_draft: None,
             fig_settings: None,
             last_fig_store_rev: 0,

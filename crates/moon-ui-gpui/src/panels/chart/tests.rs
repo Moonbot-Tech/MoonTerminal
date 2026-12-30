@@ -264,6 +264,9 @@ fn mouse_down_handlers_offer_a_press_to_their_layers_in_a_fixed_order() {
                 "try_toggle_strategy_filters",
                 "try_open_filter_line",
                 "try_open_arb_venue",
+                // Before figures and trading: the tool in hand owns the press over the plot, and a
+                // mark begun on an order line must not move the order.
+                "try_start_cut",
                 "try_fig_click",
                 "fig_delete_press",
                 "try_action_click",

@@ -79,6 +79,8 @@ mod recovery_probe;
 mod render_state;
 #[cfg(windows)]
 pub(crate) use recovery_probe::RecoveryImage;
+mod cut_band;
+pub use cut_band::CutBand;
 /// The ruler's wording and tints, for the mini charts' own one.
 pub(crate) mod ruler;
 pub use ruler::RulerSpan;

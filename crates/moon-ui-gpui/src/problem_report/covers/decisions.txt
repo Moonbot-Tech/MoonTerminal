@@ -405,6 +405,9 @@ panels/chart/auto_figures/menu.rs try_open_auto_figure_menu keyed-item root-menu
 panels/chart/auto_figures/menu.rs try_open_auto_figure_menu keyed-item root-menu
 panels/chart/auto_figures/menu.rs try_open_auto_figure_menu keyed-item root-menu
 panels/chart/auto_figures/menu.rs try_open_auto_figure_menu menu root-menu
+panels/chart/cut/card.rs set_menu .label(label root-dialog
+panels/chart/cut/card.rs set_menu .label(label root-dialog
+panels/chart/cut/card.rs set_menu keyed-item root-dialog
 panels/chart/figures/mod.rs open_figure_menu menu root-menu
 panels/chart/figures/mod.rs try_open_figure_menu keyed-item root-menu
 panels/chart/figures/mod.rs try_open_figure_menu keyed-item root-menu
