@@ -81,6 +81,12 @@ pub enum EventKind {
         uid: u64,
         coin: Arc<str>,
     },
+    /// The client stopped observing the queue before learning the outcome.
+    WaitInterrupted {
+        uid: u64,
+        coin: Arc<str>,
+        since_ms: i64,
+    },
     OrderSetReset {
         count: usize,
     },
@@ -227,7 +233,7 @@ pub(super) struct OrderHistory {
     grace: VecDeque<GraceInterval>,
     awaiting_reset: bool,
     last_removals: Option<RemovalBatch>,
-    waiting: BTreeMap<u64, Arc<str>>,
+    waiting: BTreeMap<u64, (Arc<str>, i64)>,
     queues: VecDeque<(i64, Option<Waiting>)>,
     order_gaps: VecDeque<OrderGap>,
 }
@@ -497,7 +503,9 @@ impl OrderHistory {
     fn observe_waiting(&mut self, now_ms: i64, mut queue: Waiting) {
         let mut previous = std::mem::take(&mut self.waiting);
         for order in &queue.orders {
-            if previous.remove(&order.uid).is_none() {
+            let since_ms = if let Some((_, since)) = previous.remove(&order.uid) {
+                since
+            } else {
                 self.seen(order.uid, now_ms).reported = true;
                 self.push(
                     now_ms,
@@ -507,12 +515,14 @@ impl OrderHistory {
                         created_ms: None,
                     },
                 );
-            }
-            self.waiting.insert(order.uid, order.coin.clone());
+                now_ms
+            };
+            self.waiting
+                .insert(order.uid, (order.coin.clone(), since_ms));
         }
         // A missing name in a truncated list is not proof of a release.
         if queue.count == queue.orders.len() {
-            for (uid, coin) in previous {
+            for (uid, (coin, _)) in previous {
                 self.push(now_ms, EventKind::Released { uid, coin });
             }
         }
@@ -526,7 +536,17 @@ impl OrderHistory {
     pub(super) fn end_observation(&mut self, now_ms: i64) {
         self.observe_gap(now_ms, false);
         self.record_queue(now_ms, None);
-        self.waiting.clear();
+        // Carry the start on the event itself: it may already be outside the retained tail.
+        for (uid, (coin, since_ms)) in std::mem::take(&mut self.waiting) {
+            self.push(
+                now_ms,
+                EventKind::WaitInterrupted {
+                    uid,
+                    coin,
+                    since_ms,
+                },
+            );
+        }
     }
 
     /// Retain only changes so a stable queue survives arbitrarily many ordinary turns.

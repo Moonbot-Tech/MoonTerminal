@@ -60,6 +60,28 @@ pub(super) fn receipt(event: &HistoryEvent, click: i64, cleaner: &mut Cleaner) -
     Some(text)
 }
 
+/// Losing the observer cannot establish either a market arrival or a finished order.
+pub(super) fn interruption(
+    event: &HistoryEvent,
+    click: i64,
+    cleaner: &mut Cleaner,
+) -> Option<String> {
+    let EventKind::WaitInterrupted {
+        uid,
+        coin,
+        since_ms,
+    } = &event.kind
+    else {
+        return None;
+    };
+    Some(format!(
+        "ордер ждал рынок с {}, наблюдение прервано в {}, чем кончилось, неизвестно: {} ({uid})",
+        moment(*since_ms, click),
+        moment(event.at_ms, click),
+        quote(cleaner, Some(coin))
+    ))
+}
+
 /// Combine consecutive queue changes from the same observation into one line.
 fn queue_line(events: &[HistoryEvent], cleaner: &mut Cleaner) -> String {
     let mut names = Vec::new();
@@ -205,6 +227,9 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
                         })
                         .count();
                     queue_line(&rest[..size], cleaner)
+                }
+                EventKind::WaitInterrupted { .. } => {
+                    interruption(event, input.pressed_at, cleaner).unwrap_or_else(|| UNKNOWN.into())
                 }
                 EventKind::FirstSeen { .. } => {
                     receipt(event, input.pressed_at, cleaner).unwrap_or_else(|| UNKNOWN.into())

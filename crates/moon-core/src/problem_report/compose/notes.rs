@@ -232,6 +232,39 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
     }
 }
 
+/// A client restart can interrupt thousands of orders together. Name the remaining
+/// cores once and leave the detailed timelines in their bounded history sections.
+fn interrupted_waits(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
+    let mut shown = 0;
+    let mut skipped = 0;
+    let mut cores = Vec::new();
+    for core in &input.cores {
+        for event in core.history.events.iter().rev() {
+            if !matches!(event.kind, EventKind::WaitInterrupted { .. }) {
+                continue;
+            }
+            if shown == HISTORY_PER_CORE {
+                skipped += 1;
+                if cores.last() != Some(&core.uid) {
+                    cores.push(core.uid);
+                }
+            } else if let Some(text) = history::interruption(event, input.pressed_at, cleaner) {
+                shown += 1;
+                out.push("!", &format!("Ядро {}", core.uid), || text);
+            }
+        }
+    }
+    if skipped != 0 {
+        let noun = plural(skipped, ["ордером", "ордерами", "ордерами"]);
+        out.push("…", "", || {
+            format!(
+                "прервано наблюдение ещё за {skipped} {noun}, номера ядер: {}",
+                group::ids(&cores)
+            )
+        });
+    }
+}
+
 /// A later release remains useful even when there is no queue at the click.
 fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cleaner) {
     let mut waiting = HashMap::new();
@@ -242,6 +275,10 @@ fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cl
         let released = match &e.kind {
             EventKind::Waiting { uid, coin, .. } => {
                 waiting.insert(*uid, (e.at_ms, coin));
+                continue;
+            }
+            EventKind::WaitInterrupted { uid, .. } => {
+                waiting.remove(uid);
                 continue;
             }
             EventKind::Released { uid, .. } => {
@@ -349,6 +386,7 @@ pub(super) fn render(
                 });
             }
         }
+        interrupted_waits(&mut out, input, cleaner);
         for c in &input.cores {
             history_notes(&mut out, c, click, cleaner);
         }

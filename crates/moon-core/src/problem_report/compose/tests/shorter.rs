@@ -195,6 +195,53 @@ fn missing_geometry_is_reported_once() {
     );
 }
 
+/// A simultaneous client replacement must not turn a missing outcome into a release.
+#[test]
+fn interrupted_waits_keep_their_own_starts_and_bound_the_findings() {
+    let mut i = fleet();
+    for c in &mut i.cores {
+        c.history.events.push(HistoryEvent {
+            at_ms: at(11, 17, 10),
+            kind: EventKind::WaitInterrupted {
+                uid: 500 + c.uid,
+                coin: "XALPHA".into(),
+                since_ms: at(11, 14, 2),
+            },
+        });
+    }
+    let text = findings(&i);
+    assert_eq!(text.matches("наблюдение прервано").count(), 5);
+    assert!(text.contains("ещё за 52 ордерами, номера ядер: 12, 14, 16"));
+    assert!(text.ends_with("110, 112, 114"));
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let report = compose(&i, &mut cleaner, &[]);
+    assert_eq!(report.text.matches("чем кончилось, неизвестно").count(), 62);
+    assert!(!report.text.contains("больше не жд"));
+    assert!(report.text.contains("ордер ждал рынок с 11:14:02, наблюдение прервано в 11:17:10, чем кончилось, неизвестно: XALPHA (614)"));
+    i.cores.truncate(1);
+    let h = &mut i.cores[0].history;
+    h.events.push(HistoryEvent {
+        at_ms: at(11, 18, 0),
+        kind: EventKind::Waiting {
+            uid: 502,
+            coin: "XALPHA".into(),
+            created_ms: None,
+        },
+    });
+    h.waiting = Some(Waiting {
+        count: 1,
+        emulator: 0,
+        orders: vec![WaitingOrder {
+            uid: 502,
+            coin: "XALPHA".into(),
+        }],
+    });
+    let text = findings(&i);
+    assert!(text.contains("один ждёт рынок: XALPHA (502)"));
+    assert!(text.contains("ждал рынок с 11:14:02, наблюдение прервано в 11:17:10"));
+    assert!(!text.contains("больше не жд"));
+}
+
 /// Queue details are bounded only in findings. Gap times, missing rows and filters stay independent.
 #[test]
 fn queued_and_incomplete_orders_fit_a_large_inventory() {

@@ -706,3 +706,30 @@ fn only_past_receipts_inside_known_coverage() {
     }
     assert_eq!(history.snapshot(1000).complete_from_ms, Some(901));
 }
+
+/// The start remains part of an interruption even after the initial event aged out.
+#[test]
+fn old_wait_can_be_interrupted_after_event_expiry() {
+    let mut history = warm();
+    let rows = [moonproto::state::ParkedOrder {
+        uid: 44,
+        market_name: "XGAMMA".into(),
+        is_terminal: false,
+        emulator_mode: false,
+    }];
+    history.observe(
+        turn(RECEIVED),
+        [],
+        Some(Observation::new(&rows, Some(false))),
+    );
+    let end = RECEIVED + WINDOW_MS + 1;
+    assert!(history.snapshot(end).events.is_empty());
+    history.end_observation(end);
+    history.end_observation(end + 1);
+    let events = history.snapshot(end + 1).events;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].at_ms, end);
+    assert!(
+        matches!(&events[0].kind, EventKind::WaitInterrupted { uid: 44, since_ms: RECEIVED, coin } if coin.as_ref() == "XGAMMA")
+    );
+}
