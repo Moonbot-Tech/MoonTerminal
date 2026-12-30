@@ -54,6 +54,8 @@ pub(in crate::analytics::tuner) enum RowRole {
 /// One row: the field as the schema spells it, and its role.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::analytics::tuner) struct GridRow {
+    /// A numeric-looking name is still private. Keep the field type with the cached value.
+    pub(in crate::analytics::tuner) scalar: bool,
     pub(in crate::analytics::tuner) key: String,
     pub(in crate::analytics::tuner) role: RowRole,
 }
@@ -297,7 +299,7 @@ pub(in crate::analytics::tuner) fn layout(
                     if !seen.insert(key.clone()) {
                         continue;
                     }
-                    let row = row(&field.name, grid.section, knobs);
+                    let row = row(&field.name, &field.type_name, grid.section, knobs);
                     if matches!(row.role, RowRole::Knob(_)) || in_use.contains(&key) {
                         grid.rows.push(row);
                     }
@@ -312,6 +314,7 @@ pub(in crate::analytics::tuner) fn layout(
                 .find(|g| section_title_eq(g.section.schema_title(), knob.section.schema_title()))
         {
             grid.rows.push(GridRow {
+                scalar: true,
                 key: knob.key.to_string(),
                 role: RowRole::Knob(knob),
             });
@@ -324,7 +327,7 @@ pub(in crate::analytics::tuner) fn layout(
 /// and every field of a section the model does not have, whatever the field. In a section of the
 /// schema's own ([`ParamSection::Schema`]) a field that is no knob is one the run takes as the
 /// strategy has it.
-fn row(name: &str, section: ParamSection, knobs: &[&'static TickParam]) -> GridRow {
+fn row(name: &str, ty: &str, section: ParamSection, knobs: &[&'static TickParam]) -> GridRow {
     let role = match knobs.iter().find(|k| k.key.eq_ignore_ascii_case(name)) {
         _ if !section.modelled() => RowRole::Unmodelled,
         Some(&knob) => RowRole::Knob(knob),
@@ -335,7 +338,11 @@ fn row(name: &str, section: ParamSection, knobs: &[&'static TickParam]) -> GridR
         RowRole::Knob(knob) => knob.key.to_string(),
         _ => name.to_string(),
     };
-    GridRow { key, role }
+    let scalar = matches!(
+        ty,
+        "Bool" | "Int32" | "Int64" | "UInt32" | "UInt64" | "Byte" | "Word" | "Double" | "Single"
+    );
+    GridRow { key, role, scalar }
 }
 
 /// The schema sections of each distinct kind the strategies of `pairs` are, by

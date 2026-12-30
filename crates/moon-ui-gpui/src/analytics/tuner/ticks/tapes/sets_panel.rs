@@ -3,6 +3,7 @@
 //! their own, each under its icon; one that holds nothing of the page's period stands pale at the
 //! end of its group and can still be chosen.
 
+use crate::problem_report::covers;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -490,7 +491,10 @@ impl AnalyticsView {
             return div()
                 .w_full()
                 .px(design::ui_px(cx, 6.0))
-                .child(MoonInput::new(id).state(input).size(design::INPUT_SIZE))
+                .child(covers::covered_input(
+                    input,
+                    MoonInput::new(id).state(input).size(design::INPUT_SIZE),
+                ))
                 .into_any_element();
         }
         let head = match of {
@@ -534,7 +538,10 @@ impl AnalyticsView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(self.set_label(of))
+                    .child(covers::covered_if(
+                        matches!(of, Chosen::Set(_)),
+                        self.set_label(of),
+                    ))
                     .when(changed, |el| {
                         el.child(div().ml_1().text_color(moon(p.amber)).child("•"))
                             .flex()
@@ -751,11 +758,12 @@ impl AnalyticsView {
             return div()
                 .flex_none()
                 .w(design::font_w_px(cx, PANEL_W))
-                .child(
+                .child(covers::covered_input(
+                    &input,
                     MoonInput::new(format!("an-tapes-set-name-{id}"))
                         .state(&input)
                         .size(design::INPUT_SIZE),
-                )
+                ))
                 .into_any_element();
         }
         let tapes = &self.ticks[TicksAxis::Backtest].tapes;
@@ -806,7 +814,7 @@ impl AnalyticsView {
             });
             menu = menu.item(unfold);
         }
-        menu.into_any_element()
+        covers::covered_if(sets.is_set(), menu)
     }
 
     /// The box a set's name is typed in, made and focused once.
@@ -859,11 +867,9 @@ impl AnalyticsView {
                 .flex_wrap()
                 .items_center()
                 .gap(design::ui_px(cx, 6.0))
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(t!("analytics.backtest.sets.deleted", name = head.name).to_string()),
-                )
+                .child(div().min_w_0().child(covers::covered_whole(
+                    t!("analytics.backtest.sets.deleted", name = head.name).to_string(),
+                )))
                 .child(
                     MoonButton::new("an-tapes-set-back")
                         .variant(MoonButtonVariant::Soft)
@@ -877,7 +883,7 @@ impl AnalyticsView {
             div()
                 .w_full()
                 .when(bad, |el| el.text_color(moon(p.amber)))
-                .child(text.to_string())
+                .child(covers::covered_whole(text.to_string()))
         });
         (gone.is_some() || said.is_some()).then(|| {
             v_flex()

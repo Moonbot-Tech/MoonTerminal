@@ -39,6 +39,8 @@ use super::volumes::{Home, Spread, VolumePopup, Volumes, VolumesChanged, exchang
 mod alerted;
 mod companion;
 mod floor;
+#[cfg(test)]
+mod leak_fixture;
 mod remember;
 
 pub(in crate::screener) use floor::{MIN_COLUMN_W, bar_is_captioned, min_window_size};
@@ -1258,12 +1260,13 @@ impl ScreenerView {
                     .tooltip(move |window, cx| {
                         crate::panels::common::text_tooltip(column_title("market"))(window, cx)
                     })
-                    .child(
+                    .child(crate::problem_report::covers::covered_input(
+                        &self.coin_input,
                         MoonInput::new("scr-coin")
                             .state(&self.coin_input)
                             .size(design::INPUT_SIZE)
                             .cleanable(true),
-                    ),
+                    )),
             )
             .when(
                 moon_core::db::report_coin_is_exact(&self.coin_input.read(cx).value()),
@@ -1505,7 +1508,9 @@ fn grouped_scope(admitted: &HashMap<CoreId, Option<usize>>, rows_per_core: bool)
 /// of the cores shown.
 fn empty_filter_text(floors: Spread, query: &str, matches: &FilterMatches) -> String {
     let volume_alone = matches.without_volume;
-    let query_too = !query.trim().is_empty() && !matches.market;
+    // Use the generic filter message while armed. The detailed one repeats arbitrary input.
+    let query_too =
+        !query.trim().is_empty() && !matches.market && !crate::problem_report::covers::active();
     let text = match floors {
         Spread::Same(floor) if floor > 0.0 && volume_alone => {
             t!("screener.empty_vol_filter", vol = floor_text(floor))

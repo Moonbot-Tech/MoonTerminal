@@ -1,6 +1,7 @@
 //! MoonTree headings helpers.
 
 use super::*;
+use crate::problem_report::covers::{Alias, covered_name, covered_whole};
 
 /// Render a clickable core, folder, or Deleted heading in the strategy tree.
 ///
@@ -151,8 +152,8 @@ pub(super) fn core_folder_row(
                     .child(svg().path(path).size(edge).text_color(rgb(color))),
             )
         })
-        .child(
-            if matches!(target, ToggleTarget::Core(_)) {
+        .child({
+            let caption = if matches!(target, ToggleTarget::Core(_)) {
                 core_caption(color, weight, step, app).child(label.clone())
             } else {
                 heading_caption(label.clone(), color, weight, step, app)
@@ -161,8 +162,13 @@ pub(super) fn core_folder_row(
             // leave the run control on screen even in the smallest tree.
             .when(keys.is_some(), trigger_caption)
             .id(caption_id)
-            .tooltip(crate::panels::common::text_tooltip_value(label)),
-        )
+            .tooltip(crate::panels::common::text_tooltip_value(label));
+            match &target {
+                ToggleTarget::Core(id) => covered_name(Alias::Core(*id), caption),
+                ToggleTarget::Folder(..) => covered_whole(caption),
+                ToggleTarget::Deleted(_) => caption.into_any_element(),
+            }
+        })
         .children(badge)
         // The counter tooltip keeps the default passive hitbox so clicks still reach this row.
         .child(match keys {

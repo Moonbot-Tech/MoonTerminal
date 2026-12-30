@@ -1,6 +1,35 @@
 //! Strategies parameter editors implementation.
 
 use super::*;
+use crate::problem_report::covers::{self, covered_sum, covered_whole};
+
+/// A numeric editor can hold arbitrary pasted text before Apply. Check both the value
+/// and its unit before showing a number, including in snapshot comparisons.
+fn covered_value(field: &SchemaField, value: &str, child: impl IntoElement) -> AnyElement {
+    if !covers::active() || value.is_empty() {
+        return child.into_any_element();
+    }
+    let kind = field.name.eq_ignore_ascii_case("SignalType")
+        && moon_strategy_ops::fields::signaltype_to_kind_ordinal(None, value).is_some();
+    let switch = (field.type_name == "Bool" || field.ui == SchemaFieldUi::Checkbox)
+        && ["yes", "no", "on", "off", "true", "false", "0", "1"]
+            .iter()
+            .any(|word| value.eq_ignore_ascii_case(word));
+    if kind || switch {
+        return child.into_any_element();
+    }
+    let typed = matches!(
+        field.type_name.as_str(),
+        "Int32" | "Int64" | "UInt32" | "UInt64" | "Byte" | "Word" | "Double" | "Single"
+    ) && moon_core::feed::field_text_is_valid(&field.type_name, value);
+    if !typed {
+        covered_whole(child)
+    } else if private_strategy_number(&field.name) {
+        covered_sum(child)
+    } else {
+        child.into_any_element()
+    }
+}
 
 impl StrategiesView {
     /// Render a field row with the name on the left and its current value control on the right.
@@ -161,17 +190,18 @@ impl StrategiesView {
                 } else {
                     String::new()
                 });
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().child(input))
-                    .child(
-                        MoonColorPicker::new(&picker)
-                            .colors(design::picker_palette())
-                            .disabled(!active),
-                    )
-                    .into_any_element()
+                covered_whole(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_1()
+                        .child(div().flex_1().min_w_0().child(input))
+                        .child(
+                            MoonColorPicker::new(&picker)
+                                .colors(design::picker_palette())
+                                .disabled(!active),
+                        ),
+                )
             }
             FieldControl::Picklist => {
                 let picklist = effective_picklist(f, &value);
@@ -210,21 +240,24 @@ impl StrategiesView {
                 } else {
                     value.clone()
                 };
-                MoonDropdown::new(SharedString::from(format!("field-combo-{row_id}")))
-                    .label(trigger_label)
-                    .trigger_caret(true)
-                    .trigger_variant(if dirty || differ {
-                        MoonButtonVariant::Amber
-                    } else {
-                        MoonButtonVariant::Soft
-                    })
-                    .trigger_size(MoonButtonSize::density(cx))
-                    .trigger_width_scaled(180.0)
-                    .fit_menu_width(220.0, 560.0)
-                    .menu_max_height_ui(220.0)
-                    .disabled(!active)
-                    .items(items)
-                    .into_any_element()
+                covered_value(
+                    f,
+                    &value,
+                    MoonDropdown::new(SharedString::from(format!("field-combo-{row_id}")))
+                        .label(trigger_label)
+                        .trigger_caret(true)
+                        .trigger_variant(if dirty || differ {
+                            MoonButtonVariant::Amber
+                        } else {
+                            MoonButtonVariant::Soft
+                        })
+                        .trigger_size(MoonButtonSize::density(cx))
+                        .trigger_width_scaled(180.0)
+                        .fit_menu_width(220.0, 560.0)
+                        .menu_max_height_ui(220.0)
+                        .disabled(!active)
+                        .items(items),
+                )
             }
             _ => {
                 let keys_arc = Arc::new(keys.to_vec());
@@ -239,13 +272,14 @@ impl StrategiesView {
                         window,
                         cx,
                     );
-                    MoonTextArea::new(SharedString::from(format!("field-memo-{row_id}")))
-                        .state(&state)
-                        .formula()
-                        .tone(MoonTone::Warning)
-                        .selected(dirty)
-                        .disabled(!active)
-                        .into_any_element()
+                    covered_whole(
+                        MoonTextArea::new(SharedString::from(format!("field-memo-{row_id}")))
+                            .state(&state)
+                            .formula()
+                            .tone(MoonTone::Warning)
+                            .selected(dirty)
+                            .disabled(!active),
+                    )
                 } else if compact.is_some() && !differ && stacked && !list_actions {
                     // A disabled `MoonInput` here would need a retained state entity and a
                     // synchronization path to stay honest as drafts and version selection move
@@ -274,7 +308,7 @@ impl StrategiesView {
                         .w_full()
                         .items_center()
                         .gap(design::ui_px(cx, 6.0))
-                        .child(preview);
+                        .child(covered_whole(preview));
                     if let Some(Some(section)) = compact {
                         let field_for_edit = field_name.clone();
                         row = row.child(
@@ -330,7 +364,7 @@ impl StrategiesView {
                     } else {
                         String::new()
                     });
-                    input.into_any_element()
+                    covered_value(f, &version_val, input)
                 }
             }
         };
@@ -448,6 +482,7 @@ impl StrategiesView {
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_soft))
                     .child(t!("strat.version_was", v = display_old).to_string());
+                let was = covered_value(f, &old, was);
                 let arrow = div()
                     .id(SharedString::from(format!("diff-arrow-{row_id}")))
                     .flex_none()
@@ -488,15 +523,21 @@ impl StrategiesView {
             } else {
                 cur.clone()
             };
-            let mut line = h_flex().items_center().gap(design::ui_px(cx, 6.0)).child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(design::t_caption(cx))
-                    // Use blue when the live value differs and can be copied; dim matching values.
-                    .text_color(moon(if differs { p.blue } else { p.text_soft }))
-                    .child(t!("strat.version_cur", v = display_cur).to_string()),
-            );
+            let mut line =
+                h_flex()
+                    .items_center()
+                    .gap(design::ui_px(cx, 6.0))
+                    .child(covered_value(
+                        f,
+                        &cur,
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(design::t_caption(cx))
+                            // Use blue when the live value differs and can be copied; dim matching values.
+                            .text_color(moon(if differs { p.blue } else { p.text_soft }))
+                            .child(t!("strat.version_cur", v = display_cur).to_string()),
+                    ));
             if differs {
                 line = line.child(
                     MoonButton::new(SharedString::from(format!("copy-cur-{row_id}")))
@@ -571,7 +612,8 @@ impl StrategiesView {
                 let editor_id = row_id.clone();
                 let coin = item.coin.clone();
                 let error = item.error.clone();
-                strategy_blacklist_remove(
+                // The button and its refusal repeat the revealed token from the private draft.
+                let controls = strategy_blacklist_remove(
                     &row_id,
                     &coin,
                     error.as_deref(),
@@ -583,7 +625,8 @@ impl StrategiesView {
                         });
                     },
                     cx,
-                )
+                );
+                covers::covered_if(self.private_coin(&coin), controls)
             });
         let field_for_focus = field_name.clone();
         // Line 1 is always Moonbot's own identifier: it is what the manual, a forum post and the
@@ -686,7 +729,7 @@ impl StrategiesView {
                     .overflow_hidden()
                     .gap(px(2.0))
                     .text_color(moon(val_col))
-                    .child(strip)
+                    .child(covered_whole(strip))
                     .child(value_el)
                     .into_any_element(),
                 Some(strip) => h_flex()
@@ -696,7 +739,7 @@ impl StrategiesView {
                     .items_center()
                     .gap(design::ui_px(cx, 6.0))
                     .text_color(moon(val_col))
-                    .child(strip)
+                    .child(covered_whole(strip))
                     .child(div().flex_1().min_w_0().child(value_el))
                     .into_any_element(),
                 None => div()

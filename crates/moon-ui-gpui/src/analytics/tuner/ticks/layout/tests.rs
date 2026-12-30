@@ -80,7 +80,7 @@ impl Render for FixedAlignmentProbe {
             .child(super::super::grid::fixed_row_el(
                 "ReadOnly",
                 field_name_el("ReadOnly", false, false, None, p).into_any_element(),
-                "1.31".into(),
+                "1.31".into_any_element(),
                 range(),
                 p,
                 cx,

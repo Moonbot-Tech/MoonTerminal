@@ -79,6 +79,8 @@ mod cell;
 mod controls;
 mod figures;
 mod host;
+#[cfg(test)]
+mod leak_fixture;
 mod lines;
 mod load;
 mod prefs;
@@ -128,6 +130,7 @@ struct Exchange {
     id: ExchangeId,
     key: String,
     label: SharedString,
+    private: bool,
     brand: Option<Brand>,
     /// Its market-data providers, each with the displayed cores it serves in the trader's order.
     providers: Vec<(CoreId, Vec<CoreId>)>,
@@ -443,6 +446,7 @@ impl LevelView {
             core: offer.core,
             coin: offer.coin.clone().into(),
             venue: exchange.map(|e| e.label.clone()).unwrap_or_default(),
+            private_venue: exchange.is_some_and(|e| e.private),
             brand: exchange.and_then(|e| e.brand),
             tf,
         }
@@ -664,6 +668,7 @@ fn exchanges_of(b: &Backend) -> Vec<Exchange> {
                     id: venue.id,
                     key: exchange_key(venue.id),
                     label: crate::controls::venue_label(venue).into(),
+                    private: crate::problem_report::covers::private_venue(venue),
                     brand: venue.brand(),
                     providers: Vec::new(),
                 });

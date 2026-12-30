@@ -27,7 +27,7 @@ use super::format::{
 use super::line::{
     RowChrome, RowRole, RowSelect, row_h_px, row_h_value, row_id, section_header, table_row,
 };
-use super::rows::MonitorRow;
+use super::rows::{GroupMode, MonitorRow};
 use super::sections::MonitorEntry;
 use super::settings::MonitorPrefs;
 use super::{
@@ -43,6 +43,7 @@ use crate::controls::core_run::{RunKey, RunScope, RunSlots, reserved_cell, run_c
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use crate::media::exchange_logos::exchange_logo;
+use crate::problem_report::covers::{self, Alias, Kind};
 use crate::workspace::scope_marker::ScopeMarker;
 use moon_core::venue::Brand;
 
@@ -111,7 +112,7 @@ pub(super) fn split_body(
                     design::danger_color(palette),
                     palette.text,
                 )))
-                .child(amount),
+                .child(covers::covered_sum(amount)),
         );
     }
     // The scope reaches the viewer by HOVER, never as a caption. This window is ~612px wide in
@@ -378,6 +379,7 @@ pub(super) fn profit_column(request: ColumnRequest<'_>, cx: &App) -> (ProfitColu
 ///     entries: Already sectioned, sorted display entries — captions, rows and subtotals.
 ///     total: The window's own fold, counting every core exactly once.
 ///     unit: Comparable exact unit, or `None` for an empty result.
+///     group: Source of the label in the first column.
 ///     column: Profit column already sized from this snapshot by [`profit_column`].
 ///     layout: Responsive presentation selected from the current width.
 ///     sort: Explicit user-selected ordering, if any.
@@ -405,6 +407,7 @@ pub(super) fn table(
     entries: Vec<MonitorEntry>,
     total: MonitorRow,
     unit: Option<ProfitUnit>,
+    group: GroupMode,
     split_totals: Option<&moon_core::db::QuoteBreakdown>,
     column: ProfitColumn,
     layout: MonitorLayout,
@@ -601,7 +604,7 @@ pub(super) fn table(
                 .or_else(|| reserved_cell(slots, app));
             let select = selects.get(index).cloned().flatten();
             let is_selected = select.as_ref().is_some_and(|select| select.selected);
-            let (row, name, stripe, id) = match entry {
+            let (row, name, name_cover, stripe, id) = match entry {
                 MonitorEntry::Header(head) => {
                     return section_header(
                         head,
@@ -620,16 +623,28 @@ pub(super) fn table(
                 } => (
                     row,
                     row.name.clone(),
+                    match group {
+                        GroupMode::Core => Some(Kind::Name(Alias::Core(row.primary_core))),
+                        GroupMode::Exchange
+                            if covers::active()
+                                && row.venue.as_ref().is_some_and(covers::private_venue) =>
+                        {
+                            Some(Kind::Whole)
+                        }
+                        GroupMode::Exchange => None,
+                    },
                     *stripe,
                     row_id(*occurrence, index, row),
                 ),
                 MonitorEntry::Subtotal {
                     label,
+                    named_group,
                     row,
                     section,
                 } => (
                     row,
                     label.clone(),
+                    named_group.then_some(Kind::Name(Alias::Group)),
                     false,
                     ("profit-monitor-subtotal", *section as u64).into(),
                 ),
@@ -656,6 +671,7 @@ pub(super) fn table(
                 trade_width,
                 show_average,
                 RowChrome {
+                    name_cover,
                     id,
                     logo: logos.get(index).cloned().flatten(),
                     logo_gutter: prefs.exchange_icons,
@@ -730,6 +746,7 @@ pub(super) fn table(
         trade_width,
         show_average,
         RowChrome {
+            name_cover: None,
             // Its own prefix rather than a core id, which a real core could otherwise collide with.
             id: "profit-monitor-row-total".into(),
             // The total is not one exchange and never one core's arrival: no logo, no highlight,

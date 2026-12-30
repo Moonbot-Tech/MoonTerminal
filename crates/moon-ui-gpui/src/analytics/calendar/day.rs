@@ -224,11 +224,17 @@ impl AnalyticsView {
                         .text_size(design::t_caption(cx))
                         .whitespace_nowrap()
                         .text_color(moon(sign_color(p, avg)))
-                        .child(if crate::analytics::pnl_is_pct() {
-                            format!("{}%", compact(avg, 1))
-                        } else {
-                            format!("{} {}", compact(avg, 1), crate::analytics::pnl_unit_label())
-                        }),
+                        .child(crate::analytics::covered_pnl(
+                            if crate::analytics::pnl_is_pct() {
+                                format!("{}%", compact(avg, 1))
+                            } else {
+                                format!(
+                                    "{} {}",
+                                    compact(avg, 1),
+                                    crate::analytics::pnl_unit_label()
+                                )
+                            },
+                        )),
                 );
             }
             head = head.child(hc);
@@ -363,7 +369,7 @@ fn hour_cell(
         div()
             .text_size(design::t_caption(cx))
             .text_color(moon(sign_color(p, profit)))
-            .child(hour_pnl(profit))
+            .child(crate::analytics::covered_pnl(hour_pnl(profit)))
             .into_any_element()
     } else {
         div().into_any_element()
@@ -382,7 +388,10 @@ fn hour_cell(
         // Keep this self-highlight in element state. The stable id persists that state between
         // frames; `calendar_hover_is_element_state_not_view_state` guards the full contract.
         .hover(move |s| s.border_color(moon(p.text)))
-        .children(tint.map(|tc| div().absolute().inset_0().rounded(r).bg(tc)))
+        .children(
+            tint.filter(|_| !crate::problem_report::covers::active())
+                .map(|tc| div().absolute().inset_0().rounded(r).bg(tc)),
+        )
         .child(
             div()
                 .absolute()

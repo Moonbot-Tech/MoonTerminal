@@ -20,6 +20,8 @@ mod construct;
 mod controls;
 /// Analytics diag implementation.
 mod diag;
+#[cfg(test)]
+pub(crate) mod leak_fixture;
 /// Analytics load implementation.
 mod load;
 /// Tab navigation cancels obsolete base reads without disturbing tuner drafts.
@@ -31,6 +33,7 @@ mod query;
 /// Analytics session implementation.
 mod session;
 
+use crate::problem_report::covers;
 use diag::{ANALYTICS_HEADER_H, BUSY_OVERLAY_DELAY, MASK_DEBOUNCE};
 pub(in crate::analytics) use diag::{pnl_is_pct, pnl_suffix, pnl_unit_label, set_pnl_unit};
 pub(crate) use diag::{probe_enabled, probe_select_spec, probe_selects_strategy};
@@ -98,11 +101,38 @@ use moon_core::db::valuation::{ValuationMode, ValuationStatus};
 use moon_core::db::{ProfitMetric, ProfitUnit, ReadFail, SideFilter};
 use moon_core::strategy_query::StrategyQuery;
 
-use crate::load_state::{LoadState, note_el};
+use crate::load_state::LoadState;
 use refresh::{
     BusyRetryBudget, CatchUpOutcome, RefreshGate, RefreshPlan, RefreshUrgency, VisibleRefresh,
     visible_refresh,
 };
+
+/// A retained result can still contain cash after the active unit switches to percent.
+fn covered_pnl(child: impl IntoElement) -> AnyElement {
+    covers::covered_sum(child)
+}
+
+/// Large digits can extend beyond a tight line box. Constrain the ink to its plate
+/// during capture while preserving the original layout and normal paint.
+fn covered_figure(cell: Div) -> AnyElement {
+    if covers::active() {
+        covers::covered_sum(cell.overflow_hidden())
+    } else {
+        cell.into_any_element()
+    }
+}
+
+/// Read errors include database paths and raw diagnostics. Keep ordinary placeholders readable.
+fn note_el(
+    id: &'static str,
+    note: crate::load_state::Note,
+    pad: f32,
+    p: moon_ui::MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let failed = matches!(note, crate::load_state::Note::Failed { .. });
+    covers::covered_if(failed, crate::load_state::note_el(id, note, pad, p, cx))
+}
 
 /// One queued edit awaiting evidence from its original core.
 pub(super) struct StrategyEditWatch {

@@ -1,6 +1,7 @@
 //! The card of the list: the sets beside it or in its bar, the filters, the headings and the footer.
 //! The rows are [`super::rows`]'s.
 
+use crate::problem_report::covers;
 use std::collections::BTreeSet;
 
 use gpui::prelude::FluentBuilder;
@@ -74,13 +75,21 @@ pub(super) fn length_text(ms: i64) -> String {
 
 /// An exchange as the terminal names it, off the key the tape store files it under.
 pub(super) fn exchange_label(key: &str) -> String {
-    let id = key.split_once(':').and_then(|(code, dex)| {
-        Some(ExchangeId {
-            code: code.parse().ok()?,
-            dex: u32::from_str_radix(dex, 16).ok()?,
-        })
-    });
-    id.map_or_else(|| key.to_string(), crate::controls::venue_id_label)
+    exchange_id(key).map_or_else(|| key.to_string(), crate::controls::venue_id_label)
+}
+
+/// An unparsed tape key would be shown verbatim instead of a directory caption.
+pub(super) fn private_exchange(key: &str) -> bool {
+    covers::active() && exchange_id(key).is_none()
+}
+
+/// Use the very same acceptance rule for the displayed caption and its cover.
+fn exchange_id(key: &str) -> Option<ExchangeId> {
+    let (code, dex) = key.split_once(':')?;
+    Some(ExchangeId {
+        code: code.parse().ok()?,
+        dex: u32::from_str_radix(dex, 16).ok()?,
+    })
 }
 
 /// What a badge says: the kind's code, and how many trades when there are several.
@@ -149,7 +158,11 @@ pub(super) fn badge_el(
     div()
         .flex_none()
         .when(!bright, |el| el.opacity(0.45))
-        .child(badge)
+        .child(covers::covered_if(
+            covers::active()
+                && badges.code(kind, is_short) != BadgesConfig::default().code(kind, is_short),
+            badge,
+        ))
         .into_any_element()
 }
 
@@ -268,12 +281,16 @@ impl AnalyticsView {
             .child(self.tapes_kind_menu(cx))
             .child(self.tapes_exchange_menu(cx))
             .child(
-                div().flex_none().w(design::font_w_px(cx, 96.0)).child(
-                    MoonInput::new("an-tapes-coin")
-                        .state(&coin)
-                        .placeholder(t!("analytics.col.coin").to_string())
-                        .size(design::INPUT_SIZE),
-                ),
+                div()
+                    .flex_none()
+                    .w(design::font_w_px(cx, 96.0))
+                    .child(covers::covered_input(
+                        &coin,
+                        MoonInput::new("an-tapes-coin")
+                            .state(&coin)
+                            .placeholder(t!("analytics.col.coin").to_string())
+                            .size(design::INPUT_SIZE),
+                    )),
             )
             .child(self.save_file_button(p, cx))
             .children(self.fives_button(p, cx))
@@ -380,8 +397,12 @@ impl AnalyticsView {
             .map(|(exchange, _)| &**exchange)
             .filter(|exchange| on(exchange))
             .collect();
-        let named = |of: &[&str]| match of {
-            [one] => exchange_label(one),
+        let mut private = false;
+        let mut named = |of: &[&str]| match of {
+            [one] => {
+                private = private_exchange(one);
+                exchange_label(one)
+            }
             many => t!("analytics.backtest.exchange_many", n = many.len()).to_string(),
         };
         let label = match picked.as_slice() {
@@ -420,7 +441,7 @@ impl AnalyticsView {
                     }),
             );
         }
-        menu
+        covers::covered_if(private, menu)
     }
 
     /// The headings, with the box that checks every coin the filters leave.

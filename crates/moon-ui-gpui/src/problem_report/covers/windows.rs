@@ -14,7 +14,6 @@ pub enum ReportWindow {
     Panel,
     Chart,
     Trade,
-    NotYet,
     Never,
 }
 
@@ -22,10 +21,11 @@ pub enum ReportWindow {
 fn tool(kind: ToolWindow) -> ReportWindow {
     match kind {
         ToolWindow::Analytics
-        | ToolWindow::Strategies
         | ToolWindow::ProfitMonitor
-        | ToolWindow::Screener => ReportWindow::NotYet,
-        ToolWindow::Assets | ToolWindow::Report => ReportWindow::Panel,
+        | ToolWindow::Screener
+        | ToolWindow::Assets
+        | ToolWindow::Strategies
+        | ToolWindow::Report => ReportWindow::Panel,
         ToolWindow::Settings
         | ToolWindow::CoreExpert
         | ToolWindow::CoreCommands
@@ -142,8 +142,24 @@ fn inspect_dock(dock: &DockArea, cx: &App) -> Option<Refusal> {
 pub(crate) enum Host<'a> {
     Group(&'a Entity<DockArea>),
     Panel(&'a str),
+    Screener,
+    ProfitMonitor,
+    Strategies,
+    Analytics,
     Chart,
     Trade,
+}
+
+/// A singleton tool must never certify a different window of the same kind.
+fn owns_tool(backend: &Backend, host: &Host<'_>, handle: AnyWindowHandle) -> bool {
+    let owner = match host {
+        Host::Analytics => backend.analytics_window,
+        Host::ProfitMonitor => backend.profit_monitor_window,
+        Host::Screener => backend.screener_window,
+        Host::Strategies => backend.strategies_window,
+        Host::Group(_) | Host::Panel(_) | Host::Chart | Host::Trade => return false,
+    };
+    owner.is_some_and(|window| window.window_id() == handle.window_id())
 }
 
 /// Check each armed draw against the registered owner and the live content. The chart pass
@@ -157,11 +173,13 @@ pub(crate) fn host_stamp(
     if !map::matches_window(window) {
         return None;
     }
-    let kind = super::kind_of(backend.read(cx), window.window_handle());
+    let handle = window.window_handle();
+    let kind = super::kind_of(backend.read(cx), handle);
     let reason = match (kind, host) {
         _ if unwrapped_layer(window, cx) => Some(Refusal::UnwrappedLayer),
         (ReportWindow::Group, Host::Group(dock)) => inspect_dock(dock.read(cx), cx),
         (ReportWindow::Panel, Host::Panel(name)) => unproven(name),
+        (ReportWindow::Panel, host) if owns_tool(backend.read(cx), &host, handle) => None,
         (ReportWindow::Chart, Host::Chart) => unproven("ChartTabs"),
         (ReportWindow::Trade, Host::Trade) => None,
         _ => Some(Refusal::WrongWindow),

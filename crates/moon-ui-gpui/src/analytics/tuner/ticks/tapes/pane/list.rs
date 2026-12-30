@@ -2,6 +2,7 @@
 //! side by side ([`super::rows`]), and over them what decides which trades there are and the way
 //! from one to the next.
 
+use crate::problem_report::covers;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_strategy_ops::fields::strat_kind_name;
@@ -361,7 +362,11 @@ fn trade_row(
                 if Some(of) == focused { 1.0 } else { 0.0 },
             ))
             .hover(move |el| el.border_color(moon_alpha(p.accent, 0.6)))
-            .child(result(trade))
+            .child(if trade.is_open {
+                result(trade).into_any_element()
+            } else {
+                crate::analytics::covered_pnl(result(trade))
+            })
             .on_click(move |_, _, app| {
                 app.stop_propagation();
                 let _ = page.update(app, |this, cx| this.focus_trade(of, cx));
@@ -382,7 +387,7 @@ fn trade_row(
                 .min_w_0()
                 .truncate()
                 .text_color(moon(p.text))
-                .child(name),
+                .child(covers::covered_whole(name)),
         )
         .child(
             div()

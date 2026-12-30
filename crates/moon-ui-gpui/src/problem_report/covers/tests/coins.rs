@@ -1,4 +1,4 @@
-//! The Coins dock shares its account cells with the Screener. Only the dock can be captured.
+//! The Coins dock shares its account cells with the Screener.
 use crate::controls::{MaxCeiling, MaxOrderReadout};
 use crate::screener::table::{COLS, Entry, RowStyle, coins_row};
 use gpui::{AnyElement, App, AppContext, IntoElement, ParentElement, Styled};

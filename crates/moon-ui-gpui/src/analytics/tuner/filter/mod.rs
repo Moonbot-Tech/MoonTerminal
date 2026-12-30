@@ -35,6 +35,7 @@ use super::super::{AnalyticsView, LoadState};
 pub(in crate::analytics::tuner) use super::shared::{TunerKind, card, glyph_btn};
 use crate::design;
 use crate::design::{moon, moon_alpha};
+use crate::problem_report::covers;
 use moon_core::db::analytics::GroupStat;
 use moon_core::db::tuner::threshold_search::{ComposeDecision, ComposeSkip};
 use moon_core::db::tuner::{FIELDS, FieldClass, StratFilters};
@@ -687,6 +688,11 @@ impl AnalyticsView {
             }
             let selected = self.tuner.sel_field == fi;
             let unmapped = !FIELDS[fi].mapped();
+            let private_bounds = covers::active()
+                && [FIELDS[fi].p_min, FIELDS[fi].p_max]
+                    .into_iter()
+                    .flatten()
+                    .any(crate::strategies::private_strategy_number);
             let mut row = layout
                 .row(cx)
                 .id(SharedString::from(format!("tun-field-{fi}")))
@@ -825,7 +831,7 @@ impl AnalyticsView {
                         .text_size(design::t_body(cx))
                         .text_color(moon(if quiet { p.text_muted } else { p.amber }))
                         .hover(move |st| st.text_color(moon(p.text)))
-                        .child(text)
+                        .child(covers::covered_if(private_bounds, text))
                         .when_some(chip_tip, |el, key| {
                             el.tooltip(crate::panels::common::text_tooltip(t!(key).to_string()))
                         })
@@ -863,17 +869,19 @@ impl AnalyticsView {
                         row = row.child(div().w(design::ui_px(cx, 12.0)).flex_none());
                     }
                     let input = self.bound_input(vi, fi, is_to, window, cx);
+                    let editor =
+                        MoonInput::new(SharedString::from(format!("tun-in-{vi}-{fi}-{is_to}")))
+                            .state(&input)
+                            .size(design::INPUT_SIZE);
                     row = row.child(
                         div()
                             .w(design::font_w_px(cx, layout.input))
                             .flex_none()
-                            .child(
-                                MoonInput::new(SharedString::from(format!(
-                                    "tun-in-{vi}-{fi}-{is_to}"
-                                )))
-                                .state(&input)
-                                .size(design::INPUT_SIZE),
-                            ),
+                            .child(if private_bounds {
+                                covers::covered_input(&input, editor)
+                            } else {
+                                crate::analytics::tuner::number_input(&input, editor, cx)
+                            }),
                     );
                 }
                 // Clear both bounds of this variant in this row.
@@ -1104,7 +1112,7 @@ impl AnalyticsView {
                                                 .min_w_0()
                                                 .truncate()
                                                 .text_color(moon(p.text_soft))
-                                                .child(
+                                                .child(crate::analytics::covered_pnl(
                                                     t!(
                                                         "analytics.tuner.compose_rejected_detail",
                                                         fields = names.join(" · "),
@@ -1116,7 +1124,7 @@ impl AnalyticsView {
                                                         )
                                                     )
                                                     .to_string(),
-                                                ),
+                                                )),
                                         ),
                                 )
                             })
@@ -1204,7 +1212,9 @@ impl AnalyticsView {
                                 .min_w_0()
                                 .font_family(design::ui_font())
                                 .text_color(moon(p.orange))
-                                .child(t!("analytics.tuner.split_below_fact").to_string()),
+                                .child(crate::analytics::covered_pnl(
+                                    t!("analytics.tuner.split_below_fact").to_string(),
+                                )),
                         )
                     },
                 )

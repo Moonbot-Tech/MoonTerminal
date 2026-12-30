@@ -27,6 +27,8 @@ use moon_core::symbol::CoinMask;
 /// One row, ready to draw. Owned, so the cache outlives the borrows it was built from —
 /// only the `MAX_ROWS` the table can actually show are kept.
 pub(in crate::analytics::tuner) struct CoinRow {
+    /// Only a report row establishes a market name. A list alone can supply arbitrary text.
+    pub(in crate::analytics::tuner) list_only: bool,
     pub(in crate::analytics::tuner) name: SharedString,
     /// The coin's numbers IN THE CURRENT SCOPE; all zeros for a coin the scope never traded.
     pub(in crate::analytics::tuner) stat: GroupStat,
@@ -268,6 +270,7 @@ fn build(
         };
         if keep {
             rows.push(CoinRow {
+                list_only: matches!(name, Cow::Owned(_)),
                 picked: state.picked.contains(name.as_ref()),
                 name: SharedString::from(name.into_owned()),
                 // Cloned only for rows that survive the filter, and only on a real rebuild.

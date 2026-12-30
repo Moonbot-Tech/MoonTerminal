@@ -18,8 +18,28 @@ pub(super) fn hide(record: &mut Record, known: &Known, code: bool, prose: bool) 
     hosts(record);
     if !code {
         keys(record);
+        results(record);
     }
     sums(record, &known.coins, prose);
+}
+
+/// Aggregate performance labels are private even when the value is a percentage.
+/// A single order's PnL percentage and unlabelled market prices remain useful evidence.
+fn results(record: &mut Record) {
+    static RESULT: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(concat!(
+            r#"(?i)\b(?:win[ _-]?rate|profit[ _-]?factor|pf|recovery[ _-]?factor|(?:max[ _-]?)?drawdown|expectancy|payoff|sharpe|holdout_loses|доля побед|винрейт|просадка)(?:_pct)?\b["']?[ \t]*[:=]?[ \t]*["']?(?:Some\()?"#,
+            r"(?P<value>true|false|[+−-]?[0-9]+(?:[.,][0-9]+)?(?:[eE][+-]?[0-9]+)?(?:[ \t]*%)?)"
+        ))
+    });
+    record.edit(|text, out| {
+        for found in RESULT.captures_iter(text) {
+            out.hide(
+                found.name("value").expect("result value").range(),
+                "<скрыто>",
+            );
+        }
+    });
 }
 
 /// The numeric end of a generated path segment looks like compressed IPv6 on re-export.

@@ -112,11 +112,13 @@ pub(in crate::analytics::tuner) fn pick_bar_el(
                         .w(design::font_w_px(cx, 46.0))
                         .flex_none()
                         .font_family(design::mono())
-                        .child(
+                        .child(crate::analytics::tuner::number_input(
+                            &input,
                             MoonInput::new("tun-cfg-it-x")
                                 .state(&input)
                                 .size(design::INPUT_SIZE),
-                        ),
+                            cx,
+                        )),
                 )
                 .child(settings),
         )

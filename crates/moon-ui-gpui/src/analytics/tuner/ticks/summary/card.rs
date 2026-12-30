@@ -1,5 +1,6 @@
 //! View-free summary card: advice, slice profits, changed fields and one inline consent.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -222,7 +223,7 @@ fn profit_row(
             .text_size(design::t_body(cx))
             .whitespace_nowrap()
             .text_color(moon(color))
-            .child(text)
+            .child(crate::analytics::covered_pnl(text))
     };
     let figure = |value: f64, sel: String, color: u32| cell(fmt_signed(value), sel, color);
     v_flex()
@@ -268,7 +269,11 @@ fn profit_row(
                 cx,
             ),
         )
-        .children(row.open_line.clone().map(|line| warning(line, p, cx)))
+        .children(
+            row.open_line
+                .clone()
+                .map(|line| crate::analytics::covered_pnl(warning(line, p, cx))),
+        )
 }
 
 /// One check of the answer: its mark, what is checked, and what came of it.
@@ -292,10 +297,12 @@ fn check_row(row: &CheckRow, id: &'static str, p: MoonPalette, cx: &App) -> Stat
                 .font_family(design::ui_font())
                 .text_size(design::t_body(cx))
                 .text_color(moon(color))
-                .child(mark),
+                .child(covers::covered_whole(mark)),
         )
         .child(label(row.label.clone(), p.text, cx))
-        .child(prose(row.value.clone(), p.text_soft, cx).flex_1())
+        .child(covers::covered_whole(
+            prose(row.value.clone(), p.text_soft, cx).flex_1(),
+        ))
 }
 
 /// One inline question holds every warning computed at preparation, without another modal.
@@ -349,7 +356,11 @@ fn confirmation(
 
 /// The verdict: its tag and its sentence, as one line with the whole sentence in the tooltip where
 /// it is pinned above the fields.
-fn verdict_el(m: &SummaryModel, p: MoonPalette, cx: &App) -> Div {
+fn verdict_el(m: &SummaryModel, p: MoonPalette, cx: &App) -> AnyElement {
+    let private = matches!(
+        m.verdict,
+        Verdict::Apply | Verdict::DontApply(_) | Verdict::NoBetter
+    );
     let (tag, color) = match &m.verdict {
         Verdict::Apply => (MoonTag::positive(), p.green),
         Verdict::DontApply(_) => (MoonTag::warning(), p.amber),
@@ -370,22 +381,34 @@ fn verdict_el(m: &SummaryModel, p: MoonPalette, cx: &App) -> Div {
         .rounded(design::r_container(cx))
         .bg(moon_alpha(color, 0.1));
     if m.pinned {
-        return row.items_center().child(tag.flex_none()).child(
-            div()
-                .id("an-ticks-sum-line")
-                .debug_selector(|| "an-ticks-sum-line".to_string())
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(design::t_caption(cx))
-                .tooltip(crate::panels::common::text_tooltip(m.sentence.clone()))
-                .child(m.sentence.clone()),
+        return covers::covered_if(
+            private,
+            row.items_center().child(tag.flex_none()).child(
+                div()
+                    .id("an-ticks-sum-line")
+                    .debug_selector(|| "an-ticks-sum-line".to_string())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(design::t_caption(cx))
+                    .tooltip(crate::panels::common::text_tooltip(m.sentence.clone()))
+                    .child(covers::covered_if(
+                        matches!(m.verdict, Verdict::Cannot(_)),
+                        m.sentence.clone(),
+                    )),
+            ),
         );
     }
-    row.flex_wrap()
-        .items_start()
-        .child(tag)
-        .child(prose(m.sentence.clone(), p.text, cx).flex_1())
+    covers::covered_if(
+        private,
+        row.flex_wrap()
+            .items_start()
+            .child(tag)
+            .child(covers::covered_if(
+                matches!(m.verdict, Verdict::Cannot(_)),
+                prose(m.sentence.clone(), p.text, cx).flex_1(),
+            )),
+    )
 }
 
 /// The verdict of a finished search where it is pinned above the fields. Its height is one for every
@@ -548,7 +571,7 @@ pub(in crate::analytics::tuner) fn summary_card_el(
             )
         }));
         if let Some(error) = &m.write_error {
-            body = body.child(prose(error.clone(), p.red, cx));
+            body = body.child(covers::covered_whole(prose(error.clone(), p.red, cx)));
         }
     } else {
         if m.train.is_some() || m.holdout.is_some() {
@@ -626,7 +649,13 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                                     div()
                                         .text_size(design::t_caption(cx))
                                         .text_color(moon(p.text_muted))
-                                        .child(row.section.clone()),
+                                        .child(covers::covered_if(
+                                            covers::active()
+                                                && !crate::strategies::sections::known_heading(
+                                                    &row.section,
+                                                ),
+                                            row.section.clone(),
+                                        )),
                                 ),
                         )
                         .child(
@@ -642,14 +671,20 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                                             format!("an-ticks-change-old-{}", row.key)
                                         })
                                         .text_color(moon(p.text_muted))
-                                        .child(row.old.clone()),
+                                        .child(covers::covered_if(
+                                            super::super::grid::private_parameter(
+                                                &row.key, &row.old,
+                                            ),
+                                            row.old.clone(),
+                                        )),
                                 )
                                 .child(div().text_color(moon(p.text_muted)).child("→"))
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(row.new.clone()),
-                                ),
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                                    covers::covered_if(
+                                        super::super::grid::private_parameter(&row.key, &row.new),
+                                        row.new.clone(),
+                                    ),
+                                )),
                         ),
                 );
             }
@@ -661,7 +696,7 @@ pub(in crate::analytics::tuner) fn summary_card_el(
         if (m.can_reset || m.train.is_some()) && !m.warnings.is_empty() {
             let mut warns = v_flex().w_full().gap(design::ui_px(cx, 6.0));
             for warn in &m.warnings {
-                warns = warns.child(warning(warn.clone(), p, cx));
+                warns = warns.child(covers::covered_whole(warning(warn.clone(), p, cx)));
             }
             body = body.child(warns);
         }
@@ -684,7 +719,7 @@ pub(in crate::analytics::tuner) fn summary_card_el(
         // of the Save that asks for it, so the consent opens in the pinned header instead
         // (`parameters_header`).
         if let Some(error) = &m.write_error {
-            body = body.child(prose(error.clone(), p.red, cx));
+            body = body.child(covers::covered_whole(prose(error.clone(), p.red, cx)));
         }
         if !m.details.is_empty() {
             let act = acts.details.clone();
@@ -783,7 +818,13 @@ pub(in crate::analytics::tuner) fn parameters_header(
             .font_family(design::ui_font())
             .text_size(design::t_body(cx))
             .text_color(moon(p.text))
-            .child(confirmation(confirm, acts, m.write_enabled, p, cx))
+            .child(covers::guarded_layer(confirmation(
+                confirm,
+                acts,
+                m.write_enabled,
+                p,
+                cx,
+            )))
     });
     let handlers = crate::analytics::tuner::shell::ToolbarActs {
         on_copy: acts.copy.clone(),

@@ -501,7 +501,7 @@ impl AnalyticsView {
                 p,
                 cx,
             ),
-            (true, Err(note)) => crate::load_state::note_el("an-coin-pick-note", note, 10.0, p, cx),
+            (true, Err(note)) => crate::analytics::note_el("an-coin-pick-note", note, 10.0, p, cx),
             (true, Ok(data)) => {
                 let display_zone = self.display_zone.clone();
                 let Self {

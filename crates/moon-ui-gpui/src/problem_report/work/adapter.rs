@@ -11,7 +11,6 @@ pub(super) fn eligibility(b: &Backend, handle: AnyWindowHandle) -> Option<Result
     match covers::kind_of(b, handle) {
         ReportWindow::Never => None,
         _ if cfg!(not(any(windows, target_os = "macos"))) => Some(Err(NoPicture::Unsupported)),
-        ReportWindow::NotYet => Some(Err(NoPicture::Unproven)),
         ReportWindow::Group | ReportWindow::Panel | ReportWindow::Chart | ReportWindow::Trade => {
             Some(Ok(()))
         }

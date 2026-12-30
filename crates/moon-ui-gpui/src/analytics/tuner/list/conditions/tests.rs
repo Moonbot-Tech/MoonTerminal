@@ -3,6 +3,15 @@
 use super::{Condition, Conditions, Operator, keeps, number};
 use moon_core::db::analytics::GroupStat;
 
+/// Reproduce a cash threshold retained after its column changes to a trade count.
+impl Conditions {
+    /// Exercise both the applied chip and the empty-results summary.
+    pub(in crate::analytics) fn seed_threshold(&mut self, amount: f64) {
+        self.rows
+            .push(condition(0, Operator::Greater, &amount.to_string()));
+    }
+}
+
 /// Build one condition without tying the oracle to the implementation's metric getter.
 fn condition(column: usize, operator: Operator, text: &str) -> Condition {
     Condition {

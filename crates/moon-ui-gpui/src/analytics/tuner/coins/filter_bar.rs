@@ -4,6 +4,7 @@
 //! Two rows: search, "Hide coins with fewer trades than [N]", the "no trades" switch and the
 //! "hidden X of Y" caption; under them the view chips.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -167,13 +168,14 @@ pub(in crate::analytics::tuner) fn filter_bar_el(
                 .tooltip(crate::panels::common::text_tooltip(
                     t!("analytics.coins.tip_search").to_string(),
                 ))
-                .child(
+                .child(covers::covered_input(
+                    search,
                     MoonInput::new("an-coin-search")
                         .state(search)
                         .placeholder(t!("analytics.coins.search_ph").to_string())
                         .cleanable(true)
                         .size(design::INPUT_SIZE),
-                ),
+                )),
         )
         .child(
             h_flex()
@@ -191,9 +193,13 @@ pub(in crate::analytics::tuner) fn filter_bar_el(
                 )
                 .child(
                     div().w(design::font_w_px(cx, 46.0)).flex_none().child(
-                        MoonInput::new("an-coin-min-trades")
-                            .state(min_trades)
-                            .size(design::INPUT_SIZE),
+                        crate::analytics::tuner::number_input(
+                            min_trades,
+                            MoonInput::new("an-coin-min-trades")
+                                .state(min_trades)
+                                .size(design::INPUT_SIZE),
+                            cx,
+                        ),
                     ),
                 ),
         )

@@ -1,6 +1,7 @@
 //! Compare the actual painted sprites of equal-length private values against physical plates.
 
 mod alerts;
+mod analytics;
 mod assets;
 mod core_status;
 mod detached;
@@ -8,9 +9,13 @@ mod dock;
 mod layers;
 mod log;
 mod news;
+mod profit_monitor;
 mod renderer;
 mod report;
+mod screener;
 mod shell;
+mod strategies;
+mod tools;
 mod trade;
 use super::tests::coins;
 use super::{Alias, CoverMap, Kind, Plate, Refusal, ReportWindow, arm, covered_name, map, windows};

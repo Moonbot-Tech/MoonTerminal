@@ -105,7 +105,7 @@ pub(super) fn line(caption: String, tally: &Tally, color: u32, p: MoonPalette, c
                 .min_w_0()
                 .truncate()
                 .font_family(design::mono())
-                .child(
+                .child(crate::analytics::covered_pnl(
                     t!(
                         "analytics.tuner.split_stats",
                         profit = super::super::summary::fmt_signed(tally.profit),
@@ -115,7 +115,7 @@ pub(super) fn line(caption: String, tally: &Tally, color: u32, p: MoonPalette, c
                         dd = dd
                     )
                     .to_string(),
-                ),
+                )),
         )
 }
 

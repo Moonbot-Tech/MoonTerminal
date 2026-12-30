@@ -70,7 +70,8 @@ pub(super) struct Picture {
     /// The boxes of the crosses and the crosses in them, over every line: a level may run through
     /// the end of the alert that stands at it.
     crosses: Vec<(PaintQuad, Path<Pixels>, Rgba)>,
-    texts: Vec<(ShapedLine, Point<Pixels>)>,
+    /// The last flag marks captions containing a user-supplied line name.
+    texts: Vec<(ShapedLine, Point<Pixels>, bool)>,
     line_h: Pixels,
     /// What prices and times were turned into pixels by; `None` when there was nothing to scale.
     scale: Option<Scale>,
@@ -100,7 +101,14 @@ impl Picture {
                 window.paint_path(cross.clone(), *color);
             }
         });
-        for (line, origin) in &self.texts {
+        for (line, origin, private) in &self.texts {
+            if *private && crate::problem_report::covers::active() {
+                crate::problem_report::covers::record(
+                    window,
+                    Bounds::new(*origin, size(line.width(), self.line_h)),
+                    crate::problem_report::covers::Kind::Whole,
+                );
+            }
             if let Err(error) = line.paint(*origin, self.line_h, TextAlign::Left, None, window, cx)
             {
                 log::debug!("mini chart: a caption was not painted: {error}");
@@ -201,7 +209,7 @@ impl Picture {
         }
         for (row, label) in (1..GRID_ROWS).zip(labels) {
             let origin = point(px(plot.right + CAPTION_GAP), px(y_of(row) - line_h / 2.0));
-            self.texts.push((label, origin));
+            self.texts.push((label, origin, false));
         }
     }
 
@@ -324,8 +332,11 @@ impl Picture {
             }
             if !taken(&place) {
                 captions.push(place);
-                self.texts
-                    .push((shaped, point(px(place.left), px(place.top))));
+                self.texts.push((
+                    shaped,
+                    point(px(place.left), px(place.top)),
+                    line.private_caption,
+                ));
             }
         }
     }
@@ -361,7 +372,7 @@ impl Picture {
             let x = scale.x(t);
             if walk.place(x - half, x + half, false) {
                 self.texts
-                    .push((line, point(px(x - half), px(plot.bottom))));
+                    .push((line, point(px(x - half), px(plot.bottom)), false));
             }
         }
     }

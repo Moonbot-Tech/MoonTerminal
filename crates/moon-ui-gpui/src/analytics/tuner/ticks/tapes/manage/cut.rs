@@ -4,6 +4,7 @@
 //! Counting reads every print of the collection, minutes for one of gigabytes. It goes on whatever else
 //! is pressed on the page, and ends with the panel or with "Stop".
 
+use crate::problem_report::covers;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -401,7 +402,9 @@ impl AnalyticsView {
                 div()
                     .min_w_0()
                     .text_color(moon(p.amber))
-                    .child(t!("backtest_manage.cut.failed", error = error).to_string())
+                    .child(covers::covered_whole(
+                        t!("backtest_manage.cut.failed", error = error).to_string(),
+                    ))
                     .into_any_element(),
             ],
             Run::None => Vec::new(),
@@ -448,7 +451,9 @@ impl AnalyticsView {
                                 .min_w_0()
                                 .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(t!("backtest_manage.cut.title", name = name).to_string()),
+                                .child(covers::covered_whole(
+                                    t!("backtest_manage.cut.title", name = name).to_string(),
+                                )),
                         )
                         .child(
                             button("an-tapes-cut-close", MoonButtonVariant::Ghost, "✕".into())
@@ -463,7 +468,7 @@ impl AnalyticsView {
                         .debug_selector(|| "an-tapes-cut-warning".into())
                         .w_full()
                         .text_color(moon(p.amber))
-                        .child(text)
+                        .child(covers::covered_whole(text))
                 }))
                 .child(
                     h_flex()

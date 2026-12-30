@@ -34,6 +34,7 @@ mod save;
 /// Its own state: the working coin lists, the view controls, the loaded results.
 pub(in crate::analytics::tuner) mod state;
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -498,7 +499,7 @@ impl AnalyticsView {
                             .text_size(design::t_caption(cx))
                             .text_color(moon(p.text_muted))
                             .font_family(design::mono())
-                            .child(scope),
+                            .child(covers::covered_whole(scope)),
                     )
                     .when(total > shown, |el| {
                         el.child(
@@ -603,6 +604,9 @@ pub(in crate::analytics::tuner) fn coin_kpi_labels(
 ///     The finished pick's verdict word when it suggested nothing, else a dash.
 pub(in crate::analytics::tuner) fn auto_idle_sub(pick: &state::PickState) -> String {
     use moon_core::db::tuner::coin_pick::{NoiseReason, PickVerdict};
+    if covers::active() {
+        return "—".to_string();
+    }
     let state::PickState::Done { pick, .. } = pick else {
         return "—".to_string();
     };
@@ -718,10 +722,13 @@ fn coin_row(
                 .flex_1()
                 .min_w(design::font_w_px(cx, COIN_NAME_MIN_W))
                 .truncate()
-                .child(name.clone()),
+                .child(covers::covered_if(row.list_only, name.clone())),
         )
         .children(COIN_COLS.iter().map(|col| metric_cell(col, g, p, scale)))
-        .child(auto_cell(row.auto, p, cx))
+        .child(covers::covered_if(
+            row.auto.is_some(),
+            auto_cell(row.auto, p, cx),
+        ))
         .child(tick(true, row.black))
         .child(tick(false, row.white))
         // Clicking the ROW asks "who traded this?" — the tick cells keep their presses, so a
@@ -741,7 +748,7 @@ fn coin_row(
         el = el.bg(moon_alpha(p.blue, 0.18));
     } else if row.changed {
         el = el.bg(moon_alpha(p.amber, 0.12));
-    } else if let Some(black) = row.auto {
+    } else if let Some(black) = row.auto.filter(|_| !covers::active()) {
         // A suggested coin is tinted with its list's colour, faintly: a hint, not an edit.
         el = el.bg(moon_alpha(if black { p.red } else { p.green }, 0.08));
     } else {

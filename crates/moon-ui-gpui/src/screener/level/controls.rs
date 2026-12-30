@@ -188,12 +188,15 @@ impl LevelView {
         control_row(cx)
             .flex_wrap()
             .text_color(design::moon(p.text))
-            .child(self.choice(
-                "screener-level-exchange",
-                t!("screener.level.exchange").to_string(),
-                exchange_caption,
-                exchanges,
-                cx,
+            .child(crate::problem_report::covers::covered_if(
+                picked.is_some_and(|exchange| exchange.private),
+                self.choice(
+                    "screener-level-exchange",
+                    t!("screener.level.exchange").to_string(),
+                    exchange_caption,
+                    exchanges,
+                    cx,
+                ),
             ))
             .child(self.timeframes(cx))
             .child(self.choice(

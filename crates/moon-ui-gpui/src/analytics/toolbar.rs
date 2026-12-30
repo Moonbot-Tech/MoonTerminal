@@ -2,6 +2,7 @@
 //! trade kind), the "from"–"to" date fields, the replica integrity note and the
 //! period bar with presets. Controls only — the state lives in `mod.rs`.
 
+use crate::problem_report::covers;
 use std::collections::HashSet;
 
 use gpui::*;
@@ -664,7 +665,7 @@ impl AnalyticsView {
                     .text_right()
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_muted))
-                    .children(core_caption),
+                    .children(core_caption.map(covers::covered_whole)),
             )
             .child(selectors);
         // The strategy-name mask is its OWN atomic group, a peer of `filters` rather than a child
@@ -687,13 +688,14 @@ impl AnalyticsView {
                             "analytics.filter.strategy_mask_tip"
                         )),
                     ))
-                    .child(
+                    .child(covers::covered_input(
+                        &self.strategy_mask_input,
                         MoonInput::new("an-strategy-mask")
                             .state(&self.strategy_mask_input)
                             .placeholder(t!("analytics.filter.strategy_mask_ph").to_string())
                             .size(design::INPUT_SIZE)
                             .cleanable(true),
-                    ),
+                    )),
             );
         row = row.child(mask);
         row.child(filters)
@@ -1134,12 +1136,9 @@ impl AnalyticsView {
         let row = match undated {
             UndatedBanner::None => return None,
             UndatedBanner::Full(title, detail) => row
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(MoonAlert::info("an-undated-banner", detail).title(title)),
-                )
+                .child(div().flex_1().min_w_0().child(covers::covered_sum(
+                    MoonAlert::info("an-undated-banner", detail).title(title),
+                )))
                 .child(
                     MoonButton::new("an-undated-hide")
                         .variant(MoonButtonVariant::Ghost)
@@ -1173,12 +1172,9 @@ impl AnalyticsView {
                         .render(),
                 )
             }
-            UndatedBanner::Failed(title, detail) => row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(MoonAlert::error("an-undated-error", detail).title(title)),
-            ),
+            UndatedBanner::Failed(title, detail) => row.child(div().flex_1().min_w_0().child(
+                covers::covered_whole(MoonAlert::error("an-undated-error", detail).title(title)),
+            )),
         };
         Some(row)
     }

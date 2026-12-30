@@ -1,5 +1,6 @@
 //! The table of the sets, and the line over it: what is on the disk, and whose.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
@@ -227,13 +228,14 @@ impl AnalyticsView {
         div()
             .flex_none()
             .w(design::font_w_px(cx, 130.0))
-            .child(
+            .child(covers::covered_input(
+                &search,
                 MoonInput::new("an-tapes-manage-search")
                     .state(&search)
                     .placeholder(t!("backtest_manage.search").to_string())
                     .cleanable(true)
                     .size(design::INPUT_SIZE),
-            )
+            ))
             .into_any_element()
     }
 
@@ -299,11 +301,12 @@ impl AnalyticsView {
                 }
                 let named = Chosen::Set(naming.as_ref().map_or(-1, |(id, _)| *id));
                 if let Some((id, input)) = naming.as_ref().filter(|_| line.of == named) {
-                    return MoonDataCell::element(
+                    return MoonDataCell::element(covers::covered_input(
+                        input,
                         MoonInput::new(format!("an-tapes-manage-name-{id}"))
                             .state(input)
                             .size(design::INPUT_SIZE),
-                    );
+                    ));
                 }
                 let icon = set_icon(line.of, line.is_rule, p);
                 let name = h_flex()
@@ -328,7 +331,10 @@ impl AnalyticsView {
                             .min_w_0()
                             .truncate()
                             .font_family(design::ui_font())
-                            .child(line.name.clone()),
+                            .child(covers::covered_if(
+                                matches!(line.of, Chosen::Set(_)),
+                                line.name.clone(),
+                            )),
                     );
                 let tip = tips.get(ix).cloned().unwrap_or_default();
                 MoonDataCell::element(name).tooltip(tip)
@@ -484,7 +490,9 @@ impl AnalyticsView {
                 .min_w_0()
                 .items_center()
                 .gap(design::ui_px(cx, 6.0))
-                .child(div().min_w_0().text_color(moon(p.amber)).child(error))
+                .child(covers::covered_whole(
+                    div().min_w_0().text_color(moon(p.amber)).child(error),
+                ))
                 .child(
                     MoonButton::new("an-tapes-manage-again")
                         .variant(MoonButtonVariant::Soft)

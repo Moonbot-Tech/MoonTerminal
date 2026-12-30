@@ -46,6 +46,20 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        tuner::ticks::tapes::library::look();
+        let mut this = Self::from_preferences(backend, window, cx);
+        this.reload(cx);
+        this.schedule_prefetch(cx);
+        this.follow_tape_downloads(cx);
+        this
+    }
+
+    /// Restore the controls independently of starting the asynchronous data sources.
+    pub(super) fn from_preferences(
+        backend: Entity<Backend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Window geometry lives in the layout, as it does for Screener and Strategies.
         cx.observe_window_bounds(window, |this, window, cx| {
             let geom = crate::window::windowing::window_geom_rect(window, cx);
@@ -225,8 +239,6 @@ impl AnalyticsView {
         if let Some(saved) = backend.read(cx).layout.analytics_backtest.as_ref() {
             ticks[tuner::TicksAxis::Backtest].restore(saved);
         }
-        // The backtest's library, when it is installed, is there by the time its page is opened.
-        tuner::ticks::tapes::library::look();
         if let Some(saved) = backend.read(cx).layout.analytics_ticks.as_ref() {
             ticks.restore(saved);
             tuner::ticks::model_cfg::replace(saved.model);
@@ -475,9 +487,6 @@ impl AnalyticsView {
             focus: cx.focus_handle(),
         };
         this.sync_period_pickers(window, cx);
-        this.reload(cx);
-        this.schedule_prefetch(cx);
-        this.follow_tape_downloads(cx);
         this
     }
 }

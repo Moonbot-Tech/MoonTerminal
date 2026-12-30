@@ -4,6 +4,7 @@
 //! Rounding belongs beside the fitting budget. Copy and Save retain their original guarded
 //! callbacks in the common header, while status and validation sit below the run controls.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -286,11 +287,13 @@ pub(super) fn filter_controls_el(
                 .w(design::font_w_px(cx, 46.0))
                 .flex_none()
                 .font_family(design::mono())
-                .child(
+                .child(crate::analytics::tuner::number_input(
+                    input,
                     MoonInput::new(SharedString::from("tun-cfg-it-f"))
                         .state(input)
                         .size(design::INPUT_SIZE),
-                ),
+                    cx,
+                )),
         )
         .child(settings)
         .child(div().flex_1())
@@ -594,7 +597,11 @@ impl AnalyticsView {
         }
         let color = status_tone_color(facts.tone, p);
         let tip = status_tooltip(&facts);
-        let chip = |text: String| div().flex_none().child(text);
+        let chip = |text: String| {
+            div()
+                .flex_none()
+                .child(covers::covered_if(facts.tone == StatusTone::Danger, text))
+        };
         Some(
             h_flex()
                 .id("tun-suggest-status-f")

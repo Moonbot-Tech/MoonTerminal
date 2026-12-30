@@ -2,6 +2,7 @@
 //! whose diverging bars share one zero, whose rows pick cores for the chart, and whose long
 //! middle folds away.
 
+use crate::problem_report::covers;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -346,7 +347,10 @@ fn core_row_el(
                 div()
                     .debug_selector(move || format!("sum-cores-name-text-{k}"))
                     .flex_none()
-                    .child(r.name.clone()),
+                    .child(covers::covered_name(
+                        covers::Alias::Core(r.uid),
+                        r.name.clone(),
+                    )),
             ),
     )
     .child(
@@ -361,23 +365,23 @@ fn core_row_el(
             .debug_selector(move || format!("sum-cores-wr-{k}"))
             .font_family(design::mono())
             .text_color(moon(p.text_soft))
-            .child(r.winrate.clone()),
+            .child(crate::analytics::covered_pnl(r.winrate.clone())),
     )
     .child(
         num_cell(cols.pf)
             .debug_selector(move || format!("sum-cores-pf-{k}"))
             .font_family(design::mono())
             .text_color(moon(if r.pf_low { p.orange } else { p.text_soft }))
-            .child(r.pf.clone()),
+            .child(crate::analytics::covered_pnl(r.pf.clone())),
     )
-    .child(contrib)
+    .child(covers::covered_whole(contrib))
     .child(
         num_cell(cols.profit)
             .debug_selector(move || format!("sum-cores-profit-{k}"))
             .font_family(design::mono())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(moon(sign_color(p, r.total)))
-            .child(r.profit.clone()),
+            .child(crate::analytics::covered_pnl(r.profit.clone())),
     )
     .into_any_element()
 }
@@ -413,7 +417,7 @@ fn fold_row_el(
                 div()
                     .debug_selector(|| "sum-cores-fold-text".into())
                     .flex_none()
-                    .child(text.to_string()),
+                    .child(crate::analytics::covered_pnl(text.to_string())),
             )
         })
         .child(
@@ -518,8 +522,8 @@ fn concentration_el(
         .tooltip(crate::panels::common::text_tooltip(
             t!("analytics.sum.cores.conc.tip").to_string(),
         ))
-        .child(bar)
-        .child(caption)
+        .child(covers::covered_whole(bar))
+        .child(covers::covered_whole(caption))
 }
 
 /// Caption beside the card title: net profit of every core, the sum of the gaining cores, and
@@ -581,9 +585,14 @@ pub(in crate::analytics) fn cores_el(
     ];
     let seg = MoonSegmentedControl::new("an-sum-core-filter")
         .items(filters.map(|(f, key, n)| {
-            MoonSegmentItem::new("", t!(key, n = n).to_string())
+            let text = if covers::active() && f != CoreFilter::All {
+                t!(key, n = "—").to_string()
+            } else {
+                t!(key, n = n).to_string()
+            };
+            MoonSegmentItem::new("", text)
                 .fit_width(cx, 40.0, 160.0)
-                .selected(ui.core_filter == f)
+                .selected(ui.core_filter == f && (f == CoreFilter::All || !covers::active()))
         }))
         .on_click(move |ix, _, window, app| {
             let f = match ix {
@@ -614,7 +623,7 @@ pub(in crate::analytics) fn cores_el(
                 .flex_none()
                 .text_size(design::t_caption(cx))
                 .text_color(moon(p.text_muted))
-                .child(sub_text(cores)),
+                .child(crate::analytics::covered_pnl(sub_text(cores))),
         )
         .child(
             div()

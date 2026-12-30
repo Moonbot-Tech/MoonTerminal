@@ -27,7 +27,7 @@ fn stamped() -> RgbImage {
         } else {
             0
         };
-        image.put_pixel(10 + cell * 4, 10, Rgb([shade; 3]));
+        image.put_pixel(10 + cell * 4, 4, Rgb([shade; 3]));
     }
     image
 }

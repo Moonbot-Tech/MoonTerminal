@@ -39,7 +39,11 @@ pub(super) struct ScreenerWindow {
 
 impl ScreenerWindow {
     /// Open on the tab the trader last picked.
-    fn new(backend: Entity<Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        backend: Entity<Backend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let tab = ScreenerTab::from_key(backend.read(cx).layout.screener_tab.as_deref());
         let page = tab.build(&backend, window, cx);
         // Keys a page listens for reach it only while the focus is inside it.
@@ -234,6 +238,12 @@ impl Render for ScreenerWindow {
                     .show_controls(design::show_custom_window_controls())
                     .hit_overlay(),
             )
+            .children(crate::problem_report::covers::host_stamp(
+                &self.backend,
+                crate::problem_report::covers::Host::Screener,
+                window,
+                cx,
+            ))
     }
 }
 

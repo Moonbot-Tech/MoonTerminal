@@ -592,7 +592,7 @@ fn line(
                 .min_w_0()
                 .whitespace_normal()
                 .text_color(moon(p.text))
-                .child(name),
+                .child(crate::problem_report::covers::covered_whole(name)),
         )
         .child(
             div()

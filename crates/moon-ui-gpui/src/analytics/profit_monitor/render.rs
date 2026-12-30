@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Read errors may include a local path, the driver's message or a recovery snapshot name.
+pub(super) fn monitor_note(
+    id: &'static str,
+    note: crate::load_state::Note,
+    palette: MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let failed = matches!(note, crate::load_state::Note::Failed { .. });
+    let content = crate::load_state::note_el(id, note, 12., palette, cx);
+    if failed && crate::problem_report::covers::active() {
+        return crate::problem_report::covers::covered_whole(
+            div().w_full().overflow_hidden().child(content),
+        );
+    }
+    content
+}
+
 impl ProfitMonitorView {
     /// Render the period and grouping selectors.
     ///
@@ -228,6 +245,7 @@ impl ProfitMonitorView {
                     entries,
                     total,
                     None,
+                    self.group,
                     Some(totals),
                     column,
                     layout,
@@ -255,13 +273,7 @@ impl ProfitMonitorView {
                         );
                     }
                     Err(note) => {
-                        return crate::load_state::note_el(
-                            "profit-monitor-error",
-                            note,
-                            12.,
-                            palette,
-                            cx,
-                        );
+                        return monitor_note("profit-monitor-error", note, palette, cx);
                     }
                 };
                 let unit = self.data.unit();
@@ -300,6 +312,7 @@ impl ProfitMonitorView {
                     entries,
                     total,
                     unit,
+                    self.group,
                     None,
                     column,
                     layout,
@@ -388,5 +401,11 @@ impl Render for ProfitMonitorView {
                     .show_controls(design::show_custom_window_controls())
                     .hit_overlay(),
             )
+            .children(crate::problem_report::covers::host_stamp(
+                &self.backend,
+                crate::problem_report::covers::Host::ProfitMonitor,
+                window,
+                cx,
+            ))
     }
 }

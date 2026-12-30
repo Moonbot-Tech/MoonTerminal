@@ -1,0 +1,88 @@
+//! Numeric strategy parameters in problem-report pictures.
+
+/// Only known market data, percentages, ratios, counts, keys and times are public.
+/// Account amounts and unknown units stay covered, including thresholds whose unit can
+/// switch to money (SessionStratMin/Max or FilterMin/Max with FilterBy set to Session).
+pub(crate) fn private_strategy_number(name: &str) -> bool {
+    !PUBLIC_NUMBERS
+        .split_ascii_whitespace()
+        .any(|key| key.eq_ignore_ascii_case(name))
+}
+
+// Grouped by strategy section. MMOrder limits describe observed trades in the market.
+const PUBLIC_NUMBERS: &str = "
+AutoCancelBuy AutoCancelLowerBuy BuyDelay buyPrice HFT MaxActiveOrders MaxMarkets
+MaxOrdersPerMarket PendingOrderSpread TlgBuyDipPrice UseOldPrice
+Add15minDelta Add1minDelta Add24hDelta Add3hDelta Add5minDelta AddBTC1mDelta AddBTC5mDelta
+AddBTCDelta AddDump1h AddHourlyDelta AddMarkDelta AddMarket24Delta AddMarketDelta AddPriceBug
+AddPump1h BuyModifier DetectModifier MaxModifier SellModifier StopLossModifier
+Dyn_Refresh DynBL_Count DynWL_Count DontTradeListing NextDetectPenalty OnlyNewListing
+PreventWorkingUntil
+MarkPriceMax MarkPriceMin MaxLeverage MinLeverage MoonIntRiskLevel MoonIntStopLevel
+Delta2_Max Delta2_Min Delta3_Max Delta3_Min Delta_24h_Max Delta_24h_Min Delta_3h_Max
+Delta_3h_Min Delta_BTC_1m_Max Delta_BTC_1m_Min Delta_BTC_24_Max Delta_BTC_24_Min
+Delta_BTC_5m_Max Delta_BTC_5m_Min Delta_BTC_Max Delta_BTC_Min Delta_Market_24_Max
+Delta_Market_24_Min Delta_Market_Max Delta_Market_Min DeltaSwitch EMASwitch
+GlobalFilterPenalty
+BinancePriceBug BinancePriceBugMin MaxLatency MaxPing MaxTradesAge MinPing PriceStepMax
+MaxPriceGap PriceStepMin MinPriceGap WorkingPriceMax WorkingPriceMin
+FundingAfter FundingBefore GlobalDetectPenalty PenaltyTime TradePenaltyTime WorkingTime
+WorkingWeekTime
+BV_SV_FilterRatio BV_SV_FilterRatioMax MaxHourlyVolFast MaxHourlyVolume MaxVolume
+MinHourlyVolFast MinHourlyVolume MinuteVolDeltaMax MinuteVolDeltaMin MinVolume
+AddToChart KeepAlert KeepInChart LastEditDate
+BuyPriceStep CancelBuyStep JoinSellKey OrdersCount
+MarketStopLevel PriceDownAllowedDrop PriceDownDelay PriceDownPercent PriceDownTimer
+SellByFilters SellByFiltersDelay SellDelay SellEMADelay SellLevelAdjust SellLevelAllowedDrop
+SellLevelCount SellLevelDelay SellLevelDelayNext SellLevelTime SellLevelWorkTime SellPrice
+SplitPiece
+SellShotAllowedDown SellShotAllowedUp SellShotCalcInterval SellShotCorridor SellShotDelay
+SellShotDistance SellShotPriceDown SellShotPriceDownDelay SellShotRaiseWait
+SellShotReplaceDelay
+SellSpreadAllowedDrop SellSpreadCalcInterval SellSpreadDelay SellSpreadDistance
+SellSpreadMinSpread SellSpreadReplaceCount
+SessionIncreaseOrder SessionIncreaseOrderMax SessionMinusCount SessionPenaltyTime
+SessionPlusCount SessionReduceOrder SessionReduceOrderMin SessionResetTime
+SessionStratIncreaseMax SessionStratReduceMin
+AllowedDrop AllowedDrop3 BV_SV_Ratio BV_SV_TakeProfit BV_SV_TradesN PriceToSwitch2Stop
+PriceToSwitchStop3 SecondStopLoss StopAboveLiq StopLoss StopLoss3 StopLossDelay StopLossEMA
+StopLossSpread StopSpreadAdd1mDelta TakeProfit TimeToSwitch2Stop TimeToSwitchStop3 TrailingEMA
+TrailingPercent TrailingSpread
+BuyOrderReduce BuyPriceInSpread ComboDelayMax ComboDelayMin
+DeltaInterval DeltaLastPrice DeltaMin DeltaPrice DeltaShortInterval DeltaVol DeltaVolRaise
+DeltaVolSec
+DropsLastPriceMA DropsMaxTime DropsPriceDelta DropsPriceMA
+HookDetectDepth HookDetectDepthMax HookDetectMinVolume HookDropMax HookDropMin
+HookInitialPrice HookInterpolate HookPartFilledDelay HookPriceDistance HookPriceRollBack
+HookPriceRollBackMax HookRaiseWait HookRepeatDelay HookRepeatIfProfit HookRepeatWait
+HookReplaceDelay HookRollBackWait HookSellLevel HookTimeFrame IntervalsForBuySpread
+Liq_BV_SV_Filter Liq_BV_SV_Time LiqCount LiqTime LiqVolumeMax LiqVolumeMin LiqWaitTime
+LiqWithinTime
+MMOrderMax MMOrderMin MMOrderStep MMTimeFrame
+MShotAdd15minDelta MShotAdd1minDelta MShotAdd24hDelta MShotAdd3hDelta MShotAdd5minDelta
+MShotAdd5sDelta MShotAddArbRange MShotAddBTC5mDelta MShotAddBTCDelta MShotAddDistance
+MShotAddHourlyDelta MShotAddMarkDelta MShotAddMarketDelta MShotAddPriceBug MShotPrice
+MShotPriceMin MShotRaiseWait MShotRepeatDelay MShotRepeatIfDrop MShotRepeatIfProfit
+MShotRepeatWait MShotReplaceDelay MShotSellPriceAdjust
+MStrikeAdd15minDelta MStrikeAddBTCDelta MStrikeAddHourlyDelta MStrikeAddMarketDelta
+MStrikeBuyDelay MStrikeBuyLevel MStrikeDepth MStrikeDepthMax MStrikeSellLevel MStrikeVolume
+PriceIntervals PriceIntervalShift PriceSpread PriceSpreadMax
+PumpBuyersInterval PumpBuysPerSec PumpMovePercent PumpMovePersent PumpMoveTimer
+PumpPriceInterval PumpPriceRaise PumpVolEMA PumpVolPerSec
+SellPriceInSpread Spread_BV_SV_Max Spread_BV_SV_Min Spread_BV_SV_Time SpreadPolarityMax
+SpreadPolarityMin SpreadRepeatIfProfit StrategyPenalty TimeInterval TMBuyPriceLimit
+TradesCountMin TradesDensity TradesDensityPrev
+VLiteDelta0 VLiteMaxP VLiteMaxSpike VLiteP1 VLiteP2 VLiteP3 VLitePDelta1 VLitePDelta2 VLiteT0
+VLiteT1 VLiteT2 VLiteT3 VLiteV1 VLiteV2 VLiteV3
+volAsksDeep VolAtMaxP VolAtMinP volBids volBidsDeep volBidsToAsks VolBvLongToDailyMax
+VolBvLongToDailyMin VolBvLongToHourlyMax VolBvLongToHourlyMin VolBvShort VolBvShortToLong
+VolBvToSvShort VolDeltaAtMaxP VolDeltaAtMinP VolLongInterval VolShortInterval
+VolShortPriseRaise VolSvLong
+WallBuyVolDeep WallBuyVolToDailyVol WallBuyVolume WallSellVolDeep WallSellVolToBuy
+WallsMaxTime WallsPriceDelta
+WatchMinVolume WatchPriceDeviation
+WavesDelta0 WavesMaxSpike WavesP1 WavesP2 WavesP3 WavesT0 WavesT1 WavesT2 WavesT3 WavesV1
+WavesV2 WavesV3
+ClearTriggerKeys SellByTriggerBL TriggerByKey TriggerKey TriggerKeyBuy TriggerKeyLoss
+TriggerKeyProfit TriggerKeysBL TriggerSeconds TriggerSecondsBL
+";

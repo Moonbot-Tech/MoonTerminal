@@ -9,6 +9,7 @@
 //! Kept apart from the rendering so a column cannot exist in the heading and not in the body —
 //! both read the SAME descriptor.
 
+use crate::problem_report::covers;
 use gpui::*;
 use moon_ui::MoonPalette;
 use rust_i18n::t;
@@ -49,6 +50,22 @@ pub(super) struct MetricCol {
     /// kept beside the table, so a new column cannot reach the totals row without someone
     /// deciding whether its cells add up. The coin table has no totals row and ignores it.
     pub(super) total: TotalRule,
+}
+
+impl MetricCol {
+    /// Only trade and list counts are independent of the trader's results.
+    fn private_result(&self) -> bool {
+        covers::active() && ![COL_TRADES.key, COL_BL.key, COL_WL.key].contains(&self.key)
+    }
+
+    /// The table and its totals must agree on which metrics are public.
+    pub(in crate::analytics::tuner) fn display(&self, text: String) -> AnyElement {
+        if self.private_result() {
+            covers::covered_sum(text)
+        } else {
+            text.into_any_element()
+        }
+    }
 }
 
 /// How one metric column reads in the strategy list's totals row (#1455).
@@ -356,7 +373,7 @@ pub(super) fn strategy_metric_cell(
         .text_right()
         .text_color(moon(color))
         .tooltip(crate::panels::common::text_tooltip_value(text.clone()))
-        .child(text)
+        .child(col.display(text))
 }
 
 /// Render one right-aligned numeric cell using a caller-hoisted font `scale`.
@@ -372,7 +389,7 @@ fn num_cell(scale: f32, col: &MetricCol, text: String, color: u32) -> impl IntoE
         .truncate()
         .text_right()
         .text_color(moon(color))
-        .child(text)
+        .child(col.display(text))
 }
 
 // Explicit imports, never `use super::*`: the parent imports `gpui::*`, whose own `test`

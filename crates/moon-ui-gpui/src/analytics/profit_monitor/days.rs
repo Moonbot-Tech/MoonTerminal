@@ -1,7 +1,7 @@
 //! The transient newest-first day surface, with a separate total and the shared table typography.
 
 use super::*;
-use crate::load_state::{LoadState, Note, note_el};
+use crate::load_state::{LoadState, Note};
 use days_model::{DayReport, DayRow, current_month, period_label, step_month};
 use moon_core::db::{QuoteBreakdown, ReportFilter, RowScope};
 use moon_core::util::fmt;
@@ -167,7 +167,7 @@ impl ProfitMonitorView {
             Err(Note::Empty) => {
                 centered_message(t!("profit_monitor.days.empty").to_string(), palette, cx)
             }
-            Err(note) => note_el("profit-monitor-days-error", note, 12., palette, cx),
+            Err(note) => render::monitor_note("profit-monitor-days-error", note, palette, cx),
         };
         v_flex()
             .size_full()
@@ -523,7 +523,14 @@ fn day_table_row(
                 .when(col > 0 && !stacked, |el| el.text_right())
                 .debug_selector(|| format!("days-cell-{id}-{col}"))
                 .text_color(moon(color))
-                .child(values[col].clone()),
+                .child(values[col].clone())
+                .map(|cell| {
+                    if col == 1 && !heading && sign.is_some() {
+                        crate::problem_report::covers::covered_sum(cell)
+                    } else {
+                        cell.into_any_element()
+                    }
+                }),
         );
     }
     row

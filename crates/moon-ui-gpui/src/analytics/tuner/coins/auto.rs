@@ -333,7 +333,7 @@ pub(in crate::analytics::tuner) fn auto_card_el(
                 acts.on_reset.clone(),
             ))),
         AutoView::Result(r) => body.child(result_el(r, m, acts, p, cx)),
-        AutoView::Failed(note) => body.child(crate::load_state::note_el(
+        AutoView::Failed(note) => body.child(crate::analytics::note_el(
             "an-pick-note",
             note_of(note),
             4.0,
@@ -426,12 +426,14 @@ fn settings_el(
             )
             .child(div().w(design::font_w_px(cx, 46.0)).flex_none().map(|el| {
                 match input {
-                    Some(input) => el.child(
+                    Some(input) => el.child(crate::analytics::tuner::number_input(
+                        input,
                         MoonInput::new(SharedString::from(format!("{id}-in")))
                             .state(input)
                             .size(design::INPUT_SIZE)
                             .disabled(!enabled),
-                    ),
+                        cx,
+                    )),
                     None => el.font_family(design::mono()).child(value.to_string()),
                 }
             }))
@@ -577,7 +579,9 @@ fn result_el(
                 .py(design::ui_px(cx, 8.0))
                 .rounded(design::ui_px(cx, 5.0))
                 .bg(moon_alpha(
-                    if r.useful {
+                    if crate::problem_report::covers::active() {
+                        p.border
+                    } else if r.useful {
                         p.green
                     } else if has_pick {
                         p.red
@@ -587,7 +591,7 @@ fn result_el(
                     0.12,
                 ))
                 .text_size(design::t_caption(cx))
-                .child(r.line.clone()),
+                .child(crate::analytics::covered_pnl(r.line.clone())),
         );
     if let Some(cause) = m.stale {
         body = body.child(
@@ -641,7 +645,9 @@ fn result_el(
             let token = c.token.clone();
             let action = acts.on_exclude.clone();
             let id = format!("an-suggestion-{black}-{}", c.token);
-            let (bg, fg) = if black {
+            let (bg, fg) = if crate::problem_report::covers::active() {
+                (p.border, p.text)
+            } else if black {
                 (p.red, p.red_text)
             } else {
                 (p.green, p.green_text)
@@ -677,7 +683,7 @@ fn result_el(
                                     .w_full()
                                     .flex_none()
                                     .truncate()
-                                    .child(c.text.clone()),
+                                    .child(crate::analytics::covered_pnl(c.text.clone())),
                             ),
                     )
                     .child(super::layout::tagged(

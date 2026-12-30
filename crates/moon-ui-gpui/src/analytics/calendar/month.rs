@@ -7,6 +7,7 @@
 //! Money figures are optional throughout: a percent projection has no currency to
 //! sum, so the turnover and cost tiles disappear rather than reading zero.
 
+use crate::problem_report::covers;
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
@@ -280,6 +281,11 @@ impl AnalyticsView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let total = (pos + neg).max(1) as f32;
+        let result_count = |label: &str, count: usize| {
+            let text = format!("{label} {count}");
+            let digits = label.len() + 1..text.len();
+            covers::covered_span(covers::Kind::Sum, text, digits)
+        };
         v_flex()
             .flex_none()
             .w_full()
@@ -289,18 +295,18 @@ impl AnalyticsView {
                     .w_full()
                     .justify_between()
                     .text_size(design::t_caption(cx))
-                    .child(div().text_color(moon(p.green)).child(format!(
-                        "{} {}",
-                        t!("analytics.cal.pos_days"),
-                        pos
-                    )))
-                    .child(div().text_color(moon(p.red)).child(format!(
-                        "{} {}",
-                        t!("analytics.cal.neg_days"),
-                        neg
-                    ))),
+                    .child(
+                        div()
+                            .text_color(moon(p.green))
+                            .child(result_count(&t!("analytics.cal.pos_days"), pos)),
+                    )
+                    .child(
+                        div()
+                            .text_color(moon(p.red))
+                            .child(result_count(&t!("analytics.cal.neg_days"), neg)),
+                    ),
             )
-            .child(
+            .child(covers::covered_whole(
                 h_flex()
                     .w_full()
                     .h(design::ui_px(cx, 6.0))
@@ -319,7 +325,7 @@ impl AnalyticsView {
                             .w(relative(neg as f32 / total))
                             .bg(moon(p.red)),
                     ),
-            )
+            ))
             .child(
                 h_flex()
                     .w_full()
@@ -327,7 +333,10 @@ impl AnalyticsView {
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_muted))
                     .child(format!("{}: {}", t!("analytics.cal.active_days"), active))
-                    .child(format!("{}: {}", t!("analytics.cal.neutral_days"), neutral)),
+                    .child(result_count(
+                        &format!("{}:", t!("analytics.cal.neutral_days")),
+                        neutral,
+                    )),
             )
     }
 }
@@ -384,20 +393,23 @@ fn cal_cell(
             let t = &d.totals;
             v_flex()
                 .items_end()
-                .child(
+                .child(crate::analytics::covered_figure(
                     div()
                         .text_size(design::t_title(cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, t.profit)))
                         .child(fmt_signed(t.profit)),
-                )
+                ))
                 // Rate first, with the counts it rests on — the shape the month KPI uses too.
-                .child(muted(match t.winrate() {
-                    Some(wr) => format!("{wr:.1}% ({}/{})", t.wins, t.trades),
-                    None => t!("analytics.heat.trades_full", n = 0).to_string(),
-                }))
+                .child(match t.winrate() {
+                    Some(wr) => {
+                        covers::covered_whole(muted(format!("{wr:.1}% ({}/{})", t.wins, t.trades)))
+                    }
+                    None => muted(t!("analytics.heat.trades_full", n = 0).to_string())
+                        .into_any_element(),
+                })
                 .children(t.volume.map(|volume| {
-                    muted(match t.fee {
+                    covers::covered_sum(muted(match t.fee {
                         Some(fee) => format!(
                             "{} · {} {}",
                             fmt_volume(volume),
@@ -405,17 +417,17 @@ fn cal_cell(
                             fmt_amount(fee, t.fee_is_complete())
                         ),
                         None => fmt_volume(volume),
-                    })
+                    }))
                 }))
                 .children(t.funding.filter(|funding| *funding != 0.0).map(|funding| {
                     div()
                         .text_size(design::t_caption(cx))
                         .text_color(moon(sign_color(p, funding)))
-                        .child(format!(
+                        .child(covers::covered_sum(format!(
                             "{} {}",
                             t!("analytics.cal.funding_short"),
                             fmt_signed(funding)
-                        ))
+                        )))
                 }))
                 .children(
                     t.avg_duration_secs()
@@ -478,9 +490,12 @@ fn cal_cell(
     } else {
         cell.hover(move |s| s.border_color(moon(p.text)))
     };
-    cell.children(tint.map(|tc| div().absolute().inset_0().rounded(r).bg(tc)))
-        .child(div().absolute().inset_0().p(pad).child(inner))
-        .into_any_element()
+    cell.children(
+        tint.filter(|_| !covers::active())
+            .map(|tc| div().absolute().inset_0().rounded(r).bg(tc)),
+    )
+    .child(div().absolute().inset_0().p(pad).child(inner))
+    .into_any_element()
 }
 
 /// Build a Calendar KPI tile shared by Month and Day views.
@@ -561,14 +576,22 @@ pub(super) fn kpi_tile(
                 .text_color(moon(p.text_soft))
                 .child(label),
         )
-        .child(
-            div()
+        .child({
+            let figure = div()
                 .text_size(design::t_title(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(value_color)
-                .child(value),
-        )
-        .child(delta_el);
+                .child(value);
+            if matches!(id, "cal-day-trades" | "cal-month-trades") {
+                figure.into_any_element()
+            } else {
+                crate::analytics::covered_figure(figure)
+            }
+        })
+        .child(covers::covered_if(
+            !matches!(id, "cal-day-trades" | "cal-month-trades"),
+            delta_el,
+        ));
     if let Some(tooltip) = tooltip {
         tile.tooltip(crate::panels::common::text_tooltip(tooltip))
     } else {

@@ -115,6 +115,7 @@ impl Alerts {
             FigureLine {
                 figure,
                 caption: Some(caption),
+                private_caption: false,
                 cross: Some(if hot { Cross::Hot } else { Cross::Resting }),
             }
         })

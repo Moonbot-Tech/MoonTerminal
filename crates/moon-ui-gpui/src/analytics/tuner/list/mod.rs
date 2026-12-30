@@ -20,6 +20,7 @@ pub(in crate::analytics) use totals::StratTotals;
 #[cfg(test)]
 mod tests;
 
+use crate::problem_report::covers;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
@@ -591,13 +592,14 @@ impl AnalyticsView {
                     .tooltip(crate::panels::common::text_tooltip(
                         crate::panels::common::strategy_query_tip(t!("analytics.strat.search_ph")),
                     ))
-                    .child(
+                    .child(covers::covered_input(
+                        &search,
                         MoonInput::new("an-strat-search")
                             .state(&search)
                             .placeholder(t!("analytics.strat.search_ph").to_string())
                             .cleanable(true)
                             .size(design::INPUT_SIZE),
-                    ),
+                    )),
             )
             .child(self.strat_type_menu(cx))
             .child(self.strat_lists_menu(cx))

@@ -76,6 +76,7 @@ pub(super) fn currencies(
             .to_string();
         entries.push(MonitorEntry::Header(SectionHead {
             name: name.clone(),
+            named_group: false,
             cores: cores.into(),
             section,
         }));
@@ -118,6 +119,7 @@ pub(super) fn currencies(
         }
         entries.push(MonitorEntry::Subtotal {
             label: name,
+            named_group: false,
             row: total,
             section,
         });
@@ -133,6 +135,7 @@ pub(super) fn currencies(
             let cores = idle.iter().map(|row| row.primary_core).collect::<Vec<_>>();
             entries.push(MonitorEntry::Header(SectionHead {
                 name: options.idle_label.to_string(),
+                named_group: false,
                 cores: cores.into(),
                 section: entries.len(),
             }));
@@ -179,6 +182,8 @@ pub(super) enum MonitorEntry {
     Subtotal {
         /// Already-localized caption, such as `Scalpers: total`.
         label: String,
+        /// Currency and ungrouped labels remain public even if a saved group has the same name.
+        named_group: bool,
         /// The combined values.
         row: MonitorRow,
         /// Position of the section this closes, counting only drawn sections.
@@ -208,6 +213,8 @@ impl MonitorEntry {
 /// A group caption and what clicking it stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SectionHead {
+    /// Only a saved group contributes a private caption.
+    pub(super) named_group: bool,
     /// The group's name, or the localized caption of the ungrouped remainder.
     pub(super) name: String,
     /// Cores the caption filters the terminal to, shared rather than copied per frame.
@@ -309,7 +316,7 @@ pub(super) fn sectioned(
         push_section(
             &mut entries,
             &mut drawn,
-            &group.name,
+            Some(&group.name),
             section,
             cores,
             sort,
@@ -326,7 +333,7 @@ pub(super) fn sectioned(
     push_section(
         &mut entries,
         &mut drawn,
-        labels.ungrouped,
+        None,
         remainder,
         cores,
         sort,
@@ -381,7 +388,7 @@ pub(super) fn flat(mut rows: Vec<MonitorRow>, sort: Option<MonitorSort>) -> Vec<
 /// Args:
 ///     entries: The sequence being built.
 ///     drawn: Position and repeat counts of the sections already pushed, advanced here.
-///     name: Section caption.
+///     name: Saved group name, absent for the public remainder.
 ///     rows: The section's rows, in arrival order.
 ///     cores: What the caption filters to when clicked.
 ///     sort: Explicit ordering applied within this section.
@@ -389,7 +396,7 @@ pub(super) fn flat(mut rows: Vec<MonitorRow>, sort: Option<MonitorSort>) -> Vec<
 fn push_section(
     entries: &mut Vec<MonitorEntry>,
     drawn: &mut Section,
-    name: &str,
+    name: Option<&str>,
     mut rows: Vec<MonitorRow>,
     cores: Rc<[CoreId]>,
     sort: Option<MonitorSort>,
@@ -403,12 +410,13 @@ fn push_section(
     drawn.index += 1;
     // A hand-edited saved name may contain a hard break. Fold it once for both visible labels:
     // GPUI's nowrap suppresses soft wrapping only, so raw CR/LF would violate the fixed row height.
-    let display_name = crate::display_text::flatten_lines(name);
+    let display_name = crate::display_text::flatten_lines(name.unwrap_or(labels.ungrouped));
     // Folded before the rows move out, and only where there is something to add up: a fold of one
     // row restates the row above it.
     let subtotal = (rows.len() > 1).then(|| fold_total(&rows));
     entries.push(MonitorEntry::Header(SectionHead {
         name: display_name.clone(),
+        named_group: name.is_some(),
         cores,
         section,
     }));
@@ -424,6 +432,7 @@ fn push_section(
     if let Some(row) = subtotal {
         entries.push(MonitorEntry::Subtotal {
             label: (labels.subtotal)(&display_name),
+            named_group: name.is_some(),
             row,
             section,
         });

@@ -5,6 +5,8 @@ use super::*;
 pub(in crate::problem_report) mod four;
 #[cfg(any(windows, target_os = "macos"))]
 mod joined;
+#[cfg(windows)]
+mod tools;
 
 use crate::test_support::fixtures;
 use moon_core::{
