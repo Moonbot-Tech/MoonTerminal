@@ -34,6 +34,25 @@ impl gpui::Render for Probe {
     }
 }
 
+/// The live chart must not display a fabricated amount while the native reader is armed.
+#[test]
+fn private_slots_never_paint_a_number() {
+    assert_eq!(super::SLOT.chars().count(), 8);
+    for (priority, text) in [
+        (super::PRIO_BUY, "71.25"),
+        (super::PRIO_BUY, "71.25 [BUY]"),
+        (super::PRIO_SELL_SIZE, "81234.5"),
+    ] {
+        let painted = super::order_text(text, priority, false);
+        assert!(painted.starts_with(super::SLOT));
+        assert!(!painted.chars().any(char::is_numeric), "{painted}");
+    }
+    assert_eq!(
+        super::order_text("71.25 [X2]", super::PRIO_BUY, false),
+        "········ [X2]"
+    );
+}
+
 impl gpui::GpuCanvasDriver for Probe {
     /// Drive the same text callback as a GPU-only tick.
     fn frame(&mut self, _: gpui::GpuFrameInfo) -> gpui::GpuFrameDecision {

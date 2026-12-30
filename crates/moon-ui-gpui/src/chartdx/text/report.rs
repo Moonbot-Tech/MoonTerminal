@@ -118,8 +118,8 @@ impl ReportText {
 }
 
 /// Reserve the same glyph advance in the fit, placement and draw passes, before clipping.
-/// The opaque report plate replaces this neutral run in the finished bitmap.
-pub(super) const SLOT: &str = "00000000";
+/// The live client also paints this run. Geist Mono gives each middle dot one digit of advance.
+pub(super) const SLOT: &str = "········";
 
 /// Keep a public order tag at its original anchor. A bare tag needs no amount slot.
 pub(super) fn order_text(text: &str, priority: u8, aged: bool) -> std::borrow::Cow<'_, str> {
