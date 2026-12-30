@@ -8,6 +8,7 @@ mod facts;
 mod block;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use moon_core::config::presets::ids::BlockKind;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -72,7 +73,22 @@ impl CoinsPanel {
         detached: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let block = BlockCx::first(BlockKind::Coins, &group);
+        Self::for_block(
+            backend,
+            BlockCx::first(BlockKind::Coins, &group),
+            detached,
+            cx,
+        )
+    }
+
+    /// Pick the scan scope before scheduling any work for a new scene panel.
+    pub(crate) fn for_block(
+        backend: Entity<Backend>,
+        block: BlockCx,
+        detached: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let group = block.group.clone();
         let table_id = block.table_id(TABLE_ID, detached);
         let visible = facts::visible_columns(table_persist::visible(backend.read(cx), &table_id));
         let sort = Sort::restore(
@@ -86,7 +102,8 @@ impl CoinsPanel {
         });
         // Core switches, connects and disconnects arrive with the backend's notify; the gate
         // keeps that at most a few times a second.
-        cx.observe(&backend, |this, _, cx| this.tick(cx)).detach();
+        cx.observe(&backend, |this, _, cx| this.tick(cx))
+            .until_release(cx);
         let b = backend.read(cx);
         let (market_data, catalog, workspace) = (
             b.market_data_revision(),
@@ -95,19 +112,25 @@ impl CoinsPanel {
         );
         // Market data moves many times a second; the gate turns that into one scan a second.
         cx.observe(&market_data, |this, _, cx| this.tick(cx))
-            .detach();
+            .until_release(cx);
         cx.observe(&catalog, |this, _, cx| this.bump_revision(cx))
-            .detach();
+            .until_release(cx);
         cx.observe(&workspace, |this, _, cx| this.bump_revision(cx))
-            .detach();
-        cx.observe(&table_state, |this, state, cx| {
-            if this.block.writes_block(this.backend.read(cx)) {
-                table_persist::persist(&this.backend, &this.table_id, &state, cx);
-                this.block
-                    .save_order(&this.backend, None, &state, &mut this.col_order_cache, cx);
-            }
-        })
-        .detach();
+            .until_release(cx);
+        crate::persistence::table_persist::TableBinding::observe_writes(&block, || {
+            cx.observe(&table_state, |this, state, cx| {
+                if this.block.writes_block(this.backend.read(cx)) {
+                    table_persist::persist(&this.backend, &this.table_id, &state, cx);
+                    this.block.save_order(
+                        &this.backend,
+                        None,
+                        &state,
+                        &mut this.col_order_cache,
+                        cx,
+                    );
+                }
+            })
+        });
         let mut this = Self {
             col_order_cache: Vec::new(),
             block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
@@ -136,10 +159,10 @@ impl CoinsPanel {
     /// The core this panel follows, `None` when the window has none.
     fn followed_core(&self, b: &Backend) -> Option<CoreId> {
         let main = b.main_chart_target_ref(&self.group).map(|(core, _)| core);
-        if self.block.entry(b).is_some() {
-            let scope = self
-                .block
-                .scope(b, crate::workspace::RetainedCoreScope::All);
+        let scope = self
+            .block
+            .scope(b, crate::workspace::RetainedCoreScope::All);
+        if scope.is_auto_core() || self.block.entry(b).is_some() {
             return main
                 .filter(|id| scope.contains(*id))
                 .or_else(|| {
@@ -193,7 +216,7 @@ impl CoinsPanel {
 
     /// Scan now, or once the running scan finishes.
     fn request_scan(&mut self, cx: &mut Context<Self>) {
-        if self.gate.defer_if_inactive() {
+        if self.block.preview_covered() || self.gate.defer_if_inactive() {
             return;
         }
         if self.scan.is_some() {
@@ -289,10 +312,12 @@ impl CoinsPanel {
         }));
     }
 
-    /// Rebuild the index without disturbing in-flight scans or the row's chart identity.
+    /// Rebuild the index without persisting an inherited sort correction from the scene.
     fn apply_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
         self.sort = sort;
-        table_persist::set_sort(&self.backend, &self.table_id, Some(sort.preference()), cx);
+        if !self.block.is_preview() {
+            table_persist::set_sort(&self.backend, &self.table_id, Some(sort.preference()), cx);
+        }
         self.table_state.update(cx, |s, cx| {
             s.set_sort(sort.key, !sort.desc);
             cx.notify();
@@ -371,6 +396,16 @@ impl Focusable for CoinsPanel {
 }
 
 impl Panel for CoinsPanel {
+    /// Keep a weak view for the scene without changing the dock's ownership.
+    fn on_added_to(
+        &mut self,
+        dock: gpui::WeakEntity<moon_ui::DockArea>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock, cx);
+    }
+
     fn panel_name(&self) -> &'static str {
         PANEL_NAME
     }
@@ -378,7 +413,16 @@ impl Panel for CoinsPanel {
         crate::persistence::panel_meta::tab_label(self.panel_name())
     }
     /// Coalesces hidden-tab work into one scan when the panel becomes visible.
+    /// Cancel even the first scan if a scene starts on another tab.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
+        if self.block.is_preview() && !active {
+            self.scan = None;
+            self.rescan_pending = false;
+            self.gate.set_active(false);
+            self.gate.defer_if_inactive();
+            return;
+        }
         if self.gate.set_active(active) {
             self.refresh(cx);
         }
@@ -386,9 +430,9 @@ impl Panel for CoinsPanel {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    /// A header, tab controls and a drag handle like every ordinary panel.
-    fn show_dock_header(&self, _cx: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     fn detachable(&self, _cx: &App) -> bool {
         true
@@ -483,10 +527,10 @@ impl Render for CoinsPanel {
                     rows.is_empty(),
                     t!("screener.empty_no_data").to_string(),
                     p,
-                    &self.block,
+                    (&self.backend, &self.block),
                     None,
                     MoonDataTable::new(TABLE_ID, order.len(), move |ix, _w, _app| {
-                        match order.get(ix).and_then(|i| rows.get(*i)) {
+                        let row = match order.get(ix).and_then(|i| rows.get(*i)) {
                             Some(entry) => table::coins_row(entry, &row_columns, &style).selected(
                                 facts::is_chart_row(
                                     &entry.row,
@@ -496,7 +540,10 @@ impl Render for CoinsPanel {
                             None => {
                                 MoonDataRow::new(row_columns.iter().map(|_| MoonDataCell::text("")))
                             }
-                        }
+                        };
+                        #[cfg(test)]
+                        let row = crate::panels::common::whole_rows::observe(ix, row);
+                        row
                     })
                     .columns(columns.iter().map(|def| column_def(def)))
                     .state(&self.table_state)

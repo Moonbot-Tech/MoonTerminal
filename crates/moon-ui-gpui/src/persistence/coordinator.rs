@@ -1,10 +1,14 @@
 //! Serial background persistence for immutable snapshots of live workspace state.
 
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use moon_core::config::presets::PresetState;
+use moon_core::config::presets::{PresetId, PresetState};
 use moon_core::config::{
     ConfigSnapshot, CoreUpdateHistory, DetectViewFile, TabBadgeSettings, WindowLayout,
 };
@@ -13,6 +17,7 @@ use moon_core::figures::FigureSnapshot;
 use crate::persistence::auto_dock_persist::StoredAutoDock;
 use crate::persistence::chart_persist::ChartTabSpec;
 use crate::persistence::dock_persist::DockMap;
+use crate::persistence::preset_commit::Commit;
 use crate::window::detached::DetachedSpec;
 
 #[cfg(test)]
@@ -278,6 +283,8 @@ pub(crate) struct PersistenceAck {
     pub(crate) classes: PersistenceClasses,
     /// Whether every selected class finished successfully.
     pub(crate) succeeded: PersistenceClasses,
+    /// The retry must bring along dirty charts even inside their longer autosave interval.
+    pub(crate) retry_install: bool,
 }
 
 impl PersistenceAck {
@@ -359,7 +366,7 @@ struct FilePersistenceSink;
 impl PersistenceSink for FilePersistenceSink {
     /// Write the preset store through its atomic writer.
     fn save_presets(&mut self, presets: &PresetState) -> bool {
-        presets.save()
+        super::preset_commit::ready_for_write() && presets.save()
     }
 
     /// Persist `layout.toml` through the canonical layout writer.
@@ -397,7 +404,12 @@ impl PersistenceSink for FilePersistenceSink {
 
     /// Serialize and atomically write chart specifications on this worker.
     fn save_charts(&mut self, charts: &[ChartTabSpec]) -> bool {
-        super::chart_persist::save_writable(charts)
+        if moon_core::config::is_sealed(&moon_core::config::paths::charts_path())
+            && moon_core::config::is_sealed(&moon_core::config::paths::chart_hosts_path())
+        {
+            return true;
+        }
+        super::preset_commit::ready_for_write() && super::chart_persist::save_writable(charts)
     }
 
     /// Serialize and atomically write captured local drawings on this worker.
@@ -431,12 +443,139 @@ impl PersistenceSink for FilePersistenceSink {
     }
 }
 
+/// The committed journal can precede the corresponding live dock writes by several frames.
+/// Preserve its recovery instructions through intervening draft saves and rapid successive edits.
+#[derive(Default)]
+struct PendingInstalls {
+    manual: std::collections::BTreeMap<String, PresetId>,
+    auto: Option<PresetId>,
+}
+
+impl PendingInstalls {
+    /// Only selections still awaiting installation have to survive a restart.
+    fn capture(&mut self, journal: &PresetState) {
+        self.auto = journal
+            .pending_auto_apply
+            .then(|| journal.active_auto.clone());
+        self.manual = journal
+            .groups
+            .iter()
+            .filter(|(_, g)| g.pending_manual_apply)
+            .map(|(name, g)| (name.clone(), g.active_manual.clone()))
+            .collect();
+    }
+
+    /// Never replay an older choice over an explicit subsequent switch.
+    fn protect(&self, journal: &mut PresetState) {
+        journal.pending_auto_apply |= self.auto.as_ref() == Some(&journal.active_auto);
+        for (group, id) in &self.manual {
+            if let Some(g) = journal.groups.get_mut(group) {
+                g.pending_manual_apply |= g.active_manual == *id;
+            }
+        }
+    }
+
+    /// A selection already on disk may drop its recovery bit only after its live files succeed.
+    fn persist(
+        &mut self,
+        sink: &mut dyn PersistenceSink,
+        mut snapshot: PersistenceSnapshot,
+    ) -> PersistenceAck {
+        let installed = snapshot.presets.as_ref().is_some_and(|journal| {
+            (self.auto.as_ref() == Some(&journal.active_auto) && !journal.pending_auto_apply)
+                || self.manual.iter().any(|(group, id)| {
+                    journal
+                        .groups
+                        .get(group)
+                        .is_some_and(|g| g.active_manual == *id && !g.pending_manual_apply)
+                })
+        });
+        if installed && let Some(mut state) = snapshot.presets.take() {
+            let mut ack = persist_snapshot(sink, &snapshot);
+            let failed = ack.failed();
+            let retry =
+                failed.classic || failed.auto || failed.charts || failed.layout || failed.detects;
+            if retry {
+                self.protect(&mut state);
+            }
+            ack.classes.presets = true;
+            let written = sink.save_presets(&state);
+            // This journal still requests installation. The retry must clear that bit before
+            // the next manual movement can safely survive a restart.
+            ack.succeeded.presets = written && !retry;
+            ack.retry_install = !ack.succeeded.presets;
+            if written {
+                self.capture(&state);
+            }
+            return ack;
+        }
+        let ack = persist_snapshot(sink, &snapshot);
+        if ack.succeeded.presets
+            && let Some(state) = &snapshot.presets
+        {
+            self.capture(state);
+        }
+        ack
+    }
+}
+
 /// Commands consumed in order by the single persistence worker.
 enum WorkerCommand {
+    /// Recovery may install before the worker sees its first ordinary snapshot.
+    Resume(PendingInstalls),
+    /// Drafts use the same serial lane as ordinary snapshots without the debounce interval.
+    Draft(DraftSlot, Arc<AtomicBool>),
+    /// Deliberate saves acknowledge the editor independently of the debounced snapshot.
+    Commit(Arc<Commit>, CommitNotice, Sender<bool>),
+    /// A sibling that moved during a commit keeps its own latest Classic layout.
+    ReleaseFollowers(Vec<String>),
+    /// Retry rollback once for all catalogue actions refused while the writer is busy.
+    SettlePreset(Arc<AtomicBool>),
+    /// A synchronous migration may not race an earlier draft write.
+    Drain(Sender<()>),
     /// Ordinary debounced work whose acknowledgement is polled by the live loop.
     Persist(PersistenceSnapshot),
     /// Final full snapshot followed by worker termination and a synchronous acknowledgement.
-    Shutdown(PersistenceSnapshot, Sender<PersistenceAck>),
+    Shutdown(
+        PersistenceSnapshot,
+        Sender<(PersistenceAck, PendingInstalls)>,
+    ),
+}
+
+/// Until the worker takes the draft a newer turn can replace it without growing the queue.
+type DraftSlot = Arc<Mutex<Option<Box<PresetState>>>>;
+
+/// Wake the editor directly from the writer. Closing either side cannot strand a waiting task.
+#[derive(Default)]
+struct Delivery {
+    saved: Option<bool>,
+    waiter: Option<std::task::Waker>,
+}
+
+/// The single sender also reports failure on worker shutdown or a failed enqueue.
+struct CommitNotice(Arc<Mutex<Delivery>>);
+
+impl CommitNotice {
+    /// Store the result under the same lock used to register the waiting task.
+    fn finish(&self, saved: bool) {
+        let mut delivery = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        delivery.saved.get_or_insert(saved);
+        let waiter = delivery.waiter.take();
+        drop(delivery);
+        if let Some(waiter) = waiter {
+            waiter.wake();
+        }
+    }
+}
+
+impl Drop for CommitNotice {
+    /// The receiver must also finish if a worker fails before publishing its result.
+    fn drop(&mut self) {
+        self.finish(false);
+    }
 }
 
 /// Minimum spacing between two live snapshot dispatches: a drag or resize dirties the layout every
@@ -453,6 +592,12 @@ pub(crate) fn dock_dispatch_due(last: Option<Instant>, now: Instant) -> bool {
 
 /// One serial standard-thread worker with at most one debounced request in flight.
 pub(crate) struct PersistenceCoordinator {
+    draft: Option<DraftSlot>,
+    draft_failed: Arc<AtomicBool>,
+    settling_preset: Arc<AtomicBool>,
+    /// A quit before the UI receives the result must not write the pre-commit selection.
+    committing: Option<(Arc<Commit>, Receiver<bool>)>,
+    pub(crate) draft_scheduled: bool,
     commands: Option<Sender<WorkerCommand>>,
     acknowledgements: Receiver<PersistenceAck>,
     worker: Option<JoinHandle<()>>,
@@ -474,6 +619,17 @@ impl PersistenceCoordinator {
         Self::with_sinks(Box::new(FilePersistenceSink), Box::new(FilePersistenceSink))
     }
 
+    /// Seed the serial lane with the durable choices before opening any group windows.
+    pub(crate) fn resume_installs(&self, journal: &PresetState) {
+        let mut pending = PendingInstalls::default();
+        pending.capture(journal);
+        if (pending.auto.is_some() || !pending.manual.is_empty())
+            && let Some(commands) = &self.commands
+        {
+            let _ = commands.send(WorkerCommand::Resume(pending));
+        }
+    }
+
     /// Start one named worker around an injected blocking sink.
     ///
     /// Args:
@@ -487,17 +643,60 @@ impl PersistenceCoordinator {
         let worker = thread::Builder::new()
             .name("moon-persistence".to_string())
             .spawn(move || {
+                let mut pending = PendingInstalls::default();
                 while let Ok(command) = command_rx.recv() {
                     match command {
+                        WorkerCommand::Resume(recovered) => pending = recovered,
+                        WorkerCommand::Draft(slot, failed) => {
+                            let next = slot
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take();
+                            if let Some(mut snapshot) = next {
+                                pending.protect(&mut snapshot);
+                                let written = sink.save_presets(&snapshot);
+                                if written {
+                                    pending.capture(&snapshot);
+                                }
+                                failed.store(!written, Ordering::Release);
+                            }
+                        }
+                        WorkerCommand::Commit(mut commit, reply, shutdown) => {
+                            if pending.auto.is_some() || !pending.manual.is_empty() {
+                                let frozen = Arc::make_mut(&mut commit);
+                                pending.protect(&mut frozen.journal);
+                                pending.protect(Arc::make_mut(&mut frozen.base));
+                            }
+                            let result = commit.write();
+                            if let Err(error) = &result {
+                                log::warn!("could not commit preset: {error:#}");
+                            } else {
+                                pending.capture(&commit.journal);
+                            }
+                            let _ = shutdown.send(result.is_ok());
+                            reply.finish(result.is_ok());
+                        }
+                        WorkerCommand::ReleaseFollowers(groups) => {
+                            for group in groups {
+                                pending.manual.remove(&group);
+                            }
+                        }
+                        WorkerCommand::SettlePreset(pending) => {
+                            super::preset_commit::ready_for_write();
+                            pending.store(false, Ordering::Release);
+                        }
+                        WorkerCommand::Drain(done) => {
+                            let _ = done.send(());
+                        }
                         WorkerCommand::Persist(snapshot) => {
-                            let acknowledgement = persist_snapshot(&mut *sink, &snapshot);
+                            let acknowledgement = pending.persist(&mut *sink, snapshot);
                             if ack_tx.send(acknowledgement).is_err() {
                                 break;
                             }
                         }
                         WorkerCommand::Shutdown(snapshot, final_ack_tx) => {
-                            let acknowledgement = persist_snapshot(&mut *sink, &snapshot);
-                            let _ = final_ack_tx.send(acknowledgement);
+                            let acknowledgement = pending.persist(&mut *sink, snapshot);
+                            let _ = final_ack_tx.send((acknowledgement, pending));
                             break;
                         }
                     }
@@ -508,6 +707,11 @@ impl PersistenceCoordinator {
         }
         let worker = worker.ok();
         Self {
+            draft: None,
+            draft_failed: Arc::default(),
+            settling_preset: Arc::default(),
+            committing: None,
+            draft_scheduled: false,
             commands: worker.as_ref().map(|_| command_tx),
             acknowledgements: ack_rx,
             worker,
@@ -516,6 +720,143 @@ impl PersistenceCoordinator {
             last_autosave: None,
             fallback,
         }
+    }
+
+    /// A pending save owns the journal and chart destinations until publication.
+    pub(crate) fn committing(&self) -> bool {
+        self.committing.is_some()
+    }
+
+    /// The writer can reassign an occupied number without changing the editable draft.
+    /// Reserve that new address until its chart list reaches the live profile.
+    pub(crate) fn pending_copy_numbers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.committing.iter().flat_map(|(commit, _)| {
+            commit
+                .charts
+                .iter()
+                .flatten()
+                .skip(commit.first_copy)
+                .map(|spec| spec.num)
+        })
+    }
+
+    /// Refuse delete, undo and import until the writer settles the marker. Only a fresh
+    /// user action can retry the operation against the recovered catalogue.
+    pub(crate) fn catalogue_ready(&self) -> bool {
+        if self.committing() || self.settling_preset.load(Ordering::Acquire) {
+            return false;
+        }
+        if !super::preset_commit::unresolved() {
+            return true;
+        }
+        if let Some(commands) = &self.commands {
+            self.settling_preset.store(true, Ordering::Release);
+            if commands
+                .send(WorkerCommand::SettlePreset(self.settling_preset.clone()))
+                .is_err()
+            {
+                self.settling_preset.store(false, Ordering::Release);
+            }
+        }
+        false
+    }
+
+    /// Queue the most recent immutable edit behind all preceding profile writes.
+    pub(crate) fn queue_draft(&mut self, snapshot: PresetState) -> bool {
+        if self.committing() {
+            return false;
+        }
+        if let Some(slot) = &self.draft {
+            let mut value = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if value.is_some() {
+                *value = Some(Box::new(snapshot));
+                return true;
+            }
+        }
+        let slot = Arc::new(Mutex::new(Some(Box::new(snapshot))));
+        let sent = self.commands.as_ref().is_some_and(|commands| {
+            commands
+                .send(WorkerCommand::Draft(
+                    slot.clone(),
+                    self.draft_failed.clone(),
+                ))
+                .is_ok()
+        });
+        self.draft = sent.then_some(slot);
+        sent
+    }
+
+    /// Retry the latest full authority after an unavailable draft write.
+    pub(crate) fn take_draft_failure(&self) -> bool {
+        self.draft_failed.swap(false, Ordering::AcqRel)
+    }
+
+    /// The UI awaits this dedicated result without holding an entity or blocking an input frame.
+    pub(crate) fn commit(
+        &mut self,
+        commit: Arc<Commit>,
+    ) -> Option<impl Future<Output = bool> + use<>> {
+        if self.committing() {
+            return None;
+        }
+        let result = Arc::new(Mutex::new(Delivery::default()));
+        let reply = CommitNotice(result.clone());
+        let (shutdown, status) = mpsc::channel();
+        self.commands
+            .as_ref()?
+            .send(WorkerCommand::Commit(commit.clone(), reply, shutdown))
+            .ok()?;
+        self.committing = Some((commit, status));
+        self.draft = None;
+        Some(std::future::poll_fn(move |cx| {
+            let mut delivery = result
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(saved) = delivery.saved {
+                std::task::Poll::Ready(saved)
+            } else {
+                delivery.waiter = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        }))
+    }
+
+    /// Release before the next queued draft can rearm an install declined at publication.
+    pub(crate) fn release_followers(&self, groups: Vec<String>) {
+        if !groups.is_empty()
+            && let Some(commands) = &self.commands
+        {
+            let _ = commands.send(WorkerCommand::ReleaseFollowers(groups));
+        }
+    }
+
+    /// Settings drains the writer before rebuilding the windows. The queued copies may
+    /// still be awaiting publication by either the UI continuation or the quit snapshot.
+    pub(crate) fn prune_pending_copies(
+        &mut self,
+        prune: impl FnOnce(&mut Vec<ChartTabSpec>) -> bool,
+    ) -> bool {
+        let Some((commit, _)) = &mut self.committing else {
+            return false;
+        };
+        let Some(charts) = &commit.charts else {
+            return false;
+        };
+        let mut copies = charts.iter().skip(commit.first_copy).cloned().collect();
+        if !prune(&mut copies) {
+            return false;
+        }
+        let pending = Arc::make_mut(commit);
+        pending.charts = Some(copies);
+        pending.first_copy = 0;
+        true
+    }
+
+    /// Take the publication image after any intervening Settings cleanup.
+    pub(crate) fn published(&mut self) -> Option<Arc<Commit>> {
+        self.committing.take().map(|(commit, _)| commit)
     }
 
     /// Queue one debounced snapshot without waiting for file I/O.
@@ -529,7 +870,7 @@ impl PersistenceCoordinator {
     /// Returns:
     ///     `true` only when a non-empty request was accepted by an idle worker channel.
     pub(crate) fn dispatch(&mut self, snapshot: PersistenceSnapshot) -> bool {
-        if snapshot.is_empty() || self.in_flight.is_some() {
+        if snapshot.is_empty() || self.in_flight.is_some() || self.committing() {
             return false;
         }
         let classes = snapshot.classes();
@@ -540,6 +881,9 @@ impl PersistenceCoordinator {
             return false;
         }
         self.in_flight = Some(classes);
+        if classes.presets {
+            self.draft = None;
+        }
         self.last_dispatch = Some(Instant::now());
         true
     }
@@ -578,6 +922,7 @@ impl PersistenceCoordinator {
                 Some(PersistenceAck {
                     classes,
                     succeeded: PersistenceClasses::default(),
+                    retry_install: classes.presets,
                 })
             }
         }
@@ -598,7 +943,9 @@ impl PersistenceCoordinator {
 
     /// Include in-flight presets on quit in case the worker fails before acknowledging them.
     pub(crate) fn has_pending_presets(&self) -> bool {
-        self.in_flight.is_some_and(|classes| classes.presets)
+        self.committing()
+            || self.draft.is_some()
+            || self.in_flight.is_some_and(|classes| classes.presets)
     }
 
     /// Quit must include the latest config when an older config write has not been acknowledged.
@@ -609,10 +956,19 @@ impl PersistenceCoordinator {
     /// Finish earlier autosaves before a deliberate synchronous config/key change.
     /// The live tick uses `poll`; only explicit save operations may wait for disk here.
     pub(crate) fn finish_pending(&mut self) -> Option<PersistenceAck> {
+        if (self.draft.take().is_some() || self.committing())
+            && let Some(commands) = &self.commands
+        {
+            let (done, drain) = mpsc::channel();
+            if commands.send(WorkerCommand::Drain(done)).is_ok() {
+                let _ = drain.recv();
+            }
+        }
         let classes = self.in_flight.take()?;
         Some(self.acknowledgements.recv().unwrap_or(PersistenceAck {
             classes,
             succeeded: PersistenceClasses::default(),
+            retry_install: classes.presets,
         }))
     }
 
@@ -624,7 +980,25 @@ impl PersistenceCoordinator {
     /// Returns:
     ///     Result of the final snapshot, independent of any superseded in-flight acknowledgement.
     pub(crate) fn shutdown(&mut self, snapshot: PersistenceSnapshot) -> PersistenceAck {
-        let snapshot = snapshot.after_switch(false);
+        let mut snapshot = snapshot.after_switch(false);
+        if let Some((commit, status)) = self.committing.take()
+            && status.recv().is_ok_and(|saved| saved)
+        {
+            // The callback cannot run during synchronous shutdown. Preserve the staged choice
+            // and any work that arrived in another group after it was frozen.
+            if let Some(current) = &mut snapshot.presets {
+                let (merged, independent) = commit.reconcile(
+                    current,
+                    snapshot.classic.as_ref().map(|(docks, _)| docks),
+                    snapshot.layout.as_ref(),
+                );
+                *current = merged;
+                self.release_followers(independent);
+            }
+            if let Some(charts) = &mut snapshot.charts {
+                commit.append_copies(charts);
+            }
+        }
         let classes = snapshot.classes();
         let fallback_snapshot = snapshot.clone();
         let (final_ack_tx, final_ack_rx) = mpsc::channel();
@@ -633,26 +1007,29 @@ impl PersistenceCoordinator {
                 .send(WorkerCommand::Shutdown(snapshot, final_ack_tx))
                 .is_ok()
         });
-        let mut acknowledgement = if sent {
-            final_ack_rx.recv().unwrap_or(PersistenceAck {
-                classes,
-                succeeded: PersistenceClasses::default(),
-            })
-        } else {
-            PersistenceAck {
-                classes,
-                succeeded: PersistenceClasses::default(),
-            }
-        };
+        let (mut acknowledgement, mut pending) = sent
+            .then(|| final_ack_rx.recv().ok())
+            .flatten()
+            .unwrap_or_else(|| {
+                (
+                    PersistenceAck {
+                        classes,
+                        succeeded: PersistenceClasses::default(),
+                        retry_install: classes.presets,
+                    },
+                    PendingInstalls::default(),
+                )
+            });
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
         let failed = acknowledgement.failed();
         if failed != PersistenceClasses::default() {
             log::warn!("persistence worker missed final snapshot; retrying failed classes on quit");
-            acknowledgement = persist_snapshot(
+            // This last retry must preserve installation flags too if a neighbour stays busy.
+            acknowledgement = pending.persist(
                 &mut *self.fallback,
-                &fallback_snapshot.retain_classes(failed),
+                fallback_snapshot.retain_classes(failed),
             );
         }
         self.in_flight = None;
@@ -733,6 +1110,7 @@ fn persist_snapshot(
         .is_some_and(|config| sink.save_config(config));
     PersistenceAck {
         classes,
+        retry_install: false,
         succeeded: PersistenceClasses {
             layout,
             classic,

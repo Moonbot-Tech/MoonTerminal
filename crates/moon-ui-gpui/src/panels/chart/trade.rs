@@ -151,6 +151,22 @@ pub(crate) fn placement_intent(
 }
 
 impl ChartPanel {
+    /// A cancelled drag must not re-submit a moved figure's alert. Keep the drawing
+    /// itself and the first point of an unfinished figure in the live scene.
+    pub(super) fn cancel_input_for_edit(&mut self, cx: &mut Context<Self>) {
+        self.resume_hover = self.use_track.pointer_over;
+        let had_drag = self.fig_drag.take().is_some();
+        self.fig_settings = None;
+        self.click_series.reset();
+        self.suppress_rmb_up = false;
+        self.input.pending_to_main = None;
+        self.pointer_rest.cancel();
+        super::render_input::hide(self, cx);
+        if had_drag {
+            self.sync_fig_visual(cx);
+        }
+    }
+
     /// Match a configured gesture against the button, modifiers and local click count.
     pub(crate) fn gesture_matches(
         binding: MouseGestureBinding,
@@ -271,6 +287,9 @@ impl ChartPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle()) {
+            return true;
+        }
         // A historical viewer acts on nothing live; see `try_place_order_click`.
         if self.historical {
             return false;
@@ -929,6 +948,16 @@ impl ChartPanel {
     /// two can never drift apart.
     fn evaluate_cancel_hold(&mut self, press: PressKind, cx: &mut Context<Self>) -> bool {
         if self.historical {
+            return false;
+        }
+        let b = self.backend.read(cx);
+        if self
+            .input_host
+            .is_some_and(|host| crate::shell::editor::gate::is_edited(b, host))
+            || b.cancel_hold
+                .armed_window()
+                .is_some_and(|owner| crate::shell::editor::gate::is_edited(b, owner))
+        {
             return false;
         }
         let live = self.backend.update(cx, |b, bcx| {

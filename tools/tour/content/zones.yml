@@ -243,8 +243,14 @@ maps:
       en: Workspace mode
     body:
       locale: workspace.mode.auto_tip
-  - id: core
+  - id: preset
     n: 3
+    title:
+      locale: tour.presets.title
+    body:
+      locale: tour.presets.text
+  - id: core
+    n: 4
     title:
       ru: Индикатор ядра, закреплённый рейкой
       en: Rail-pinned core indicator
@@ -260,21 +266,21 @@ maps:
     src:
       code: chrome/terminal_chrome.rs — core_selector .disabled(auto)
   - id: ticker
-    n: 4
+    n: 5
     title:
       ru: Тикер курса
       en: Rate ticker
     body:
       locale: header.ticker_tip
   - id: clock
-    n: 5
+    n: 6
     title:
       ru: Часы
       en: Clock
     body:
       locale: header.clock_tip
   - id: size
-    n: 6
+    n: 7
     title:
       ru: Размер ордера F1–F6
       en: Order size F1–F6
@@ -286,7 +292,7 @@ maps:
     src:
       code: locales/en/shell.en.yml — toolbar.size_hint
   - id: lev
-    n: 7
+    n: 8
     title:
       locale: toolbar.lev_title
     body:
@@ -297,7 +303,7 @@ maps:
     src:
       code: locales/en/shell.en.yml — toolbar.lev_title
   - id: risk
-    n: 8
+    n: 9
     title:
       ru: 'Риск: стоп-лосс'
       en: 'Risk: stop loss'
@@ -308,7 +314,7 @@ maps:
     src:
       code: locales/en/shell.en.yml — toolbar.sl_title
   - id: exit
-    n: 9
+    n: 10
     title:
       ru: 'Выход: TP и фикс-продажи'
       en: 'Exit: TP and fixed sells'
@@ -320,14 +326,14 @@ maps:
     src:
       code: locales/en/shell.en.yml — toolbar.tp_title, toolbar.sell_hint
   - id: live
-    n: 10
+    n: 11
     title:
       ru: Live / Пауза
       en: Live / Pause
     body:
       locale: toolbar.live_tip
   - id: launch
-    n: 11
+    n: 12
     title:
       ru: Запуск отдельных окон
       en: Separate-window launchers
@@ -339,7 +345,7 @@ maps:
     src:
       code: workspace.rs — WorkspaceFocus; controls/toolbar.rs
   - id: summary
-    n: 12
+    n: 13
     title:
       ru: Сводка по ядрам
       en: Core summary
@@ -351,7 +357,7 @@ maps:
     src:
       code: workspace.rs — derive_workspace_roster / WorkspaceRosterSummary
   - id: overview
-    n: 13
+    n: 14
     title:
       locale: workspace.overview
     body:
@@ -359,7 +365,7 @@ maps:
       args:
         group: Main
   - id: cores
-    n: 14
+    n: 15
     title:
       ru: Дерево ядер по биржам
       en: Exchange-grouped core tree
@@ -375,21 +381,21 @@ maps:
     src:
       code: workspace.rs — plan_workspace_navigation; docs/WINDOWING.md
   - id: atabs
-    n: 15
-    title:
-      ru: Закреплённые графики и рабочие вкладки
-      en: Pinned charts and operational tabs
-    body:
-      ru: 'ChartTabs всегда первая, визуально отделена и её нельзя переставить вперёд. Дальше — Report, Assets,
-        CoreStatus, Log и Detects. News и Alerts (Фигуры) в режиме AUTO нет: это панели только для MANUAL.
-        Открепить вкладку или график нельзя.'
-      en: ChartTabs stays first, visually separate, and cannot be moved ahead of. After it come Report,
-        Assets, CoreStatus, Log and Detects. News and Alerts (Figures) are absent — they are MANUAL-only.
-        Detaching a tab or a chart is rejected.
-    src:
-      code: shell/workspace.rs — AUTO_WORKSPACE_TAB_NAMES, AUTO_CLASSIC_ONLY_PANEL_NAMES
-  - id: chart
     n: 16
+    title:
+      ru: Графики и рабочие вкладки
+      en: Charts and workspace tabs
+    body:
+      ru: В исходной раскладке график закреплён первым. В редакторе пресета его можно перенести,
+        скопировать или убрать. Доступны все блоки MANUAL, включая стаканы, монеты и новости.
+        Ширину колонки ядер меняет разделитель. Откреплять вкладки и графики в AUTO нельзя.
+      en: The original layout pins the chart first. In the preset editor you can move, copy or
+        remove it and add any MANUAL block, including exchange books, coins and news. Drag the
+        divider to resize the core rail. Tabs and charts cannot be detached in AUTO.
+    src:
+      code: shell/workspace/editor.rs, shell/editor/dividers.rs
+  - id: chart
+    n: 17
     title:
       ru: Область графика
       en: Chart area
@@ -403,7 +409,7 @@ maps:
     src:
       code: shell/workspace.rs — should_return_to_report_after_main_close
   - id: book
-    n: 17
+    n: 18
     title:
       locale: chart.layout.orderbook
     body:
@@ -414,7 +420,7 @@ maps:
     src:
       code: locales/en/hotkeys.en.yml — жесты стакана
   - id: orders
-    n: 18
+    n: 19
     title:
       ru: Нижняя поверхность ордеров
       en: Lower Orders surface
@@ -426,7 +432,7 @@ maps:
     src:
       code: shell/workspace.rs — default_auto_workspace_topology
   - id: status
-    n: 19
+    n: 20
     title:
       ru: Статус-бар
       en: Status bar

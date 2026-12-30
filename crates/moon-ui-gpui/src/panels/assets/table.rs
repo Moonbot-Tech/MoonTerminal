@@ -1383,7 +1383,7 @@ pub(super) fn assets_table(
         empty,
         empty_msg,
         p,
-        &panel.block,
+        (&panel.backend, &panel.block),
         None,
         MoonDataTable::new(id, row_count, move |ix, _window, app| {
             let e = &table_rows[ix];
@@ -1392,7 +1392,10 @@ pub(super) fn assets_table(
             // representations when marking a row as being sold.
             let on_sale = order_marks.selling(e);
             let open_orders = order_marks.open_orders(e);
-            assets_row(e, &row_cols, &view, p, on_sale, open_orders, app)
+            let row = assets_row(e, &row_cols, &view, p, on_sale, open_orders, app);
+            #[cfg(test)]
+            let row = crate::panels::common::whole_rows::observe(ix, row);
+            row
         })
         .columns(assets_columns(&visible))
         .state(&panel.table_state)

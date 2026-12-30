@@ -251,21 +251,66 @@ impl ChartTabs {
         }
     }
 
-    /// Neither a comparison anchor nor a detached stack represents a portable tab.
+    /// Loans stay visible but only the owning host can capture their portable names or numbers.
+    pub(crate) fn preset_numbers(&self, cx: &App) -> std::collections::BTreeMap<String, u32> {
+        use super::Tab;
+        if self.block.is_some() {
+            return self
+                .bindings
+                .iter()
+                .map(|(id, key)| {
+                    (
+                        id.clone(),
+                        match key {
+                            Tab::Main => 0,
+                            Tab::Add(n, _) | Tab::Custom(n, _) => *n,
+                        },
+                    )
+                })
+                .collect();
+        }
+        let mut numbers = std::collections::BTreeMap::from([("main".to_owned(), 0)]);
+        for (id, slots) in [("add", &self.add), ("set", &self.custom)] {
+            let active = self.active_stack();
+            if let Some((num, _, _)) = slots
+                .iter()
+                .filter(|(n, bucket, stack)| {
+                    let stack = stack.read(cx);
+                    stack.origin_host == self.host
+                        && stack.default_kind() != ChartTabKind::Compare
+                        && (id == "add"
+                            || self.backend.read(cx).chart_specs.iter().any(|spec| {
+                                spec.matches(&self.group, &stack.origin_host, *n, bucket)
+                                    && spec
+                                        .custom_coins
+                                        .as_ref()
+                                        .is_some_and(|coins| !coins.is_empty())
+                            }))
+                })
+                .min_by_key(|(_, _, stack)| active.as_ref() != Some(stack))
+            {
+                numbers.insert(id.to_owned(), *num);
+            }
+        }
+        numbers
+    }
+
+    /// Neither a loan, a comparison anchor nor a detached stack represents a portable tab.
     pub(crate) fn preset_kinds(&self, cx: &App) -> Vec<TabKind> {
         let mut kinds = vec![TabKind::Main];
-        if self
-            .add
-            .iter()
-            .any(|(_, _, s)| s.read(cx).default_kind() != ChartTabKind::Compare)
-        {
+        if self.add.iter().any(|(_, _, s)| {
+            let stack = s.read(cx);
+            stack.origin_host == self.host && stack.default_kind() != ChartTabKind::Compare
+        }) {
             kinds.push(TabKind::Add);
         }
         let specs = &self.backend.read(cx).chart_specs;
         if self.custom.iter().any(|(n, b, s)| {
-            s.read(cx).default_kind() != ChartTabKind::Compare
+            let stack = s.read(cx);
+            stack.origin_host == self.host
+                && stack.default_kind() != ChartTabKind::Compare
                 && specs.iter().any(|spec| {
-                    spec.matches(&self.group, &s.read(cx).origin_host, *n, b)
+                    spec.matches(&self.group, &stack.origin_host, *n, b)
                         && spec.custom_coins.as_ref().is_some_and(|c| !c.is_empty())
                 })
         }) {

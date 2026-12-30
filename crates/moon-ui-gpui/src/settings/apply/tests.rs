@@ -12,6 +12,170 @@ use super::{core_delta, prune_orphaned_chart_specs};
 use crate::persistence::chart_persist::ChartTabSpec;
 use moon_core::config::{ChartBucket, ServerConfig};
 
+/// Rebuilding the registry must leave an unsaved New preset available to the replacement shell.
+#[test]
+fn settings_rebuild_releases_the_old_draft_owner_and_allows_resume() {
+    use crate::{
+        shell::{Shell, editor::session},
+        test_support::fixtures,
+    };
+    use gpui::{AnyWindowHandle, AppContext as _};
+    use moon_core::config::presets::PresetId;
+    const GROUP: &str = "UNIT_01";
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::settings_rebuild_releases_the_old_draft_owner_and_allows_resume"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                app.update(|cx| {
+                    crate::persistence::dock_persist::register_panels(cx, backend.clone(), 0.)
+                });
+                backend.update(&mut app, |b, _| {
+                    b.presets.group_mut(GROUP).active_manual = PresetId::builtin("scalping");
+                    b.presets_writable = true;
+                    b.persist_allowed = true;
+                });
+                let open = |cx: &mut gpui::App,
+                            b: &gpui::Entity<crate::Backend>,
+                            group: String,
+                            _: f32,
+                            _: bool| {
+                    let window = cx
+                        .open_window(Default::default(), |w, c| {
+                            let shell = c.new(|c| {
+                                Shell::new(
+                                    b.clone(),
+                                    group.clone(),
+                                    None,
+                                    0.,
+                                    Default::default(),
+                                    w,
+                                    c,
+                                )
+                            });
+                            c.new(|c| moon_ui::Root::new(shell, w, c))
+                        })
+                        .unwrap();
+                    b.update(cx, |b, _| {
+                        b.opening_group_windows.remove(&group);
+                        b.group_windows.insert(group, window);
+                    });
+                };
+                let enter = |cx: &mut gpui::App, entry| {
+                    let window = backend.read(cx).group_windows[GROUP];
+                    let shell = window
+                        .read(cx)
+                        .unwrap()
+                        .view()
+                        .clone()
+                        .downcast::<Shell>()
+                        .ok()
+                        .unwrap();
+                    AnyWindowHandle::from(window)
+                        .update(cx, |_, w, c| {
+                            shell.update(c, |s, c| session::open(s, entry, w, c))
+                        })
+                        .unwrap();
+                };
+                app.update(|cx| open(cx, &backend, GROUP.into(), 0., true));
+                app.run_until_parked();
+                app.update(|cx| enter(cx, session::Entry::New { empty: true }));
+                let draft = backend.read_with(&app, |b, _| b.presets.drafts.open[GROUP].clone());
+                app.update(|cx| {
+                    super::SettingsView::rebuild_with(&backend, &Default::default(), true, cx, open)
+                });
+                app.run_until_parked();
+                backend.read_with(&app, |b, _| {
+                    assert!(b.presets.drafts.open.is_empty());
+                    assert!(b.presets.drafts.get(&draft.0, draft.1).is_some());
+                });
+                app.update(|cx| enter(cx, session::Entry::Resume));
+                backend.update(&mut app, |b, _| {
+                    assert_eq!(b.presets.drafts.open[GROUP], draft);
+                    b.finish_pending_persistence();
+                });
+                app.quit();
+            })
+        },
+    );
+}
+
+/// A completed write awaiting its UI callback must respect removal and moves even on quit.
+#[test]
+fn settings_prunes_copied_comparisons_before_late_publication() {
+    use crate::{
+        persistence::{chart_persist, coordinator::PersistenceSnapshot, preset_commit::Commit},
+        test_support::fixtures,
+    };
+    use moon_core::config::presets::PresetMode;
+    use std::sync::Arc;
+    const GROUP: &str = "UNIT_01";
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::settings_prunes_copied_comparisons_before_late_publication"
+        ),
+        3,
+        |backend, app| {
+            let delta = backend.update(app, |b, _| {
+                let mut copy = ChartTabSpec::new(GROUP.into(), 100_002, ChartBucket::Shared);
+                copy.host = "ChartTabs~copy".into();
+                copy.custom_coins = Some(vec![
+                    (1, "XALPHAUSDT".into()),
+                    (2, "XBETAUSDT".into()),
+                    (3, "XGAMMAUSDT".into()),
+                ]);
+                copy.compare_anchor = Some((2, "XBETAUSDT".into()));
+                copy.compare_orderbook_only = true;
+                let mut empty = copy.clone();
+                empty.num += 1;
+                empty.custom_coins = Some(vec![(3, "XGAMMAUSDT".into())]);
+                let commit = Commit {
+                    base: Arc::new(b.presets.clone()),
+                    group: GROUP.into(),
+                    mode: PresetMode::Manual,
+                    manual_peers: Default::default(),
+                    journal: b.presets.clone(),
+                    definition: None,
+                    expected: None,
+                    charts: Some(vec![copy, empty]),
+                    first_copy: 0,
+                    completed: None,
+                };
+                let _reply = b
+                    .persistence
+                    .borrow_mut()
+                    .commit(Arc::new(commit))
+                    .expect("queued");
+                b.finish_pending_persistence();
+                assert_eq!(chart_persist::load_all().len(), 2);
+                let before = b.config.servers.clone();
+                b.config.servers[1].group = "UNIT_02".into();
+                b.config.servers.pop();
+                core_delta(&before, &b.config.servers)
+            });
+            super::SettingsView::rebuild_with(&backend, &delta, false, app, |_, _, _, _, _| {});
+            backend.update(app, |b, _| {
+                assert!(b.persistence.borrow().committing());
+                let ack = b
+                    .persistence
+                    .borrow_mut()
+                    .shutdown(PersistenceSnapshot::empty().with_charts(b.chart_specs.clone()));
+                assert!(ack.succeeded.charts);
+            });
+            let charts = chart_persist::load_all();
+            assert_eq!(charts.len(), 1);
+            assert_eq!(charts[0].custom_coins, Some(vec![(1, "XALPHAUSDT".into())]));
+            assert!(charts[0].compare_anchor.is_none() && !charts[0].compare_orderbook_only);
+        },
+    );
+}
+
 /// Keep the old strip alive until Settings has registered the replacement window.
 /// A late handover would give the replacement orphaned charts or windowless stacks.
 #[test]

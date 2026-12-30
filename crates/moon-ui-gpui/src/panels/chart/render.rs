@@ -104,7 +104,17 @@ impl Render for ChartPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diag::bump(&crate::diag::CHART_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::CHART_RENDER_US);
-        self.set_scene_visible(true, cx);
+        let interactive = !self.preview
+            && !crate::shell::editor::gate::is_edited(
+                self.backend.read(cx),
+                window.window_handle(),
+            );
+        if !self.preview {
+            self.input_host = Some(window.window_handle());
+        }
+        if !self.stack_visibility {
+            self.set_scene_visible(true, cx);
+        }
         self.chart
             .set_market_source(Some(self.backend.read(cx).session.market_source()));
         // The chart keeps the monitor's density under UI zoom: its sizes go through the platform
@@ -199,7 +209,7 @@ impl Render for ChartPanel {
                 chart_labels,
                 arb_view,
                 report_axis,
-                self.num.is_none() && b.firetest.is_some(),
+                !self.preview && self.num.is_none() && b.firetest.is_some(),
             )
         };
         // The cursor's mode badge is published by `sync_fig_visual` off the backend observer, which
@@ -246,11 +256,14 @@ impl Render for ChartPanel {
 
         // Render path only publishes layout/settings dirtiness. Market data is pulled
         // by gpu_canvas.frame(); account/order overlays have their own narrow sync.
-        if self.view_dirty {
-            self.view_dirty = false;
-            self.camera_dirty = false;
-            self.sync_orders_if_visible(cx, true);
-            self.sync_auto_figures(cx);
+        if self.preview {
+            if self.view_dirty {
+                self.chart
+                    .sync_orders_if_visible(&self.backend.read(cx).session, true);
+                self.view_dirty = false;
+            }
+        } else if self.view_dirty {
+            self.refresh_visible_overlays(cx);
         } else if self.camera_dirty {
             self.camera_dirty = false;
             self.sync_orders_if_visible(cx, false);
@@ -433,76 +446,78 @@ impl Render for ChartPanel {
             .min_w_0()
             .overflow_hidden()
             .relative()
-            .track_focus(&self.focus)
-            // Over a draggable order line, whether hovered or actively dragged, use the vertical
-            // resize cursor because the line moves only along price (Y). Avoid separate grab/grabbing
-            // cursors; ns-resize communicates the one-dimensional motion more precisely. Over the
-            // START CROSS of an unfilled entry, use a pointer because clicking cancels the order.
-            .map(|this| {
-                if self.order_drag.is_some() {
-                    this.cursor_ns_resize()
-                } else if let Some(hover) = self.order_hover {
-                    if hover.cancel {
-                        this.cursor_pointer()
-                    } else {
-                        this.cursor_ns_resize()
-                    }
-                } else {
-                    this
-                }
+            .when(interactive, |root| {
+                root.track_focus(&self.focus)
+                    // Over a draggable order line, whether hovered or actively dragged, use the vertical
+                    // resize cursor because the line moves only along price (Y). Avoid separate grab/grabbing
+                    // cursors; ns-resize communicates the one-dimensional motion more precisely. Over the
+                    // START CROSS of an unfilled entry, use a pointer because clicking cancels the order.
+                    .map(|this| {
+                        if self.order_drag.is_some() {
+                            this.cursor_ns_resize()
+                        } else if let Some(hover) = self.order_hover {
+                            if hover.cancel {
+                                this.cursor_pointer()
+                            } else {
+                                this.cursor_ns_resize()
+                            }
+                        } else {
+                            this
+                        }
+                    })
+                    // Clicks and keys mark the chart as in use, which holds back its automatic closes.
+                    // A timestamp only, never a repaint.
+                    .capture_any_mouse_down(cx.listener(
+                        |this: &mut ChartPanel, _: &MouseDownEvent, _, _| {
+                            this.use_track.note_input(Instant::now());
+                        },
+                    ))
+                    .capture_key_down(cx.listener(
+                        |this: &mut ChartPanel, _: &KeyDownEvent, _, _| {
+                            this.use_track.note_input(Instant::now());
+                        },
+                    ))
+                    .on_scroll_wheel(cx.listener(render_input::scroll_wheel))
+                    .on_pinch(cx.listener(render_input::pinch))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(render_input::mouse_down_left),
+                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(render_input::mouse_up_left))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(render_input::mouse_down_right),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(render_input::mouse_up_right),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(render_input::mouse_down_middle),
+                    )
+                    // The side buttons reach only gestures bound to `Mouse 4` / `Mouse 5`; one handler,
+                    // which reads the direction off the event.
+                    .on_mouse_down(
+                        MouseButton::Navigate(NavigationDirection::Back),
+                        cx.listener(render_input::mouse_down_side),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Navigate(NavigationDirection::Forward),
+                        cx.listener(render_input::mouse_down_side),
+                    )
+                    .on_mouse_move(cx.listener(render_input::mouse_move))
+                    .on_hover(cx.listener(render_input::hover))
+                    // Ctrl gates the news-mark card. Without this the card would only appear after the
+                    // pointer moved AGAIN, so pressing Ctrl while already parked on a ring did nothing.
+                    .on_modifiers_changed(cx.listener(
+                        |this: &mut ChartPanel, e: &ModifiersChangedEvent, _w, cx| {
+                            this.note_news_modifiers(e.modifiers, cx);
+                            this.note_warn_modifiers(e.modifiers, cx);
+                            this.note_fig_modifiers(e.modifiers.secondary(), cx);
+                        },
+                    ))
             })
-            // Clicks and keys mark the chart as in use, which holds back its automatic closes.
-            // A timestamp only, never a repaint.
-            .capture_any_mouse_down(cx.listener(
-                |this: &mut ChartPanel, _: &MouseDownEvent, _, _| {
-                    this.use_track.note_input(Instant::now());
-                },
-            ))
-            .capture_key_down(
-                cx.listener(|this: &mut ChartPanel, _: &KeyDownEvent, _, _| {
-                    this.use_track.note_input(Instant::now());
-                }),
-            )
-            .on_scroll_wheel(cx.listener(render_input::scroll_wheel))
-            .on_pinch(cx.listener(render_input::pinch))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(render_input::mouse_down_left),
-            )
-            .on_mouse_up(MouseButton::Left, cx.listener(render_input::mouse_up_left))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(render_input::mouse_down_right),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(render_input::mouse_up_right),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(render_input::mouse_down_middle),
-            )
-            // The side buttons reach only gestures bound to `Mouse 4` / `Mouse 5`; one handler,
-            // which reads the direction off the event.
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(render_input::mouse_down_side),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(render_input::mouse_down_side),
-            )
-            .on_mouse_move(cx.listener(render_input::mouse_move))
-            .on_hover(cx.listener(render_input::hover))
-            // Ctrl gates the news-mark card. Without this the card would only appear after the
-            // pointer moved AGAIN, so pressing Ctrl while already parked on a ring did nothing.
-            .on_modifiers_changed(cx.listener(
-                |this: &mut ChartPanel, e: &ModifiersChangedEvent, _w, cx| {
-                    this.note_news_modifiers(e.modifiers, cx);
-                    this.note_warn_modifiers(e.modifiers, cx);
-                    this.note_fig_modifiers(e.modifiers.secondary(), cx);
-                },
-            ))
             // The own-pass engine synchronously obtains slot geometry from `GpuFrameInfo.bounds`
             // in `frame()`; see data_state::apply_slot_geometry. The first present therefore uses
             // the real slot, without expanding to a default size or lagging during reflow.

@@ -70,6 +70,7 @@ pub(crate) fn run_cell_with_status(
     // hosting table can drive at 10 Hz, and each core costs a store lookup.
     let state = CellState::read(scope, backend, cx);
     let mut cell = h_flex()
+        .debug_selector(|| format!("run-{:?}", scope.key))
         .flex_none()
         .w(scope.reserve.width_px(cx))
         .gap(design::ui_px(cx, super::SLOT_GAP))

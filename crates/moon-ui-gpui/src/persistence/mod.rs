@@ -6,6 +6,7 @@ pub(crate) mod chart_persist;
 pub(crate) mod coordinator;
 pub(crate) mod dock_persist;
 pub(crate) mod panel_meta;
+pub(crate) mod preset_commit;
 pub(crate) mod table_persist;
 pub(crate) mod window_state_persist;
 

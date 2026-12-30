@@ -319,7 +319,7 @@ impl ChartPanel {
         };
         if let Some(id) = first {
             self.backend.update(cx, |b, bcx| {
-                b.fig_selected = Some((core, market.clone(), id));
+                b.select_figure(Some((core, market.clone(), id)), self.input_host);
                 bcx.notify();
             });
         }

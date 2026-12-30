@@ -1,6 +1,8 @@
 //! [ReportPanel] construction, retained table state, and per-context column layout.
 
 use super::*;
+use crate::panels::instance::PanelSubscription as _;
+use crate::persistence::table_persist;
 use moon_core::strategy_query::StrategyQuery;
 
 /// Every core's hide/restore refusal count, as the Report panel compares it.
@@ -418,6 +420,16 @@ pub(super) fn locale_moved(held: &mut String) -> bool {
 }
 
 impl ReportPanel {
+    /// Borrow the Classic picker without broadcasting or changing its selection.
+    pub(crate) fn editor_selection(&self) -> &std::collections::HashSet<u64> {
+        &self.sel_cores
+    }
+
+    /// The comment switch is local to this report instance.
+    pub(crate) fn editor_comment(&self) -> bool {
+        self.show_comment
+    }
+
     /// Take the core list read from the report database, under the configured names.
     pub(super) fn set_stored_cores(&mut self, mut cores: Vec<(u64, String)>) {
         crate::backend::apply_core_names(&self.last_core_names, &mut cores);
@@ -703,10 +715,10 @@ impl ReportPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_with_scope(backend, group, None, window, cx)
+        Self::new_with_scope(backend, group, None, None, window, cx)
     }
 
-    /// Create a Report panel, applying its durable or caller-owned scope before its first query.
+    /// Restore the Report scope before its first query and publish shared dock header drags.
     ///
     /// A strategy scope wins whole and opts out of persistence; otherwise the dock-host toolbar
     /// filters restore synchronously so the first result set cannot describe stale defaults.
@@ -715,6 +727,7 @@ impl ReportPanel {
     ///     backend: Shared application backend.
     ///     group: Group used by report coin search.
     ///     scope: Optional exact strategy filter to seed atomically.
+    ///     preview: The scene's read-only block, installed before preference migration.
     ///     window: Owning GPUI window.
     ///     cx: Construction context.
     ///
@@ -725,9 +738,31 @@ impl ReportPanel {
         backend: Entity<Backend>,
         group: String,
         scope: Option<ReportScope>,
+        preview: Option<BlockCx>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let block = if let Some(preview) = preview {
+            preview
+        } else if scope.is_some() {
+            BlockCx::standalone()
+        } else {
+            BlockCx::first(BlockKind::Report, &group)
+        };
+        crate::shell::editor::gate::on_begin(
+            &block,
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, cx| {
+                this.close_coin_popup(cx);
+                for picker in [&this.from, &this.to] {
+                    picker.update(cx, |state, cx| state.set_open(false, cx));
+                }
+                this.scope_control
+                    .update(cx, |control, cx| control.set_menu_open(false, cx));
+            },
+        );
         let generation = backend
             .read(cx)
             .reports
@@ -776,20 +811,19 @@ impl ReportPanel {
             Self::preset_visible_columns(&[]).into_iter().collect();
         let init_cols = Vec::new();
         let (sort_key, sort_desc) = ("buydate".to_string(), true);
-        let block = if scope.is_some() {
-            BlockCx::standalone()
-        } else {
-            BlockCx::first(BlockKind::Report, &group)
-        };
         let widths_id = block.table_id("report-table-v2", false);
-        if let Some(base) = crate::persistence::table_persist::base_of(&widths_id) {
+        if !block.is_preview()
+            && let Some(base) = crate::persistence::table_persist::base_of(&widths_id)
+        {
             backend.update(cx, |b, _| {
                 b.layout_dirty |= Self::migrate_ctx_visible(&mut b.layout, base)
             });
         }
-        let context_visible =
-            crate::persistence::table_persist::visible(backend.read(cx), &widths_id)
-                .filter(|columns| !columns.is_empty());
+        let context_visible = crate::persistence::table_persist::visible(
+            backend.read(cx),
+            &table_persist::ctx_id("report-table-v2", false),
+        )
+        .filter(|columns| !columns.is_empty());
         let allow_app_visible = context_visible.is_none();
         let visible = context_visible
             .map(|columns| columns.into_iter().collect())
@@ -815,31 +849,46 @@ impl ReportPanel {
         // A column resize or drag mutates table state. Widths and order persist separately:
         // `persist` stays widths-only so Orders and Alerts do not gain a second order store.
         // The cache skips a resize or a click, so another open report on this id keeps its drag.
-        cx.observe(&table_state, |this, state, cx| {
-            crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            if this.block.save_order(
-                &this.backend,
-                Some(&this.sel_cores),
-                &state,
-                &mut this.col_order_cache,
-                cx,
-            ) {
-                return;
-            }
-            let order_id = if this.detached {
-                this.widths_id.clone()
-            } else {
-                crate::persistence::table_persist::report_order_id(&this.group)
-            };
-            crate::persistence::table_persist::persist_order(
-                &this.backend,
-                &order_id,
-                &state,
-                &mut this.col_order_cache,
-                cx,
-            );
-        })
-        .detach();
+        table_persist::TableBinding::observe_writes(&block, || {
+            cx.observe(&table_state, |this, state, cx| {
+                table_persist::persist(&this.backend, &this.widths_id, &state, cx);
+                if this.block.save_order(
+                    &this.backend,
+                    Some(&this.sel_cores),
+                    &state,
+                    &mut this.col_order_cache,
+                    cx,
+                ) {
+                    return;
+                }
+                if this.col_order_cache == state.read(cx).column_order {
+                    return;
+                }
+                let order_id = if this.detached {
+                    this.widths_id.clone()
+                } else {
+                    table_persist::report_order_id(&this.group)
+                };
+                table_persist::persist_order(
+                    &this.backend,
+                    &order_id,
+                    &state,
+                    &mut this.col_order_cache,
+                    cx,
+                );
+                if !this.detached && !this.standalone {
+                    this.backend.update(cx, |_, app| {
+                        app.emit(table_persist::PresetColumns {
+                            group: this.group.clone(),
+                            orders: Vec::new(),
+                            report: true,
+                            orders_visibility: false,
+                            report_visibility: false,
+                        });
+                    });
+                }
+            })
+        });
 
         crate::persistence::table_persist::TableBinding::observe_visibility(
             &backend,
@@ -850,21 +899,28 @@ impl ReportPanel {
         cx.subscribe(
             &backend,
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
-                if this.detached || this.block.entry(this.backend.read(cx)).is_some() {
+                if this.detached || this.block.is_preview() {
                     return;
                 }
-                if event.report_visibility {
+                let (order_owned, visible_owned) =
+                    this.block.column_ownership(this.backend.read(cx));
+                if event.report_visibility && !visible_owned {
                     this.follow_columns(cx);
                     cx.notify();
                 }
-                if event.report
-                    && event.group == this.group
-                    && !moon_core::config::presets::ids::is_copy(&this.block.name)
-                {
+                if event.report && event.group == this.group && !order_owned {
                     let order = crate::persistence::table_persist::report_order(
                         &this.backend.read(cx).layout,
                         &this.group,
                     );
+                    if this
+                        .col_order_cache
+                        .iter()
+                        .map(|key| key.as_ref())
+                        .eq(order.iter().map(String::as_str))
+                    {
+                        return;
+                    }
                     this.col_order_cache = order.into_iter().map(SharedString::from).collect();
                     this.table_state.update(cx, |state, _| {
                         state.column_order = this.col_order_cache.clone()
@@ -874,7 +930,7 @@ impl ReportPanel {
                 }
             },
         )
-        .detach();
+        .until_release(cx);
 
         let strategy_name_mask = String::new();
         let strategy_name_mask_input =
@@ -1005,6 +1061,9 @@ impl ReportPanel {
         // The dedicated report-revision channel avoids repainting every shell on each commit.
         let report_revision = backend.read(cx).report_revision.clone();
         cx.observe(&report_revision, |this, _revision, cx| {
+            if this.block.preview_covered() {
+                return;
+            }
             // A concurrent mode flip owns the scope reset and its query below.
             if this.sync_open_positions(cx)
                 && this.report_scope(this.backend.read(cx)) == this.last_workspace_scope
@@ -1127,7 +1186,7 @@ impl ReportPanel {
                 }
             }
         })
-        .detach();
+        .until_release(cx);
 
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
@@ -1168,13 +1227,13 @@ impl ReportPanel {
             this.last_strategy_scope = None;
             this.request_requery(cx);
         })
-        .detach();
+        .until_release(cx);
 
         let core_filter_revision = backend.read(cx).core_filter_revision();
         cx.observe(&core_filter_revision, |this, _revision, cx| {
             this.adopt_broadcast_core_filter(cx)
         })
-        .detach();
+        .until_release(cx);
 
         // Zone identity changes are rare and have their own revision so report commits do not
         // repaint every civil-time consumer. Manual bounds remain absolute instants; only their
@@ -1203,7 +1262,7 @@ impl ReportPanel {
                 this.request_requery(cx);
             }
         })
-        .detach();
+        .until_release(cx);
 
         // Never touched by the user means on: the pane is what makes a long comment readable.
         // Seeded for the docked host; `mark_table_detached` re-reads the detached one.
@@ -1302,6 +1361,7 @@ impl ReportPanel {
             query_seq: 0,
             last_query_start: None,
             generation_refresh: query::GenerationRefreshGate::default(),
+            preview_timer: None,
             last_metadata_at: None,
             last_strategy_scope: None,
             legacy_visible: visible.clone(),

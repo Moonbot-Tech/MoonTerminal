@@ -35,6 +35,8 @@ pub(crate) struct MainChartStack {
     backend: Entity<Backend>,
     group: String,
     host: String,
+    /// Unavailable preview targets show a plain empty slot without a public statistics lease.
+    preview: bool,
     epoch: f64,
     theme: ChartTheme,
     charts: Vec<ChartStackEntry>,

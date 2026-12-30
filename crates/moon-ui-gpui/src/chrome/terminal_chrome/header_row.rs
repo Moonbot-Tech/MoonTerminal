@@ -8,6 +8,7 @@ pub(super) const COMPACT_PAD: f32 = 4.;
 /// The same production layout accepts controls backed by a session or by synthetic test facts.
 pub(in crate::chrome) struct HeaderRow {
     pub(in crate::chrome) brand: AnyElement,
+    pub(in crate::chrome) edit_frame: Option<crate::shell::editor::gate::Frame>,
     pub(in crate::chrome) selectors: Div,
     pub(in crate::chrome) trading: Div,
     pub(in crate::chrome) room: Div,
@@ -31,13 +32,14 @@ impl HeaderRow {
                 this.debug_selector(|| "window-controls".into())
             })
             .when(design::show_custom_window_controls(), |this| {
-                this.child(
+                this.child(crate::shell::editor::gate::mark(
                     MoonWindowFrame::main("terminal-header-controls", 0.0)
                         .show_controls(true)
                         .visual_controls(cx)
                         .flex_none()
                         .debug_selector(|| "window-controls".into()),
-                )
+                    &self.edit_frame,
+                ))
             });
         let gap = design::ui_px(
             cx,
@@ -75,13 +77,14 @@ impl HeaderRow {
         if compact {
             let top = base
                 .child(self.selectors)
-                .child(
+                .child(crate::shell::editor::gate::mark(
                     MoonWindowFrame::main("terminal-header-top-drag", 0.)
                         .drag_handle()
                         .flex_1()
                         .min_w_0()
                         .h_full(),
-                )
+                    &self.edit_frame,
+                ))
                 .child(edge);
             let lower = h_flex()
                 .w_full()

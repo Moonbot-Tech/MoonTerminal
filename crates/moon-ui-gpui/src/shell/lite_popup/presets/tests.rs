@@ -4,6 +4,8 @@ use super::{Action, Picker, PresetRefusal, Problem, RowKey, restore_notice, rows
 use moon_core::config::presets::sections::lite::LiteSectionPayload;
 use moon_core::config::presets::{PresetId, PresetMode, PresetName, PresetState, Sections};
 
+mod session;
+
 /// Only personal rows follow display names, including the translated migration snapshot.
 #[test]
 fn picker_orders_builtins_before_the_personal_snapshot() {

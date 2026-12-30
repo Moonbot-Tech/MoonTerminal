@@ -1,0 +1,35 @@
+# In-window preset editor and block settings.
+_version: 1
+
+editor.close_tab: "Закрыть вкладку"
+editor.last_column: "Последняя колонка остаётся"
+
+editor.available: "Свободно «%{name}»."
+
+editor.set_taken: "%{name} · Занят"
+
+editor.blocks: "Блоки"
+editor.search: "Найти блок или кнопку"
+editor.not_found: "Ничего не найдено"
+editor.charts: "Графики"
+editor.trading: "Торговля"
+editor.tables: "Таблицы"
+editor.market: "Рынок"
+editor.empty: "Перетащите блок сюда"
+editor.back: "Все блоки"
+editor.duplicate: "Дублировать"
+editor.remove: "Убрать"
+editor.header: "Заголовок"
+editor.filters: "Строка фильтров"
+editor.tab: "Вкладка"
+editor.main: "Main"
+editor.add: "Add"
+editor.undo: "Отменить шаг"
+editor.redo: "Вернуть шаг"
+editor.saving: "Сохраняю…"
+editor.retry: "Повторить"
+editor.not_applied: "Пресет не применён"
+editor.taken: "Имя занято · Подставлено свободное."
+editor.no_room: "Не хватает места · Нужно %{need}, есть %{have}"
+editor.minimum: "меньше нельзя"
+editor.limit: "Достигнут предел"

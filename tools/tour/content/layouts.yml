@@ -19,7 +19,7 @@ maps:
 - mode: auto
   regions:
   - id: header
-    zones: [brand, ws, core, ticker, clock]
+    zones: [brand, ws, preset, core, ticker, clock]
   - id: toolbar
     zones: [size, lev, risk, exit, live, launch]
   - id: auto_body

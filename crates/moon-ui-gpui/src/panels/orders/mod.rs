@@ -29,6 +29,7 @@ pub(crate) use sort::executed;
 mod block;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use moon_core::config::presets::ids::BlockKind;
 use sort::{apply_main_lift, sort_or_reuse_entries};
 pub(super) use table::{side_label, side_word};
@@ -359,6 +360,8 @@ pub struct OrdersPanel {
     gate: RenderGate,
     cache_key: Option<OrdersCacheKey>,
     cached_entries: Rc<Vec<OrderEntry>>,
+    #[cfg(test)]
+    cache_builds: usize,
     /// Task numbers and rejection reasons from the same publication as the visible rows.
     cached_hidden: report::Hidden,
     /// Comparator order before Main-on-top presentation lifting, used by the next revision.
@@ -512,14 +515,14 @@ impl OrdersPanel {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
             let backend = this.backend.clone();
             this.rebuild_cache(backend.read(cx));
             cx.notify();
         })
-        .detach();
+        .until_release(cx);
         let core_filter_revision = backend.read(cx).core_filter_revision();
         cx.observe(&core_filter_revision, |this, _revision, cx| {
             if this.adopt_broadcast_core_filter(cx)
@@ -532,7 +535,7 @@ impl OrdersPanel {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         // Column reordering and resizing mutate `table_state` and emit `notify`. Observe those
         // changes and dump the dock to `docks.json` only when `column_order` changes. The dump reads
         // this panel, so defer it until after the current borrow, as in `mutate`.
@@ -552,53 +555,72 @@ impl OrdersPanel {
             s.column_order = initial_order.clone();
             s
         });
-        cx.observe(&table_state, |this, state, cx| {
-            // A column resize mutates `table_state`; persist widths through the shared storage.
-            crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            if this.block.save_order(
-                &this.backend,
-                Some(&this.sel_cores),
-                &state,
-                &mut this.col_order_cache,
-                cx,
-            ) {
-                return;
-            }
-            if this.widths_id.ends_with(":win") {
-                crate::persistence::table_persist::persist_order(
+        crate::persistence::table_persist::TableBinding::observe_writes(&block, || {
+            cx.observe(&table_state, |this, state, cx| {
+                // A column resize mutates `table_state`; persist widths through the shared storage.
+                crate::persistence::table_persist::persist(
                     &this.backend,
                     &this.widths_id,
                     &state,
-                    &mut this.col_order_cache,
                     cx,
                 );
-            } else if state.read(cx).column_order != this.col_order_cache {
-                this.col_order_cache = state.read(cx).column_order.clone();
-                this.dock_order.clone_from(&this.col_order_cache);
-                if !moon_core::config::presets::ids::is_copy(&this.block.name)
-                    && this.backend.read(cx).workspace_mode(&this.group)
-                        == moon_core::config::WorkspaceMode::AutoTrading
-                {
+                if this.block.save_order(
+                    &this.backend,
+                    Some(&this.sel_cores),
+                    &state,
+                    &mut this.col_order_cache,
+                    cx,
+                ) {
+                    return;
+                }
+                if this.widths_id.ends_with(":win") {
+                    crate::persistence::table_persist::persist_order(
+                        &this.backend,
+                        &this.widths_id,
+                        &state,
+                        &mut this.col_order_cache,
+                        cx,
+                    );
+                } else if state.read(cx).column_order != this.col_order_cache {
+                    this.col_order_cache = state.read(cx).column_order.clone();
+                    this.dock_order.clone_from(&this.col_order_cache);
+                    // Copy and entry-owned drags have already returned through save_order.
                     let keys: Vec<_> = this
                         .col_order_cache
                         .iter()
                         .map(ToString::to_string)
                         .collect();
-                    this.backend.update(cx, |b, _| {
-                        crate::shell::presets::sections::columns::store_order(
-                            &mut b.dock_states,
-                            &this.group,
-                            &keys,
-                        );
-                        b.dock_dirty = true;
+                    this.backend.update(cx, |b, app| {
+                        if b.workspace_mode(&this.group)
+                            == moon_core::config::WorkspaceMode::AutoTrading
+                        {
+                            crate::shell::presets::sections::columns::store_order(
+                                &mut b.dock_states,
+                                &this.group,
+                                &keys,
+                            );
+                            b.dock_dirty = true;
+                        }
+                        app.emit(crate::persistence::table_persist::PresetColumns {
+                            group: this.group.clone(),
+                            orders: keys,
+                            report: false,
+                            orders_visibility: false,
+                            report_visibility: false,
+                        });
                     });
+                    let view = cx.entity();
+                    cx.defer(move |app| Self::persist(&view, app));
                 }
-                let view = cx.entity();
-                cx.defer(move |app| Self::persist(&view, app));
-            }
-        })
-        .detach();
+            })
+        });
         Self::observe_preset_columns(&backend, cx);
+        // The first settings load precedes the dock's activity callback. Build covered rows
+        // only on reveal, using the latest settings and feed together.
+        let mut gate = RenderGate::default();
+        if block.preview_covered() {
+            gate.set_active(false);
+        }
         let this = Self {
             block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
@@ -610,9 +632,11 @@ impl OrdersPanel {
             strategy_mask_input,
             strategy_mask: String::new(),
             strategy_query: StrategyQuery::default(),
-            gate: RenderGate::default(),
+            gate,
             cache_key: None,
             cached_entries: Rc::new(Vec::new()),
+            #[cfg(test)]
+            cache_builds: 0,
             cached_hidden: Default::default(),
             cached_base_entries: Rc::new(Vec::new()),
             cached_sort_signature: None,
@@ -918,6 +942,10 @@ impl OrdersPanel {
 
     /// Rebuild rows using the observer's resolved scope and owned key without resolving again.
     fn rebuild_cache_with(&mut self, b: &Backend, scope: &EffectiveCoreScope, key: OrdersCacheKey) {
+        #[cfg(test)]
+        {
+            self.cache_builds += 1;
+        }
         let order_revisions = {
             let store = b.session.store();
             b.session

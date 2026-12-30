@@ -1,9 +1,22 @@
 //! Per-context column persistence, view restore, and the mutate/persist helpers.
 
 use super::*;
+use crate::panels::instance::PanelSubscription as _;
 
 impl OrdersPanel {
-    /// Listen only in the dock context so detached tables keep their own widths and columns.
+    /// Borrow the Classic picker without broadcasting or changing its selection.
+    pub(crate) fn editor_selection(&self) -> &std::collections::HashSet<u64> {
+        &self.sel_cores
+    }
+
+    /// The live trade type can be newer than the last Classic dock dump.
+    pub(crate) fn editor_trade_kind(
+        &self,
+    ) -> moon_core::config::presets::sections::blocks::TableKind {
+        self.view.kind.into()
+    }
+
+    /// Apply group order to dock followers without persisting the sender's own drag twice.
     pub(super) fn observe_preset_columns(backend: &Entity<Backend>, cx: &mut Context<Self>) {
         crate::persistence::table_persist::TableBinding::observe_visibility(
             backend,
@@ -14,36 +27,38 @@ impl OrdersPanel {
         cx.subscribe(
             backend,
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
-                if this.widths_id.ends_with(":win")
-                    || this.block.entry(this.backend.read(cx)).is_some()
-                {
+                if this.block.is_preview() || this.widths_id.ends_with(":win") {
                     return;
                 }
-                if event.orders_visibility {
+                let (order_owned, visible_owned) =
+                    this.block.column_ownership(this.backend.read(cx));
+                if event.orders_visibility && !visible_owned {
                     this.follow_columns(cx);
                     cx.notify();
                 }
-                if this.group == event.group
-                    && !event.orders.is_empty()
-                    && !moon_core::config::presets::ids::is_copy(&this.block.name)
-                {
+                if this.group == event.group && !event.orders.is_empty() {
                     let known = OrdCol::ALL.map(OrdCol::key);
                     let order = crate::persistence::table_persist::merge_column_order(
                         &event.orders,
                         &known,
                     );
-                    this.col_order_cache = order.into_iter().map(SharedString::from).collect();
-                    this.dock_order.clone_from(&this.col_order_cache);
+                    this.dock_order = order.into_iter().map(SharedString::from).collect();
+                    if order_owned || this.col_order_cache == this.dock_order {
+                        return;
+                    }
+                    this.col_order_cache.clone_from(&this.dock_order);
                     this.table_state.update(cx, |state, _| {
                         state.column_order = this.col_order_cache.clone()
                     });
                     cx.notify();
-                    let view = cx.entity();
-                    cx.defer(move |app| Self::persist(&view, app));
+                    if !moon_core::config::presets::ids::is_copy(&this.block.name) {
+                        let view = cx.entity();
+                        cx.defer(move |app| Self::persist(&view, app));
+                    }
                 }
             },
         )
-        .detach();
+        .until_release(cx);
     }
 
     /// A shared visibility edit changes the projected cells without moving the headers.
@@ -51,6 +66,13 @@ impl OrdersPanel {
         self.apply_ctx_columns(cx);
         let backend = self.backend.clone();
         self.rebuild_cache(backend.read(cx));
+    }
+
+    /// Read the same trade type that restoring this dock instance would supply.
+    pub(crate) fn editor_kind(
+        info: Option<&PanelInfo>,
+    ) -> moon_core::config::presets::sections::blocks::TableKind {
+        info.map(view_from_info).unwrap_or_default().kind.into()
     }
 
     /// Capture the retained Classic order when Auto owns the live dock.
@@ -121,7 +143,14 @@ impl OrdersPanel {
         }
         this.dock_columns = this.view.columns;
         this.dock_kind = this.view.kind;
-        this.dock_order = column_order_from_info(info);
+        this.dock_order = if moon_core::config::presets::ids::is_copy(&block.name) {
+            let dock = this.backend.read(cx).dock_states.get(&this.group);
+            crate::shell::presets::sections::columns::saved_info(dock, "Orders")
+                .map(column_order_from_info)
+                .unwrap_or_default()
+        } else {
+            column_order_from_info(info)
+        };
         this.set_block(block, cx);
         this
     }

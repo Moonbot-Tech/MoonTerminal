@@ -716,11 +716,12 @@ impl ChartTabs {
         crate::problem_report::work::remember_settings(self.backend.read(cx), cx);
     }
 
-    /// Only a lent set changes the address of a docked tab. A held window has
-    /// its own origin and cannot claim this strip's Add of the same number.
+    /// Docked loans retain their address. A held window cannot claim a docked
+    /// tab of the same number.
     pub(super) fn stack_origin<'a>(&'a self, n: u32, bucket: &ChartBucket, cx: &'a App) -> &'a str {
-        self.custom
+        self.add
             .iter()
+            .chain(&self.custom)
             .find(|(num, b, _)| *num == n && b == bucket)
             .map_or(&self.host, |(_, _, stack)| &stack.read(cx).origin_host)
     }

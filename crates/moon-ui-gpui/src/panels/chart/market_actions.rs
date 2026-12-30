@@ -313,6 +313,7 @@ impl ChartPanel {
                 out.push(
                     div()
                         .absolute()
+                        .debug_selector(|| format!("chart-action-{action:?}"))
                         .left(px((button.x - origin.0) / zoom))
                         .top(px((button.y - origin.1) / zoom))
                         .w(px(button.w / zoom))

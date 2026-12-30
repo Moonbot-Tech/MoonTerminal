@@ -1,0 +1,35 @@
+# In-window preset editor and block settings.
+_version: 1
+
+editor.close_tab: "Close tab"
+editor.last_column: "Keep at least one column visible"
+
+editor.available: "“%{name}” is available."
+
+editor.set_taken: "%{name} · In use"
+
+editor.blocks: "Blocks"
+editor.search: "Find a block or button"
+editor.not_found: "No results"
+editor.charts: "Charts"
+editor.trading: "Trading"
+editor.tables: "Tables"
+editor.market: "Market"
+editor.empty: "Drag a block here"
+editor.back: "All blocks"
+editor.duplicate: "Duplicate"
+editor.remove: "Remove"
+editor.header: "Title"
+editor.filters: "Filter row"
+editor.tab: "Tab"
+editor.main: "Main"
+editor.add: "Add"
+editor.undo: "Undo"
+editor.redo: "Redo"
+editor.saving: "Saving…"
+editor.retry: "Retry"
+editor.not_applied: "Preset not applied"
+editor.taken: "Name taken · An available name has been suggested."
+editor.no_room: "Not enough space · Need %{need}, have %{have}"
+editor.minimum: "Minimum size"
+editor.limit: "Limit reached"

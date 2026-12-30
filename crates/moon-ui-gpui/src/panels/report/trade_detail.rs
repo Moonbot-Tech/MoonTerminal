@@ -8,7 +8,7 @@ use gpui::*;
 use rust_i18n::t;
 
 use super::{ReportPanel, columns, selection};
-use crate::trade_window::open_record::{RecordKey, RecordTarget, open_trade_record};
+use crate::trade_window::open_record::{RecordKey, RecordTarget, ReportSource, open_trade_record};
 
 impl ReportPanel {
     /// Open the dedicated window for the trade on one row, if that row can be resolved.
@@ -77,11 +77,9 @@ impl ReportPanel {
         // nowhere.
         let market = columns::resolve_market(self.backend.read(cx), core, &coin)?;
         Some(RecordTarget {
-            report_source: (!self.standalone && !self.detached).then(|| {
-                crate::panels::instance::BlockCx {
-                    group: self.group.clone(),
-                    name: self.block.name.clone(),
-                }
+            report_source: (!self.standalone && !self.detached).then(|| ReportSource {
+                group: self.group.clone(),
+                name: self.block.name.clone(),
             }),
             core,
             coin,

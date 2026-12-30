@@ -13,6 +13,16 @@ use moon_core::session::CoreId;
 use crate::Backend;
 
 impl Backend {
+    /// Keep a figure's keyboard owner alongside the selection, including on deselection.
+    pub(crate) fn select_figure(
+        &mut self,
+        selection: Option<(CoreId, String, u64)>,
+        host: Option<gpui::AnyWindowHandle>,
+    ) {
+        self.fig_selected_host = selection.as_ref().and(host);
+        self.fig_selected = selection;
+    }
+
     /// The command addresses the core UID both outside and inside the encoded object.
     fn send_figure_alert(
         &self,
@@ -165,6 +175,14 @@ impl Backend {
         let Some(id) = last else {
             return false;
         };
+        if crate::shell::editor::gate::selected_figure_edited(self)
+            && self
+                .fig_selected
+                .as_ref()
+                .is_some_and(|(c, m, i)| (*c, m.as_str(), *i) == (core, market, id))
+        {
+            return false;
+        }
         self.remove_figure(core, market, id);
         true
     }
@@ -236,6 +254,9 @@ impl Backend {
     /// disarming actually do; this is the hotkey's entry point and only resolves WHICH figure.
     /// Returns `false` when nothing is selected.
     pub(crate) fn toggle_selected_figure_alert(&mut self) -> bool {
+        if crate::shell::editor::gate::selected_figure_edited(self) {
+            return false;
+        }
         let Some((core, market, id)) = self.fig_selected.clone() else {
             return false;
         };
@@ -364,7 +385,7 @@ impl Backend {
             .as_ref()
             .is_some_and(|(c, m, i)| *c == core && m == market && *i == id)
         {
-            self.fig_selected = None;
+            self.select_figure(None, None);
         }
     }
 
@@ -395,7 +416,7 @@ impl Backend {
                 .as_ref()
                 .is_some_and(|(c, m, i)| *c == core && m == market && *i == id)
         {
-            self.fig_selected = None;
+            self.select_figure(None, None);
         }
     }
 

@@ -451,10 +451,10 @@ transformed. Auto applies the shared topology from `auto_dock.json` to those liv
 shared file contains only split structure, sides, sizes, slot shares, and tab order: it never
 transfers group IDs, panel payload, active tabs, zoom, or `Rc`s between windows.
 
-Auto entry selection is a third, deliberately narrow authority. `auto_workspace_tab_by_group` in
+For layouts without the editor mark, Auto entry selection has its own store. `auto_workspace_tab_by_group` in
 `layout.toml` remembers the last activated eligible top surface per group: `ChartTabs`, `Report`,
 `Assets`, `CoreStatus`, `Log`, or `Detects`. `Orders` is the separate lower surface; `News`,
-`Alerts` (the Figures tab), `Coins`, `BtcMini`, `DetectsStrip` and `ExchangeBooks` are Classic-only
+`Alerts` (the Figures tab), `Coins`, `BtcMini`, `DetectsStrip` and `ExchangeBooks` are Classic-only there
 (`AUTO_CLASSIC_ONLY_PANEL_NAMES`). Missing, unknown, or stale Classic-only values resolve to
 `Report` without rewriting the stored value merely because fallback was needed. Real Auto
 activations, including a programmatic `ChartTabs` reveal, update this preference; Classic activity
@@ -475,23 +475,22 @@ height) beside its pixels. A restart seeds `DockFit` from it, so a preset's unto
 part of the window and a dragged one its pixels. A share is void once its slot's pixels or panels
 change; a file without shares loads as plain pixels.
 
-Auto permits reorder, split, and resize. `ChartTabs` is pinned first, visually separated from the
-operational tabs, and cannot be moved or bypassed by a drop. Ordinary panel detach and chart
-detach remain disabled independently of structural editing; panel close returns the panel to its
-home strip instead of destroying it. The first-run Auto layout contains every operational
-surface except the Classic-only panels; an Auto preset may leave some out.
+Auto permits reorder, split, and resize. Only the original layouts pin `ChartTabs` first and
+return a closed panel to its home strip. With the preset's `engine` mark, Auto admits every
+Classic block and its copies. The main chart can move, join a tab strip or disappear. The rail
+stays outside that tree. Its divider edits `auto_dock.rail_width` in the draft (52–560 px,
+short rows from 140 and full rows from 300). Panel and chart detach stay disabled.
 Settings → Appearance → Theme and colors → "Panel layout"
 returns every open group window to the layout of its active preset and forgets the edits made to
 that layout. A window whose preset cannot be used gets the default layout instead: Auto
 reinstalls the first-run shared topology, Classic rebuilds the default centre from live panel
 instances. The reset does not touch saved servers, theme values, table column preferences, chart
-persistence, or detached-window geometry. Before applying even a stale topology
-that names one, Shell extracts each docked Classic-only panel and retains its exact
-identity in `Shell::classic_only_panels`; shared Auto topology therefore cannot recreate it.
+persistence, or detached-window geometry. When applying the original Auto topology, Shell parks
+each docked Classic-only panel in `Shell::classic_only_panels` even if a stale topology names it.
 Returning to Classic supplies those retained identities while applying the saved
 name-only `DockNamedLayout`, restoring selection, zoom, split placement, and local view state.
-Classic detached panel specs and geometry are preserved while Auto is active, but detached
-Classic-only panels are excluded from temporary Auto-only panel construction, so no dock clone appears.
+Classic detached panel windows are suspended in Auto. They reopen from the retained specs and
+geometry on return to Classic.
 Existing detached chart windows remain open. Auto never writes any of this Classic state to
 `docks.json`.
 
@@ -538,6 +537,15 @@ dragged or edited in that window or, for an AUTO switch, in any open Auto window
 that belongs to no group blocks every switch.
 A new profile starts on `builtin.style_moonbot` and `builtin.full_auto`; the
 layout of a profile that predates presets is captured once as its "My workspace" presets.
+
+`shell/editor` keeps a draft and undo history over the mounted workspace. Preview blocks and
+the rail take no trading input. Cancel drops the draft. Done checks the same order guards
+as a switch, then publishes the saved layout to the affected windows. Only one Auto window
+can edit at a time. Each group remembers its own active tab per strip in `blocks.shown` and
+keeps its local settings on untouched blocks. A new preset or copy starts with the editing
+window's block settings, as in Save as. Rewriting an existing Auto preset updates the shared
+settings of the edited blocks and also saves the editing window's current chart view, header
+controls and table columns in the definition.
 
 ### The venue directory
 

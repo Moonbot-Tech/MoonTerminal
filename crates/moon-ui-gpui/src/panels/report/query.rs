@@ -390,11 +390,13 @@ impl ReportPanel {
         }
     }
 
-    /// Wake on the foreground executor even when the OS stops delivering window frames.
-    fn arm_generation_timer(&self, wait: Duration, timer_token: u64, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+    /// A preview owns its wake. Live reports also wake when the OS stops delivering frames.
+    fn arm_generation_timer(&mut self, wait: Duration, timer_token: u64, cx: &mut Context<Self>) {
+        let timer = cx.spawn(async move |this, cx| {
             let executor = cx.update(|cx| cx.background_executor().clone());
             executor.timer(wait).await;
+            #[cfg(test)]
+            super::tests::record_timer_wake();
             cx.update(|cx| {
                 let _ = this.update(cx, |this, cx| {
                     if this.generation_refresh.timer_fired(timer_token) {
@@ -402,8 +404,9 @@ impl ReportPanel {
                     }
                 });
             });
-        })
-        .detach();
+        });
+        self.preview_timer =
+            crate::panels::instance::keep_preview_task(self.block.is_preview(), timer);
     }
 
     /// A visible render can release the next read once this result is published.
@@ -426,6 +429,7 @@ impl ReportPanel {
             }
         }
         self.needs_query = false;
+        self.preview_timer = None;
         self.generation_refresh.query_started();
         self.query_inflight = true;
         self.query_seq = self.query_seq.wrapping_add(1);

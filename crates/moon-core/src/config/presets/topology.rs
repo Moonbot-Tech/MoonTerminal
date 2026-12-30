@@ -125,18 +125,27 @@ impl PresetTopology {
         }
     }
 
-    /// Whether a captured dock shows this layout. A strip without a chosen tab accepts any,
-    /// and a strip of one panel is the panel itself, as the live dock stores it.
+    /// Keep explicit navigation when deciding whether a stored detached slot can be reused.
     pub(super) fn matches(&self, captured: &Self) -> bool {
-        let (mut base, mut live) = (self.clone(), captured.clone());
-        base.center.align(&mut live.center);
+        self.clone().compare(captured.clone(), false)
+    }
+
+    /// The edited marker compares tab order and geometry, independently of navigation.
+    pub(super) fn same_layout(self, captured: Self) -> bool {
+        self.compare(captured, true)
+    }
+
+    /// Normalize the two disposable projections only. The saved trees retain every choice.
+    fn compare(self, mut live: Self, ignore_tab: bool) -> bool {
+        let mut base = self;
+        base.center.align(&mut live.center, ignore_tab);
         for (side, other) in [
             (&mut base.left, &mut live.left),
             (&mut base.right, &mut live.right),
             (&mut base.bottom, &mut live.bottom),
         ] {
             if let (Some((node, _)), Some((other, _))) = (side, other) {
-                node.align(other);
+                node.align(other, ignore_tab);
             }
         }
         base == live
@@ -190,7 +199,7 @@ impl PresetNode {
     }
 
     /// Bring two nodes to one spelling, leaving every real difference in place.
-    fn align(&mut self, live: &mut Self) {
+    fn align(&mut self, live: &mut Self, ignore_tab: bool) {
         for node in [&mut *self, &mut *live] {
             let Self::Tabs { panels, .. } = node else {
                 continue;
@@ -207,16 +216,16 @@ impl PresetNode {
             (
                 Self::Tabs {
                     panels,
-                    active: chosen @ None,
+                    active: chosen,
                 },
                 Self::Tabs {
                     panels: shown,
                     active,
                 },
-            ) if panels == shown => chosen.clone_from(active),
+            ) if panels == shown && (ignore_tab || chosen.is_none()) => chosen.clone_from(active),
             (Self::Split { children, .. }, Self::Split { children: live, .. }) => {
                 for ((child, _), (other, _)) in children.iter_mut().zip(live) {
-                    child.align(other);
+                    child.align(other, ignore_tab);
                 }
             }
             _ => {}

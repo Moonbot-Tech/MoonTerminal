@@ -157,9 +157,25 @@ impl ExchangeBooksPanel {
         Self::resolve_kind(choice, chart)
     }
 
+    /// Resolve the displayed variant once for both the inspector and the book's own toggle.
+    pub(crate) fn displayed_kind(&self, cx: &App) -> BookKind {
+        self.effective_kind(&self.source(cx), cx)
+    }
+
+    /// Use the same market, size and actions in the space left by the editor's title.
+    pub(crate) fn scene_header(&self, width: f32, cx: &App) -> Div {
+        Header::measure(&self.model, width, true, cx).line(
+            &self.model.pair,
+            header::switch(self.style_handle(cx), self.displayed_kind(cx)),
+            self.menu.clone(),
+            cx,
+        )
+    }
+
     /// A suspended manual panel must not subscribe or trade through a different workspace.
-    fn installed(&self, b: &crate::Backend) -> bool {
-        !self.removed
+    pub(super) fn installed(&self, b: &crate::Backend) -> bool {
+        self.preview.is_none()
+            && !self.removed
             && (b.workspace_mode(&self.group) == moon_core::config::WorkspaceMode::Classic
                 || (self.dock.is_some()
                     && b.auto_dock_topology()
@@ -173,17 +189,19 @@ impl ExchangeBooksPanel {
         }
     }
 
-    /// Reconcile subscriptions even while hidden. A visible book also follows any chart
-    /// movement that the GPU presented without redrawing the dock.
+    /// Only live readers reconcile leases. Scene readers sample the same feed while visible.
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let visible = !self.gate.defer_if_inactive();
+        if self.preview.is_some() && !visible {
+            return;
+        }
 
         let half_rows = view::half_rows(&self.scroll, cx);
         let now = self.started.elapsed().as_millis() as u64;
         let Some(backend) = self.backend.upgrade() else {
             return;
         };
-        if !self.installed(backend.read(cx)) {
+        if self.preview.is_none() && !self.installed(backend.read(cx)) {
             backend.update(cx, |b, _| self.ledger.sync(b, Default::default()));
             self.stop_tracking(cx);
             self.click.reset();
@@ -209,7 +227,7 @@ impl ExchangeBooksPanel {
             if self.catalog_dirty
                 || b.layout.book_venues != self.resolved_venues
                 || self.source_changed(&selected)
-                || self.catalog.books_changed(b.chart_books(&self.group))
+                || self.catalog.books_changed(selected.drawn(b, &self.group))
             {
                 let source = b.session.market_source();
                 let mut model =
@@ -222,7 +240,9 @@ impl ExchangeBooksPanel {
                 }
                 self.resolved_venues.clone_from(&b.layout.book_venues);
                 model.retain_offline(&self.model);
-                self.ledger.sync(b, model.desired());
+                if self.preview.is_none() {
+                    self.ledger.sync(b, model.desired());
+                }
                 if model.instrument != self.model.instrument {
                     reset_axis = true;
                     self.click.reset();
@@ -235,7 +255,9 @@ impl ExchangeBooksPanel {
                 self.catalog_dirty = false;
             }
             if visible {
-                self.sync_pending(b.session.store(), bcx);
+                if self.preview.is_none() {
+                    self.sync_pending(b.session.store(), bcx);
+                }
                 self.model
                     .apply_kind(kind, b.preview.as_ref().unwrap_or(&b.config).chart_theme());
                 self.model.sample(
@@ -405,6 +427,32 @@ impl ExchangeBooksPanel {
         );
     }
 
+    /// Resolve a row again before either a placement or a fixed-book market key.
+    /// Both callers sample the current chart axis before taking the backend lease.
+    pub(super) fn live_target(
+        &mut self,
+        b: &crate::Backend,
+        selected: &super::source::Source,
+        current_band: Option<super::alignment::Band>,
+        binding: &RowBinding,
+    ) -> Option<super::adapter::OrderTarget> {
+        let source = b.session.market_source();
+        // Dispatch reads current facts even before their observer fires. Reconcile this
+        // uncached result on the next poll even if the previous binding is now invalid.
+        self.catalog_dirty = true;
+        let live = self
+            .catalog
+            .resolve(b, &source, &self.group, selected, self.preferences(b));
+        let current =
+            live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
+        #[cfg(test)]
+        let current = match &self.bench {
+            Some(bench) => bench.current.borrow().clone(),
+            None => current,
+        };
+        current
+    }
+
     /// Place on a row, for a click and for a trading key alike: re-read the destination, compare
     /// it with the painted one, send, and show the result in the column.
     ///
@@ -428,20 +476,7 @@ impl ExchangeBooksPanel {
                 return None;
             }
             let intent = intent(self, b)?;
-            let source = b.session.market_source();
-            // Dispatch reads current facts even before their observer fires. Reconcile this
-            // uncached result on the next poll even if the previous binding is now invalid.
-            self.catalog_dirty = true;
-            let live =
-                self.catalog
-                    .resolve(b, &source, &self.group, &selected, self.preferences(b));
-            let current =
-                live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
-            #[cfg(test)]
-            let current = match &self.bench {
-                Some(bench) => bench.current.borrow().clone(),
-                None => current,
-            };
+            let current = self.live_target(b, &selected, current_band, binding);
             if binding.stale_target(current.as_ref()) {
                 self.click.reset();
                 self.last_press = None;
@@ -553,6 +588,17 @@ impl Focusable for ExchangeBooksPanel {
 impl Panel for ExchangeBooksPanel {
     /// Revoke the retained strip's target on cover and catch up when this tab returns.
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
+        if self.preview.is_some() {
+            if active && self.preview_poll.is_none() {
+                self.start_polling(cx);
+            } else if !active {
+                self.preview_poll = None;
+                self.gate.set_active(false);
+                self.gate.defer_if_inactive();
+                return;
+            }
+        }
         self.publish_visibility(active, cx);
         if !active {
             self.menu
@@ -582,9 +628,15 @@ impl Panel for ExchangeBooksPanel {
         true
     }
 
-    /// A split with one panel still needs the close and detach actions.
-    fn show_dock_header(&self, _: &App) -> bool {
-        true
+    /// Only a standalone book may move its facts from the dock title into the panel.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.backend.upgrade().is_none_or(|backend| {
+            let b = backend.read(cx);
+            match &self.preview {
+                Some(block) => block.dock_header(b),
+                None => crate::panels::instance::live_header(b, &self.group, &self.name),
+            }
+        })
     }
 
     /// Localize the standalone split header.
@@ -615,8 +667,9 @@ impl Panel for ExchangeBooksPanel {
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        crate::panels::instance::live::attached(&self.name, &dock_area, cx);
         self.removed = false;
         self.dock = Some(dock_area);
     }
@@ -642,10 +695,7 @@ impl Panel for ExchangeBooksPanel {
         let plan = Header::measure(&self.model, self.width, false, cx);
         Some(plan.toolbar(
             &self.model.pair,
-            header::switch(
-                self.style_handle(cx),
-                self.effective_kind(&self.source(cx), cx),
-            ),
+            header::switch(self.style_handle(cx), self.displayed_kind(cx)),
             self.menu.clone(),
             &self.areas,
             cx,
@@ -656,6 +706,10 @@ impl Panel for ExchangeBooksPanel {
 impl Render for ExchangeBooksPanel {
     /// Bind prices and picker gestures weakly so obsolete cells cannot keep the panel subscribed.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.areas.fixed = self
+            .backend
+            .upgrade()
+            .is_some_and(|b| self.is_fixed(b.read(cx)));
         self.device_scale = window.scale_factor();
         self.track_plot(window, cx);
         let panel = cx.weak_entity();
@@ -666,18 +720,16 @@ impl Render for ExchangeBooksPanel {
             .size_full()
             .min_h_0()
             .overflow_hidden();
-        let detached = self.dock.is_none();
-        if detached {
-            let header = Header::measure(&self.model, self.width, true, cx);
-            root = root.child(header.line(
-                &self.model.pair,
-                header::switch(
-                    self.style_handle(cx),
-                    self.effective_kind(&self.source(cx), cx),
-                ),
-                self.menu.clone(),
-                cx,
-            ));
+        let detached = self.dock.is_none() && self.preview.is_none();
+        if detached
+            || (self.preview.is_none()
+                && !self.show_dock_header(cx)
+                && !crate::panels::instance::twin_label::book_in_strip(&self.group, &self.name, cx))
+        {
+            root = root.child(
+                self.scene_header(self.width, cx)
+                    .debug_selector(|| "books-local-header".into()),
+            );
         }
         let width = self.width;
         let content = view::books(

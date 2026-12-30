@@ -410,10 +410,25 @@ fn read_tabs<T: Default + serde::de::DeserializeOwned>(path: &std::path::Path, l
 
 /// Migrations, uid accounting and cleanup see exactly one list.
 pub fn load_all() -> Vec<ChartTabSpec> {
+    load_with_predecessors(None, None)
+}
+
+/// During a read-only start a covered file has a frozen predecessor. An empty predecessor
+/// means that file did not exist before the transaction. Uncovered stores still come from disk.
+pub(super) fn load_with_predecessors(
+    primary: Option<&str>,
+    hosts: Option<&str>,
+) -> Vec<ChartTabSpec> {
     use moon_core::config::presets::ids::{BlockKind, is_copy, kind_of};
-    let mut list: Vec<ChartTabSpec> = read_tabs(&paths::charts_path(), "charts.json");
+    let mut list: Vec<ChartTabSpec> = match primary {
+        Some(text) => serde_json::from_str(text).unwrap_or_default(),
+        None => read_tabs(&paths::charts_path(), "charts.json"),
+    };
     let path = paths::chart_hosts_path();
-    let file: HostFile = read_tabs(&path, "chart_hosts.json");
+    let file: HostFile = match hosts {
+        Some(text) => serde_json::from_str(text).unwrap_or_default(),
+        None => read_tabs(&path, "chart_hosts.json"),
+    };
     if file.version != 1
         || file
             .charts
@@ -455,9 +470,57 @@ fn save_tabs(path: &std::path::Path, label: &str, tabs: &impl Serialize) -> bool
 /// Preserve legacy bytes and avoid creating an empty companion on a single-host profile.
 /// A migration may set its completion flag only after both writes have succeeded.
 pub fn save_all(list: &[ChartTabSpec]) -> bool {
-    save_writable(list)
+    // Startup migrations run outside the serial lane. Never turn a held install into
+    // an apparent external chart edit while its rollback images are still active.
+    !super::preset_commit::unresolved()
+        && save_writable(list)
         && !moon_core::config::is_sealed(&paths::charts_path())
         && !moon_core::config::is_sealed(&paths::chart_hosts_path())
+}
+
+/// Staging and normal persistence use the same host and tab envelope.
+fn host_file(copies: Vec<&ChartTabSpec>) -> HostFile {
+    HostFile {
+        version: 1,
+        charts: copies
+            .into_iter()
+            .map(|s| HostSpec {
+                host: s.host.clone(),
+                tab: s.tab.clone(),
+                spec: s.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// Encode copied sets before staging, without introducing an empty companion file.
+pub(super) fn commit_files(
+    list: &[ChartTabSpec],
+) -> serde_json::Result<(Option<String>, Option<String>)> {
+    let (first, copies): (Vec<_>, Vec<_>) = list.iter().partition(|s| s.host == FIRST_HOST);
+    Ok((
+        (!first.is_empty())
+            .then(|| serde_json::to_string_pretty(&first))
+            .transpose()?,
+        (!copies.is_empty())
+            .then(|| serde_json::to_string_pretty(&host_file(copies)))
+            .transpose()?,
+    ))
+}
+
+/// Validate staged chart bytes before replacing either live chart store on restart.
+pub(super) fn valid_commit_file(text: &str, copies: bool) -> bool {
+    use moon_core::config::presets::ids::{BlockKind, is_copy, kind_of};
+    if copies {
+        serde_json::from_str::<HostFile>(text).is_ok_and(|f| {
+            f.version == 1
+                && f.charts
+                    .iter()
+                    .all(|c| is_copy(&c.host) && kind_of(&c.host) == Some(BlockKind::Chart))
+        })
+    } else {
+        serde_json::from_str::<Vec<ChartTabSpec>>(text).is_ok()
+    }
 }
 
 /// Autosave retries only failed writes to writable files. Migration requires both files.
@@ -471,17 +534,7 @@ pub(super) fn save_writable(list: &[ChartTabSpec]) -> bool {
     {
         return primary;
     }
-    let file = HostFile {
-        version: 1,
-        charts: copies
-            .into_iter()
-            .map(|s| HostSpec {
-                host: s.host.clone(),
-                tab: s.tab.clone(),
-                spec: s.clone(),
-            })
-            .collect(),
-    };
+    let file = host_file(copies);
     save_tabs(&path, "chart_hosts.json", &file) && primary
 }
 

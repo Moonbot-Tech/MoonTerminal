@@ -4,6 +4,25 @@ use gpui::*;
 
 use super::Shell;
 
+/// Check the window again when the button is pressed: this toast can outlive
+/// the frame that offered a market jump.
+pub(super) fn trade_toast_action(
+    backend: Entity<crate::Backend>,
+    source_group: String,
+    group: String,
+    core: moon_core::session::CoreId,
+    market: String,
+) -> impl Fn(&mut Window, &mut App) {
+    move |window, app| {
+        if crate::shell::editor::gate::is_edited(backend.read(app), window.window_handle()) {
+            return;
+        }
+        backend.update(app, |b, cx| {
+            b.open_trade_sound_target(&source_group, &group, core, market.clone(), cx);
+        });
+    }
+}
+
 /// Select what a newly rendered editor holds, through the same registered action as Ctrl+A.
 ///
 /// Call from the frame mounting the editor: its dispatch tree is ready when the defer runs.
@@ -257,7 +276,9 @@ impl Shell {
     /// Core Status menu, because a restart stops the core's strategies and, with the matching core
     /// setting, cancels its entries on the way out.
     pub(super) fn drain_restart_offers(&mut self, cx: &mut Context<Self>) {
-        if !self.window_active {
+        if !self.window_active
+            || crate::shell::editor::gate::is_edited(self.backend.read(cx), self.window_handle)
+        {
             return;
         }
         let offers = self
@@ -333,17 +354,16 @@ impl Shell {
                     .read(app)
                     .trade_sound_target_available(&toast.core_group, toast.core)
                 {
-                    note = note.action(t!("coin_menu.open").to_string(), move |_, app| {
-                        backend.update(app, |b, cx| {
-                            b.open_trade_sound_target(
-                                &source_group,
-                                &toast.core_group,
-                                toast.core,
-                                market.clone(),
-                                cx,
-                            );
-                        });
-                    });
+                    note = note.action(
+                        t!("coin_menu.open").to_string(),
+                        trade_toast_action(
+                            backend,
+                            source_group,
+                            toast.core_group,
+                            toast.core,
+                            market,
+                        ),
+                    );
                 }
                 window.push_notification(note, app);
             });
@@ -434,6 +454,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle()) {
+            return;
+        }
         // Before the bindings are even consulted: Escape leaves the Sells-to-zone mode, whatever
         // modifier the drawing hand still holds down.
         if crate::hotkeys::escape_leaves_sells_zone(ev, &self.backend, cx) {
@@ -454,7 +477,7 @@ impl Shell {
         };
         // Action-owned policies run before this window's routing: auto-repeat suppression, and the
         // cursor-addressed target that makes Split act on the order under the pointer.
-        if crate::hotkeys::pre_dispatch(action, ev.is_held, &self.backend, cx) {
+        if crate::hotkeys::pre_dispatch(action, ev.is_held, &self.backend, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -479,6 +502,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle()) {
+            self.modifier_watch.prime(ev.modifiers, ev.capslock);
+            cx.stop_propagation();
+            return;
+        }
         let typing = window.is_text_input_active();
         let action = {
             let b = self.backend.read(cx);
@@ -488,7 +516,7 @@ impl Shell {
         let Some(action) = action else {
             return;
         };
-        if crate::hotkeys::pre_dispatch(action, false, &self.backend, cx) {
+        if crate::hotkeys::pre_dispatch(action, false, &self.backend, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -515,6 +543,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if crate::shell::editor::gate::spends(action, &self.backend, window, cx) {
+            return true;
+        }
+        #[cfg(test)]
+        crate::test_support::ROUTED_KEY.set(Some((window.window_handle().window_id(), action)));
         use crate::hotkeys::HotkeyAction;
         let group = self.group.clone();
 
@@ -663,6 +696,7 @@ impl Shell {
                         own,
                         authority,
                         &press,
+                        window,
                         cx,
                     ) else {
                         return true;

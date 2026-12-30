@@ -3,6 +3,26 @@
 use super::*;
 
 impl AlertsPanel {
+    /// The dock owns figure order and the visible set before the first layout preference.
+    pub(crate) fn editor_dock_columns(
+        info: Option<&PanelInfo>,
+    ) -> moon_core::config::presets::sections::columns::TableColumns {
+        let view = info.map(view_from_info).unwrap_or_default();
+        moon_core::config::presets::sections::columns::TableColumns {
+            visible: view
+                .visible_columns()
+                .iter()
+                .map(|col| col.key().into())
+                .collect(),
+            order: info
+                .map(column_order_from_info)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|key| key.to_string())
+                .collect(),
+        }
+    }
+
     /// Retained dock views also need to follow edits applied after the dock was built.
     pub(super) fn observe_block(&self, cx: &mut Context<Self>) {
         crate::persistence::table_persist::TableBinding::observe_visibility(

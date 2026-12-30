@@ -367,7 +367,11 @@ impl Shell {
         if self.applied_workspace_mode != WorkspaceMode::AutoTrading {
             return;
         }
-        if self.backend.read(cx).presets.live_auto.engine.is_some() {
+        if bridge::marked(
+            &self.backend.read(cx).presets,
+            &self.group,
+            PresetMode::Auto,
+        ) {
             if let Some(tree) = self.auto_wish(cx) {
                 self.sync_editor_auto(tree, reveal, false, window, cx);
             }
@@ -419,7 +423,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let live = self.dock.read(cx).topology_by_name(cx).panel_names();
-        let marked = self.backend.read(cx).presets.live_auto.engine.is_some();
+        let marked = bridge::marked(
+            &self.backend.read(cx).presets,
+            &self.group,
+            PresetMode::Auto,
+        );
         let requested = topology.panel_names();
         extra.retain(|panel| {
             requested
@@ -628,7 +636,10 @@ impl Shell {
         let backend = self.backend.clone();
         moon_h_resizable(state_id)
             .with_state(resize_state)
-            .on_resize(move |state, _, cx| {
+            .on_resize(move |state, window, cx| {
+                if crate::shell::editor::gate::is_edited(backend.read(cx), window.window_handle()) {
+                    return;
+                }
                 let _stall =
                     crate::diag::stall::span(crate::diag::stall::StallKind::Resize, "splitter");
                 let scale = design::ui_value(cx, 1.0).max(0.01);
@@ -680,7 +691,7 @@ impl Shell {
     /// Returns:
     ///     Full-width rail panel with summary, current-group Overview, and the cores grouped by
     ///     server and/or exchange as the ⚙ popup asks.
-    fn workspace_rail(
+    pub(super) fn workspace_rail(
         &self,
         density: WorkspaceRailDensity,
         p: MoonPalette,
@@ -828,7 +839,10 @@ impl Shell {
             });
         // Run controls follow their own revisions, independent of the roster.
         // A pending command also has a wall-clock expiry between notifications.
-        let key = (!self.rail_settings_open && backend.run_pending.is_empty()).then(|| {
+        let key = (self.can_replay_regions(window, cx)
+            && !self.rail_settings_open
+            && backend.run_pending.is_empty())
+        .then(|| {
             let cores = backend.config.servers.iter().map(|server| server.id);
             let revision = crate::controls::core_run::run_scope_rev(&self.backend, cores, cx);
             (
@@ -1002,6 +1016,7 @@ impl Shell {
             // under the summary — become rules that fade toward their ends.
             let facet = design::is_facet(cx);
             v_flex()
+                .debug_selector(|| "workspace-rail".into())
                 .size_full()
                 .h_full()
                 .w_full()

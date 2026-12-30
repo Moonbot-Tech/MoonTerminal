@@ -150,7 +150,7 @@ impl ReportScopeControl {
     ///
     /// Returns:
     ///     Nothing; the Report owner and its query invalidation state are untouched.
-    fn set_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.menu_open != open {
             self.menu_open = open;
             cx.notify();

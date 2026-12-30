@@ -244,10 +244,38 @@ impl ChartPanel {
         self.chart.shot_caption_gen()
     }
 
+    /// Prepaint can reveal a tile after its render ran while hidden. Catch up before
+    /// the first canvas paint instead of waiting for another window refresh.
+    pub(crate) fn set_stack_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.stack_visibility = true;
+        let revealed = visible && !self.scene_visible;
+        self.set_scene_visible(visible, cx);
+        // Fit reveals a new tile before its first render installs the settings.
+        // A scrolled tile has already rendered by the time prepaint reveals it.
+        if revealed && !self.preview && self.input_host.is_some() {
+            self.refresh_visible_overlays(cx);
+        }
+    }
+
+    /// Keep a clipped panel dirty until its orders, zones and figures can really be rebuilt.
+    pub(super) fn refresh_visible_overlays(&mut self, cx: &mut Context<Self>) {
+        if !self.scene_visible {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.forced_overlay_syncs += 1;
+        }
+        self.view_dirty = false;
+        self.camera_dirty = false;
+        self.sync_orders_if_visible(cx, true);
+        self.sync_auto_figures(cx);
+    }
+
     /// Gate CPU preparation and stop cursor-addressed commands from reaching a hidden chart.
     /// The `gpu_canvas` element lifetime is still owned by GPUI scene replay.
     pub fn set_scene_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if self.scene_visible && !visible {
+        if self.scene_visible && !visible && !self.preview {
             render_input::hide(self, cx);
         } else if !self.scene_visible && visible {
             // The stack can reveal a chart before render observes it. Catch up

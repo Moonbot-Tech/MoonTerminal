@@ -21,7 +21,7 @@ use crate::{Backend, diag, firetest};
 /// Minimum spacing between background report-data UI revision publications.
 const BACKGROUND_REVISION_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Restore dirty state for persistence classes whose background write failed.
+/// Restore failed authorities and keep installation retries ahead of ordinary autosaves.
 ///
 /// Args:
 ///     backend: Shared state whose current authority must be retried after failure.
@@ -47,6 +47,7 @@ pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: Pers
     }
     if failed.presets && !is_sealed(&paths::presets_state_path()) {
         backend.presets_dirty = true;
+        backend.preset_switch_pending |= acknowledgement.retry_install;
     }
     if failed.detects && !is_sealed(&paths::detects_view_path()) {
         backend.detects_view_dirty = true;
@@ -86,14 +87,16 @@ pub(crate) fn dispatch_live_persistence(
     backend: &mut Backend,
     coordinator: &mut PersistenceCoordinator,
 ) {
+    backend.presets_dirty |= coordinator.take_draft_failure();
     if let Some(acknowledgement) = coordinator.poll() {
         apply_persistence_ack(backend, acknowledgement);
     }
     if coordinator.is_in_flight() {
         return;
     }
-    // A drag dirties the layout every tick; deferring keeps the flags set for the next window.
-    if !coordinator.dispatch_due(Instant::now()) {
+    // Explicit saves own the journal through publication. Both that gate and the debounce
+    // leave all dirty flags intact until the next eligible dispatch.
+    if coordinator.committing() || !coordinator.dispatch_due(Instant::now()) {
         return;
     }
 
@@ -668,6 +671,11 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     // idempotent, so the call inside `AppConfig::load` stays a no-op.
     moon_core::config::paths::migrate_bundle_data();
     moon_core::config::paths::migrate_flat_to_cfg();
+    // Chart files can already contain the copied sets of an interrupted definition rewrite.
+    let recovered = firetest_config
+        .is_none()
+        .then(crate::persistence::preset_commit::startup)
+        .flatten();
     // After the logger, so a failed write can be reported, and after the migrations purely so the
     // `cfg/` directory is settled before anything is added to it. `diagnostics.toml` is in neither
     // migration's file list, so no move could reach it either way.
@@ -685,7 +693,10 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     // launch rather than as startup has since left it.
     let mut layout = WindowLayout::load(moon_core::config::profile_age());
     seed_tuner_floor(&layout);
-    let mut saved_chart_specs = chart_persist::load_all();
+    let (read_only_presets, mut saved_chart_specs) = match recovered {
+        Some(profile) => (Some(profile.presets), profile.charts),
+        None => (None, chart_persist::load_all()),
+    };
 
     // Carry the trade-mark and bottom-volume settings out of `theme.toml` into the per-tab chart
     // graphics config. This has to happen HERE, before `unlock::start` below leads to
@@ -875,6 +886,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
             uid_floor,
             boot::BootInput {
                 layout,
+                read_only_presets,
                 chart_specs: saved_chart_specs,
                 figures,
                 epoch,

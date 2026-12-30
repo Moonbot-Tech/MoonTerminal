@@ -123,7 +123,7 @@ fn chrome_stubbed() -> bool {
 }
 
 impl Render for Shell {
-    /// Render the group window with its two chrome rows, dock, status bar, and anchored popovers.
+    /// Render the chrome and the live dock or the isolated draft scene for this window.
     ///
     /// Args:
     ///     window: Current OS window used for viewport state and input hooks.
@@ -281,17 +281,25 @@ impl Render for Shell {
         // it closes outright, on the predicate above.
         self.reconcile_core_settings_popup(cx);
         self.reconcile_header_market_picker(cx);
-        self.drain_core_settings_goto(window, cx);
+        if !crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle()) {
+            self.drain_core_settings_goto(window, cx);
+        }
 
         // Lite: what this window draws this frame, resolved once for the header, the toolbar and
         // the ticker popup's offset alike. A popup whose trigger it no longer draws closes here,
         // before its content is built, and hands focus back like the Overview case above.
-        let mut lite = crate::chrome::lite::LiteView::resolve(
-            self.backend.read(cx),
-            &self.group,
-            window.window_handle(),
-            cx,
-        );
+        let mut editing = super::editor::mount(self, window, cx);
+        let mut lite = editing
+            .as_ref()
+            .and_then(|screen| screen.lite(cx))
+            .unwrap_or_else(|| {
+                crate::chrome::lite::LiteView::resolve(
+                    self.backend.read(cx),
+                    &self.group,
+                    window.window_handle(),
+                    cx,
+                )
+            });
         let strands_focus =
             self.reconcile_lite_hidden_popups(&mut lite, window, cx) || strands_focus;
 
@@ -317,8 +325,14 @@ impl Render for Shell {
 
         // Read the persisted header-ticker selection or its cached default without mutating Backend.
         let ticker_sel = self.backend.read(cx).header_ticker();
-        let steady = super::regions::steady_controls(&lite, window, cx);
-        let header_key = steady.zip(self.header_inputs(ticker_sel.as_ref(), cx));
+        let preset = self.header_preset(cx);
+        let (steady, header_key) = if self.can_replay_regions(window, cx) {
+            let steady = super::regions::steady_controls(&lite, window, cx);
+            let key = steady.zip(self.header_inputs(ticker_sel.as_ref(), preset.clone(), cx));
+            (steady, key)
+        } else {
+            (None, None)
+        };
         // The header, toolbar and dock have their own timers.
         crate::diag::record_us(&crate::diag::SHELL_PRELUDE_US, prelude_us);
         let (header, fit) = if chrome_stubbed() {
@@ -341,6 +355,7 @@ impl Render for Shell {
                     shell.updater.clone(),
                     owner,
                     ticker_sel,
+                    preset,
                     shell.header_workspace_mode_open,
                     shell.header_core_selector_open,
                     shell.header_market_open,
@@ -406,18 +421,10 @@ impl Render for Shell {
         let activity_hook = {
             let backend = self.backend.clone();
             let group = self.group.clone();
-            let pending = backend
-                .read(cx)
-                .chart_pointer_guard
-                .waiting(window.window_handle());
             window_mouse_hook(
                 move |_event: &MouseMoveEvent, phase, window: &mut Window, cx| {
                     if phase == DispatchPhase::Capture && window.is_window_active() {
                         backend.update(cx, |b, _| {
-                            if let Some(generation) = pending {
-                                b.chart_pointer_guard
-                                    .moved(window.window_handle(), generation);
-                            }
                             b.note_main_input(&group);
                         });
                     }
@@ -438,7 +445,7 @@ impl Render for Shell {
                     if phase == DispatchPhase::Capture {
                         view.update(cx, |this, cx| {
                             this.modifier_watch.interrupt();
-                            if event.button == MouseButton::Left {
+                            if event.button == MouseButton::Left && this.editing.is_none() {
                                 this.editor_press(cx);
                             }
                         });
@@ -482,10 +489,22 @@ impl Render for Shell {
             }))
             // Capture phase, like the key-down trace below it: a key-up consumed by a focused field never
             // bubbles, and a release the root never hears would leave the cancel hold armed.
-            .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _window, cx| {
-                crate::hotkeys::release_cancel_key(&this.backend, &ev.keystroke, cx);
+            .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, window, cx| {
+                crate::shell::editor::gate::release_key(&this.backend, &ev.keystroke.key, cx);
+                if !crate::shell::editor::gate::is_edited(
+                    this.backend.read(cx),
+                    window.window_handle(),
+                ) {
+                    crate::hotkeys::release_cancel_key(&this.backend, &ev.keystroke, cx);
+                }
             }))
             // ── Header ──────────────────────────────────────────────
+            .children(editing.as_ref().map(|screen| screen.input()))
+            .child(crate::shell::editor::gate::capture(
+                &self.backend,
+                &self.group,
+            ))
+            .children(editing.as_ref().map(|screen| screen.strip(window, cx)))
             .child(header)
             .child({
                 let toolbar = if chrome_stubbed() {
@@ -544,16 +563,27 @@ impl Render for Shell {
                         },
                     )
                 };
-                let dock = {
-                    let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
-                    self.workspace_body(chrome_width, p, window, cx)
-                };
                 let status = {
                     let _t = crate::diag::scope(&crate::diag::SHELL_STATUS_US);
                     self.status_bar(&status, snap, book_levels, fps, chrome_width, cx)
                         .into_any_element()
                 };
-                super::workspace_stack(toolbar, dock, status, &self.workspace_scroll, window, cx)
+                if let Some(screen) = &mut editing {
+                    screen.workspace(toolbar, status, window, cx)
+                } else {
+                    let dock = {
+                        let _t = crate::diag::scope(&crate::diag::SHELL_DOCK_US);
+                        self.workspace_body(chrome_width, p, window, cx)
+                    };
+                    super::workspace_stack(
+                        toolbar,
+                        dock,
+                        status,
+                        &self.workspace_scroll,
+                        window,
+                        cx,
+                    )
+                }
             })
             // The header's in-flow logo and spacer own dragging. A fixed overlay here would
             // cover MANUAL/AUTO when the responsive header hides its logo (#712).
@@ -563,9 +593,24 @@ impl Render for Shell {
             .children(self.preset_toast(p, cx))
             // The window-level input hooks, installed when these are painted.
             .child(activity_hook)
-            .child(dock_drag_hook(self.dock_dragging.clone()))
+            .when(editing.is_none(), |root| {
+                root.child(dock_drag_hook(self.dock_dragging.clone()))
+            })
             .child(modifier_hook)
             .child(crate::panels::chart::watch_presses(&self.backend))
+            .child(crate::shell::editor::gate::finish_release(&self.backend))
+            .when(editing.is_none(), |root| {
+                root.children(crate::shell::editor::gate::shield(
+                    self.backend.read(cx),
+                    window,
+                    design::header_height_px(cx) * if fit.stacked { 2. } else { 1. },
+                ))
+            })
+            .children(
+                editing
+                    .as_ref()
+                    .and_then(|screen| screen.overlay(window, cx)),
+            )
             .children(crate::problem_report::covers::host_stamp(
                 &self.backend,
                 crate::problem_report::covers::Host::Group(&self.dock),

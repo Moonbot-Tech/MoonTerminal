@@ -5,20 +5,31 @@ use crate::shell::docks;
 use crate::shell::presets::DockReset;
 
 impl Shell {
-    /// Publish both dock membership and mode parking, including an initially empty dock.
+    /// Publish dock membership, mode parking and the installed feeds Main follows.
     pub(in crate::shell) fn sync_chart_hosts(&mut self, cx: &mut Context<Shell>) {
         use moon_core::config::presets::ids::{BlockKind, kind_of};
         let dock = self.dock.read(cx).topology_by_name(cx);
         crate::panels::instance::twin_label::sync(&self.group, &dock, &self.backend, cx);
-        let ordered: Vec<_> = dock
-            .panel_names()
+        let names = dock.panel_names();
+        let detects: Vec<_> = names
+            .iter()
+            .cloned()
+            .chain(self.preset_detached(cx))
+            .filter(|name| {
+                matches!(
+                    kind_of(name),
+                    Some(BlockKind::Detects | BlockKind::DetectsStrip)
+                )
+            })
+            .collect();
+        let ordered: Vec<_> = names
             .into_iter()
             .filter(|name| kind_of(name) == Some(BlockKind::Chart))
             .collect();
         let backend = self.backend.read(cx);
         let parked = if let Some(classic) = &self.classic_dock_layout {
             classic.panel_names()
-        } else if backend.presets.live_auto.engine.is_some()
+        } else if bridge::marked(&backend.presets, &self.group, PresetMode::Auto)
             && let Some(auto) = backend.auto_dock_topology()
         {
             // Before the first AUTO visit no entities exist for its private strips.
@@ -44,21 +55,21 @@ impl Shell {
                 .parked_charts
                 .retain(|name| name != BlockKind::Chart.panel_name());
         }
-        if self.chart_hosts.as_ref() == Some(&ordered)
-            && self
-                .backend
-                .read(cx)
-                .preset_charts
-                .get(&self.group)
-                .is_some_and(|hosts| {
-                    hosts.parked == self.editor.parked_charts
-                        && hosts.legacy_hidden == legacy_hidden
-                })
-        {
+        let current = backend.preset_charts.get(&self.group);
+        let same_charts = self.chart_hosts.as_ref() == Some(&ordered)
+            && current.is_some_and(|hosts| {
+                hosts.parked == self.editor.parked_charts && hosts.legacy_hidden == legacy_hidden
+            });
+        if same_charts && current.is_some_and(|hosts| hosts.detects == detects) {
             return;
         }
         self.backend.update(cx, |b, cx| {
             let hosts = b.preset_charts.entry(self.group.clone()).or_default();
+            hosts.detects = detects;
+            // A feed change does not transfer stacks or publish a new strip order.
+            if same_charts {
+                return;
+            }
             if hosts.legacy_hidden != legacy_hidden {
                 hosts.legacy_hidden = legacy_hidden;
                 hosts.ordered = false;
@@ -195,6 +206,16 @@ impl Shell {
         }
     }
 
+    /// Settings may replace a borrowed view without making a draft gesture. Re-resolve
+    /// those views on the next draw, after the dock has finished updating its instances.
+    fn refresh_editor_views(&self, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.editing {
+            editor.update(cx, |_, c| {
+                c.emit(crate::shell::editor::EditorEvent::Changed)
+            });
+        }
+    }
+
     /// Resolve opens against this group's dock and detached windows after mode and layout changes.
     fn drain_dock_open_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.backend.read(cx).dock_open_requests.is_empty() {
@@ -244,6 +265,7 @@ impl Shell {
             if request.strip.is_some() {
                 self.keep_strip_size(name, cx);
             }
+            self.refresh_editor_views(cx);
         }
     }
 
@@ -271,6 +293,7 @@ impl Shell {
             return;
         }
         self.served_dock_layout_reset = generation;
+        self.refresh_editor_views(cx);
         if reset == DockReset::Done {
             return;
         }

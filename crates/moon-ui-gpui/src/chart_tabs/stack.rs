@@ -750,6 +750,50 @@ pub(super) fn with_size_probe<S: Render + 'static>(
         .into_any_element()
 }
 
+/// Report the columns intersecting the same clip that paints the scrolled row.
+/// The probe moves with the content, including partially visible edge tiles.
+fn horizontal_stack(
+    row: Div,
+    columns: Vec<(Range<usize>, f32)>,
+    on_visible_range: Option<VisibleRangeHandler>,
+) -> AnyElement {
+    let width: f32 = columns.iter().map(|(_, width)| width).sum();
+    div()
+        .relative()
+        .size_full()
+        .min_w(px(width))
+        .when_some(on_visible_range, |stack, report| {
+            stack.child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let clip = window.content_mask().bounds;
+                        let mut x = bounds.left();
+                        let mut visible = 0..0;
+                        for (slots, width) in &columns {
+                            if x >= clip.right() {
+                                break;
+                            }
+                            x += px(*width);
+                            if x > clip.left() {
+                                if visible.is_empty() {
+                                    visible.start = slots.start;
+                                }
+                                visible.end = slots.end;
+                            }
+                        }
+                        report(visible, window, cx);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+        })
+        .child(row)
+        .overflow_x_scrollbar()
+        .into_any_element()
+}
+
 /// Render the three-mode stack layout selected in Settings, with orientation from `horizontal`.
 ///
 /// - `scroll=false` selects FIT: panels share window height vertically or width horizontally.
@@ -822,12 +866,13 @@ where
                     .into_any_element(),
                 );
             }
-            return div()
-                .relative()
-                .size_full()
-                .child(h_flex().h_full().items_stretch().children(items))
-                .overflow_x_scrollbar()
-                .into_any_element();
+            return horizontal_stack(
+                h_flex().h_full().items_stretch().children(items),
+                (0..rows)
+                    .map(|row| (grid::row_slots(row, columns, count), cfg_h))
+                    .collect(),
+                on_visible_range,
+            );
         }
         if !horizontal && columns > 1 {
             // Vertical SCROLL with a divider: the virtual list's ITEM becomes a row of `columns`
@@ -895,6 +940,7 @@ where
             // There are only a few charts, so virtualization is unnecessary. Each tile has fixed
             // WIDTH `cfg_h` and full height.
             let mut tiles: Vec<AnyElement> = Vec::with_capacity(count);
+            let mut widths = Vec::with_capacity(count);
             for ix in 0..count {
                 if let Some(panel) = panel_at(s, ix) {
                     // SCROLL with broom: followers use fixed order-book width; anchor and Normal use `cfg_h`.
@@ -903,6 +949,7 @@ where
                     } else {
                         cfg_h
                     };
+                    widths.push((ix..ix + 1, w));
                     tiles.push(tile(
                         s,
                         ix,
@@ -918,12 +965,7 @@ where
             }
             // `overflow_x_scrollbar()` provides horizontal scrolling with a visible MoonUI scrollbar.
             // Tiles do not shrink (`min=max`), so they overflow and create scrollable content.
-            return div()
-                .relative()
-                .size_full()
-                .child(h_flex().h_full().children(tiles))
-                .overflow_x_scrollbar()
-                .into_any_element();
+            return horizontal_stack(h_flex().h_full().children(tiles), widths, on_visible_range);
         }
         // Vertical SCROLL uses fixed height and a virtual list with scrollbar. Build each tile through
         // a weak entity because the `MoonVirtualList` factory receives `App`, not `Context`.

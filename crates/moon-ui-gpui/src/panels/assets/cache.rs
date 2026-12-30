@@ -290,8 +290,11 @@ impl AssetsView {
         self.cache_sig = Some(self.cache_key(sig));
     }
 
-    /// Opening the panel and returning from a disconnection share the same initial request.
+    /// Only live panels may ask a core for a fresh wallet snapshot.
     pub(super) fn request_missing_transfers(&mut self, b: &Backend) {
+        if self.block.is_preview() {
+            return;
+        }
         let store = b.session.store();
         for &(id, _) in &self.cached_cores {
             let Some(data) = store.core(id) else { continue };

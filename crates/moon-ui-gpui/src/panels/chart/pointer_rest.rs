@@ -31,9 +31,9 @@ impl PointerRest {
 }
 
 impl ChartPanel {
-    /// A virtual stack keeps offscreen children alive after their scene has been hidden.
+    /// A retained offscreen pane and a painted draft pane are both outside pointer routing.
     pub(crate) fn accepts_pointer_rest(&self) -> bool {
-        self.scene_visible
+        self.scene_visible && !self.preview
     }
 
     /// Count one pointer move over the chart. It runs at the mouse-move rate, so a wait already

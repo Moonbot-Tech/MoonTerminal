@@ -28,6 +28,14 @@ use rust_i18n::t;
 
 use crate::{Backend, design};
 
+/// Give the simulated pointer the rendered hit area regardless of language or zoom.
+fn answer(id: &'static str, configure: impl FnOnce(MoonButton) -> MoonButton) -> impl IntoElement {
+    let button = configure(MoonButton::new(id));
+    #[cfg(test)]
+    let button = h_flex().debug_selector(|| id.into()).child(button);
+    button.into_any_element()
+}
+
 /// The one dialog id, so a second close request while the question is up replaces it.
 const DIALOG_ID: &str = "quit-confirm";
 
@@ -206,15 +214,14 @@ fn ask(window: &mut Window, app: &mut App, backend: Entity<Backend>) {
                     .w_full()
                     .gap(design::ui_px(cx, 8.0))
                     .justify_end()
-                    .child(
-                        MoonButton::new("quit-confirm-stay")
+                    .child(answer("quit-confirm-stay", |button| {
+                        button
                             .outline()
                             .label(t!("shell.quit_confirm.stay").to_string())
                             .on_click(|_, window, cx| window.close_dialog(cx))
-                            .render(),
-                    )
-                    .child(
-                        MoonButton::new("quit-confirm-quit")
+                    }))
+                    .child(answer("quit-confirm-quit", |button| {
+                        button
                             .variant(MoonButtonVariant::Danger)
                             .label(t!("shell.quit_confirm.quit").to_string())
                             .on_click(move |_, window, cx| {
@@ -223,8 +230,7 @@ fn ask(window: &mut Window, app: &mut App, backend: Entity<Backend>) {
                                     window.remove_window();
                                 }
                             })
-                            .render(),
-                    ),
+                    })),
             )
     });
 }

@@ -40,14 +40,14 @@ impl std::error::Error for PresetError {}
 
 /// External files may supply user text, never a reserved identity or a translation key.
 pub fn parse_preset(text: &str) -> Result<Preset, PresetError> {
-    let (mut preset, _) = parse_user_file(text)?;
+    let (mut preset, _, _) = parse_user_file(text)?;
     sanitize_blocks(&mut preset);
     Ok(preset)
 }
 
 /// Both external and locally created definitions must have plain user identities.
-pub(super) fn parse_user_file(text: &str) -> Result<(Preset, u32), PresetError> {
-    let (preset, version) = parse_envelope(text)?;
+pub(super) fn parse_user_file(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError> {
+    let (preset, version, widened) = parse_envelope(text)?;
     if preset
         .id
         .0
@@ -60,16 +60,19 @@ pub(super) fn parse_user_file(text: &str) -> Result<(Preset, u32), PresetError> 
             "expected a user preset with plain text".into(),
         ));
     }
-    Ok((preset, version))
+    Ok((preset, version, widened))
 }
 
 /// Local definitions may also reference shipped names and translations.
 pub fn parse_local_preset(text: &str) -> Result<Preset, PresetError> {
-    parse_envelope(text).map(|(preset, _)| preset)
+    parse_envelope(text).map(|(preset, _, _)| preset)
 }
 
-/// Keep the actual envelope number for the catalogue even if the payload needs less.
-fn parse_envelope(text: &str) -> Result<(Preset, u32), PresetError> {
+/// Apply file-only constraints at the envelope's declared version, leaving
+/// legacy definitions and in-memory repair of old drafts independent.
+fn parse_envelope(text: &str) -> Result<(Preset, u32, Vec<String>), PresetError> {
+    use super::SectionCodec;
+    use super::sections::blocks::{AUTO_BLOCKS, BLOCKS};
     if text.len() > MAX_PRESET_BYTES {
         return Err(PresetError::Malformed("preset exceeds 1 MiB".into()));
     }
@@ -83,23 +86,31 @@ fn parse_envelope(text: &str) -> Result<(Preset, u32), PresetError> {
     if !(1..=PRESET_FORMAT_VERSION).contains(&version.format) {
         return Err(PresetError::UnsupportedFormat(version.format));
     }
-    let file: PresetFile =
+    let mut file: PresetFile =
         serde_json::from_str(text).map_err(|e| PresetError::Malformed(e.to_string()))?;
     let (PresetName::Text(name) | PresetName::Key(name)) = &file.preset.name;
     if name.chars().count() > 64 {
         return Err(PresetError::Malformed("name exceeds 64 characters".into()));
     }
-    for (key, value) in &file.preset.sections {
+    let mut widened = Vec::new();
+    for (key, value) in &mut file.preset.sections {
         if let Some(section) = codec(key) {
-            section
-                .validate(value, file.preset.mode)
-                .map_err(|reason| PresetError::InvalidSection {
-                    key: key.clone(),
-                    reason,
-                })?;
+            let blocks = [&BLOCKS, &AUTO_BLOCKS].into_iter().find(|c| c.key() == key);
+            if let Some(blocks) = blocks.filter(|_| file.format >= 2) {
+                super::sections::blocks::BlocksCodec::take_widened(value, &mut widened)
+                    .and_then(|()| blocks.validate_section(value, file.preset.mode, true))
+            } else {
+                section.validate(value, file.preset.mode)
+            }
+            .map_err(|reason| PresetError::InvalidSection {
+                key: key.clone(),
+                reason,
+            })?;
         }
     }
-    Ok((file.preset, file.format))
+    widened.sort_unstable();
+    widened.dedup();
+    Ok((file.preset, file.format, widened))
 }
 
 /// Only imported definitions lose machine-specific instance preferences.
@@ -149,6 +160,10 @@ pub fn to_json(preset: &Preset) -> String {
 
 /// Remove machine-specific data from a copy so export preserves local edits.
 pub fn to_export_json(preset: &Preset) -> String {
+    use super::{
+        SectionCodec,
+        sections::blocks::{AUTO_BLOCKS, BLOCKS, BlocksCodec},
+    };
     let mut portable = preset.clone();
     portable.sections.retain(|key, value| {
         let Some(section) = codec(key) else {
@@ -157,5 +172,13 @@ pub fn to_export_json(preset: &Preset) -> String {
         section.sanitize(value);
         section.validate(value, preset.mode).is_ok()
     });
+    for section in [&BLOCKS, &AUTO_BLOCKS] {
+        if let (Some(source), Some(copy)) = (
+            preset.sections.get(section.key()),
+            portable.sections.get_mut(section.key()),
+        ) {
+            BlocksCodec::mark_export(source, copy);
+        }
+    }
     to_json(&portable)
 }

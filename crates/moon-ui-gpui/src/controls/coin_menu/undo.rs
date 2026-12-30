@@ -107,9 +107,27 @@ pub(super) fn show_undo_toast(
     app: &mut App,
 ) {
     let toast = record.toast.clone();
+    let on_undo = undo_action(record, backend, workspace_group);
+    window.push_notification(
+        MoonNotification::success(toast)
+            .action(t!("coin_menu.undo.action").to_string(), on_undo)
+            .autohide_after(Duration::from_secs(6)),
+        app,
+    );
+}
+
+/// A retained notification must check the host at activation, before consuming the inverse.
+fn undo_action(
+    record: UndoRecord,
+    backend: Entity<Backend>,
+    workspace_group: Option<String>,
+) -> impl Fn(&mut Window, &mut App) {
     let cores: Vec<_> = record.steps.iter().map(|step| step.core).collect();
     let record = Cell::new(Some(record));
-    let on_undo = move |window: &mut Window, app: &mut App| {
+    move |window: &mut Window, app: &mut App| {
+        if crate::shell::editor::gate::is_edited(backend.read(app), window.window_handle()) {
+            return;
+        }
         let notice = backend.update(app, |b, _| {
             let allowed = workspace_action_allows_cores(b, workspace_group.as_deref(), &cores);
             if !allowed {
@@ -122,13 +140,7 @@ pub(super) fn show_undo_toast(
         if let Some(notice) = notice {
             window.push_notification(MoonNotification::info(notice.to_string()), app);
         }
-    };
-    window.push_notification(
-        MoonNotification::success(toast)
-            .action(t!("coin_menu.undo.action").to_string(), on_undo)
-            .autohide_after(Duration::from_secs(6)),
-        app,
-    );
+    }
 }
 
 /// Submit one inverse and report whether a newer temporary-ban state refused it.
@@ -156,4 +168,4 @@ fn apply_revert(b: &mut Backend, step: UndoStep) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

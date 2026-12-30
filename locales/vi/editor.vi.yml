@@ -1,0 +1,35 @@
+# In-window preset editor and block settings.
+_version: 1
+
+editor.close_tab: "Đóng thẻ"
+editor.last_column: "Phải giữ lại ít nhất một cột"
+
+editor.available: "Có thể dùng tên “%{name}”."
+
+editor.set_taken: "%{name} · Đang dùng"
+
+editor.blocks: "Khối"
+editor.search: "Tìm khối hoặc nút"
+editor.not_found: "Không tìm thấy"
+editor.charts: "Biểu đồ"
+editor.trading: "Giao dịch"
+editor.tables: "Bảng"
+editor.market: "Thị trường"
+editor.empty: "Kéo một khối vào đây"
+editor.back: "Tất cả khối"
+editor.duplicate: "Nhân đôi"
+editor.remove: "Gỡ"
+editor.header: "Tiêu đề"
+editor.filters: "Hàng bộ lọc"
+editor.tab: "Thẻ"
+editor.main: "Main"
+editor.add: "Add"
+editor.undo: "Hoàn tác"
+editor.redo: "Làm lại"
+editor.saving: "Đang lưu…"
+editor.retry: "Thử lại"
+editor.not_applied: "Chưa áp dụng cấu hình"
+editor.taken: "Tên đã được dùng · Đã gợi ý tên khác."
+editor.no_room: "Không đủ chỗ · Cần %{need}, có %{have}"
+editor.minimum: "Kích thước tối thiểu"
+editor.limit: "Đã đạt giới hạn"

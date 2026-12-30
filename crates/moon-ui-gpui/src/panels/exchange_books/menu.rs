@@ -235,6 +235,14 @@ impl Menu {
         cx.notify();
     }
 
+    /// Retire the menu without handing focus back during an editor transition.
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.dragging = None;
+        if self.keys.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Outside clicks keep their destination. Escape and explicit close return to the gear.
     pub fn close(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.keys.is_none() {

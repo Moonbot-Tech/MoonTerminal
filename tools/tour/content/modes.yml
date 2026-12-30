@@ -26,9 +26,9 @@ modes:
   tip:
     locale: workspace.mode.auto_tip
   lead:
-    ru: Девятнадцать зон рабочего пространства AUTO — левая рейка ядер, закреплённые графики и
-      общая раскладка без открепления окон. Наведите мышь на окно — границы зон проявятся; кликните любую
-      или пройдите их клавишей Tab.
-    en: Nineteen AUTO workspace zones — the left core rail, pinned charts, and a shared layout
-      with window detachment disabled. Hover the window and their outlines appear; click any of them,
-      or walk through with Tab.
+    ru: В AUTO слева всегда видна колонка ядер. Нажмите на имя пресета, чтобы выбрать или собрать
+      общую раскладку для всех окон AUTO. Наведите мышь на окно, чтобы увидеть границы 20 зон.
+      Нажмите на любую зону или пройдите их клавишей Tab.
+    en: In AUTO the core rail stays on the left. Click the preset name to choose or build a layout
+      for all AUTO windows. Hover the window to see the outlines of the 20 zones. Click any zone
+      or walk through them with Tab.

@@ -1002,6 +1002,8 @@ pub struct ReportPanel {
     last_query_start: Option<std::time::Instant>,
     /// Durable state for writer-generation refreshes and restore catch-up.
     generation_refresh: query::GenerationRefreshGate,
+    /// Dropping or covering a draft cancels its deferred database wake.
+    preview_timer: Option<gpui::Task<()>>,
     /// Time when periodic selector metadata was last published.
     last_metadata_at: Option<std::time::Instant>,
     /// Canonical non-strategy filter scope of the last successfully published strategy catalog.
@@ -1082,6 +1084,51 @@ impl crate::controls::CoreComboHost for ReportPanel {
 }
 
 impl ReportPanel {
+    /// Expose the report's stored period keys in exactly the live menu order.
+    pub(crate) fn editor_periods() -> Vec<(&'static str, String)> {
+        Period::GROUPS
+            .into_iter()
+            .flatten()
+            .map(|period| (period.menu_key(), period.label()))
+            .collect()
+    }
+
+    /// Resolve a partial preset exactly like the live toolbar, without reading any table stores.
+    pub(crate) fn editor_filters(
+        prefs: &moon_core::config::ReportFilterPrefs,
+        overview: bool,
+    ) -> (
+        &'static str,
+        moon_core::config::presets::sections::blocks::TableKind,
+    ) {
+        let bucket = if overview {
+            ReportPeriodBucket::Overview
+        } else {
+            ReportPeriodBucket::Single
+        };
+        let period = apply_period_from_prefs(prefs, bucket, Period::Today);
+        let kind = prefs
+            .kind
+            .as_deref()
+            .and_then(ReportKind::from_id)
+            .unwrap_or(ReportKind::Real);
+        (period.menu_key(), kind.into())
+    }
+
+    /// The inspector includes every report field even before the local database has rows.
+    pub(crate) fn editor_columns() -> Vec<(&'static str, String, bool)> {
+        db::DISPLAY_COLUMNS
+            .iter()
+            .map(|&key| {
+                (
+                    key,
+                    columns::header_label(key),
+                    DEFAULT_VISIBLE.contains(&key),
+                )
+            })
+            .collect()
+    }
+
     /// The time axis every replicated report timestamp in this window is read through.
     ///
     /// Answers from the CACHED axis rather than rebuilding one: this is called from the render

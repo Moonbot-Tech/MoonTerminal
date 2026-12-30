@@ -44,13 +44,13 @@ pub(super) fn ignored(test: &str, body: fn()) {
 }
 
 /// A primary group and an optional second window sharing one backend.
-pub(super) struct Terminal {
-    pub(super) backend: Entity<Backend>,
-    pub(super) shell: Entity<Shell>,
-    pub(super) window: WindowHandle<Root>,
-    pub(super) peer: Option<(Entity<Shell>, WindowHandle<Root>)>,
+pub(in crate::shell) struct Terminal {
+    pub(in crate::shell) backend: Entity<Backend>,
+    pub(in crate::shell) shell: Entity<Shell>,
+    pub(in crate::shell) window: WindowHandle<Root>,
+    pub(in crate::shell) peer: Option<(Entity<Shell>, WindowHandle<Root>)>,
     /// Dropped last: it checks that no entity outlives it.
-    pub(super) cx: TestAppContext,
+    pub(in crate::shell) cx: TestAppContext,
 }
 
 /// Register the group only after its Shell has finished constructing the dock.
@@ -78,7 +78,7 @@ fn open_group(
 
 impl Terminal {
     /// Use the same theme and presentation scale for every dock measurement.
-    pub(super) fn app() -> TestAppContext {
+    pub(in crate::shell) fn app() -> TestAppContext {
         crate::test_locale::warm();
         let cx = TestAppContext::single();
         cx.update(moon_ui::init);
@@ -95,7 +95,7 @@ impl Terminal {
     }
 
     /// Start with the caller's profile, window size and initial chart.
-    pub(super) fn open(
+    pub(in crate::shell) fn open(
         mut cx: TestAppContext,
         backend: Entity<Backend>,
         group: &str,
@@ -117,13 +117,13 @@ impl Terminal {
     }
 
     /// Keep a second group open through every subsequent transition.
-    pub(super) fn open_peer(&mut self, group: &str, extent: [f32; 2]) {
+    pub(in crate::shell) fn open_peer(&mut self, group: &str, extent: [f32; 2]) {
         self.peer = Some(open_group(&mut self.cx, &self.backend, group, extent, None));
         self.settle();
     }
 
     /// Deliver every deferred step and the frame that measures the dock.
-    pub(super) fn settle(&mut self) {
+    pub(in crate::shell) fn settle(&mut self) {
         for _ in 0..3 {
             // Restored panel windows open one per timer step.
             self.cx
@@ -143,7 +143,7 @@ impl Terminal {
     }
 
     /// Inspect a settled window without advancing the clock or forcing another draw.
-    pub(super) fn with_shell<R>(
+    pub(in crate::shell) fn with_shell<R>(
         &mut self,
         inspect: impl FnOnce(&mut Shell, &mut gpui::Window, &mut gpui::Context<Shell>) -> R,
     ) -> R {
@@ -156,7 +156,7 @@ impl Terminal {
     }
 
     /// Deliver the frames queued by an action before its result is inspected.
-    pub(super) fn act<R>(
+    pub(in crate::shell) fn act<R>(
         &mut self,
         act: impl FnOnce(&mut Shell, &mut gpui::Window, &mut gpui::Context<Shell>) -> R,
     ) -> R {
@@ -166,7 +166,7 @@ impl Terminal {
     }
 
     /// Choose a preset in the picker.
-    pub(super) fn choose(&mut self, id: &PresetId) {
+    pub(in crate::shell) fn choose(&mut self, id: &PresetId) {
         assert!(self.act(|shell, window, cx| {
             let mode = shell.applied_workspace_mode.into();
             shell.switch_preset(mode, id, window, cx)

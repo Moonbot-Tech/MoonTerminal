@@ -150,6 +150,16 @@ pub(crate) fn entry(
     activate: impl Fn(&mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Stateful<Div> {
+    entry_with_actions(row, activate, None, cx)
+}
+
+/// Wide preset rows align their actions with the description regardless of radio or name width.
+pub(super) fn entry_with_actions(
+    row: Choice,
+    activate: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    actions: Option<Div>,
+    cx: &App,
+) -> Stateful<Div> {
     let p = MoonPalette::active(cx);
     let Choice {
         index,
@@ -221,13 +231,20 @@ pub(crate) fn entry(
                         .child(row.name),
                 )
                 .child(
-                    div()
-                        .debug_selector(move || format!("preset-description-{index}"))
+                    v_flex()
                         .when(stacked, |el| el.w_full())
                         .when(!stacked, |el| el.flex_1())
                         .min_w_0()
-                        .text_color(rgb(p.text_muted))
-                        .child(row.description),
+                        .child(
+                            div()
+                                .debug_selector(move || format!("preset-description-{index}"))
+                                .w_full()
+                                .text_color(rgb(p.text_muted))
+                                .child(row.description),
+                        )
+                        .when_some(actions, |el, actions| {
+                            el.gap(design::ui_px(cx, 6.)).child(actions)
+                        }),
                 ),
         );
     h_flex()

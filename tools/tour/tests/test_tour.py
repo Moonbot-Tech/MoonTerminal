@@ -716,6 +716,23 @@ def _app_markup(page: str, mode_id: str) -> str:
 class WindowModes(unittest.TestCase):
     """Classic and AutoTrading must both be generated from the content model."""
 
+    def test_auto_lead_points_to_a_clickable_preset_between_mode_and_core(self):
+        """The control named in both leads must be a keyboard stop with a real explanation."""
+        page, content, _ = build()
+        header = _app_markup(page, "auto").split('<div class="tb">', 1)[0]
+        buttons = re.findall(r'<button [^>]*data-zone="([^"]+)"[^>]*>', header)
+        self.assertEqual(buttons[:4], ["brand", "ws", "preset", "core"])
+        preset = header.split('data-zone="preset"', 1)[1].split("</button>", 1)[0]
+        self.assertIn('data-i18n="ui.preset.auto"', preset)
+        auto = next(mode for mode in content.modes if mode["id"] == "auto")
+        zones = [z for z in content.zones if z["mode"] == "auto"]
+        zone = next(z for z in zones if z["id"] == "preset")
+        for language in ("ru", "en"):
+            self.assertIn(str(len(zones)), auto["lead"].get(language))
+            self.assertTrue(content.page["ui.preset.auto"].get(language))
+            self.assertTrue(zone["title"].get(language))
+            self.assertTrue(zone["body"].get(language))
+
     def test_classic_and_auto_are_first_class_modes(self):
         _, content, _ = build()
         ids = [mode["id"] for mode in content.modes]

@@ -374,3 +374,156 @@ fn p3_fix_import_marker_and_long_names() {
     fs::write(&input, to_json(&p)).expect("fixture");
     assert!(read(&input).is_err());
 }
+
+/// A second import can reclaim the deleted UUID. Undo must leave that new file and selection alone.
+#[test]
+fn session_regression_same_import_during_delete_undo() {
+    let root = tempfile::tempdir().expect("private profile");
+    let mut state = PresetState::default();
+    let mode = PresetMode::Manual;
+    let p = snapshot("One", mode, Sections::new()).expect("source");
+    let id = state
+        .add_user(root.path(), p.clone(), &[], true)
+        .expect("first");
+    let memory = Sections::from([("chart_tabs".into(), json!(["main", "add"]))]);
+    state.remember("UNIT_01", &id, memory.clone());
+    let removed = state.remove_user(root.path(), &id).expect("remove");
+    assert_eq!(
+        state
+            .add_user(root.path(), p.clone(), &[], true)
+            .expect("second"),
+        id
+    );
+    state.group_mut("UNIT_01").active_manual = id.clone();
+    let name = state
+        .restore_user(root.path(), &removed)
+        .expect("restore as a separate copy");
+    assert_eq!(name, PresetName::Text("One 2".into()));
+    assert_eq!(state.active("UNIT_01", mode), id);
+    let revived = &state
+        .users
+        .iter()
+        .find(|p| p.name == name)
+        .expect("restored")
+        .id;
+    assert_ne!(*revived, id);
+    assert_eq!(state.groups["UNIT_01"].memory[revived], memory);
+    assert!(!state.groups["UNIT_01"].memory.contains_key(&id));
+    assert_eq!(
+        read(&file(root.path(), &id).expect("path")).expect("new file"),
+        p
+    );
+}
+
+/// Disambiguation counts Unicode characters and stays within the requested mode, even on rename.
+#[test]
+fn checking_a_taken_name_suggests_without_saving() {
+    let mut state = PresetState::default();
+    let name = "界".repeat(64);
+    let p = snapshot(&name, PresetMode::Manual, Sections::new()).expect("source");
+    let id = p.id.clone();
+    state.users.push(p);
+    let check = |candidate: &str, mode, except| {
+        state.check_name(candidate, mode, &["Reserved".into()], except)
+    };
+    assert_eq!(
+        check(&name, PresetMode::Manual, None),
+        Ok(NameCheck::Taken {
+            free: "界".repeat(62) + " 2"
+        })
+    );
+    assert_eq!(
+        check(&name, PresetMode::Manual, Some(&id)),
+        Ok(NameCheck::Available(name.clone()))
+    );
+    assert_eq!(
+        check(&name, PresetMode::Auto, None),
+        Ok(NameCheck::Available(name.clone()))
+    );
+    assert_eq!(
+        check(" Reserved ", PresetMode::Auto, None),
+        Ok(NameCheck::Taken {
+            free: "Reserved 2".into()
+        })
+    );
+    for bad in ["", " ", "O\nK", &"界".repeat(65)] {
+        assert!(check(bad, PresetMode::Manual, None).is_err());
+    }
+    assert_eq!(state.users.len(), 1);
+}
+
+/// An export can lose a local selection before the destination even opens the file.
+#[test]
+fn export_names_only_the_tables_that_lost_their_core_selection() {
+    let dir = tempfile::tempdir().expect("private profile");
+    let input = dir.path().join("input.json");
+    for (mode, key) in [
+        (PresetMode::Manual, "blocks"),
+        (PresetMode::Auto, "auto_blocks"),
+    ] {
+        let fields = Sections::from([(
+            key.into(),
+            json!({"entries": {
+                "Orders": {"settings":{"kind":"table","cores":"all"}},
+                "Orders~copy": {"settings":{"kind":"table","cores":{"uids":[91123]},"filter_row":false}},
+                "Report": {"settings":{"kind":"report","table":{"cores":{"uids":[91124]}}}},
+                "Log": {"settings":{"kind":"table","cores":"active"}}
+            }}),
+        )]);
+        let mut p = snapshot("One", mode, fields).expect("definition");
+        // A random UUID can itself contain the digits we are checking for.
+        p.id = PresetId::user("sample");
+        export(&input, &p).expect("portable copy");
+        let text = fs::read_to_string(&input).expect("read export");
+        assert!(!text.contains("91123") && !text.contains("91124"));
+        let (clean, names) = read_import(&input).expect("import");
+        assert_eq!(json!(names), json!(["Orders~copy", "Report"]));
+        let data = &clean.sections[key]["entries"];
+        assert_eq!(data["Orders~copy"]["settings"]["cores"], "all");
+        assert_eq!(data["Report"]["settings"]["table"]["cores"], "all");
+        assert_eq!(data["Log"]["settings"]["cores"], "active");
+        assert!(!to_json(&clean).contains("cores_widened"));
+        let wire: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let entries = &wire["sections"][key]["entries"];
+        assert_eq!(entries["Orders~copy"]["cores_widened"], true);
+        assert_eq!(entries["Report"]["cores_widened"], true);
+        assert!(entries["Orders"].get("cores_widened").is_none());
+        assert!(entries["Log"].get("cores_widened").is_none());
+        for (table, flag) in [("Orders", json!("yes")), ("Log", json!(true))] {
+            let mut malformed = wire.clone();
+            malformed["sections"][key]["entries"][table]["cores_widened"] = flag;
+            fs::write(&input, malformed.to_string()).expect("write fixture");
+            assert!(read_import(&input).is_err());
+        }
+        export(&input, &clean).expect("re-export");
+        assert_eq!(json!(read_import(&input).expect("re-import").1), json!([]));
+    }
+}
+
+/// Preserve the fact that import removed a local restriction, never the source machine's IDs.
+#[test]
+fn imported_named_cores_record_the_widening_before_sanitization() {
+    let dir = tempfile::tempdir().expect("private profile");
+    let input = dir.path().join("input.json");
+    for (mode, key) in [
+        (PresetMode::Manual, "blocks"),
+        (PresetMode::Auto, "auto_blocks"),
+    ] {
+        let fields = Sections::from([(
+            key.into(),
+            json!({"entries": {
+                "Orders": {"settings":{"kind":"table","cores":{"uids":[41,42]}}}
+            }}),
+        )]);
+        let p = snapshot("A", mode, fields).expect("definition");
+        fs::write(&input, to_json(&p)).expect("local preset");
+        let (clean, widened) = read_import(&input).expect("sanitize");
+        assert_eq!(widened, ["Orders"]);
+        assert_eq!(
+            clean.sections[key]["entries"]["Orders"]["settings"]["cores"],
+            "all"
+        );
+        fs::write(&input, to_json(&clean)).expect("portable preset");
+        assert!(read_import(&input).expect("already wide").1.is_empty());
+    }
+}

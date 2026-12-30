@@ -92,6 +92,38 @@ pub(super) fn venue_key(venue: &CoreVenue) -> VenueKey {
     }
 }
 
+impl super::ExchangeBooksPanel {
+    /// Keep venue identity and localized market type identical in the draft and the live chooser.
+    pub(crate) fn editor_venue(venue: &CoreVenue) -> (VenueKey, String) {
+        (
+            venue_key(venue),
+            moon_core::venue::caption::venue_label(venue, &super::view::market_kind),
+        )
+    }
+
+    /// Keep the privacy decision with the caption even when all of its cores are offline.
+    pub(crate) fn editor_captions(
+        prefs: &moon_core::config::layout::BookVenues,
+    ) -> HashMap<VenueKey, (String, bool)> {
+        Chooser::project(&[], Some(prefs))
+            .rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.key,
+                    (
+                        moon_core::venue::caption::venue_label(
+                            &row.venue,
+                            &super::view::market_kind,
+                        ),
+                        crate::problem_report::covers::private_venue(&row.venue),
+                    ),
+                )
+            })
+            .collect()
+    }
+}
+
 /// Read the same account readiness that the connection indicator reports.
 fn connected(store: &CoreStore, core: CoreId) -> bool {
     store
@@ -267,7 +299,7 @@ impl Catalog {
         let chart = instrument.as_ref().ok().map(|i| &i.chart);
         // Even without a target, so a quiet poll sees the published set as already read.
         self.read_books(
-            b.chart_books(group),
+            selected.drawn(b, group),
             |core| b.session.core_venues().get(&core).map(venue_key),
             |core, market| {
                 source

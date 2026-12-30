@@ -1,0 +1,525 @@
+//! Pointer ownership and placement. All coordinates passed to the draft are scene-local.
+
+use gpui::*;
+use moon_core::config::presets::{
+    PresetMode,
+    allocate::need,
+    edit::{EditOp, Landing, Refusal, Side, Source, Target},
+    ids::BlockKind,
+};
+
+use super::{
+    Screen,
+    dividers::Resize,
+    gate,
+    pane::{self, chart},
+    scene::{Leaf, Quick, bounds},
+};
+
+/// Never infer a new source from the block under the pointer after a drag starts.
+pub(super) enum Gesture {
+    Block(BlockDrag),
+    Resize(Resize),
+    Button(String, Command),
+    Reorder(pane::Reorder),
+}
+
+/// A button acts on release only when the pointer is still on the same command.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Command {
+    Quick(Quick),
+    Chart(chart::Action),
+    DockTabs,
+}
+
+/// A short press selects an instance or inserts a card. Crossing the threshold starts a drag.
+pub(super) struct BlockDrag {
+    pub source: Source,
+    start: Point<Pixels>,
+    pub position: Point<Pixels>,
+    pub height: f32,
+    pub moving: bool,
+    proposal: Option<Proposal>,
+}
+
+/// The operation accepted on release is the same operation that supplied the displayed rectangle.
+pub(super) struct Proposal {
+    pub op: EditOp,
+    pub result: Result<Landing, Refusal>,
+    pub fallback: Bounds<Pixels>,
+    pub caret: Option<Bounds<Pixels>>,
+}
+
+impl BlockDrag {
+    /// Preserve the source's native scale. A strip keeps its own height.
+    fn new(source: Source, start: Point<Pixels>, height: f32) -> Self {
+        Self {
+            source,
+            start,
+            position: start,
+            height: height.min(170.),
+            moving: false,
+            proposal: None,
+        }
+    }
+
+    /// Moving between pixels of the same drop zone should not simulate an edit each time.
+    fn sample(&mut self, state: &Screen, pos: Point<Pixels>, cx: &App) {
+        self.position = pos;
+        if !self.moving {
+            let delta = pos - self.start;
+            if delta.x.abs().max(delta.y.abs()) < px(4.) {
+                return;
+            }
+            self.moving = true;
+        }
+        let Some((op, fallback, caret)) = destination(state, &self.source, pos) else {
+            self.proposal = None;
+            return;
+        };
+        self.propose(op, fallback, caret, |op| {
+            let e = state.editor.read(cx);
+            e.record.draft.preview(op, e.area)
+        });
+    }
+
+    /// Keep a refused answer for the entire zone, including a return to the source slot.
+    fn propose(
+        &mut self,
+        op: EditOp,
+        fallback: Bounds<Pixels>,
+        caret: Option<Bounds<Pixels>>,
+        preview: impl FnOnce(&EditOp) -> Result<Landing, Refusal>,
+    ) {
+        if self
+            .proposal
+            .as_ref()
+            .is_some_and(|p| p.op == op && p.fallback == fallback && p.caret == caret)
+        {
+            return;
+        }
+        let result = preview(&op);
+        self.proposal = Some(Proposal {
+            op,
+            result,
+            fallback,
+            caret,
+        });
+    }
+
+    /// Returning to the original place has no highlight and no release action.
+    pub(super) fn target(&self) -> Option<&Proposal> {
+        self.proposal
+            .as_ref()
+            .filter(|p| p.result != Err(Refusal::SamePlace))
+    }
+
+    /// Do not commit a stale highlight if geometry changed between the last move and release.
+    fn release(self, state: &Screen, cx: &mut App) {
+        state.editor.update(cx, |e, cx| {
+            if !self.moving {
+                match self.source {
+                    Source::New(kind) => e.place(EditOp::Add(kind), cx),
+                    Source::Existing(name) => e.select(Some(name), cx),
+                    Source::Copy(_) => {}
+                }
+                return;
+            }
+            let Some(proposal) = self.target() else {
+                return;
+            };
+            let current = e.record.draft.preview(&proposal.op, e.area);
+            if let Err(why) = current {
+                e.refuse(why, cx);
+            } else if current == proposal.result {
+                if matches!(proposal.op, EditOp::Remove(_)) {
+                    let _ = e.apply(proposal.op.clone(), cx);
+                } else {
+                    e.place(proposal.op.clone(), cx);
+                }
+            }
+        });
+    }
+}
+
+/// A card inside the marked side panel receives a normal GPUI press.
+pub(super) fn card(
+    screen: &Entity<Screen>,
+    kind: BlockKind,
+    pos: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.blur();
+    screen.update(cx, |state, cx| {
+        if state.editor.read(cx).saving {
+            return;
+        }
+        let height = need(kind).preferred[1].unwrap_or(170.);
+        state.gesture = Some(Gesture::Block(BlockDrag::new(
+            Source::New(kind),
+            pos,
+            height,
+        )));
+        cx.notify();
+    });
+}
+
+/// Window capture must precede the lock. The preview underneath never receives the press.
+pub(super) fn listen(screen: &Entity<Screen>) -> impl IntoElement {
+    let screen = screen.downgrade();
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let down = screen.clone();
+            window.on_mouse_event::<MouseDownEvent>(move |ev, phase, w, cx| {
+                if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
+                    let _ = down.update(cx, |state, cx| state.press(ev.position, w, cx));
+                }
+            });
+            let sample = screen.clone();
+            window.on_mouse_event::<MouseMoveEvent>(move |ev, phase, w, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = sample.update(cx, |state, cx| {
+                        state.motion(
+                            ev.position,
+                            ev.pressed_button == Some(MouseButton::Left),
+                            w,
+                            cx,
+                        )
+                    });
+                }
+            });
+            window.on_mouse_event::<MouseUpEvent>(move |ev, phase, w, cx| {
+                if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
+                    let _ = screen.update(cx, |state, cx| state.release(ev.position, w, cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+impl Screen {
+    /// A modal above a live scene owns even the capture phase of pointer input.
+    fn enabled(&self, w: &Window, cx: &App) -> bool {
+        let e = self.editor.read(cx);
+        !e.saving
+            && e.window == w.window_handle()
+            && gate::is_edited(e.backend.read(cx), e.window)
+            && !gate::dialog_open(w, cx)
+    }
+
+    /// Only the editor itself may interpret presses within a covered preview or AUTO rail.
+    fn press(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.enabled(window, cx) {
+            return;
+        }
+        self.cancel_gesture(cx);
+        let local = pos - self.bounds.origin;
+        if self.adding_tab.is_some()
+            && self
+                .layout
+                .hit(local)
+                .is_none_or(|leaf| !matches!(command(leaf, local, true), Some(Command::Chart(_))))
+        {
+            self.adding_tab = None;
+            cx.notify();
+        }
+        if !self.bounds.contains(&pos) {
+            if self.editor.read(cx).mode == PresetMode::Auto
+                && local.x < px(0.)
+                && local.x >= -px(super::GAP)
+                && local.y >= px(0.)
+                && local.y < self.bounds.size.height
+            {
+                window.blur();
+                self.gesture = Some(Gesture::Resize(Resize::rail(self, pos)));
+                cx.notify();
+            }
+            return;
+        }
+        window.blur();
+        if let Some(gap) = self
+            .layout
+            .dividers
+            .iter()
+            .find(|gap| bounds(gap.rect).contains(&local))
+        {
+            self.gesture = Resize::split(self, gap.clone(), pos, cx).map(Gesture::Resize);
+        } else if let Some(leaf) = self.layout.hit(local) {
+            let active = self.hover.as_ref() == Some(&leaf.name)
+                || self.editor.read(cx).selected.as_ref() == Some(&leaf.name);
+            if let Some(cmd) = command(leaf, local, active) {
+                self.gesture = Some(Gesture::Button(leaf.name.clone(), cmd));
+            } else {
+                let name = leaf
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.rect.contains(&local))
+                    .map_or_else(|| leaf.name.clone(), |tab| tab.name.clone());
+                self.gesture = Some(Gesture::Block(BlockDrag::new(
+                    Source::Existing(name),
+                    pos,
+                    leaf.rect.size.height.as_f32(),
+                )));
+            }
+        } else {
+            self.editor.update(cx, |e, cx| e.select(None, cx));
+        }
+        cx.notify();
+    }
+
+    /// Suppress repaint on ordinary pointer movement within a single block.
+    fn motion(&mut self, pos: Point<Pixels>, held: bool, w: &Window, cx: &mut Context<Self>) {
+        if !self.enabled(w, cx) {
+            return;
+        }
+        if self.gesture.is_some() {
+            if !held {
+                self.cancel_gesture(cx);
+                return;
+            }
+            self.sample(pos, cx);
+            cx.notify();
+        } else {
+            let hover = self.layout.hit(pos - self.bounds.origin).map(|l| &l.name);
+            if self.hover.as_ref() != hover {
+                self.hover = hover.cloned();
+                cx.notify();
+            }
+        }
+    }
+
+    /// Fold the last sample into the gesture even on platforms which coalesce pointer moves.
+    fn sample(&mut self, pos: Point<Pixels>, cx: &mut App) {
+        let Some(mut gesture) = self.gesture.take() else {
+            return;
+        };
+        match &mut gesture {
+            Gesture::Block(block) => block.sample(self, pos, cx),
+            Gesture::Resize(resize) => resize.sample(self, pos, cx),
+            Gesture::Reorder(row) => row.sample(pos),
+            Gesture::Button(..) => {}
+        }
+        self.gesture = Some(gesture);
+    }
+
+    /// Outside drops cancel. Buttons and rows always retain their original instance identity.
+    fn release(&mut self, pos: Point<Pixels>, w: &Window, cx: &mut Context<Self>) {
+        if self.gesture.is_none() || !self.enabled(w, cx) {
+            return;
+        }
+        self.sample(pos, cx);
+        self.carried = None;
+        match self.gesture.take() {
+            Some(Gesture::Block(block)) => block.release(self, cx),
+            Some(Gesture::Resize(resize)) => resize.finish(self, true, cx),
+            Some(Gesture::Reorder(row)) => row.finish(&self.editor, cx),
+            Some(Gesture::Button(name, cmd)) => {
+                let local = pos - self.bounds.origin;
+                if self.layout.hit(local).is_some_and(|leaf| {
+                    leaf.name == name && command(leaf, local, true).as_ref() == Some(&cmd)
+                }) {
+                    let dock_tabs = cmd == Command::DockTabs;
+                    let open = matches!(cmd, Command::Chart(chart::Action::Menu))
+                        && self.adding_tab.as_deref() != Some(&name);
+                    self.adding_tab = open.then(|| name.clone());
+                    self.editor.update(cx, |e, cx| match cmd {
+                        Command::Quick(Quick::Duplicate) => e.place(EditOp::Duplicate(name), cx),
+                        Command::Quick(Quick::Remove) => {
+                            let _ = e.apply(EditOp::Remove(name), cx);
+                        }
+                        Command::Chart(action) => chart::edit(e, &name, action, cx),
+                        Command::DockTabs => e.select(Some(name), cx),
+                    });
+                    if dock_tabs {
+                        // Selection resets the previous form before this list opens.
+                        cx.defer_in(w, |state, _, cx| {
+                            state.pane.open_dock_tabs();
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Escape and loss of activation both restore an unfinished divider and clear its overlay.
+    pub(super) fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
+        let Some(gesture) = self.gesture.take() else {
+            return;
+        };
+        if let Gesture::Resize(resize) = gesture {
+            resize.finish(self, false, cx);
+        }
+        self.carried = None;
+        cx.notify();
+    }
+
+    /// Only a started drag obscures the source and paints the block under the pointer.
+    pub(super) fn block_drag(&self) -> Option<&BlockDrag> {
+        match &self.gesture {
+            Some(Gesture::Block(block)) if block.moving => Some(block),
+            _ => None,
+        }
+    }
+
+    /// Hide corner actions during any block move.
+    pub(super) fn dragging_block(&self) -> bool {
+        self.block_drag().is_some()
+    }
+
+    /// An existing entity must not be mounted a second time in its moving preview.
+    pub(super) fn moving(&self, name: &str) -> bool {
+        self.block_drag()
+            .is_some_and(|block| matches!(&block.source,Source::Existing(n) if n==name))
+    }
+}
+
+/// Map the corner buttons and both strips without activating the underlying view.
+fn command(leaf: &Leaf, pos: Point<Pixels>, active: bool) -> Option<Command> {
+    if leaf.overflow.is_some_and(|more| more.contains(&pos)) {
+        return Some(Command::DockTabs);
+    }
+    if active
+        && let Some(rect) = leaf.quick()
+        && rect.contains(&pos)
+    {
+        return Some(Command::Quick(if pos.x < rect.center().x {
+            Quick::Duplicate
+        } else {
+            Quick::Remove
+        }));
+    }
+    leaf.chart
+        .iter()
+        .find(|c| c.rect.contains(&pos))
+        .map(|c| Command::Chart(c.action.clone()))
+}
+
+/// The nearest side uses either absolute distances or fractions of the individual leaf.
+fn nearest(rect: Bounds<Pixels>, pos: Point<Pixels>, relative: bool) -> (Side, f32) {
+    let x = if relative {
+        rect.size.width.as_f32()
+    } else {
+        1.
+    };
+    let y = if relative {
+        rect.size.height.as_f32()
+    } else {
+        1.
+    };
+    [
+        (Side::Left, (pos.x - rect.left()).as_f32() / x),
+        (Side::Right, (rect.right() - pos.x).as_f32() / x),
+        (Side::Top, (pos.y - rect.top()).as_f32() / y),
+        (Side::Bottom, (rect.bottom() - pos.y).as_f32() / y),
+    ]
+    .into_iter()
+    .min_by(|a, b| a.1.total_cmp(&b.1))
+    .unwrap_or((Side::Left, 0.))
+}
+
+/// Insert before the first midpoint on the right, excluding the moving member from the final index.
+fn between(leaf: &Leaf, source: &Source, x: Pixels) -> Option<(Target, Bounds<Pixels>)> {
+    let slot = leaf
+        .tabs
+        .iter()
+        .position(|tab| x < tab.rect.center().x)
+        .unwrap_or(leaf.tabs.len());
+    let before = leaf
+        .tabs
+        .get(slot)
+        .map_or(leaf.tabs.last()?.index + 1, |tab| tab.index);
+    let from = leaf
+        .members
+        .iter()
+        .position(|name| matches!(source,Source::Existing(n) if n==name));
+    if from.is_some_and(|i| i == before || i + 1 == before) {
+        return None;
+    }
+    let index = before - usize::from(from.is_some_and(|i| i < before));
+    let x = leaf
+        .tabs
+        .get(slot)
+        .map_or(leaf.tabs.last()?.rect.right(), |tab| tab.rect.left());
+    let caret = Bounds::new(
+        point(x - px(1.5), leaf.rect.top() + px(3.)),
+        size(px(3.), px(24.)),
+    );
+    Some((
+        Target::Tab {
+            strip: leaf.name.clone(),
+            index,
+        },
+        caret,
+    ))
+}
+
+/// Split edges, tab centres and the outer rim all feed the same core placement operation.
+fn destination(
+    state: &Screen,
+    source: &Source,
+    pos: Point<Pixels>,
+) -> Option<(EditOp, Bounds<Pixels>, Option<Bounds<Pixels>>)> {
+    let local = pos - state.bounds.origin;
+    let whole = Bounds::new(Point::default(), state.bounds.size);
+    if !state.bounds.contains(&pos) {
+        if let Source::Existing(name) = source
+            && let Some(pane) = state.pane.bounds.get()
+            && pane.contains(&pos)
+        {
+            let mut relative = pane;
+            relative.origin -= state.bounds.origin;
+            return Some((EditOp::Remove(name.clone()), relative, None));
+        }
+        return None;
+    }
+    let leaf = state.layout.hit(local);
+    let (side, edge) = nearest(whole, local, false);
+    let (target, fallback, caret) = if state.layout.leaves.is_empty() {
+        (Target::Only, whole, None)
+    } else if let Some(leaf) = leaf.filter(|leaf| leaf.strip_hit(local)) {
+        let (target, caret) = between(leaf, source, local.x)?;
+        (target, leaf.rect, Some(caret))
+    } else if edge < 14.
+        && state.layout.leaves.len() > 1
+        && leaf.is_none_or(|leaf| nearest(leaf.rect, local, true).1 < 0.28)
+    {
+        (Target::Window { side }, whole, None)
+    } else {
+        let leaf = leaf?;
+        let (side, distance) = nearest(leaf.rect, local, true);
+        let same = matches!(source,Source::Existing(n) if leaf.members.contains(n));
+        if same && (leaf.members.len() < 2 || distance >= 0.28) {
+            return None;
+        }
+        let target = if distance < 0.28 {
+            Target::Edge {
+                path: leaf.path.clone(),
+                side,
+            }
+        } else {
+            Target::Tab {
+                strip: leaf.name.clone(),
+                index: leaf.members.len(),
+            }
+        };
+        (target, leaf.rect, None)
+    };
+    Some((
+        EditOp::Place {
+            source: source.clone(),
+            target,
+        },
+        fallback,
+        caret,
+    ))
+}
+
+#[cfg(test)]
+mod tests;

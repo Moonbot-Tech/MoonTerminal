@@ -294,6 +294,7 @@ pub(super) fn dialog_body(state: &Entity<OrderEditState>, cx: &mut App) -> AnyEl
 pub(super) fn dialog_footer(state: Entity<OrderEditState>, p: MoonPalette) -> AnyElement {
     let ok_state = state;
     h_flex()
+        .debug_selector(|| "order-edit-footer".into())
         .w_full()
         .justify_end()
         .gap_2()

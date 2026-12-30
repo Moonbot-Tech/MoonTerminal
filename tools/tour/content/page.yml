@@ -94,6 +94,8 @@ strings:
     locale: workspace.mode.auto_item
   ui.ws.manual:
     locale: workspace.mode.classic_item
+  ui.preset.auto:
+    locale: presets.name.full_auto
   ui.overview:
     locale: workspace.overview
   ui.summary:

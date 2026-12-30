@@ -106,7 +106,9 @@ pub(crate) fn dismissible(
         })
         .detach();
         let escape = cx.intercept_keystrokes(move |ev, window, cx| {
-            if window.window_handle() != owner {
+            if window.window_handle() != owner
+                || crate::shell::editor::gate::is_edited(armed.read(cx), owner)
+            {
                 return;
             }
             // One press ends one thing: the repeats of the Escape that left the mode below do not

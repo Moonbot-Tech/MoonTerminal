@@ -280,7 +280,7 @@ impl MainChartStack {
             }
             entry.panel.update(cx, |panel, pcx| {
                 panel.set_main_stack_scroll(true);
-                panel.set_scene_visible(visible, pcx);
+                panel.set_stack_visible(visible, pcx);
             });
         }
         if self.applied_visible != applied {

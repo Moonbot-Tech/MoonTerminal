@@ -5,6 +5,31 @@ use gpui::{Empty, TestAppContext, VisualTestContext};
 use moon_core::problem_report::input::Origin;
 use std::sync::mpsc;
 
+/// Deliver a synced crash offer through the normal visible-group check, without a watchdog.
+pub(in crate::problem_report) fn ready_crash(
+    app: &mut App,
+    handle: AnyWindowHandle,
+    open: impl FnOnce(Press, &mut Window, &mut App),
+) {
+    let (send, receiver) = mpsc::channel();
+    let mut offers = Offers {
+        receiver: Some(receiver),
+        pending: false,
+    };
+    assert!(
+        send.send(Report::Ready(Box::new(Origin::Crash { at: 5 })))
+            .is_ok()
+    );
+    offers.poll(
+        app,
+        |_| vec![handle],
+        |_| Some(false),
+        |_| panic!("visible group deferred"),
+        open,
+    );
+    assert!(offers.receiver.is_none());
+}
+
 /// Keep each opening's messages independent of other GPUI tests in this process.
 fn guard() -> (Rc<Guard>, Receiver<ReportAction>) {
     let (send, receive) = mpsc::channel();

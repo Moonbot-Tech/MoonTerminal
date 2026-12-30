@@ -111,9 +111,6 @@ impl ChartTabs {
         // The geometry the window ACTUALLY opened with, which is not the requested one for a first
         // detach: its cascade point is resolved onto the chosen display. Persisting the request
         // instead would move the window on the next launch.
-        if !is_custom {
-            panel.update(cx, |stack, _| stack.origin_host.clone_from(&self.host));
-        }
         let Some((geom, window)) = self.open_chart_window(
             n,
             panel.clone(),
@@ -136,6 +133,7 @@ impl ChartTabs {
                 .retain(|(num, c, _)| !(*num == n && *c == bucket));
         } else {
             self.add.remove(pos);
+            self.reoffer_loans(cx);
         }
         // The panel now follows the WINDOW default rather than the strip's, and only this
         // bookkeeping knows it moved.
@@ -364,13 +362,16 @@ impl ChartTabs {
         if self.backend.read(cx).quitting {
             return;
         }
-        let reqs: Vec<_> = self.backend.update(cx, |b, _| {
+        let reqs: Vec<_> = self.backend.update(cx, |b, cx| {
             let main = b.main_host(&self.group) == Some(&self.host);
             let hosts = b.preset_charts.get(&self.group);
             b.chart_repin_request
                 .extract_if(.., |(group, owner, n, bucket)| {
                     if *group != self.group {
                         return false;
+                    }
+                    if hosts.is_some_and(|h| h.order.is_empty()) {
+                        return self.detached_slot(owner, *n, bucket, cx).is_some();
                     }
                     // Closing a mode-parked set repins it in that mode, while ordinary
                     // Add windows still return to the visible Main.
@@ -417,9 +418,6 @@ impl ChartTabs {
             super::common::upsert_spec(&self.backend, &self.group, &owner, n, &bucket, cx, |s| {
                 s.detached = None
             });
-            if !is_custom {
-                self.rehome_add(&owner, n, &bucket, cx);
-            }
             {
                 // New markets inherit the strip's scale. Keep the current view
                 // and the detached window's saved override for its next opening.
@@ -432,19 +430,8 @@ impl ChartTabs {
                 if is_custom {
                     self.observe_set(num, &c, &pnl, cx);
                     self.custom.push((num, c, pnl));
-                } else if let Some(existing) = self.add_stack(num, &c) {
-                    let coins = pnl.read(cx).coins(cx);
-                    existing.update(cx, |s, c| {
-                        for (core, market) in coins {
-                            s.add_coin(core, &market, coin_search::MANUAL_COIN_TTL_MS, c);
-                        }
-                    });
                 } else {
-                    if owner != self.host || local.is_none() {
-                        self.watch_regular_stack_target(&pnl, cx);
-                    }
-                    self.add.push((num, c, pnl));
-                    self.add.sort_by_key(|(num, c, _)| (*num, c.clone()));
+                    self.receive_add((num, c, pnl), cx);
                 }
             }
             moon_core::detect_diag::line(&format!(
@@ -690,6 +677,7 @@ impl ChartTabs {
                     }
                 }
                 this.follow_coins(cx);
+                this.publish_host(true, cx);
                 cx.notify();
             });
         });

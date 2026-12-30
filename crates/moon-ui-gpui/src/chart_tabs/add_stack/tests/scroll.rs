@@ -148,6 +148,7 @@ fn check(name: &str, host: Host) {
                             ChartTabs::for_block(
                                 backend.clone(),
                                 BlockCx {
+                                    preview: None,
                                     group: GROUP.into(),
                                     name: "ChartTabs~copy".into(),
                                 },

@@ -71,9 +71,10 @@ impl ChartPanel {
         }
     }
 
-    /// Ask the core for strategy-filter rows on this panel's active market, or clear the request.
+    /// Only live readers may request strategy-filter rows from the core.
     pub(super) fn sync_chart_text(&mut self, cx: &mut App) {
-        let want = if self.historical
+        let want = if self.preview
+            || self.historical
             || !self
                 .settings_sig
                 .chart_labels

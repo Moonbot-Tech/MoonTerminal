@@ -62,6 +62,7 @@ pub(crate) use startup::{problem_diagnostic_text, startup_diagnostic_text};
 mod block;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use moon_core::config::presets::ids::BlockKind;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -256,6 +257,11 @@ impl crate::controls::CoreComboHost for CoreStatusView {
 }
 
 impl CoreStatusView {
+    /// Borrow the Classic picker without broadcasting or changing its selection.
+    pub(crate) fn editor_selection(&self) -> &std::collections::HashSet<u64> {
+        &self.sel_cores
+    }
+
     /// Keep a bare panel on its original storage keys.
     fn new(
         backend: Entity<Backend>,
@@ -291,6 +297,16 @@ impl CoreStatusView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::shell::editor::gate::on_begin(
+            &block,
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, _| {
+                this.warn_cfg_open = false;
+                this.editing = None;
+            },
+        );
         let weak = cx.weak_entity();
         let hosts = cx.default_global::<StatusHosts>();
         hosts.0.retain(|(_, panel)| panel.upgrade().is_some());
@@ -301,7 +317,7 @@ impl CoreStatusView {
                 crate::diag::stall::span(crate::diag::stall::StallKind::Observe, "core-status");
             this.refresh_sample(cx);
         })
-        .detach();
+        .until_release(cx);
 
         // Update transitions remain immediate. Other status, history, and age changes are read
         // from the dedicated sample above, independent of general backend notifications.
@@ -321,23 +337,23 @@ impl CoreStatusView {
             this.last_locale = locale.to_string();
             this.refresh_sample(cx);
         })
-        .detach();
+        .until_release(cx);
 
         let display_time_revision = backend.read(cx).display_time_revision.clone();
         cx.observe(&display_time_revision, |this, _revision, cx| {
             this.refresh_sample(cx);
         })
-        .detach();
+        .until_release(cx);
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
             this.refresh_sample(cx);
         })
-        .detach();
+        .until_release(cx);
         let core_filter_revision = backend.read(cx).core_filter_revision();
         cx.observe(&core_filter_revision, |this, _revision, cx| {
             this.adopt_broadcast_core_filter(cx)
         })
-        .detach();
+        .until_release(cx);
 
         // Off-thread, like every other exchange-logo call site: `prewarm` decodes the shipped SVGs
         // and would block the first frame if it ran on the render thread.
@@ -388,32 +404,38 @@ impl CoreStatusView {
             }
             s
         });
-        cx.observe(&table_state, |this, state, cx| {
-            // The removal notifies again and this observer persists on that pass, so the filler's
-            // transient width never reaches the saved layout.
-            if this.forget_fill_width(&state, cx) {
-                return;
-            }
-            crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            let id = this.widths_id.clone();
-            if this.block.save_order(
-                &this.backend,
-                Some(&this.sel_cores),
-                &state,
-                this.order_seen.entry(id.clone()).or_default(),
-                cx,
-            ) {
-                return;
-            }
-            crate::persistence::table_persist::persist_order(
-                &this.backend,
-                &id,
-                &state,
-                this.order_seen.entry(id.clone()).or_default(),
-                cx,
-            );
-        })
-        .detach();
+        crate::persistence::table_persist::TableBinding::observe_writes(&block, || {
+            cx.observe(&table_state, |this, state, cx| {
+                // The removal notifies again and this observer persists on that pass, so the filler's
+                // transient width never reaches the saved layout.
+                if this.forget_fill_width(&state, cx) {
+                    return;
+                }
+                crate::persistence::table_persist::persist(
+                    &this.backend,
+                    &this.widths_id,
+                    &state,
+                    cx,
+                );
+                let id = this.widths_id.clone();
+                if this.block.save_order(
+                    &this.backend,
+                    Some(&this.sel_cores),
+                    &state,
+                    this.order_seen.entry(id.clone()).or_default(),
+                    cx,
+                ) {
+                    return;
+                }
+                crate::persistence::table_persist::persist_order(
+                    &this.backend,
+                    &id,
+                    &state,
+                    this.order_seen.entry(id.clone()).or_default(),
+                    cx,
+                );
+            })
+        });
         let warn_table_state = ordered_log_state(
             cx,
             &backend,
@@ -531,9 +553,9 @@ impl CoreStatusView {
         this
     }
 
-    /// Consume this group's Updates request once, persist the mode, and reveal the docked panel.
+    /// Only the first live Status panel can consume an Updates request and reveal its tab.
     fn take_updates_request(&mut self, cx: &mut Context<Self>) {
-        if moon_core::config::presets::ids::is_copy(&self.block.name) {
+        if self.block.is_preview() || moon_core::config::presets::ids::is_copy(&self.block.name) {
             return;
         }
         let group = self.group.clone();

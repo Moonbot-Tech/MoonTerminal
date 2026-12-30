@@ -17,7 +17,7 @@ use super::screen_target::stack_target;
 use super::{AddChartStack, chart_pane_label, coin_search};
 use crate::Backend;
 use crate::chart_tabs::labels_popup::LabelsPopupHost as _;
-use crate::hotkeys::WindowTarget;
+use crate::hotkeys::{ExitScope, WindowTarget};
 use crate::persistence::chart_persist::{StackLayoutMode, StackOrientation};
 use moon_core::config::ChartBucket;
 use moon_core::session::CoreId;
@@ -203,6 +203,7 @@ impl DetachedChartHost {
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
+            crate::shell::editor::gate::activation(&this.backend, window, cx);
             this.taskbar_hide.cancel();
             let mode = this.backend.read(cx).chart_follow(&this.group);
             this.taskbar_mode = mode;
@@ -353,6 +354,16 @@ impl DetachedChartHost {
         // Custom-tab name input commits renaming on Blur or Enter.
         let custom_name_input = cx.new(|cx| MoonInputState::new(window, cx));
         super::common::subscribe_rename_commit(&custom_name_input, cx);
+        crate::shell::editor::gate::on_window_begin(
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, _| {
+                this.popup = Default::default();
+                this.apply_press.open = false;
+                this.modifier_watch.interrupt();
+            },
+        );
         let coin_search = super::common::CoinSearch::new(window, cx);
         // Lite: the header's strip controls follow the group's Lite choice. Repaints only
         // when what this header draws changed, never on a header-only tick in the popup.
@@ -406,14 +417,32 @@ impl DetachedChartHost {
         }
     }
 
-    /// What this window offers a trading key with the pointer on no chart, by [`stack_target`].
-    fn window_target(&self, cx: &App) -> WindowTarget {
-        stack_target(self.panel.read(cx), cx)
+    /// Clipping an editor anchor revokes its market fallback. Core-wide commands
+    /// still belong to that anchor, including cancellation of all buys.
+    pub(super) fn window_target(
+        &self,
+        action: crate::hotkeys::HotkeyAction,
+        cx: &App,
+    ) -> (WindowTarget, ExitScope) {
+        use crate::hotkeys::HotkeyAction::{NewLong, NewShort};
+
+        let stack = self.panel.read(cx);
+        if (action.addresses_market() || matches!(action, NewLong | NewShort))
+            && self.backend.read(cx).editor_chart_layout(&self.group)
+            && let Some(anchor) = stack.compare_anchor()
+            && !stack.chart_panels().any(|panel| {
+                let panel = panel.read(cx);
+                panel.accepts_pointer_rest() && panel.active_target().as_ref() == Some(&anchor)
+            })
+        {
+            return (WindowTarget::NoChart, ExitScope::Covered);
+        }
+        (stack_target(stack, cx), ExitScope::Independent)
     }
 
-    /// The detached stack is independent of the chart leading the group header.
+    /// A report describes this stack independently of the trading action's target restrictions.
     pub(crate) fn report_market(&self, cx: &App) -> Option<(CoreId, String)> {
-        self.window_target(cx).market()
+        stack_target(self.panel.read(cx), cx).market()
     }
 
     /// A line on a non-anchor chart can open a report even when the stack has no single target.
@@ -437,6 +466,9 @@ impl DetachedChartHost {
     /// Returns:
     ///     Nothing; a handled action stops propagation.
     fn on_hotkey(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle()) {
+            return;
+        }
         // Same first rule as the group window: Escape leaves the Sells-to-zone mode regardless of
         // the modifier held with it.
         if crate::hotkeys::escape_leaves_sells_zone(ev, &self.backend, cx) {
@@ -455,7 +487,7 @@ impl DetachedChartHost {
         };
         // Action-owned policies first, exactly as in the group window: auto-repeat suppression and
         // the cursor-addressed Split target, whose market-level fallback lives in `apply`.
-        if crate::hotkeys::pre_dispatch(action, ev.is_held, &self.backend, cx) {
+        if crate::hotkeys::pre_dispatch(action, ev.is_held, &self.backend, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -479,6 +511,11 @@ impl DetachedChartHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle()) {
+            self.modifier_watch.prime(ev.modifiers, ev.capslock);
+            cx.stop_propagation();
+            return;
+        }
         let typing = window.is_text_input_active();
         let action = {
             let b = self.backend.read(cx);
@@ -488,7 +525,7 @@ impl DetachedChartHost {
         let Some(action) = action else {
             return;
         };
-        if crate::hotkeys::pre_dispatch(action, false, &self.backend, cx) {
+        if crate::hotkeys::pre_dispatch(action, false, &self.backend, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -514,15 +551,19 @@ impl DetachedChartHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut target = self.window_target(cx);
+        if crate::shell::editor::gate::spends(action, &self.backend, window, cx) {
+            return true;
+        }
+        let (mut target, scope) = self.window_target(action, cx);
         // Only a key for one market follows the pointer: the others read this window's own core.
         if action.addresses_market() {
             let Some(aim) = crate::hotkeys::aimed_target(
                 &self.backend,
                 &self.group,
                 target,
-                crate::hotkeys::ExitScope::Independent,
+                scope,
                 &press,
+                window,
                 cx,
             ) else {
                 return true;
@@ -550,6 +591,9 @@ impl DetachedChartHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if crate::shell::editor::gate::spends(action, &self.backend, window, cx) {
+            return true;
+        }
         use crate::hotkeys::HotkeyAction;
 
         if crate::hotkeys::refuse_several_charts(action, &target, press.repeat, cx) {
@@ -687,6 +731,10 @@ impl DetachedChartHost {
 
     /// Save restore bounds and native state through the existing debounced chart-spec writer.
     fn persist_geometry(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A final bounds event from a released window must not undo the repin.
+        if !self.panel.read(cx).detached {
+            return;
+        }
         let mut geom = crate::window::windowing::window_geom_rect(window, cx);
         let (group, num, bucket) = (self.group.clone(), self.num, self.bucket.clone());
         let found = self.backend.update(cx, |bk, _| {

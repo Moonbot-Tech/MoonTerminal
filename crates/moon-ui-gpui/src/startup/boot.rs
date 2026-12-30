@@ -37,6 +37,8 @@ pub(super) struct BootInput {
     pub layout: WindowLayout,
     /// Chart-tab state read alongside the layout.
     pub chart_specs: Vec<chart_persist::ChartTabSpec>,
+    /// A stalled rollback supplies the matching pre-save journal and user definitions.
+    pub read_only_presets: Option<Box<moon_core::config::presets::PresetState>>,
     /// User chart figures read alongside the layout.
     pub figures: moon_core::figures::FigureStore,
     /// Shared time origin for sessions and chart views.
@@ -64,6 +66,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     );
     let BootInput {
         mut layout,
+        read_only_presets,
         chart_specs: saved_chart_specs,
         figures,
         epoch,
@@ -108,16 +111,25 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         dirty: presets_dirty,
         writable: presets_writable,
         policy_changed,
-    } = load_presets(
-        &group_list,
-        &mut layout,
-        &dock_states,
-        auto_dock_startup.topology.as_ref().map(|s| &s.topology),
-        &detects_view,
-        &saved_chart_specs,
-        &detached,
-        firetest_config.is_none(),
-    );
+    } = if let Some(state) = read_only_presets {
+        StartupPresets {
+            state: *state,
+            writable: false,
+            dirty: false,
+            policy_changed: false,
+        }
+    } else {
+        load_presets(
+            &group_list,
+            &mut layout,
+            &dock_states,
+            auto_dock_startup.topology.as_ref().map(|s| &s.topology),
+            &detects_view,
+            &saved_chart_specs,
+            &detached,
+            firetest_config.is_none(),
+        )
+    };
 
     // One-time charts.json remap: before schema v11, tabs stored POSITIONAL CoreId values;
     // CoreId is now a stable uid. Rebind while server order still matches the order recorded
@@ -249,15 +261,32 @@ pub(crate) fn load_presets(
         detects,
     );
     let reconciled = writable && presets.load_users(&moon_core::config::paths::user_presets_dir());
+    // Built-ins and personal baselines are known here, after the user catalogue is reconciled.
+    let mut drafts = std::mem::take(&mut presets.drafts);
+    // The catalogue reader alone can distinguish an unreadable user file from an absent one.
+    let pruned = writable
+        && drafts.retain(|d| {
+            d.preset().id.0.starts_with("user.")
+                || crate::shell::editor::session::valid_draft(&presets, d)
+        });
+    use moon_core::config::presets::{MINE_AUTO, PresetMode};
+    let auto_owner = drafts
+        .get(&MINE_AUTO.into(), PresetMode::Auto)
+        .and_then(|d| crate::shell::editor::session::personal_auto_owner(&presets, d))
+        .map(str::to_owned);
     let charts_migrated =
         writable && crate::shell::presets::seed_charts(&mut presets, layout, charts);
     let detached_migrated =
         writable && crate::shell::presets::seed_detached(&mut presets, layout, detached);
+    if charts_migrated || detached_migrated {
+        drafts.refresh_personal_baselines(&presets, auto_owner.as_deref());
+    }
+    presets.drafts = drafts;
     // Freeze original dock data before building any Shell. The worker retries a failed save.
-    let dirty = (dirty || charts_migrated || detached_migrated || reconciled)
+    let dirty = (dirty || charts_migrated || detached_migrated || reconciled || pruned)
         && writable
         && persist
-        && !presets.save();
+        && (crate::persistence::preset_commit::unresolved() || !presets.save());
     let policy_changed = writable && crate::shell::presets::seed_policies(&presets, layout);
     StartupPresets {
         state: presets,
@@ -291,7 +320,7 @@ pub(crate) struct BackendParts {
     pub figures: moon_core::figures::FigureStore,
 }
 
-/// Build the shared application state and start its sessions.
+/// Protect recovered preset installs before any window can consume a replay request.
 ///
 /// Opens no window and runs no coordination loop, so a test can hold the real state too.
 pub(crate) fn new_backend(
@@ -318,6 +347,9 @@ pub(crate) fn new_backend(
         chart_specs,
         figures,
     } = parts;
+    if presets_writable {
+        persistence.borrow().resume_installs(&presets);
+    }
     let report_revision = cx.new(|_| crate::ReportRevision);
     let core_status_revision = cx.new(|_| crate::CoreStatusRevision);
     let market_data_revision = cx.new(|_| crate::MarketDataRevision);
@@ -534,6 +566,7 @@ pub(crate) fn new_backend(
         // A diagnostic run never persists: it drives the real app, so everything it does would
         // otherwise land in the developer's saved workspace.
         persist_allowed: firetest_config.is_none(),
+        edit_gate: Default::default(),
         hovered_chart: None,
         chart_pointer_guard: Default::default(),
         last_chart: HashMap::new(),
@@ -566,6 +599,7 @@ pub(crate) fn new_backend(
         fig_styles: std::collections::HashMap::new(),
         fig_tool_settings: std::collections::HashMap::new(),
         fig_selected: None,
+        fig_selected_host: None,
         trade_playback: Default::default(),
         trade_sound_toast: None,
         last_detect_seq: std::collections::HashMap::new(),
@@ -597,6 +631,62 @@ struct RunInput {
     firetest_config: Option<firetest::Config>,
     update_recovered: bool,
     instance: Option<super::instance::InstanceGuard>,
+}
+
+/// Install the application-wide interceptor before any window registers its listeners.
+pub(crate) fn install_key_interceptor(backend: &Entity<Backend>, cx: &mut App) {
+    // Tab over an order line cancels the order, matching Del. MoonRoot binds the "tab" key to
+    // the root::Tab action (focus_next), and GPUI dispatches actions BEFORE on_key_down, ahead
+    // of the hotkey resolver (`hotkeys::resolve` -> CancelHoveredOrder). Tab therefore never
+    // reached the resolver and merely moved focus across controls. This interceptor runs BEFORE
+    // actions: cancel the hovered order and stop the event when one exists; otherwise let a
+    // PRESS through so Tab remains focus navigation — but never a repeat, see below.
+    let tab_backend = backend.clone();
+    cx.intercept_keystrokes(move |ev, window, cx| {
+        if crate::shell::editor::gate::intercept(&tab_backend, ev, window, cx) {
+            return;
+        }
+        // Interceptors run before ACTIONS and before element dispatch, so this is the only place
+        // that sees a keystroke no matter what the window's focus is doing. That makes it the probe
+        // for the one failure a root listener cannot report: GPUI routes a key event to the
+        // dispatch path of the FOCUSED node, and when the focus id no longer resolves to a node in
+        // the rendered frame it silently falls back to the tree's ROOT node — whose path carries no
+        // element listeners at all. Every window-root `on_key_down` is then skipped and the press
+        // vanishes without a trace. Pairing this line with the root's own says which happened.
+        crate::hotkeys::trace_key_intercepted(ev, window, cx);
+        // The typing rule reaches this path too, and it needs it most: an interceptor runs BEFORE
+        // actions and before either window root, so a Tab pressed to leave a text field would
+        // cancel a live order before the field ever saw the key. Spelled inline rather than
+        // through the resolver — this path holds no `KeyDownEvent` and resolves no binding — and
+        // placed after the key test so a non-Tab press, which is most of them, never pays for it.
+        if ev.keystroke.key == "tab" && !window.is_text_input_active() {
+            let bare = ev.keystroke.modifiers == Modifiers::default();
+            let cancelled = bare
+                && crate::hotkeys::cancel_hovered_order(
+                    &tab_backend,
+                    &crate::hotkeys::HotkeyPress::key(&ev.keystroke, ev.is_held),
+                    window,
+                    cx,
+                );
+            // A held Tab auto-repeats at the system rate, and the desk holds it while sweeping the
+            // pointer across the order lines to be cancelled. Between two lines nothing is hovered,
+            // and every repeat let through would be one `focus_next`: focus walks the whole
+            // terminal control by control, and each hop is `Window::refresh` — a full draw of the
+            // window at the repeat rate (measured: shell_render 1/s -> 23/s, one draw per repeat).
+            // So a repeat OVER A CHART is spent whether or not it cancelled anything: there Tab is
+            // the cancel key. A fresh press with nothing under the pointer still navigates, and
+            // away from a chart a held Tab keeps its ordinary auto-repeat walk. Shift+Tab is the
+            // same walk backwards (`root::TabPrev` -> `focus_prev`) with the same draw per repeat
+            // and nothing to cancel, so its repeat follows the same rule.
+            let repeat_over_chart = ev.is_held
+                && (bare || ev.keystroke.modifiers == Modifiers::shift())
+                && crate::hotkeys::chart_hovered(&tab_backend, cx);
+            if cancelled || repeat_over_chart {
+                cx.stop_propagation();
+            }
+        }
+    })
+    .detach();
 }
 
 /// Start everything that lives on the built state: recovery jobs, key interceptors, the
@@ -663,55 +753,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     let names = dock_persist::instance_names(backend.read(cx));
     dock_persist::register_instances(cx, &backend, epoch, names);
 
-    // Tab over an order line cancels the order, matching Del. MoonRoot binds the "tab" key to
-    // the root::Tab action (focus_next), and GPUI dispatches actions BEFORE on_key_down, ahead
-    // of the hotkey resolver (`hotkeys::resolve` -> CancelHoveredOrder). Tab therefore never
-    // reached the resolver and merely moved focus across controls. This interceptor runs BEFORE
-    // actions: cancel the hovered order and stop the event when one exists; otherwise let a
-    // PRESS through so Tab remains focus navigation — but never a repeat, see below.
-    let tab_backend = backend.clone();
-    cx.intercept_keystrokes(move |ev, window, cx| {
-        // Interceptors run before ACTIONS and before element dispatch, so this is the only place
-        // that sees a keystroke no matter what the window's focus is doing. That makes it the probe
-        // for the one failure a root listener cannot report: GPUI routes a key event to the
-        // dispatch path of the FOCUSED node, and when the focus id no longer resolves to a node in
-        // the rendered frame it silently falls back to the tree's ROOT node — whose path carries no
-        // element listeners at all. Every window-root `on_key_down` is then skipped and the press
-        // vanishes without a trace. Pairing this line with the root's own says which happened.
-        crate::hotkeys::trace_key_intercepted(ev, window, cx);
-        // The typing rule reaches this path too, and it needs it most: an interceptor runs BEFORE
-        // actions and before either window root, so a Tab pressed to leave a text field would
-        // cancel a live order before the field ever saw the key. Spelled inline rather than
-        // through the resolver — this path holds no `KeyDownEvent` and resolves no binding — and
-        // placed after the key test so a non-Tab press, which is most of them, never pays for it.
-        if ev.keystroke.key == "tab" && !window.is_text_input_active() {
-            let bare = ev.keystroke.modifiers == Modifiers::default();
-            let cancelled = bare
-                && crate::hotkeys::cancel_hovered_order(
-                    &tab_backend,
-                    &crate::hotkeys::HotkeyPress::key(&ev.keystroke, ev.is_held),
-                    window,
-                    cx,
-                );
-            // A held Tab auto-repeats at the system rate, and the desk holds it while sweeping the
-            // pointer across the order lines to be cancelled. Between two lines nothing is hovered,
-            // and every repeat let through would be one `focus_next`: focus walks the whole
-            // terminal control by control, and each hop is `Window::refresh` — a full draw of the
-            // window at the repeat rate (measured: shell_render 1/s -> 23/s, one draw per repeat).
-            // So a repeat OVER A CHART is spent whether or not it cancelled anything: there Tab is
-            // the cancel key. A fresh press with nothing under the pointer still navigates, and
-            // away from a chart a held Tab keeps its ordinary auto-repeat walk. Shift+Tab is the
-            // same walk backwards (`root::TabPrev` -> `focus_prev`) with the same draw per repeat
-            // and nothing to cancel, so its repeat follows the same rule.
-            let repeat_over_chart = ev.is_held
-                && (bare || ev.keystroke.modifiers == Modifiers::shift())
-                && crate::hotkeys::chart_hovered(&tab_backend, cx);
-            if cancelled || repeat_over_chart {
-                cx.stop_propagation();
-            }
-        }
-    })
-    .detach();
+    install_key_interceptor(&backend, cx);
 
     // Closing a MAIN (group) window triggers a full exit when it removes the last entry from
     // group_windows; quit then closes detached chart windows too. Detached chart windows never
@@ -720,6 +762,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     cx.on_window_closed(move |app, closed_id| {
         // Return (detached windows to close, whether the app should quit).
         let (to_close, quit) = quit_backend.update(app, |b, bcx| {
+            crate::shell::editor::gate::closed(b, closed_id);
             b.chart_pointer_guard.clear(closed_id);
             // A detached chart may be kept alive for repinning. It cannot remain the keyboard
             // target of the window it left while awaiting its first hit in the new host.
@@ -738,6 +781,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                 b.last_chart.remove(&owner);
             }
             if let Some((group, last_group_window)) = b.close_group_window(closed_id, bcx) {
+                b.presets.drafts.open.remove(&group);
                 if last_group_window {
                     // The last group window triggers a full exit; quit closes everything detached
                     // too. Unregister the detached panel windows FIRST, for the same reason the

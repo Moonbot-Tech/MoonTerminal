@@ -335,6 +335,18 @@ impl Default for AlertsViewState {
     }
 }
 
+impl super::AlertsPanel {
+    /// The permanent Actions column is outside both field choosers.
+    pub(crate) fn editor_columns() -> Vec<(&'static str, String, bool)> {
+        let defaults = AlertsViewState::default();
+        AlCol::ALL
+            .into_iter()
+            .filter(|col| *col != AlCol::Actions)
+            .map(|col| (col.key(), col.title(), defaults.shows(col)))
+            .collect()
+    }
+}
+
 impl AlertsViewState {
     pub(super) fn shows(&self, col: AlCol) -> bool {
         self.columns & col.bit() != 0

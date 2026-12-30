@@ -11,6 +11,7 @@ mod history;
 mod plot;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use moon_core::config::presets::ids::BlockKind;
 use std::rc::Rc;
 
@@ -75,24 +76,47 @@ impl BtcMiniPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&backend, |this, _, cx| this.tick(cx)).detach();
+        Self::for_block(backend, BlockCx::first(BlockKind::BtcMini, &group), cx)
+    }
+
+    /// Resolve a preview's own coin before acquiring any market interest.
+    pub(crate) fn for_block(
+        backend: Entity<Backend>,
+        block: BlockCx,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let group = block.group.clone();
+        cx.observe(&backend, |this, _, cx| this.tick(cx))
+            .until_release(cx);
         // Market data and catalog changes do not always notify the backend: observe their own
         // revisions (as the Screener does), so a catalog arrival re-picks and a quiet market still
         // refreshes its caption and line.
-        let (market_data, catalog) = {
+        let (market_data, catalog, workspace) = {
             let b = backend.read(cx);
-            (b.market_data_revision(), b.market_catalog_revision())
+            (
+                b.market_data_revision(),
+                b.market_catalog_revision(),
+                b.workspace_revision(),
+            )
         };
         cx.observe(&market_data, |this, _, cx| this.tick(cx))
-            .detach();
+            .until_release(cx);
         cx.observe(&catalog, |this, _, cx| {
             this.repick(cx);
             cx.notify();
         })
-        .detach();
+        .until_release(cx);
+        // A rail change must release the old interest even between rate-limited price ticks.
+        cx.observe(&workspace, |this, _, cx| {
+            this.repick(cx);
+            cx.notify();
+        })
+        .until_release(cx);
         // The release path reads only this panel's own fields through `this`, never the entity.
         cx.on_release(|this, cx| {
-            if let Some((core, market)) = this.held.take() {
+            if !this.block.is_preview()
+                && let Some((core, market)) = this.held.take()
+            {
                 this.backend
                     .update(cx, |b, _| b.release_chart_market(core, &market));
             }
@@ -100,7 +124,7 @@ impl BtcMiniPanel {
         .detach();
         let held = Held::restore(&backend.read(cx).layout, &group);
         let mut this = Self {
-            block: BlockCx::first(BlockKind::BtcMini, &group),
+            block,
             backend,
             group,
             focus: cx.focus_handle(),
@@ -133,11 +157,11 @@ impl BtcMiniPanel {
         }
     }
 
-    /// The window's cores in workspace order, each with its eligible market and connection.
+    /// Constrain candidates to the selected rail core before preferring the chart's market.
     fn candidates(&self, b: &Backend, coin: MiniCoin) -> Vec<Candidate> {
         let source = b.session.market_source();
         let store = b.session.store();
-        b.group_workspace_scope(&self.group)
+        b.effective_workspace_scope(&self.group, crate::workspace::RetainedCoreScope::All)
             .ids()
             .iter()
             .map(|&core| {
@@ -182,17 +206,23 @@ impl BtcMiniPanel {
         }
     }
 
-    /// A catalog or workspace change can move the selected coin to another core.
+    /// A hidden scene reader catches up once, on reveal.
     fn repick(&mut self, cx: &mut Context<Self>) {
+        if self.block.preview_covered() {
+            self.gate.defer_if_inactive();
+            return;
+        }
         self.select(self.held.coin, cx);
     }
 
-    /// Reconcile the saved choice and the market subscription in one backend update.
+    /// A preview reads the existing feed. Only live panels own a subscription or saved selection.
     fn select(&mut self, coin: MiniCoin, cx: &mut Context<Self>) {
         let b = self.backend.read(cx);
         let chart = b.main_chart_target_ref(&self.group).map(|(core, _)| core);
         let pick = facts::pick_market(chart, &self.candidates(b, coin));
-        if coin != self.held.coin || pick.as_ref() != self.held.current() {
+        if self.block.is_preview() {
+            self.held.switch(pick);
+        } else if coin != self.held.coin || pick.as_ref() != self.held.current() {
             self.backend.update(cx, |b, bcx| {
                 let change = if self.block.writes_block(b) {
                     use moon_core::config::presets::sections::blocks::{BlockSettings, BtcBlock};
@@ -289,6 +319,9 @@ impl BtcMiniPanel {
     /// Open the shown market on the window's chart, selecting a foreign core first as the Detects
     /// cards do.
     fn open(&mut self, cx: &mut Context<Self>) {
+        if self.block.is_preview() {
+            return;
+        }
         let Some((core, market)) = self.held.current().cloned() else {
             return;
         };
@@ -312,6 +345,16 @@ impl Focusable for BtcMiniPanel {
 }
 
 impl Panel for BtcMiniPanel {
+    /// Keep a weak view for the scene without changing the dock's ownership.
+    fn on_added_to(
+        &mut self,
+        dock: gpui::WeakEntity<moon_ui::DockArea>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock, cx);
+    }
+
     fn panel_name(&self) -> &'static str {
         PANEL_NAME
     }
@@ -323,7 +366,15 @@ impl Panel for BtcMiniPanel {
     fn overflow_label(&self, _cx: &App) -> Option<SharedString> {
         Some(self.held.coin.symbol().into())
     }
+    /// A scene owns its pending line read only while displayed.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
+        if self.block.is_preview() && !active {
+            self.line_task = None;
+            self.gate.set_active(false);
+            self.gate.defer_if_inactive();
+            return;
+        }
         if self.gate.set_active(active) {
             self.repick(cx);
             cx.notify();
@@ -332,9 +383,9 @@ impl Panel for BtcMiniPanel {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    /// Keep a drag handle and the normal panel controls even in a single-panel slot.
-    fn show_dock_header(&self, _: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     fn detachable(&self, _cx: &App) -> bool {
         true

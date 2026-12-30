@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "%{names} giờ hiển thị mọi core"
+
 presets.skipped: "Đã bỏ qua %{names} vì phiên bản này không hỗ trợ"
 
 presets.name.style_moonbot: "Cổ điển"
@@ -13,6 +15,16 @@ presets.description.full_auto: "Theo dõi giao dịch tự động qua tổng qu
 presets.name.mine: "Của tôi"
 
 presets.title: "Cấu hình cửa sổ"
+presets.edit: "Chỉnh sửa"
+presets.new: "Cấu hình mới"
+presets.from_window: "Từ cửa sổ hiện tại"
+presets.blank: "Trống"
+presets.taken: "Tên đã được dùng"
+presets.suggested: "Đã điền tên còn trống."
+presets.unfinished: "Chưa chỉnh sửa xong “%{name}”"
+presets.resume: "Tiếp tục chỉnh sửa"
+presets.cancelled: "Đã hủy thay đổi"
+presets.restore: "Khôi phục"
 presets.builtins: "Có sẵn"
 presets.personal: "Của tôi"
 presets.migrated: "Cửa sổ của bạn từ phiên bản trước. Không thể xóa."

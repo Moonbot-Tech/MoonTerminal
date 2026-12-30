@@ -195,7 +195,7 @@ fn profile(mode: PresetMode) -> (PresetTopology, BlocksSection) {
 }
 
 /// The workspace's three independent persistence authorities must agree on reload.
-fn save(t: &mut Terminal) {
+pub(in crate::shell) fn save(t: &mut Terminal) {
     t.with_shell(|s, _, cx| {
         let b = s.backend.read(cx);
         let mut docks = b.dock_states.clone();
@@ -220,7 +220,7 @@ fn save(t: &mut Terminal) {
 }
 
 /// Open with the production startup decoders, independent state and fresh panel factories.
-fn restart(extent: [f32; 2]) -> Terminal {
+pub(in crate::shell) fn restart(extent: [f32; 2]) -> Terminal {
     let mut cx = Terminal::app();
     let backend = cx.update(|app| fixtures::backend_with_cores(3, app));
     backend.update(&mut cx, |b, _| {
@@ -282,6 +282,7 @@ fn check(t: &mut Terminal, mode: PresetMode, blocks: &BlocksSection) {
     });
     t.with_shell(|s, w, c| {
         let block = crate::panels::instance::BlockCx {
+            preview: None,
             group: GROUP.into(),
             name: ORDERS.into(),
         };

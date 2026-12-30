@@ -180,6 +180,7 @@ impl Render for DetachedChartHost {
         // height is scaled, so a raw constant drifts under a non-default UI or font scale and leaves
         // the popup overlapping the header.
         let header_h = design::fit_h_px(cx, 34.0, 13.0, 10.5);
+        let edit_frame = crate::shell::editor::gate::frame(self.backend.read(cx), window);
         let coin_popup = self.popup_shows(ChartPopup::Coin).then(|| {
             let results = self.coin_results(cx);
             // The same resolution the strip uses: a coin row opens on the core this window is
@@ -405,9 +406,19 @@ impl Render for DetachedChartHost {
             }))
             // Capture phase, like the key-down trace below it: a key-up consumed by a focused field never
             // bubbles, and a release the root never hears would leave the cancel hold armed.
-            .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _window, cx| {
-                crate::hotkeys::release_cancel_key(&this.backend, &ev.keystroke, cx);
+            .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, window, cx| {
+                crate::shell::editor::gate::release_key(&this.backend, &ev.keystroke.key, cx);
+                if !crate::shell::editor::gate::is_edited(
+                    this.backend.read(cx),
+                    window.window_handle(),
+                ) {
+                    crate::hotkeys::release_cancel_key(&this.backend, &ev.keystroke, cx);
+                }
             }))
+            .child(crate::shell::editor::gate::capture(
+                &self.backend,
+                &self.group,
+            ))
             .child(
                 h_flex()
                     .h(header_h)
@@ -434,20 +445,27 @@ impl Render for DetachedChartHost {
                         div().flex_1().min_w_0().h_full().child(
                             self.strip_room
                                 .lead(crate::problem_report::covers::covered_whole(
-                                    self.strip_room.title(
+                                    self.strip_room.title(crate::shell::editor::gate::mark(
                                         frame
                                             .title_cluster(title, cx)
+                                            .debug_selector(|| "edit-title".into())
                                             .size_full()
                                             .min_w_0()
                                             .items_center(),
-                                    ),
+                                        &edit_frame,
+                                    )),
                                 )),
                         ),
                     )
                     .child(folding)
                     .children(sections)
                     .when(design::show_custom_window_controls(), |this| {
-                        this.child(frame.visual_controls(cx))
+                        this.child(crate::shell::editor::gate::mark(
+                            frame
+                                .visual_controls(cx)
+                                .debug_selector(|| "window-controls".into()),
+                            &edit_frame,
+                        ))
                     }),
             )
             .child(
@@ -466,6 +484,12 @@ impl Render for DetachedChartHost {
             // The window-level modifier watch, installed when this is painted.
             .child(modifier_hook)
             .child(crate::panels::chart::watch_presses(&self.backend))
+            .child(crate::shell::editor::gate::finish_release(&self.backend))
+            .children(crate::shell::editor::gate::shield(
+                self.backend.read(cx),
+                window,
+                header_h,
+            ))
             .children(crate::problem_report::covers::host_stamp(
                 &self.backend,
                 crate::problem_report::covers::Host::Chart,

@@ -1144,7 +1144,7 @@ pub(super) fn mouse_down_side(
 pub(super) fn mouse_move(
     this: &mut ChartPanel,
     e: &MouseMoveEvent,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<ChartPanel>,
 ) {
     if !this.scene_visible {
@@ -1160,6 +1160,9 @@ pub(super) fn mouse_move(
     };
     crate::diag::bump(&crate::diag::CHART_MOUSE_MOVE);
     if within {
+        if this.resume_hover && !this.use_track.pointer_over {
+            hover(this, &true, window, cx);
+        }
         this.note_pointer_move(cx);
     }
     if e.pressed_button.is_none() {
@@ -1397,13 +1400,16 @@ pub(super) fn hover(
     cx: &mut Context<ChartPanel>,
 ) {
     // A hit from the old frame must not re-arm a chart a keyboard step just removed.
-    if !this.scene_visible {
+    if !this.scene_visible
+        || crate::shell::editor::gate::is_edited(this.backend.read(cx), window.window_handle())
+    {
         return;
     }
     if !*hovered {
         leave(this, false, cx);
         return;
     }
+    this.resume_hover = false;
     this.use_track.pointer_over = true;
     this.use_track.note_input(Instant::now());
     let weak = cx.entity().downgrade();

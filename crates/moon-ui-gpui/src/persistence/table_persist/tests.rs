@@ -240,6 +240,7 @@ fn independent_columns_in_each_table_context() {
                 assert_eq!(id, format!("{base}:dock"));
                 assert_eq!(first.table_id(base, true), format!("{base}:win"));
                 let copy = BlockCx {
+                    preview: None,
                     name: format!("{}~ab12", first.name),
                     group: first.group.clone(),
                 };

@@ -10,8 +10,19 @@ impl Focusable for AssetsView {
 }
 
 impl Panel for AssetsView {
+    /// Keep a weak view for the scene without changing the dock's ownership.
+    fn on_added_to(
+        &mut self,
+        dock: gpui::WeakEntity<moon_ui::DockArea>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock, cx);
+    }
+
     /// Coalesces hidden-tab work into one rebuild when the panel becomes visible.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "assets")
             .with_window(|| _window.window_handle().window_id().as_u64());
         if self.gate.set_active(active) {
@@ -31,8 +42,9 @@ impl Panel for AssetsView {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    fn show_dock_header(&self, _cx: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         crate::persistence::panel_meta::panel_title(self.panel_name())

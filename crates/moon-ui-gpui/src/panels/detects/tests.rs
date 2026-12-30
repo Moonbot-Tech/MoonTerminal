@@ -1252,6 +1252,7 @@ fn card_view_write_stays_in_its_entry() {
                     panel.update(cx, |panel, cx| {
                         panel.set_block(
                             super::BlockCx {
+                                preview: None,
                                 group: "A".into(),
                                 name: "Detects~ab12".into(),
                             },

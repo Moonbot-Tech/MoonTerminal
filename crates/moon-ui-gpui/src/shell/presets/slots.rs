@@ -10,6 +10,12 @@ use moon_core::config::presets::{
     Axis, PresetMode, PresetNode as Node, PresetState, PresetTopology, Sections, codec,
 };
 
+pub(in crate::shell) use moon_core::config::presets::slots::join_strip;
+use moon_core::config::presets::slots::{
+    Around, add_row, all_in, beside, merge_sizes, restore, roots,
+};
+pub(super) use moon_core::config::presets::slots::{fixed_px, names, normalize};
+
 use super::sections::manual_dock::{self, available};
 use super::topology::{Extent, settle};
 use super::{bridge, factory, fit::dividers, topology};
@@ -183,9 +189,10 @@ pub(super) fn keep(
             merge_sizes(
                 &mut reference.center,
                 &live.center,
-                &pixels.center,
+                Some(&pixels.center),
                 &missing,
                 areas[0],
+                dividers(2),
             );
             for (i, original, next, bases) in [
                 (1, &mut reference.left, &live.left, &pixels.left),
@@ -199,7 +206,7 @@ pub(super) fn keep(
                     if let Node::Panel { fixed_px, .. } = node {
                         *fixed_px = self::fixed_px(child);
                     }
-                    merge_sizes(node, child, px, &missing, areas[i]);
+                    merge_sizes(node, child, Some(px), &missing, areas[i], dividers(2));
                 }
             }
             reference.exchange_books = live.exchange_books.or(reference.exchange_books);
@@ -250,120 +257,6 @@ pub(super) fn keep(
     let marked = live.engine.is_some();
     roots(&mut live).for_each(|root| normalize(root, marked));
     live
-}
-
-/// Copy a release through temporarily collapsed parents. Only a previously
-/// fully sized split borrowed hidden space equally from all its visible slots.
-fn merge_sizes(original: &mut Node, live: &Node, pixels: &Node, missing: &[String], area: Extent) {
-    use moon_core::config::presets::allocate::{
-        minimum, native_lengths, required, reservation_share,
-    };
-    let Node::Split { axis, children, .. } = original else {
-        return;
-    };
-    let visible: Vec<_> = children
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (node, _))| (!all_in(node, missing)).then_some(i))
-        .collect();
-    if let [only] = visible.as_slice() {
-        merge_sizes(&mut children[*only].0, live, pixels, missing, area);
-        return;
-    }
-    let (
-        Node::Split { children: next, .. },
-        Node::Split {
-            children: bases, ..
-        },
-    ) = (live, pixels)
-    else {
-        return;
-    };
-    let d = usize::from(*axis == Axis::Vertical);
-    let gap = dividers(2);
-    let lengths = native_lengths(
-        &bases.iter().map(|(_, size)| *size).collect::<Vec<_>>(),
-        area[d],
-        gap,
-    );
-    let reserved = children
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !visible.contains(i))
-        .filter_map(|(_, (_, f))| *f)
-        .sum::<f32>();
-    // A chart below comfort can fill the last share on release. With a hidden
-    // sibling it must still take the remainder when that sibling returns.
-    let implicit = if d == 0
-        && visible.len() < children.len()
-        && next
-            .iter()
-            .all(|(node, f)| f.is_some() || fixed_px(node).is_some())
-    {
-        visible.iter().zip(next).find_map(|(&i, (node, f))| {
-            (children[i].1.is_none()
-                && f.is_some()
-                && required(node, gap)[d] > minimum(node, gap)[d])
-                .then_some(i)
-        })
-    } else {
-        None
-    };
-    let offset = if implicit.is_some() {
-        0.
-    } else {
-        reservation_share(next, *axis, reserved)
-    };
-    let mut increases = Vec::new();
-    for ((&i, (child, f)), ((px, _), length)) in
-        visible.iter().zip(next).zip(bases.iter().zip(lengths))
-    {
-        let (node, size) = &mut children[i];
-        let mut adjusted = if implicit == Some(i) { None } else { *f };
-        if offset > 0.
-            && let Some(value) = &mut adjusted
-            && *value > 0.
-        {
-            *value -= offset;
-            if size.is_some_and(|old| (old - *value).abs() <= 1e-6) {
-                adjusted = *size;
-            }
-        }
-        let increase = adjusted.unwrap_or_default() - size.unwrap_or_default();
-        if increase > 0. {
-            increases.push((i, increase));
-        }
-        *size = adjusted;
-        if let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = node {
-            *fixed_px = self::fixed_px(child);
-        }
-        let mut inner = area;
-        inner[d] = length;
-        merge_sizes(node, child, px, missing, inner);
-    }
-    let mut excess = children.iter().filter_map(|(_, size)| *size).sum::<f32>() - 1.;
-    if excess <= 1e-6 || area[d] <= 0. {
-        return;
-    }
-    for (i, (child, size)) in children.iter_mut().enumerate() {
-        if !visible.contains(&i)
-            && let Some(size) = size
-        {
-            let paid = excess.min((*size - minimum(child, gap)[d] / area[d]).max(0.));
-            *size -= paid;
-            excess -= paid;
-        }
-    }
-    for (i, increase) in increases {
-        if excess <= 1e-6 {
-            break;
-        }
-        if let Some(size) = &mut children[i].1 {
-            let cap = excess.min(increase);
-            *size -= cap;
-            excess -= cap;
-        }
-    }
 }
 
 /// Put `name` back into a snapshot that was taken while the panel stood in its own window, at the
@@ -429,228 +322,4 @@ fn same(mut base: PresetTopology, mut live: PresetTopology, extent: Extent) -> b
     codec("manual_dock").is_some_and(|section| {
         section.equivalent(&serde_json::json!(base), &serde_json::json!(live))
     })
-}
-
-/// The center and every occupied side.
-fn roots(tree: &mut PresetTopology) -> impl Iterator<Item = &mut Node> {
-    let sides = [&mut tree.left, &mut tree.right, &mut tree.bottom];
-    std::iter::once(&mut tree.center).chain(sides.into_iter().flatten().map(|(node, _)| node))
-}
-
-/// Every panel below this node.
-pub(super) fn names(node: &Node) -> Vec<String> {
-    match node {
-        Node::Empty => Vec::new(),
-        Node::Panel { name, .. } => vec![name.clone()],
-        Node::Tabs { panels, .. } => panels.clone(),
-        Node::Split { children, .. } => children.iter().flat_map(|(node, _)| names(node)).collect(),
-    }
-}
-
-/// Whether the node holds nothing but these panels.
-fn all_in(node: &Node, panels: &[String]) -> bool {
-    names(node).iter().all(|name| panels.contains(name))
-}
-
-/// Walk one root of the reference layout and give each missing part its slot in `live`. A part
-/// whose every panel is missing returns whole, with the splits inside it.
-fn restore(node: &Node, missing: &[String], live: &mut PresetTopology) {
-    match node {
-        Node::Tabs { panels, active } => {
-            for (index, name) in panels.iter().enumerate() {
-                if !missing.contains(name) {
-                    continue;
-                }
-                let left = panels[..index].iter().rev().map(|n| (n.as_str(), false));
-                let right = panels[index + 1..].iter().map(|n| (n.as_str(), true));
-                let neighbours: Vec<_> = left.chain(right).collect();
-                if !join_strip(live, &neighbours, name, active.as_ref() == Some(name)) {
-                    let tab = Node::Panel {
-                        name: name.clone(),
-                        fixed_px: None,
-                        bare: false,
-                    };
-                    add_row(live, tab, None);
-                }
-            }
-        }
-        Node::Split { axis, children, .. } => {
-            for (index, (child, size)) in children.iter().enumerate() {
-                if !all_in(child, missing) {
-                    restore(child, missing, live);
-                    continue;
-                }
-                let mut order: Vec<_> = (0..children.len()).filter(|i| *i != index).collect();
-                order.sort_by_key(|other| other.abs_diff(index));
-                let placed = order.into_iter().any(|other| {
-                    let (neighbour, size_beside) = &children[other];
-                    let around = Around {
-                        axis: *axis,
-                        before: index < other,
-                        size: *size_beside,
-                        fixed_px: fixed_px(neighbour),
-                    };
-                    beside(live, &names(neighbour), &around, (child.clone(), *size))
-                });
-                if !placed {
-                    add_row(live, child.clone(), *size);
-                }
-            }
-        }
-        Node::Panel { .. } | Node::Empty => {}
-    }
-}
-
-/// Add the tab `name` next to the first neighbour that is still in `tree`. Each neighbour says
-/// whether the tab stands before it.
-pub(in crate::shell) fn join_strip(
-    tree: &mut PresetTopology,
-    neighbours: &[(&str, bool)],
-    name: &str,
-    front: bool,
-) -> bool {
-    /// Find the neighbour below this node. A panel on its own becomes a strip of two.
-    fn join(node: &mut Node, (neighbour, before): (&str, bool), name: &str, front: bool) -> bool {
-        match node {
-            Node::Tabs { panels, active } => {
-                let Some(at) = panels.iter().position(|panel| panel == neighbour) else {
-                    return false;
-                };
-                panels.insert(at + usize::from(!before), name.to_owned());
-                if front {
-                    *active = Some(name.to_owned());
-                }
-                true
-            }
-            Node::Panel {
-                name: only,
-                fixed_px,
-                ..
-            } if only == neighbour => {
-                let fixed_px = *fixed_px;
-                let mut panels = vec![neighbour.to_owned()];
-                panels.insert(usize::from(!before), name.to_owned());
-                let active = Some(if front { name } else { neighbour }.to_owned());
-                let strip = Node::Tabs { panels, active };
-                // A strip has no size of its own, so a wrapper carries the slot's.
-                *node = match fixed_px {
-                    Some(_) => Node::Split {
-                        axis: Axis::Vertical,
-                        fixed_px,
-                        children: vec![(strip, None)],
-                    },
-                    None => strip,
-                };
-                true
-            }
-            Node::Split { children, .. } => children
-                .iter_mut()
-                .any(|(child, _)| join(child, (neighbour, before), name, front)),
-            Node::Panel { .. } | Node::Empty => false,
-        }
-    }
-    neighbours
-        .iter()
-        .any(|neighbour| roots(tree).any(|root| join(root, *neighbour, name, front)))
-}
-
-/// How a returning part stands to the slot next to it.
-struct Around {
-    axis: Axis,
-    /// The part comes first.
-    before: bool,
-    /// Size of the neighbour, used when the two make a split of their own again.
-    size: Option<f32>,
-    fixed_px: Option<f32>,
-}
-
-/// Insert `part` next to the smallest subtree holding every one of `panels` that `tree` still has.
-fn beside(
-    tree: &mut PresetTopology,
-    panels: &[String],
-    around: &Around,
-    part: (Node, Option<f32>),
-) -> bool {
-    /// Whether the node holds all of these panels.
-    fn holds(node: &Node, panels: &[&String]) -> bool {
-        let own = names(node);
-        panels.iter().all(|panel| own.contains(panel))
-    }
-    /// Descend to that subtree. A surviving split of the same direction takes the part in, and
-    /// any other slot is divided in two.
-    fn insert(node: &mut Node, panels: &[&String], around: &Around, part: (Node, Option<f32>)) {
-        if let Node::Split { axis, children, .. } = node
-            && let Some(at) = children.iter().position(|(child, _)| holds(child, panels))
-        {
-            let deeper = matches!(&children[at].0, Node::Split { children, .. }
-                if children.iter().any(|(child, _)| holds(child, panels)));
-            // The direction of a wrapper around a single strip means nothing.
-            if !deeper && (*axis == around.axis || children.len() == 1) {
-                *axis = around.axis;
-                children.insert(at + usize::from(!around.before), part);
-            } else {
-                insert(&mut children[at].0, panels, around, part);
-            }
-            return;
-        }
-        let mut neighbour = std::mem::take(node);
-        let mut outer = None;
-        if let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = &mut neighbour {
-            outer = std::mem::replace(fixed_px, around.fixed_px);
-        }
-        // A zero size is only the placeholder of a fixed one.
-        let size = around
-            .size
-            .filter(|size| *size > 0. || fixed_px(&neighbour).is_some());
-        let mut children = vec![(neighbour, size)];
-        children.insert(usize::from(!around.before), part);
-        *node = Node::Split {
-            axis: around.axis,
-            fixed_px: outer,
-            children,
-        };
-    }
-    for root in roots(tree) {
-        let own = names(root);
-        let present: Vec<_> = panels.iter().filter(|name| own.contains(name)).collect();
-        if !present.is_empty() {
-            insert(root, &present, around, part);
-            return true;
-        }
-    }
-    false
-}
-
-/// Nothing the part stood next to is left, so it gets a row below the center.
-fn add_row(tree: &mut PresetTopology, part: Node, size: Option<f32>) {
-    tree.center = match std::mem::take(&mut tree.center) {
-        Node::Empty => part,
-        center => Node::Split {
-            axis: Axis::Vertical,
-            fixed_px: None,
-            children: vec![(center, None), (part, size)],
-        },
-    };
-}
-
-/// The size a slot keeps in every window.
-pub(super) fn fixed_px(node: &Node) -> Option<f32> {
-    match node {
-        Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } => *fixed_px,
-        Node::Tabs { .. } | Node::Empty => None,
-    }
-}
-
-/// A returning slot can take a split past its whole extent, which the format rejects.
-pub(super) fn normalize(node: &mut Node, marked: bool) {
-    let Node::Split { children, .. } = node else {
-        return;
-    };
-    let total = children.iter().filter_map(|(_, size)| *size).sum::<f32>();
-    for (child, size) in children {
-        if total > 1. + if marked { 1e-6 } else { 0. } {
-            size.iter_mut().for_each(|size| *size /= total);
-        }
-        normalize(child, marked);
-    }
 }

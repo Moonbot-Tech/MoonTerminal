@@ -1,4 +1,4 @@
-//! Which market a trading key acts on: the chart under the pointer, else the one the window itself
+//! Which market a trading key acts on: the fixed book or chart under the pointer, else what the window
 //! stands for. A window that shows several charts stands for none of them, and the key says so.
 
 use gpui::{App, Entity};
@@ -79,6 +79,7 @@ pub(super) fn select_target(
 ///     window: What that window offers with the pointer on no chart.
 ///     authority: Whether the fallback belongs to the workspace or to a numbered stack.
 ///     press: The key press and its repeat state.
+///     recipient: Keyboard window, which may also own the painted book.
 ///     cx: Application context.
 ///
 /// Returns:
@@ -90,8 +91,22 @@ pub(crate) fn aimed_target(
     window: WindowTarget,
     authority: ExitScope,
     press: &super::HotkeyPress,
+    recipient: &gpui::Window,
     cx: &mut App,
 ) -> Option<WindowTarget> {
+    if let Some(result) =
+        crate::panels::ExchangeBooksPanel::fixed_market(backend, group, recipient, cx)
+    {
+        return match result {
+            Ok(market) => Some(WindowTarget::Market(market)),
+            Err(reason) => {
+                if !press.repeat {
+                    warn_in_active_window(cx, reason);
+                }
+                None
+            }
+        };
+    }
     let chart = hovered_chart(backend, cx);
     let hovered = chart
         .as_ref()

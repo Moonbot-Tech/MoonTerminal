@@ -95,10 +95,10 @@ impl ReportPanel {
             row_count == 0,
             empty_text,
             p,
-            &self.block,
+            (&self.backend, &self.block),
             None,
             MoonDataTable::new("report-table", row_count, move |ri, _window, _app| {
-                columns::report_data_row(
+                let row = columns::report_data_row(
                     ri,
                     &row_cols,
                     &data,
@@ -110,7 +110,10 @@ impl ReportPanel {
                     axis.as_ref(),
                     &display_zone,
                     &dates_to_fit,
-                )
+                );
+                #[cfg(test)]
+                let row = crate::panels::common::whole_rows::observe(ri, row);
+                row
             })
             .state(&table_state)
             .columns(cols)
@@ -157,9 +160,9 @@ impl ReportPanel {
         .into_any_element()
     }
 
-    /// Persist the copy's sort under its local table id without changing other Reports.
+    /// Only a live Report may remember a changed sort.
     pub(super) fn set_report_sort(&mut self, col: &str, sort_desc: bool, cx: &mut Context<Self>) {
-        if self.sort_key == col && self.sort_desc == sort_desc {
+        if self.block.is_preview() || (self.sort_key == col && self.sort_desc == sort_desc) {
             return;
         }
         self.sort_key = col.to_string();
@@ -199,11 +202,25 @@ impl Focusable for ReportPanel {
     }
 }
 impl Panel for ReportPanel {
+    /// A covered scene needs no writer wake. Read once from the latest scope on reveal.
+    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
+        if self.block.is_preview() {
+            self.preview_timer = None;
+            self.generation_refresh = Default::default();
+            if active {
+                self.sync_open_positions(cx);
+                self.request_requery(cx);
+            }
+        }
+    }
+
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    fn show_dock_header(&self, _cx: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     fn panel_name(&self) -> &'static str {
         "Report"
@@ -218,12 +235,14 @@ impl Panel for ReportPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group("Report", &self.group)
     }
+    /// Keep a weak view for the scene without changing the dock's ownership.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock_area, cx);
         self.dock = Some(dock_area);
     }
     fn toolbar_buttons(
@@ -261,7 +280,11 @@ impl Render for ReportPanel {
             .with_window(|| window.window_handle().window_id().as_u64());
         crate::diag::bump(&crate::diag::REPORT_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::REPORT_RENDER_US);
-        crate::hotkeys::restore_root_focus(&self.focus, window, cx);
+        if !self.block.is_preview()
+            && !crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle())
+        {
+            crate::hotkeys::restore_root_focus(&self.focus, window, cx);
+        }
         self.sync_display_zone_fields(window, cx);
         // Keep the restore refresh due until the host can show it. In-flight reads publish
         // before the follow-up so the restored window can draw the last completed snapshot.

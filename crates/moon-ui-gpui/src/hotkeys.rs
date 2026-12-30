@@ -20,7 +20,7 @@
 mod aim;
 pub(crate) mod cancel_hold;
 pub(crate) mod fig_target;
-mod layout;
+pub(crate) mod layout;
 pub mod meta;
 #[cfg(test)]
 mod tests;
@@ -536,6 +536,20 @@ pub fn resolve(ev: &KeyDownEvent, hk: &HotkeysConfig, typing: bool) -> Option<Ho
     action
 }
 
+/// Answer [`resolve`]'s question for a keystroke seen before the window root gets it.
+///
+/// Writes no trace line: the root resolves the same press again and reports it there.
+pub(crate) fn resolve_ahead(
+    stroke: &Keystroke,
+    hk: &HotkeysConfig,
+    typing: bool,
+) -> Option<HotkeyAction> {
+    if typing && belongs_to_the_field(stroke) {
+        return None;
+    }
+    resolve_binding(stroke, hk)
+}
+
 /// Resolve a modifiers-changed event to the action bound to Caps Lock or to a lone modifier.
 ///
 /// Neither key reaches an application as a key press: both platforms report them as a change of
@@ -897,6 +911,9 @@ pub fn cancel_hovered_order(
     window: &Window,
     cx: &mut App,
 ) -> bool {
+    if crate::shell::editor::gate::blocked(backend, window, cx) {
+        return true;
+    }
     let kind = backend.update(cx, |b, _| {
         let hold_key = press
             .key
@@ -928,16 +945,27 @@ pub fn fig_delete_or_cancel(
     window: &Window,
     cx: &mut App,
 ) -> bool {
+    if crate::shell::editor::gate::blocked(backend, window, cx) {
+        return true;
+    }
     use fig_target::FigDeleteTarget;
     let chart = hovered_chart(backend, cx);
     let hovered = chart
         .as_ref()
         .and_then(|chart| chart.read(cx).hovered_figure_key(cx));
-    let selected = backend.read(cx).fig_selected.clone();
-    let selected_in_reach = match (&chart, &selected) {
-        (Some(chart), Some((core, market, _))) => chart.read(cx).shows_market(*core, market),
-        _ => true,
-    };
+    let b = backend.read(cx);
+    let selected = b.fig_selected.clone();
+    let protected = crate::shell::editor::gate::selected_figure_edited(b);
+    if protected && hovered == selected {
+        return true;
+    }
+    // A different drawing or a real order under the cursor still takes priority.
+    // Spend a protected fallback even where the other chart would ignore it.
+    let selected_in_reach = protected
+        || match (&chart, &selected) {
+            (Some(chart), Some((core, market, _))) => chart.read(cx).shows_market(*core, market),
+            _ => true,
+        };
     fig_target::press_fig_delete(
         hovered,
         selected,
@@ -959,7 +987,7 @@ pub fn fig_delete_or_cancel(
             // so a held key that just deleted a figure never turns into an order sweep.
             FigDeleteTarget::Selected((core, market, id)) => backend.update(cx, |b, bcx| {
                 b.cancel_hold.clear();
-                if b.figures.borrow().is_local(core, &market, id) {
+                if !protected && b.figures.borrow().is_local(core, &market, id) {
                     b.remove_figure(core, &market, id);
                     bcx.notify();
                 }
@@ -1120,12 +1148,21 @@ pub fn pre_dispatch(
     action: HotkeyAction,
     is_held: bool,
     backend: &Entity<Backend>,
+    window: &Window,
     cx: &mut App,
 ) -> bool {
-    if is_held && action.suppress_on_repeat() {
+    if crate::shell::editor::gate::spends(action, backend, window, cx)
+        || (is_held && action.suppress_on_repeat())
+    {
         return true;
     }
     match action {
+        HotkeyAction::SplitOrder { .. }
+            if chart_hovered(backend, cx)
+                && crate::panels::ExchangeBooksPanel::over_fixed_book(backend, window, cx) =>
+        {
+            false
+        }
         HotkeyAction::SplitOrder { parts } => with_hovered_chart(backend, cx, |panel, pcx| {
             panel.split_hovered_order(parts, pcx)
         }),
@@ -1190,7 +1227,7 @@ pub fn dispatch_from_chart(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    if pre_dispatch(action, false, backend, cx) {
+    if pre_dispatch(action, false, backend, window, cx) {
         return true;
     }
     // Not `Root::read`: that one panics on a window whose root is something else, and a warning

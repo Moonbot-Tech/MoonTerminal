@@ -8,7 +8,7 @@ pub(super) mod slots;
 pub(super) mod topology;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::rc::{Rc, Weak};
 
@@ -18,9 +18,10 @@ use moon_core::config::presets::{
     CODECS, Preset, PresetId, PresetMode, PresetState, PresetTopology, Sections, codec,
 };
 
+pub(crate) use bridge::marked;
 pub(crate) use fit::DockFit;
-pub(super) use migration::migrate_group;
 pub(crate) use migration::{boot_state, seed_charts, seed_detached, seed_policies};
+pub(super) use migration::{migrate_group, stored_manual};
 pub(crate) use slots::remember_book;
 pub(crate) use topology::{auto_fingerprint, fingerprint};
 
@@ -36,20 +37,25 @@ impl gpui::EventEmitter<AutoDockCopied> for crate::Backend {}
 
 /// Guards expire with their owners, including on cancellation and window teardown.
 #[derive(Default)]
-pub(crate) struct OrderGuards(Vec<(Option<String>, Weak<()>)>);
+pub(crate) struct OrderGuards {
+    edits: Vec<(Option<String>, Weak<()>)>,
+    /// An acknowledged write can wait for an order edit, or lose its owner window.
+    pub(super) deferred: Option<super::editor::session::PendingInstall>,
+    pub(super) manual: std::collections::HashMap<String, super::editor::session::PendingInstall>,
+}
 
 impl OrderGuards {
     /// Keep a guard only for the lifetime of the actual drag or editor.
     pub(crate) fn hold(&mut self, group: Option<String>) -> Rc<()> {
-        self.0.retain(|(_, token)| token.strong_count() != 0);
+        self.edits.retain(|(_, token)| token.strong_count() != 0);
         let token = Rc::new(());
-        self.0.push((group, Rc::downgrade(&token)));
+        self.edits.push((group, Rc::downgrade(&token)));
         token
     }
 
     /// An editor without a group owns global authority.
     pub(crate) fn blocked(&self, group: &str) -> bool {
-        self.0.iter().any(|(owner, token)| {
+        self.edits.iter().any(|(owner, token)| {
             owner.as_deref().is_none_or(|name| name == group) && token.strong_count() != 0
         })
     }
@@ -208,7 +214,7 @@ impl PresetCx<'_, '_> {
     }
 
     /// Capture the departing mode before any layout changes.
-    fn capture(&mut self, mode: PresetMode, with_dock: bool) -> Sections {
+    pub(super) fn capture(&mut self, mode: PresetMode, with_dock: bool) -> Sections {
         self.mode = mode;
         GLUES
             .iter()
@@ -217,8 +223,22 @@ impl PresetCx<'_, '_> {
             .collect()
     }
 
+    /// An AUTO sibling contributes its own local controls but never a second shared dock.
+    pub(super) fn capture_auto_group(&mut self, group: &str) -> Sections {
+        let owner = std::mem::replace(&mut self.group, group.to_owned());
+        let local = self.capture(PresetMode::Auto, false);
+        self.group = owner;
+        local
+    }
+
     /// Apply known sections in registry order and aggregate unavailable names.
-    fn apply(&mut self, mode: PresetMode, id: &PresetId, sections: &Sections, with_dock: bool) {
+    pub(super) fn apply(
+        &mut self,
+        mode: PresetMode,
+        id: &PresetId,
+        sections: &Sections,
+        with_dock: bool,
+    ) {
         self.mode = mode;
         self.inherit_lite =
             sections::lite::inherits(&self.shell.backend.read(self.app).presets, &self.group, id);
@@ -258,19 +278,48 @@ impl PresetCx<'_, '_> {
         } else {
             Vec::new()
         };
+        let pending = if pending_auto {
+            self.shell
+                .backend
+                .update(self.app, |b, _| b.preset_guards.deferred.take())
+        } else if mode == PresetMode::Manual && with_dock {
+            self.shell
+                .backend
+                .update(self.app, |b, _| b.preset_guards.manual.remove(&self.group))
+        } else {
+            None
+        };
+        if let Some(mut peers) = pending
+            && peers.id == id
+        {
+            // The first window to reconcile may itself be one of the original peers.
+            let mut active = others.clone();
+            active.push(self.group.clone());
+            peers.refresh_peer_sections(state, &active, self, true);
+            let destination = state.resolved(&self.group, &id, |i| factory(mode, i));
+            peers.refresh_legacy_tabs(state, &active, &destination, self.shell, self.app);
+        }
         let sections = restored_sections(
             state,
             &self.group,
             mode,
             with_dock,
-            backend.auto_dock_automatic_persistence_allowed,
+            self.shell
+                .backend
+                .read(self.app)
+                .auto_dock_automatic_persistence_allowed,
         );
         self.apply(mode, &id, &sections, true);
         self.apply_auto_groups(state, &id, others);
     }
 
     /// Auto dock events carry geometry and tab focus only. Restore local controls separately.
-    fn apply_auto_groups(&mut self, state: &mut PresetState, id: &PresetId, others: Vec<String>) {
+    pub(super) fn apply_auto_groups(
+        &mut self,
+        state: &mut PresetState,
+        id: &PresetId,
+        others: Vec<String>,
+    ) {
         let mode = PresetMode::Auto;
         let group = self.group.clone();
         for other in others {
@@ -323,7 +372,7 @@ impl PresetCx<'_, '_> {
     }
 
     /// Publish the final Classic dump and selection together, ahead of queued dock events.
-    fn publish(&mut self, state: PresetState) {
+    pub(super) fn publish(&mut self, state: PresetState) {
         self.publish_with_filters(state, None);
     }
 
@@ -370,6 +419,14 @@ impl PresetCx<'_, '_> {
                 }
             }
             b.presets = state;
+            if !b.presets.pending_auto_apply {
+                b.preset_guards.deferred = None;
+            }
+            b.preset_guards.manual.retain(|group, pending| {
+                b.presets.groups.get(group).is_some_and(|entry| {
+                    entry.pending_manual_apply && entry.active_manual == pending.id
+                })
+            });
             crate::problem_report::work::remember_settings(b, app);
             if switched || reset_filter {
                 b.report_revision.update(app, |_, cx| cx.notify());
@@ -404,7 +461,7 @@ fn shared_fields(sections: &Sections) -> Sections {
 }
 
 /// Include closed Auto groups so they never reopen on the previous preset's local settings.
-fn other_auto_groups(
+pub(super) fn other_auto_groups(
     state: &PresetState,
     group: &str,
     mode: impl Fn(&str) -> WorkspaceMode,
@@ -477,6 +534,24 @@ impl Shell {
                 }))
     }
 
+    /// Validate at click time and again before committing, without acquiring any mutable state.
+    pub(super) fn preset_refusal(&self, mode: PresetMode, cx: &gpui::App) -> Option<PresetRefusal> {
+        let b = self.backend.read(cx);
+        if !b.presets_writable {
+            Some(PresetRefusal::ReadOnly)
+        } else if !b.presets.groups.contains_key(&self.group) {
+            Some(PresetRefusal::MissingGroup)
+        } else if PresetMode::from(self.applied_workspace_mode) != mode
+            || b.workspace_mode(&self.group) != self.applied_workspace_mode
+        {
+            Some(PresetRefusal::ModeChanged)
+        } else if self.preset_blocked(mode, cx) {
+            Some(PresetRefusal::OrderEdit)
+        } else {
+            None
+        }
+    }
+
     /// Prepare a guarded gesture, including every live Auto group sharing the changed layout.
     fn preset_context<'a, 'app>(
         &'a mut self,
@@ -484,20 +559,8 @@ impl Shell {
         window: &'a mut Window,
         cx: &'a mut Context<'app, Self>,
     ) -> Result<PresetCx<'a, 'app>, PresetRefusal> {
-        let b = self.backend.read(cx);
-        if !b.presets_writable {
-            return Err(PresetRefusal::ReadOnly);
-        }
-        if !b.presets.groups.contains_key(&self.group) {
-            return Err(PresetRefusal::MissingGroup);
-        }
-        if PresetMode::from(self.applied_workspace_mode) != mode
-            || b.workspace_mode(&self.group) != self.applied_workspace_mode
-        {
-            return Err(PresetRefusal::ModeChanged);
-        }
-        if self.preset_blocked(mode, cx) {
-            return Err(PresetRefusal::OrderEdit);
+        if let Some(reason) = self.preset_refusal(mode, cx) {
+            return Err(reason);
         }
         Ok(self.lease(mode, window, cx))
     }
@@ -520,6 +583,16 @@ impl Shell {
                 );
             });
         }
+        self.unmeasured_lease(mode, window, cx)
+    }
+
+    /// Opening a draft must not migrate or dirty a personal baseline, even before first layout.
+    pub(super) fn unmeasured_lease<'a, 'app>(
+        &'a mut self,
+        mode: PresetMode,
+        window: &'a mut Window,
+        cx: &'a mut Context<'app, Self>,
+    ) -> PresetCx<'a, 'app> {
         PresetCx {
             mode,
             group: self.group.clone(),
@@ -532,6 +605,19 @@ impl Shell {
             keep_tabs: false,
             skipped: Vec::new(),
         }
+    }
+
+    /// The editor needs the actual released lengths in addition to the portable wishes.
+    pub(super) fn preset_pixels(&self, cx: &gpui::App) -> (PresetTopology, f32) {
+        (
+            topology::raw_pixels(&self.dock.read(cx).dump(cx)),
+            fit::dividers(2),
+        )
+    }
+
+    /// Complete a legacy slot only inside the draft. Ordinary captures keep their original shape.
+    pub(super) fn draft_slot(&self, tree: &mut PresetTopology, name: &str, cx: &gpui::App) {
+        slots::from_layout(tree, &self.group, name, &self.backend.read(cx).layout);
     }
 
     /// Whether this window's MANUAL layout belongs to a preset that may be written.
@@ -587,7 +673,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), PresetRefusal> {
-        let mut ctx = self.preset_context(mode, window, cx)?;
+        if let Some(reason) = self.preset_refusal(mode, cx) {
+            // The new file is durable, but a refused adoption must leave the live selection
+            // in the journal too. The acknowledgement queues this correction immediately.
+            self.backend.update(cx, |b, c| {
+                b.presets_dirty = true;
+                c.notify();
+            });
+            return Err(reason);
+        }
+        let mut ctx = self.lease(mode, window, cx);
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
         let group = ctx.group.clone();
         let leaving = state.active(&group, mode);
@@ -597,12 +692,10 @@ impl Shell {
                 if state.pending_first_apply.contains(&other) {
                     continue;
                 }
-                ctx.group = other;
-                let local = ctx.capture(mode, false);
-                state.remember(&ctx.group, &leaving, local.clone());
-                state.remember(&ctx.group, id, local);
+                let local = ctx.capture_auto_group(&other);
+                state.remember(&other, &leaving, local.clone());
+                state.remember(&other, id, local);
             }
-            ctx.group.clone_from(&group);
         }
         state.switch_plan(&group, mode, id, ctx.capture(mode, true), |_| {
             Sections::new()
@@ -662,12 +755,10 @@ impl Shell {
             Vec::new()
         };
         for other in &others {
-            ctx.group.clone_from(other);
             if !state.pending_first_apply.contains(other) {
-                state.remember(other, &leaving, ctx.capture(mode, false));
+                state.remember(other, &leaving, ctx.capture_auto_group(other));
             }
         }
-        ctx.group.clone_from(&group);
         let plan = state.switch_plan(&group, mode, id, ctx.capture(mode, true), |id| {
             factory(mode, id)
         });

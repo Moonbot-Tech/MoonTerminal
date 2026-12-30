@@ -91,6 +91,26 @@ pub(super) fn vocabulary(b: &Backend) -> Vocabulary {
             out.own_presets.push(name.clone());
         }
     }
+    // A provisional preset can survive a restart without ever entering the catalogue.
+    for item in b.presets.drafts.iter() {
+        if let PresetName::Text(original) = &item.preset().name {
+            if !item.name.is_empty() {
+                out.own_presets.push(item.name.clone());
+            }
+            if original != &item.name && !original.is_empty() {
+                out.own_presets.push(original.clone());
+            }
+        }
+        out.panel_labels.extend(
+            item.record
+                .draft
+                .view()
+                .blocks
+                .entries
+                .values()
+                .filter_map(|entry| entry.label.clone()),
+        );
+    }
     out.workspaces.extend(b.layout.groups.keys().cloned());
     out.workspaces.extend(b.presets.groups.keys().cloned());
     // Both inherited and local labels can occur in the same window and in quoted text.

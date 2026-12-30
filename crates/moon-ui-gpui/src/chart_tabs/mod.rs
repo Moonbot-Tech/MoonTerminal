@@ -10,6 +10,7 @@
 pub(crate) mod active;
 mod add_stack;
 pub(crate) mod blocks;
+pub(crate) mod handover;
 pub(crate) mod hosts;
 // `pub(crate)` because Backend queues a detached window's ⧉ press as `ApplyAllRequest`.
 pub(crate) mod apply_all;
@@ -27,6 +28,7 @@ mod common;
 mod custom;
 mod detached_host;
 mod displaced;
+mod preview;
 pub(crate) use detached_host::DetachedChartHost;
 mod fig_tools;
 mod ingest;
@@ -45,7 +47,7 @@ mod strip;
 mod strip_fit;
 pub(crate) use strip::{ScaleStep, TabStep};
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod windows;
 
 use std::collections::HashMap;
@@ -282,10 +284,12 @@ enum Tab {
 
 /// Base number for custom tabs, kept above AddToChart detect numbers so their
 /// `(number, bucket)` identities cannot collide.
-const CUSTOM_NUM_BASE: u32 = 100_000;
+pub(crate) const CUSTOM_NUM_BASE: u32 = 100_000;
 
 /// One chart strip with preset bindings and any extra live charts opened by the user.
 pub struct ChartTabs {
+    /// Scene strips never participate in ownership, delivery, selection or persistence.
+    preview: bool,
     backend: Entity<Backend>,
     group: String,
     epoch: f64,
@@ -428,6 +432,158 @@ impl ChartTabs {
         Self::for_block(backend, block, focus_open, epoch, theme, window, cx)
     }
 
+    /// Only a live strip retries a pending Auto selection when its market becomes available.
+    fn observe_auto_selection(backend: &Entity<Backend>, cx: &mut Context<Self>) {
+        let workspace_revision = backend.read(cx).workspace_revision();
+        cx.observe(&workspace_revision, |this, _revision, cx| {
+            this.sync_auto_workspace_chart(cx);
+        })
+        .detach();
+        let market_catalog_revision = backend.read(cx).market_catalog_revision();
+        cx.observe(&market_catalog_revision, |this, _revision, cx| {
+            // A failed rail retarget must wake when its target catalog becomes resolvable even if
+            // no unrelated Backend or workspace state changes.
+            this.auto_workspace_chart_state.catalog_changed();
+            this.sync_auto_workspace_chart(cx);
+        })
+        .detach();
+    }
+
+    /// Preserve the live event order. A scene reader never receives commands or publishes
+    /// authoritative targets, even when it shares its host name with the visible strip.
+    fn observe_live(
+        backend: &Entity<Backend>,
+        main: Entity<MainChartStack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Lite: the strip's right cluster follows the group's Lite choice and flashes a
+        // control «Show» points at in this window. Repaints only when what the strip draws
+        // changed, never on a header-only tick in the popup.
+        cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
+            let (backend, window) = (this.backend.clone(), this.window_handle);
+            crate::chrome::lite::LiteHost::on_bus(
+                this,
+                cx,
+                &backend,
+                |this| &this.group,
+                window,
+                &crate::chrome::lite::LiteControl::CHART_STRIP,
+                |this| &mut this.lite,
+            );
+        })
+        .detach();
+        cx.observe(&main, |this, main, cx| {
+            // Captions edited from a chart's own right-click menu, arriving from the panel through
+            // the stack. Persisted HERE because this is the half that knows which tab spec they
+            // belong to — see `panels::chart::volume_menu`.
+            //
+            // Only while MAIN is the tab on screen: `apply_labels` writes to whichever tab is
+            // active, so an edit relayed while an AddToChart tab is shown would be written into
+            // that tab's spec. It cannot be relayed later either — the edit belongs to the chart it
+            // was made on — so it is taken and dropped rather than held.
+            if let Some(cfg) = main.update(cx, |stack, _| stack.take_pending_labels())
+                && matches!(this.active, Tab::Main)
+            {
+                this.apply_labels(cfg, cx);
+            }
+            // Main owns focus changes, while ChartTabs owns the visible anchor-aware group target.
+            this.sync_main_chart_target(cx);
+            // A selected Auto core may have arrived before Main had an active slot. Include the
+            // new target identity in the retry key so that opening Main resumes the pending move.
+            this.sync_auto_workspace_chart(cx);
+            #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
+            this.sync_debug_main_chart(cx);
+        })
+        .detach();
+        cx.subscribe(backend, |this, _, step: &ScaleStep, cx| {
+            if step.window == this.window_handle
+                && step.host == this.host
+                && (this.host_visible || !this.multiple_hosts(cx))
+                && this.docked(cx)
+            {
+                let scale = crate::controls::step_scale(this.active_scale_value(cx), step.up);
+                this.pick_active_scale(scale, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(backend, window, |this, _, step: &TabStep, window, cx| {
+            this.step_tab(step, window, cx);
+        })
+        .detach();
+        cx.subscribe(
+            backend,
+            |this, _, rested: &crate::panels::ChartRested, cx| {
+                this.on_chart_rested(rested, cx);
+            },
+        )
+        .detach();
+        cx.observe(backend, |this, backend, cx| {
+            if !this.docked(cx) {
+                this.parked = true;
+                // A parked strip still owns its charts and open windows. Consume the
+                // bounded switch log before a repin can move one to another strip.
+                this.sync_market_switch_closes(cx);
+                if !backend.read(cx).chart_repin_request.is_empty() {
+                    this.drain_chart_repin(cx);
+                }
+                return;
+            }
+            if std::mem::take(&mut this.parked) {
+                this.resume(backend.read(cx));
+                this.restore_custom_tabs(cx);
+                let display =
+                    crate::window::windowing::owner_display_id(Some(this.window_handle), cx);
+                this.restore_detached(display, cx);
+                let group = this.group.clone();
+                let state = backend.clone();
+                cx.defer(move |app| handover::handover(&state, &group, Vec::new(), app));
+            }
+            this.sync_block(cx);
+            if this.has_pending_add(cx) {
+                this.restore_pending_preset_tabs(cx);
+            }
+            this.drain_apply_all(cx);
+            // And the defaults a press in ANY window set, which this window's stacks must stop
+            // shadowing with overrides of their own.
+            this.drain_default_clears(cx);
+            // Shift+middle-click in this window applies its scale to every stack and persists it.
+            this.drain_x_sync(cx);
+            // Main or the selected core can change through ordinary Backend requests. An unchanged
+            // failed target stays parked here; only the catalog channel re-arms catalog lookup.
+            this.sync_auto_workspace_chart(cx);
+            // A core that changed market: a sequence compare, so it runs before the signature
+            // early return rather than widening the signature.
+            this.sync_market_switch_closes(cx);
+            // Before the signature early return below: the drawing state is not part of the
+            // signature, whose change re-runs everything that follows it.
+            fig_tools::follow_fig_state(this, |this| &mut this.fig_seen, cx);
+            let sig = chart_tabs_sig(backend.read(cx), &this.group, &this.host);
+            if sig == this.last_sig && !this.has_chart_command(backend.read(cx)) {
+                return;
+            }
+            this.last_sig = sig;
+            #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
+            this.drain_debug_fill_main_chart(cx);
+            this.handle_open_request(true, cx);
+            this.handle_open_compare_request(cx);
+            this.ingest(cx);
+            this.drain_chart_repin(cx);
+            this.sync_super_zoom(cx);
+            this.sync_switch_charts(cx);
+            this.sync_close_all_charts(cx);
+            this.sync_center_chart(cx);
+            this.sync_close_active_chart(cx);
+            this.sync_main_chart_target(cx);
+            this.sync_seen_for_active(cx);
+            this.sync_inactive_chart_visibility(cx);
+            this.last_sig = chart_tabs_sig(backend.read(cx), &this.group, &this.host);
+            cx.notify();
+        })
+        .detach();
+        Self::observe_auto_selection(backend, cx);
+    }
+
     /// Restore a named chart host independently of every other block in the same window.
     pub(crate) fn for_block(
         backend: Entity<Backend>,
@@ -438,18 +594,35 @@ impl ChartTabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let crate::panels::instance::BlockCx { group, name: host } = block;
+        let preview = block.is_preview();
+        let snapshot = preview.then(|| block.clone());
+        crate::shell::editor::gate::on_begin(
+            &block,
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, cx| {
+                // Ordinary dismissal applies the layout fields.
+                this.popup = Default::default();
+                this.apply_press.open = false;
+                this.main
+                    .update(cx, |stack, cx| stack.discard_empty_settings(cx));
+            },
+        );
+        let focus_open = focus_open.filter(|_| !preview);
         let main = cx.new(|cx| {
             MainChartStack::new(
                 backend.clone(),
-                group.clone(),
-                host.clone(),
+                &block,
                 focus_open,
                 epoch,
                 theme.clone(),
                 cx,
             )
         });
+        let crate::panels::instance::BlockCx {
+            group, name: host, ..
+        } = block;
         let initial_sig = chart_tabs_sig(backend.read(cx), &group, &host);
         let fig_seen = fig_tools::FigState::read(backend.read(cx));
         let initial_auto_workspace_core = auto_workspace_chart_core(backend.read(cx), &group);
@@ -466,7 +639,7 @@ impl ChartTabs {
         let initial_close_active_rev = backend.read(cx).close_active_chart_rev;
         #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
         {
-            if let Some(main_handle) = main.read(cx).debug_data_handle(cx) {
+            if !preview && let Some(main_handle) = main.read(cx).debug_data_handle(cx) {
                 backend.update(cx, |b, _| {
                     b.register_debug_main_chart(group.clone(), main_handle);
                 });
@@ -603,164 +776,35 @@ impl ChartTabs {
         if main_cursor_labels.is_some() {
             main.update(cx, |p, pcx| p.set_cursor_labels(main_cursor_labels, pcx));
         }
-        // Lite: the strip's right cluster follows the group's Lite choice and flashes a
-        // control «Show» points at in this window. Repaints only when what the strip draws
-        // changed, never on a header-only tick in the popup.
-        cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
-            let (backend, window) = (this.backend.clone(), this.window_handle);
-            crate::chrome::lite::LiteHost::on_bus(
-                this,
-                cx,
-                &backend,
-                |this| &this.group,
-                window,
-                &crate::chrome::lite::LiteControl::CHART_STRIP,
-                |this| &mut this.lite,
-            );
-        })
-        .detach();
-        cx.observe(&main, |this, main, cx| {
-            // Captions edited from a chart's own right-click menu, arriving from the panel through
-            // the stack. Persisted HERE because this is the half that knows which tab spec they
-            // belong to — see `panels::chart::volume_menu`.
-            //
-            // Only while MAIN is the tab on screen: `apply_labels` writes to whichever tab is
-            // active, so an edit relayed while an AddToChart tab is shown would be written into
-            // that tab's spec. It cannot be relayed later either — the edit belongs to the chart it
-            // was made on — so it is taken and dropped rather than held.
-            if let Some(cfg) = main.update(cx, |stack, _| stack.take_pending_labels())
-                && matches!(this.active, Tab::Main)
-            {
-                this.apply_labels(cfg, cx);
-            }
-            // Main owns focus changes, while ChartTabs owns the visible anchor-aware group target.
-            this.sync_main_chart_target(cx);
-            // A selected Auto core may have arrived before Main had an active slot. Include the
-            // new target identity in the retry key so that opening Main resumes the pending move.
-            this.sync_auto_workspace_chart(cx);
-            #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
-            this.sync_debug_main_chart(cx);
-        })
-        .detach();
-        cx.subscribe(&backend, |this, _, step: &ScaleStep, cx| {
-            if step.window == this.window_handle
-                && step.host == this.host
-                && (this.host_visible || !this.multiple_hosts(cx))
-                && this.docked(cx)
-            {
-                let scale = crate::controls::step_scale(this.active_scale_value(cx), step.up);
-                this.pick_active_scale(scale, cx);
-            }
-        })
-        .detach();
-        cx.subscribe_in(&backend, window, |this, _, step: &TabStep, window, cx| {
-            this.step_tab(step, window, cx);
-        })
-        .detach();
-        cx.subscribe(
-            &backend,
-            |this, _, rested: &crate::panels::ChartRested, cx| {
-                this.on_chart_rested(rested, cx);
-            },
-        )
-        .detach();
-        cx.observe(&backend, |this, backend, cx| {
-            // Drain apply-to-all requests from detached windows before the signature early return.
-            if !this.docked(cx) {
-                this.parked = true;
-                if !backend.read(cx).chart_repin_request.is_empty() {
-                    this.drain_chart_repin(cx);
-                }
-                return;
-            }
-            if std::mem::take(&mut this.parked) {
-                this.resume(backend.read(cx));
-                this.restore_custom_tabs(cx);
-                let display =
-                    crate::window::windowing::owner_display_id(Some(this.window_handle), cx);
-                this.restore_detached(display, cx);
-                let group = this.group.clone();
-                let state = backend.clone();
-                cx.defer(move |app| hosts::handover(&state, &group, Vec::new(), app));
-            }
-            this.sync_block(cx);
-            if this.has_pending_add(cx) {
-                this.restore_pending_preset_tabs(cx);
-            }
-            this.drain_apply_all(cx);
-            // And the defaults a press in ANY window set, which this window's stacks must stop
-            // shadowing with overrides of their own.
-            this.drain_default_clears(cx);
-            // Shift+middle-click in this window applies its scale to every stack and persists it.
-            this.drain_x_sync(cx);
-            // Main or the selected core can change through ordinary Backend requests. An unchanged
-            // failed target stays parked here; only the catalog channel re-arms catalog lookup.
-            this.sync_auto_workspace_chart(cx);
-            // A core that changed market: a sequence compare, so it runs before the signature
-            // early return rather than widening the signature.
-            this.sync_market_switch_closes(cx);
-            // Before the signature early return below: the drawing state is not part of the
-            // signature, whose change re-runs everything that follows it.
-            fig_tools::follow_fig_state(this, |this| &mut this.fig_seen, cx);
-            let sig = chart_tabs_sig(backend.read(cx), &this.group, &this.host);
-            if sig == this.last_sig && !this.has_chart_command(backend.read(cx)) {
-                return;
-            }
-            this.last_sig = sig;
-            #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
-            this.drain_debug_fill_main_chart(cx);
-            this.handle_open_request(true, cx);
-            this.handle_open_compare_request(cx);
-            this.ingest(cx);
-            this.drain_chart_repin(cx);
-            this.sync_super_zoom(cx);
-            this.sync_switch_charts(cx);
-            this.sync_close_all_charts(cx);
-            this.sync_center_chart(cx);
-            this.sync_close_active_chart(cx);
-            this.sync_main_chart_target(cx);
-            this.sync_seen_for_active(cx);
-            this.sync_inactive_chart_visibility(cx);
-            this.last_sig = chart_tabs_sig(backend.read(cx), &this.group, &this.host);
-            cx.notify();
-        })
-        .detach();
-        let workspace_revision = backend.read(cx).workspace_revision();
-        cx.observe(&workspace_revision, |this, _revision, cx| {
-            this.sync_auto_workspace_chart(cx);
-        })
-        .detach();
-        let market_catalog_revision = backend.read(cx).market_catalog_revision();
-        cx.observe(&market_catalog_revision, |this, _revision, cx| {
-            // A failed rail retarget must wake when its target catalog becomes resolvable even if
-            // no unrelated Backend or workspace state changes.
-            this.auto_workspace_chart_state.catalog_changed();
-            this.sync_auto_workspace_chart(cx);
-        })
-        .detach();
+        if !preview {
+            Self::observe_live(&backend, main.clone(), window, cx);
+        }
         let coin_search = common::CoinSearch::new(window, cx);
         let layout_fit_input = cx.new(|cx| MoonInputState::new(window, cx));
         let layout_scroll_input = cx.new(|cx| MoonInputState::new(window, cx));
         let layout_max_charts_input = cx.new(|cx| MoonInputState::new(window, cx));
         let layout_min_slot_input = cx.new(|cx| MoonInputState::new(window, cx));
-        for input in [
-            &layout_fit_input,
-            &layout_scroll_input,
-            &layout_max_charts_input,
-            &layout_min_slot_input,
-        ] {
-            common::subscribe_layout_commit(input, cx);
-        }
         let book_width_input = cx.new(|cx| MoonInputState::new(window, cx));
-        graphics_popup::subscribe_book_width(&book_width_input, window, cx);
-        // Commit the custom-tab name field from the layout popup on blur or Enter.
         let custom_name_input = cx.new(|cx| MoonInputState::new(window, cx));
-        common::subscribe_rename_commit(&custom_name_input, cx);
+        if !preview {
+            for input in [
+                &layout_fit_input,
+                &layout_scroll_input,
+                &layout_max_charts_input,
+                &layout_min_slot_input,
+            ] {
+                common::subscribe_layout_commit(input, cx);
+            }
+            graphics_popup::subscribe_book_width(&book_width_input, window, cx);
+            // Commit the custom-tab name field from the layout popup on blur or Enter.
+            common::subscribe_rename_commit(&custom_name_input, cx);
+        }
         // A strip that has just been built holds no overrides worth clearing; starting at the
         // current revision keeps it from replaying a press that happened before it existed. Read
         // BEFORE the handle moves into the struct.
         let initial_defaults_rev = backend.read(cx).chart_defaults_rev;
         let mut this = Self {
+            preview,
             backend,
             group,
             epoch,
@@ -814,6 +858,10 @@ impl ChartTabs {
             fig_seen,
             strip_room: strip_fit::StripRoom::default(),
         };
+        if let Some(block) = snapshot {
+            this.set_preview(block, cx);
+            return this;
+        }
         // Read from the window being built rather than looked up later: `group_windows` is filled
         // only after `open_window` returns, so the deferred restore below has no addressable group
         // window and would put every restored chart on the primary display.
@@ -1060,12 +1108,21 @@ impl ChartTabs {
         }
     }
 
-    /// Return the active panel to display: Main or an AddToChart/Custom stack.
-    fn active_element(&self) -> AnyElement {
+    /// An empty scene uses the ordinary empty chart cover without leasing the crowd feed.
+    fn active_element(&self, cx: &App) -> AnyElement {
         if !self.includes_tab(&self.active) {
             return div().size_full().into_any_element();
         }
         match &self.active {
+            Tab::Main if self.preview && self.main.read(cx).chart_panels().next().is_none() => {
+                crate::design::empty_cover(
+                    cx,
+                    moon_ui::MoonPalette::active(cx).chart_bg,
+                    empty_logo(&self.backend.read(cx).layout)
+                        .then_some(crate::design::EMPTY_STACK_LOGO_W),
+                )
+                .into_any_element()
+            }
             Tab::Main => self.main.clone().into_any_element(),
             Tab::Add(n, bucket) | Tab::Custom(n, bucket) => self
                 .add_stack(*n, bucket)
@@ -1085,13 +1142,26 @@ impl ChartTabs {
     ///     cx: Parent `ChartTabs` context used to retain the observer.
     ///
     /// Returns:
-    ///     Nothing; notifications recompute the target only while this stack is active.
+    ///     A last coin can expire on an inactive tab and free a waiting loan's address.
     pub(super) fn watch_regular_stack_target(
         &self,
         stack: &Entity<AddChartStack>,
         cx: &mut Context<Self>,
     ) {
-        let observer = cx.observe(stack, Self::sync_active_stack);
+        let observer = cx.observe(stack, |this, stack, c| {
+            if this
+                .backend
+                .read(c)
+                .preset_charts
+                .get(&this.group)
+                .is_some_and(|h| !h.loans.is_empty())
+                && this.add.iter().any(|(_, _, a)| *a == stack)
+                && stack.read(c).pane_count(c) == 0
+            {
+                this.reoffer_loans(c);
+            }
+            this.sync_active_stack(stack, c);
+        });
         stack.update(cx, |s, _| s.strip_observer = Some(observer));
     }
 
@@ -1181,7 +1251,8 @@ impl ChartTabs {
     ///     Nothing; `detached` is not visited.
     fn sync_inactive_chart_visibility(&self, cx: &mut Context<Self>) {
         let active = self.active.clone();
-        let host_visible = self.host_visible && self.docked(cx) && self.includes_tab(&active);
+        let host_visible =
+            self.host_visible && (self.preview || self.docked(cx)) && self.includes_tab(&active);
         self.main.update(cx, |panel, pcx| {
             panel.set_scene_visible(host_visible && matches!(active, Tab::Main), pcx);
         });
@@ -1261,13 +1332,11 @@ impl ChartTabs {
     /// the core no longer serves and shows nothing. Each group follows the backend's switch log by
     /// its own sequence, so every window acts on every switch exactly once.
     fn sync_market_switch_closes(&mut self, cx: &mut Context<Self>) {
-        let (cores, seq) = self
-            .backend
-            .read(cx)
-            .market_switches_after(self.last_market_switch_seq);
-        if seq == self.last_market_switch_seq {
+        let b = self.backend.read(cx);
+        if b.market_switch_seq() == self.last_market_switch_seq {
             return;
         }
+        let (cores, seq) = b.market_switches_after(self.last_market_switch_seq);
         self.last_market_switch_seq = seq;
         for core in cores {
             log::info!(
@@ -1290,9 +1359,8 @@ impl ChartTabs {
         }
     }
 
-    /// Close this group's Main stack on a larger global `close_all_charts_rev`.
-    /// The unaddressed revision reaches every `ChartTabs` simultaneously; AddToChart and named
-    /// custom tabs remain open.
+    /// Close every live Main when an unlocked window accepts the global shortcut.
+    /// An editor borrows that live Main. AddToChart and named custom tabs stay open.
     fn sync_close_all_charts(&mut self, cx: &mut Context<Self>) {
         let rev = self.backend.read(cx).close_all_charts_rev;
         if rev == self.last_close_all_charts_rev {
@@ -1437,6 +1505,16 @@ impl Focusable for ChartTabs {
     }
 }
 impl Panel for ChartTabs {
+    /// Keep a weak view for the scene without changing the dock's ownership.
+    fn on_added_to(
+        &mut self,
+        dock: gpui::WeakEntity<moon_ui::DockArea>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::panels::instance::live::attached(&self.host, &dock, cx);
+    }
+
     fn panel_name(&self) -> &'static str {
         "ChartTabs"
     }
@@ -1470,6 +1548,7 @@ impl Panel for ChartTabs {
     /// Returns:
     ///     Nothing.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
         let _stall =
             crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "chart-tabs")
                 .with_window(|| _window.window_handle().window_id().as_u64());
@@ -1478,14 +1557,16 @@ impl Panel for ChartTabs {
         }
         self.host_visible = active;
         self.sync_inactive_chart_visibility(cx);
-        self.sync_main_chart_target(cx);
+        if !self.preview {
+            self.sync_main_chart_target(cx);
+        }
     }
 }
 
-/// Build an AddToChart label for both the tab strip and detached-window title.
+/// Build one AddToChart label for the live strip, editor and detached-window title.
 /// The base is number-group; per-core buckets append the core, named links append the link, and
 /// shared buckets append nothing. An empty group falls back to the number alone.
-fn chart_pane_label(
+pub(crate) fn chart_pane_label(
     backend: &Entity<Backend>,
     group: &str,
     host: &str,

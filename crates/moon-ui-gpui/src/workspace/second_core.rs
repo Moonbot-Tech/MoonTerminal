@@ -147,10 +147,19 @@ impl Backend {
     }
 }
 
-/// Open the question in `group`'s window, if the group is still MANUAL and has a window.
-fn ask_in_group_window(backend: Entity<Backend>, group: String, app: &mut App) {
+/// Recheck the roster and mode after deferral, including time spent editing a MANUAL preset.
+pub(crate) fn ask_in_group_window(backend: Entity<Backend>, group: String, app: &mut App) {
+    use crate::shell::editor::gate;
     let b = backend.read(app);
-    if b.workspace_mode(&group) != WorkspaceMode::Classic {
+    if b.workspace_mode(&group) != WorkspaceMode::Classic
+        || !b.config.group_active(&group)
+        || b.config
+            .servers
+            .iter()
+            .filter(|s| s.active && s.group == group && !b.second_core_waiting.contains(&s.uid))
+            .nth(1)
+            .is_none()
+    {
         return;
     }
     let Some(window) = b.group_windows.get(&group).copied() else {
@@ -160,6 +169,10 @@ fn ask_in_group_window(backend: Entity<Backend>, group: String, app: &mut App) {
         );
         return;
     };
+    if gate::is_edited(b, window.into()) {
+        backend.update(app, |b, _| gate::defer_auto_offer(b, window.into(), group));
+        return;
+    }
     // Through the untyped handle: `WindowHandle<Root>::update` leases the Root view, and the
     // dialog is stored on that very Root, so opening it there panics ("already being updated").
     let _ = AnyWindowHandle::from(window)

@@ -221,6 +221,9 @@ body:has(#mode-classic:checked) [data-mode-lead="auto"]{display:none}
   background:var(--surface);white-space:nowrap
 }
 .pill.ghost{background:transparent}
+/* Keep the mode, preset and core names readable with numbered zones turned on. */
+#app-auto .hdr{overflow-x:auto;scrollbar-width:none}
+#app-auto .hdr .pill .zn{position:static;flex:none}
 .caret{opacity:.5;font-size:.85em}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none}
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}

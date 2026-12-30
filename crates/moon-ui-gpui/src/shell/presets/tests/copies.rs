@@ -26,7 +26,7 @@ use crate::{Backend, panels::ExchangeBooksPanel, test_support::fixtures};
 mod navigation;
 mod neighbours;
 mod preferences;
-mod profile;
+pub(in crate::shell) mod profile;
 
 const GROUP: &str = "UNIT_01";
 const A: &str = "XALPHAUSDT";
@@ -37,33 +37,38 @@ const BOOK: &str = "ExchangeBooks";
 const BOOK2: &str = "ExchangeBooks~copy";
 
 /// Feed the same two raw markets to three isolated synthetic sessions.
-fn seed(b: &mut Backend) {
+pub(in crate::shell) fn seed(b: &mut Backend) {
     *b.session.store_mut() = fixtures::core_store(3, 1, 0, 0, 0);
     b.config.charts_split_by_core = false;
     for core in 1..=3 {
-        b.session
-            .seed_venue(core, CoreVenue::from_id(ExchangeId::new(core as _)), "USDT");
-        for name in [A, B] {
-            b.session.market_source().seed_market(
-                core,
-                name,
-                1.,
-                OrderSizeRules {
-                    unit: MarketQuantityUnit::Coins,
-                    min_order_usd: Some(1.),
-                },
-                &OrderBook {
-                    bids: vec![Level {
-                        price: 99.,
-                        qty: 5.,
-                    }],
-                    asks: vec![Level {
-                        price: 101.,
-                        qty: 6.,
-                    }],
-                },
-            );
-        }
+        seed_markets(b, core);
+    }
+}
+
+/// A second test window needs the same prices on its own first core.
+pub(in crate::shell) fn seed_markets(b: &mut Backend, core: u64) {
+    b.session
+        .seed_venue(core, CoreVenue::from_id(ExchangeId::new(core as _)), "USDT");
+    for name in [A, B] {
+        b.session.market_source().seed_market(
+            core,
+            name,
+            1.,
+            OrderSizeRules {
+                unit: MarketQuantityUnit::Coins,
+                min_order_usd: Some(1.),
+            },
+            &OrderBook {
+                bids: vec![Level {
+                    price: 99.,
+                    qty: 5.,
+                }],
+                asks: vec![Level {
+                    price: 101.,
+                    qty: 6.,
+                }],
+            },
+        );
     }
 }
 
@@ -90,7 +95,7 @@ fn run(test: &str, check: fn(&mut Terminal)) {
 }
 
 /// Use real dock dividers and borders so a panel between charts has two candidate edges.
-fn row(names: &[&str]) -> PresetTopology {
+pub(in crate::shell) fn row(names: &[&str]) -> PresetTopology {
     let center = match names {
         [] => PresetNode::Empty,
         [name] => panel(name),
@@ -108,7 +113,7 @@ fn row(names: &[&str]) -> PresetTopology {
 }
 
 /// The chart's own book is off, so the venue remains eligible for an AUTO order.
-fn charts(mode: PresetMode) -> BlocksSection {
+pub(in crate::shell) fn charts(mode: PresetMode) -> BlocksSection {
     let mut blocks = BlocksSection::default();
     for (name, market, core, tf_min) in [(FIRST, A, 1, 5), (OTHER, B, 2, 15)] {
         let tab = ChartTab {
@@ -143,7 +148,7 @@ fn charts(mode: PresetMode) -> BlocksSection {
 }
 
 /// Install through the file-backed picker so every observer sees the production transition.
-fn choose(
+pub(in crate::shell) fn choose(
     t: &mut Terminal,
     mode: PresetMode,
     tree: &PresetTopology,
@@ -170,7 +175,7 @@ fn choose(
 }
 
 /// Find the actual painted books in screen order and sample the live market source.
-fn books(t: &mut Terminal) -> Vec<Entity<ExchangeBooksPanel>> {
+pub(in crate::shell) fn books(t: &mut Terminal) -> Vec<Entity<ExchangeBooksPanel>> {
     t.cx.update(|app| {
         let mut panels: Vec<_> = t
             .backend

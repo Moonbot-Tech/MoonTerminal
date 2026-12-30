@@ -80,10 +80,29 @@ impl ReportPanel {
         id: &str,
     ) -> Option<moon_core::config::ReportFilterPrefs> {
         use moon_core::config::presets::sections::blocks::BlockSettings;
+        let report = match self.block.entry(b).and_then(|e| e.settings.as_ref()) {
+            Some(BlockSettings::Report(report)) => Some(report),
+            _ => None,
+        };
+        Self::effective_filters(b, id, report)
+    }
+
+    /// A draft has its own entry but inherits the same dock toolbar as a live Report.
+    pub(crate) fn editor_preferences(
+        b: &Backend,
+        report: Option<&moon_core::config::presets::sections::blocks::ReportBlock>,
+    ) -> Option<moon_core::config::ReportFilterPrefs> {
+        Self::effective_filters(b, &filters_ctx_id(false), report)
+    }
+
+    /// Merge a local override field by field, including the inactive period bucket.
+    fn effective_filters(
+        b: &Backend,
+        id: &str,
+        report: Option<&moon_core::config::presets::sections::blocks::ReportBlock>,
+    ) -> Option<moon_core::config::ReportFilterPrefs> {
         let fallback = crate::persistence::table_persist::report_filters(b, id);
-        let Some(BlockSettings::Report(report)) =
-            self.block.entry(b).and_then(|e| e.settings.as_ref())
-        else {
+        let Some(report) = report else {
             return fallback.cloned();
         };
         let mut prefs = report.filters.clone().unwrap_or_default();

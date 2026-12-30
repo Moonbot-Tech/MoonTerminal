@@ -1,6 +1,47 @@
 //! Isolated, synthetic report paths. No test opens the user's database.
 use super::*;
 
+/// A provisional manual draft can be offered before the first workspace has been saved.
+pub(in crate::problem_report) fn pending_preset(
+    group: &str,
+    sections: moon_core::config::presets::Sections,
+) -> moon_core::config::presets::drafts::KeptDraft {
+    use moon_core::config::presets::{
+        PresetId, PresetMode,
+        drafts::{KeptDraft, definition_hash},
+        edit::{Draft, DraftRecord},
+        user,
+    };
+    let preset = user::snapshot("DRAFT_A", PresetMode::Manual, sections).expect("preset");
+    let record = DraftRecord {
+        definition_hash: definition_hash(&preset),
+        import_widened: false,
+        draft: Draft::open(preset, &[], 41, Default::default(), Default::default()).expect("draft"),
+    };
+    KeptDraft::new(
+        Some(group.into()),
+        Some(PresetId::builtin("scalping")),
+        "DRAFT_A".into(),
+        record,
+    )
+}
+
+/// Read the same retained vocabulary as a report that stays open across preset edits.
+pub(crate) fn watch_presets(
+    backend: &gpui::Entity<crate::Backend>,
+    cx: &mut App,
+) -> impl Fn() -> Vec<String> + use<> {
+    let (values, keys) = known::collect(backend.read(cx));
+    let reader = history::attach(backend, (std::sync::Arc::new(values), keys), cx);
+    move || {
+        reader
+            .current()
+            .expect("report history available")
+            .expect("new private vocabulary")
+            .own_presets
+    }
+}
+
 #[cfg(windows)]
 pub(in crate::problem_report) mod four;
 #[cfg(any(windows, target_os = "macos"))]

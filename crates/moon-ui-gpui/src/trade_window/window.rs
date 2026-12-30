@@ -182,7 +182,7 @@ fn native_title(record: &ChartTradeRecord, stamps: &(String, String)) -> String 
 /// Everything a trade view is built from, resolved from the replica
 /// (`open_record::resolve_trade_record`).
 pub(crate) struct TradeSeed {
-    pub(crate) report_source: Option<crate::panels::instance::BlockCx>,
+    pub(crate) report_source: Option<super::open_record::ReportSource>,
     pub(crate) report_details: Option<crate::controls::coin_menu::ReportDetails>,
     /// The trade being shown.
     pub(crate) record: ChartTradeRecord,

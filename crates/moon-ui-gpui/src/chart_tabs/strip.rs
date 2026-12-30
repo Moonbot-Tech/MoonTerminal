@@ -218,6 +218,18 @@ impl ChartTabs {
         self.sync_strip_selection(cx);
     }
 
+    /// Resolve the lender before dropping its stack, then publish the surviving selection.
+    pub(super) fn close_tab(&mut self, tab: &Tab, cx: &mut Context<Self>) {
+        if let Tab::Custom(n, bucket) = tab {
+            self.remove_custom_spec(*n, bucket, cx);
+        }
+        self.forget_tab(tab, cx);
+        drop_tab(&mut self.add, &mut self.custom, &mut self.active, tab);
+        self.reoffer_loans(cx);
+        self.select_available();
+        self.sync_strip_selection(cx);
+    }
+
     /// Keep the visible stack and the trading target together after selection or close.
     fn sync_strip_selection(&mut self, cx: &mut Context<Self>) {
         self.sync_seen_for_active(cx);
@@ -234,14 +246,22 @@ pub(super) fn shortcut_index(tabs: &[Option<Tab>]) -> usize {
 }
 
 impl Render for ChartTabs {
-    /// Renders the chart tabs and the grouped toolbar shared by the docked chart surface.
+    /// Let the editor own the tabs while the grouped toolbar keeps its actual width.
     ///
     /// Popup hosts remain outside the strip's clipping layer so search results and anchored
     /// settings are not cut off when the tab row overflows.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diag::bump(&crate::diag::CHART_TABS_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::CHART_TABS_RENDER_US);
-        crate::firetest::dense::install_main(&self.main, &self.backend, &self.group, window, cx);
+        if !self.preview {
+            crate::firetest::dense::install_main(
+                &self.main,
+                &self.backend,
+                &self.group,
+                window,
+                cx,
+            );
+        }
         // The private filming overlay drives the Main charts and needs to find them, per window:
         // a group window has chart tabs of its own.
         #[cfg(uidoc)]
@@ -343,16 +363,7 @@ impl Render for ChartTabs {
             .on_close(on_tab_close(tab_keys.clone(), {
                 let view = view.clone();
                 move |tab_id, app| {
-                    view.update(app, |this, cx| {
-                        // Resolve the lender before dropping the stack that holds its address.
-                        if let Tab::Custom(n, bucket) = &tab_id {
-                            this.remove_custom_spec(*n, bucket, cx);
-                        }
-                        this.forget_tab(&tab_id, cx);
-                        drop_tab(&mut this.add, &mut this.custom, &mut this.active, &tab_id);
-                        this.select_available();
-                        this.sync_strip_selection(cx);
-                    });
+                    view.update(app, |this, cx| this.close_tab(&tab_id, cx));
                 }
             }));
 
@@ -375,7 +386,9 @@ impl Render for ChartTabs {
         // so the lift is handed in as a palette. `render_with_theme`, never `render_with_palette`:
         // the latter substitutes default tokens and would silently drop the user's font delta and
         // UI scale, shrinking the labels and pulling the strip off `chart_tab_strip_h`.
-        let strip = design::chrome_tab_strip(strip, p_strip, window, cx);
+        // The editor replaces only the tab faces, inside the actual space beside the toolbar.
+        let strip = crate::shell::editor::chart_strip(&self.host, window, cx)
+            .unwrap_or_else(|| design::chrome_tab_strip(strip, p_strip, window, cx));
         // Timeframes and drawing tools: buttons where the row has room beside its tabs, folded
         // where it has not.
         let strip = self.strip_room.lead(strip);
@@ -784,7 +797,7 @@ impl Render for ChartTabs {
                     .w_full()
                     .min_h(px(0.0))
                     .relative()
-                    .child(self.active_element())
+                    .child(self.active_element(cx))
                     .children(fig_dismiss),
             )
             .children(coin_popup)

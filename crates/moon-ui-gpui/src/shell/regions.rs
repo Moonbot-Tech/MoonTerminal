@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
+use crate::chrome::terminal_chrome::HeaderPreset;
 use gpui::*;
 
 /// Frame-local content can contain arena elements. Only the enclosing element owns
@@ -236,7 +237,7 @@ pub(super) struct Header {
     clock: (i64, Option<String>),
     ticker: Option<Rate>,
     mode: moon_core::config::WorkspaceMode,
-    preset: (String, bool),
+    preset: HeaderPreset,
     quiet: bool,
     expert: bool,
     update: crate::update::UpdateState,
@@ -265,9 +266,36 @@ struct Account {
 }
 
 impl super::Shell {
+    /// The gate rebuilds its pointer marks on every paint. Replaying a recording
+    /// would skip the marks and could also keep controls from a previous draft.
+    /// This decision is local to the owning window and never requests a frame.
+    pub(super) fn can_replay_regions(&self, window: &Window, cx: &App) -> bool {
+        self.editing.is_none()
+            && !super::editor::gate::is_edited(self.backend.read(cx), window.window_handle())
+    }
+
+    /// Measure, draw and key the same label, including an unsaved rename or Undo.
+    pub(super) fn header_preset(&self, cx: &App) -> HeaderPreset {
+        let b = self.backend.read(cx);
+        let draft = self.editing.as_ref().map(|editor| editor.read(cx));
+        HeaderPreset {
+            name: draft.map_or_else(
+                || super::lite_popup::active_name(b, &self.group),
+                |e| e.name.clone(),
+            ),
+            highlight: b.presets.highlight_picker,
+            draft_private: draft.map(|e| super::editor::session::name_editable(e, b)),
+        }
+    }
+
     /// Compare the facts behind a closed header. Keep popovers and their focus
     /// transitions on the regular path, including the first frame after dismissal.
-    pub(super) fn header_inputs(&self, ticker: Option<&(u64, String)>, cx: &App) -> Option<Header> {
+    pub(super) fn header_inputs(
+        &self,
+        ticker: Option<&(u64, String)>,
+        preset: HeaderPreset,
+        cx: &App,
+    ) -> Option<Header> {
         if self.header_workspace_mode_open
             || self.header_core_selector_open
             || self.header_market_open
@@ -332,10 +360,7 @@ impl super::Shell {
                 quote: source.market_ticker(*id, market),
             }),
             mode,
-            preset: (
-                super::lite_popup::active_name(b, &self.group),
-                b.presets.highlight_picker,
-            ),
+            preset,
             quiet: b.quiet_sleeping(),
             expert: b.core_settings_expert(),
             update: self.updater.read(cx).state(),

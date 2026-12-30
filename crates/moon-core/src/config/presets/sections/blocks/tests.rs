@@ -21,6 +21,58 @@ fn chart() -> Value {
     ],"shown":"main"})
 }
 
+/// Different ids cannot give one block two Main stacks. Separate blocks and
+/// the original list of tab kinds remain valid.
+#[test]
+fn one_main_per_chart_block() {
+    let mut file = json!({"format":1,"id":"user.sample","name":{"text":"Sample"},"mode":"manual",
+        "sections":{"chart_tabs":["main","add","custom"]}});
+    let old = parse_local_preset(&file.to_string()).unwrap();
+    assert_eq!(old.sections["chart_tabs"], json!(["main", "add", "custom"]));
+    file["format"] = json!(2);
+    file["sections"] = json!({"blocks":{"entries":{
+        "ChartTabs":{"settings":chart()}, "ChartTabs~copy":{"settings":chart()}
+    }}});
+    assert!(parse_local_preset(&file.to_string()).is_ok());
+    file["sections"]["blocks"]["entries"]["ChartTabs~copy"]["settings"]["tabs"][1]["kind"] =
+        json!("main");
+    assert!(parse_local_preset(&file.to_string()).is_err());
+    assert!(parse_preset(&file.to_string()).is_err());
+    file["format"] = json!(1);
+    assert!(parse_local_preset(&file.to_string()).is_ok());
+}
+
+/// The picker exports a fresh snapshot even for built-ins and unsaved edits.
+/// A bad second Main must leave an existing destination byte-for-byte intact.
+#[test]
+fn export_checks_the_snapshot_before_replacing_a_file() {
+    use crate::config::presets::{PresetError, Sections, user};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.json");
+    let mut block = chart();
+    let snapshot = |settings: &Value| {
+        let entries = json!({"entries":{"ChartTabs":{"settings":settings}}});
+        user::snapshot(
+            "Sample",
+            PresetMode::Manual,
+            Sections::from([("blocks".into(), entries)]),
+        )
+        .unwrap()
+    };
+    user::export(&path, &snapshot(&block)).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        parse_preset(&saved)
+            .unwrap()
+            .sections
+            .contains_key("blocks")
+    );
+    block["tabs"][1]["kind"] = json!("main");
+    assert!(matches!(user::export(&path, &snapshot(&block)),
+        Err(PresetError::InvalidSection { key, .. }) if key == "blocks"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+}
+
 /// Reject wrong kinds, unknown names, excessive counts and ambiguous selections.
 #[test]
 fn rejects_bad_entries_before_application() {

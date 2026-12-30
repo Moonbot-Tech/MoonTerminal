@@ -150,6 +150,71 @@ pub(crate) fn boot_state(
     (state, true, true)
 }
 
+/// Rebuild the last Classic departure for a closed window or one now running AUTO.
+/// The panel settings live in the journal even when the last dock dump has no local changes.
+pub(in crate::shell) fn stored_manual(
+    b: &crate::Backend,
+    state: &PresetState,
+    group: &str,
+    target: &moon_core::config::presets::PresetId,
+) -> Option<(Sections, bool)> {
+    let entry = state.groups.get(group)?;
+    if entry.pending_manual_apply {
+        return None;
+    }
+    let mode = PresetMode::Manual;
+    let mut captured = Sections::new();
+    if !entry.live_manual.blocks.is_empty() || entry.live_manual.engine.is_some() {
+        captured.insert("blocks".into(), json!(&entry.live_manual.blocks));
+    }
+    let Some(dump) = b.dock_states.get(group).map(|d| &d.dock).filter(|d| {
+        !entry.skip_manual_capture && (d.version.is_some() || !d.center.panel_name.is_empty())
+    }) else {
+        if captured.is_empty() {
+            return None;
+        }
+        let edited = state.edited_after_capture(
+            group,
+            target,
+            |id| super::factory(mode, id),
+            captured.clone(),
+            |_, _| {},
+        );
+        return Some((captured, edited));
+    };
+    let pixels = topology::raw_pixels(dump);
+    let detached = super::detached_names(
+        group,
+        &pixels.panel_names(),
+        &b.detached,
+        b.detached_panel_windows.keys(),
+    );
+    let (_, basis) = topology::personal(pixels, window_size(&b.layout, group));
+    let extent = basis.map(|v| v as f32);
+    let value = super::PresetCx::capture_dock(
+        dump.clone(),
+        b.manual_fits.get(group),
+        extent,
+        state,
+        group,
+        mode,
+        &detached,
+    )?;
+    captured.insert("manual_dock".into(), value);
+    let edited = state.edited_after_capture(
+        group,
+        target,
+        |id| super::factory(mode, id),
+        captured.clone(),
+        |key, value| {
+            if key == "manual_dock" {
+                topology::effective(value, extent, &detached, false);
+            }
+        },
+    );
+    Some((captured, edited))
+}
+
 /// Keep the migration rectangle even if the user resizes before opening the picker.
 fn window_size(layout: &WindowLayout, group: &str) -> [u32; 2] {
     layout
@@ -378,7 +443,7 @@ pub(crate) fn seed_detached(
     changed
 }
 
-/// A group created after startup gets the same fresh selection as one discovered on boot.
+/// A late group must not retire another group's recovery bit before its live files are saved.
 pub(in crate::shell) fn migrate_group(b: &mut crate::Backend, group: &str) {
     let loaded = LoadResult::Loaded(Box::new(std::mem::take(&mut b.presets)));
     let (mut state, _, _) = boot_state(
@@ -392,9 +457,12 @@ pub(in crate::shell) fn migrate_group(b: &mut crate::Backend, group: &str) {
     );
     seed_charts(&mut state, &b.layout, &b.chart_specs);
     b.layout_dirty |= seed_policies(&state, &mut b.layout);
+    state.invalidate_rows();
     b.presets = state;
     // Serialize against older in-flight selections before making the migration durable.
-    if b.persist_allowed {
+    if b.persistence.borrow().committing() {
+        b.presets_dirty = true;
+    } else if b.persist_allowed {
         let pending = b.persistence.borrow().has_pending_presets();
         if pending {
             let ack = b.persistence.borrow_mut().finish_pending();
@@ -402,6 +470,9 @@ pub(in crate::shell) fn migrate_group(b: &mut crate::Backend, group: &str) {
                 crate::startup::apply_persistence_ack(b, ack);
             }
         }
-        b.presets_dirty = !b.presets.save();
+        // Only the serial writer may settle a failed commit left by another window.
+        b.presets_dirty = b.preset_switch_pending
+            || crate::persistence::preset_commit::unresolved()
+            || !b.presets.save();
     }
 }

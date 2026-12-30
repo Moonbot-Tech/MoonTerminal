@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "%{names} artık tüm çekirdekleri gösteriyor"
+
 presets.skipped: "Atlandı: %{names} — bu sürümde kullanılamıyor"
 
 presets.name.style_moonbot: "Klasik"
@@ -13,6 +15,16 @@ presets.description.full_auto: "Otomatik alım satımı tüm çekirdeklerin öze
 presets.name.mine: "Çalışma alanım"
 
 presets.title: "Pencere ön ayarı"
+presets.edit: "Düzenle"
+presets.new: "Yeni ön ayar"
+presets.from_window: "Geçerli pencereden"
+presets.blank: "Boş"
+presets.taken: "Ad kullanımda"
+presets.suggested: "Boşta olan bir ad önerildi."
+presets.unfinished: "“%{name}” düzenlemesi tamamlanmadı"
+presets.resume: "Düzenlemeye devam et"
+presets.cancelled: "Değişiklikler iptal edildi"
+presets.restore: "Geri getir"
 presets.builtins: "Hazır ayarlar"
 presets.personal: "Ayarlarım"
 presets.migrated: "Önceki sürümdeki pencereniz. Silinemez."

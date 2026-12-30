@@ -33,6 +33,7 @@ mod tests;
 mod view;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use crate::panels::line_list::{self, RowSelection};
 use crate::persistence::table_persist::TableBinding;
 use gpui::*;
@@ -257,7 +258,7 @@ impl LogPanel {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         // Reload only while visible and only when the effective live source's revision changes.
         cx.observe(&backend, |this, backend, cx| {
             let (source, file, _) = this.effective_selection(backend.read(cx));
@@ -283,7 +284,7 @@ impl LogPanel {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
             let (source, file, _) = this.effective_selection(this.backend.read(cx));
@@ -300,7 +301,7 @@ impl LogPanel {
                 this.refresh.request_reload();
             }
         })
-        .detach();
+        .until_release(cx);
         let display_zone =
             moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone());
         let display_time_revision = backend.read(cx).display_time_revision.clone();
@@ -312,7 +313,7 @@ impl LogPanel {
             this.after_view_change();
             cx.notify();
         })
-        .detach();
+        .until_release(cx);
         Self {
             block,
             backend,
@@ -1197,8 +1198,11 @@ impl LogPanel {
         self.selection.clear();
     }
 
-    /// Leave portable settings behind while preserving the instance name and header.
+    /// Only a live Log may release a saved source or choose another log file.
     fn use_local_source(&mut self, source: LogSource, file: LogFile, cx: &mut Context<Self>) {
+        if self.block.is_preview() {
+            return;
+        }
         let backend = self.backend.clone();
         if self.block.table(backend.read(cx)).is_some() {
             if backend.read(cx).presets_writable {
@@ -1311,11 +1315,13 @@ impl Panel for LogPanel {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    fn show_dock_header(&self, _cx: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     /// Enables live refresh only for the front dock tab and catches up when it becomes visible.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "log")
             .with_window(|| _window.window_handle().window_id().as_u64());
         self.set_refresh_active(active, cx);
@@ -1333,12 +1339,14 @@ impl Panel for LogPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group("Log", &self.group)
     }
+    /// Keep a weak view for the scene without changing the dock's ownership.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock_area, cx);
         self.dock = Some(dock_area);
     }
     fn toolbar_buttons(

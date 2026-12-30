@@ -129,8 +129,8 @@ impl MainChartStack {
             .layout_orientation
             .unwrap_or(StackOrientation::Vertical)
             .is_horizontal();
-        if !(scroll && !compress && !horizontal) {
-            // Mounted layouts get no range callback after leaving a virtual stack.
+        if !scroll || compress {
+            // Both scroll orientations publish the painted range during prepaint.
             self.sync_stack_visible_range(0..count, cx);
         }
         let entity = cx.entity();

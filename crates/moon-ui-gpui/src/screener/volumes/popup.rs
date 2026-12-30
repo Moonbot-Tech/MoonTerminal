@@ -156,8 +156,20 @@ impl VolumePopup {
         backend: Entity<Backend>,
         home: Home,
         untouched: f64,
-        cx: &App,
+        window: &Window,
+        cx: &mut Context<Self>,
     ) -> Self {
+        crate::shell::editor::gate::on_window_begin(
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, _| {
+                // show(false) saves a draft. Cancel the debounce and its source together.
+                this.open = false;
+                this.typed = None;
+                this.editors.clear();
+            },
+        );
         let b = backend.read(cx);
         Self {
             volumes: Volumes::saved(&b.layout, untouched),

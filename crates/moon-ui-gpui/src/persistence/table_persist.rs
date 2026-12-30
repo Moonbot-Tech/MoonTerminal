@@ -2,8 +2,9 @@
 //!
 //! After choosing a stable persistence ID, a table restores widths when it creates state:
 //! `state.column_widths = table_persist::saved(backend, &id);`
-//! It then calls `table_persist::persist(&backend, &id, &state, cx)` from the state observer or
-//! another change gate. Context-sensitive panels derive `id` with [`ctx_id`]; the base portion
+//! Dockable blocks install the state observer through `TableBinding::observe_writes` so
+//! a preview never persists widths or column order. Context-sensitive panels derive
+//! `id` with [`ctx_id`]. The base portion
 //! normally matches the ID passed to `MoonDataTable::new`, while the `:dock`/`:win` suffix keeps
 //! layouts separate.
 //!
@@ -23,6 +24,7 @@
 //! like one. Keeping every writer of that contract in one file is the point; a panel that reaches
 //! into `layout` directly is the drift this prevents.
 
+use crate::panels::instance::PanelSubscription as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{AnyElement, App, Entity, IntoElement, SharedString};
@@ -509,12 +511,25 @@ fn update_column_order(
 #[cfg(test)]
 mod tests;
 
+/// Only non-empty lists shadow a shared column preference.
+pub(crate) fn column_ownership(entry: Option<&BlockEntry>) -> (bool, bool) {
+    let table = match entry.and_then(|e| e.settings.as_ref()) {
+        Some(BlockSettings::Table(t)) => t,
+        Some(BlockSettings::Report(r)) => &r.table,
+        _ => return (false, false),
+    };
+    table.columns.as_ref().map_or((false, false), |c| {
+        (!c.order.is_empty(), !c.visible.is_empty())
+    })
+}
+
 impl BlockCx {
     /// Global wallets and scoped trade popups have no dock key, even in an unnamed group.
     pub(crate) fn standalone() -> Self {
         Self {
             name: String::new(),
             group: String::new(),
+            preview: None,
         }
     }
 
@@ -539,27 +554,32 @@ impl BlockCx {
         }
     }
 
-    /// Resolve on every read so a retained panel follows a preset switch.
-    pub(crate) fn entry<'a>(&self, b: &'a Backend) -> Option<&'a BlockEntry> {
+    /// Retained live panels follow a switch. Scene copies follow only their own snapshot.
+    pub(crate) fn entry<'a>(&'a self, b: &'a Backend) -> Option<&'a BlockEntry> {
         if self.name.is_empty() {
             return None;
         }
-        b.block(&self.group, &self.name)
+        self.settings_source(b)
             .filter(|entry| entry.settings.is_some())
     }
 
-    /// A named copy inherits legacy defaults only until the user edits it.
+    /// A preview owns all local edits so none can fall back to the legacy profile.
     pub(crate) fn writes_block(&self, b: &Backend) -> bool {
-        is_copy(&self.name) || self.entry(b).is_some()
+        self.is_preview() || is_copy(&self.name) || self.entry(b).is_some()
     }
 
     /// Report nests its common fields beside its own filters.
-    pub(crate) fn table<'a>(&self, b: &'a Backend) -> Option<&'a TableBlock> {
+    pub(crate) fn table<'a>(&'a self, b: &'a Backend) -> Option<&'a TableBlock> {
         match self.entry(b)?.settings.as_ref()? {
             BlockSettings::Table(t) => Some(t),
             BlockSettings::Report(r) => Some(&r.table),
             _ => None,
         }
+    }
+
+    /// Order and visibility are independent overrides, even on a copy with its own picker.
+    pub(crate) fn column_ownership(&self, b: &Backend) -> (bool, bool) {
+        column_ownership(self.entry(b))
     }
 
     /// Missing settings leave legacy toolbars visible.
@@ -680,6 +700,14 @@ impl TableBinding {
         self.shown.borrow().0.is_some()
     }
 
+    /// A table never changes between a live instance and a scene copy. Install width and
+    /// order persistence only for the lifetime of a live instance, including auxiliary tables.
+    pub(crate) fn observe_writes(block: &BlockCx, register: impl FnOnce() -> gpui::Subscription) {
+        if !block.is_preview() {
+            register().detach();
+        }
+    }
+
     /// A feed wake or our own publication must not reset text inputs or rerun a query.
     pub(crate) fn observe_table<P: 'static>(
         &self,
@@ -701,7 +729,7 @@ impl TableBinding {
                 reload(panel, block, cx);
             }
         })
-        .detach();
+        .until_release(cx);
     }
 
     /// Resolve the current context on delivery, since a retained tab can detach or gain settings.
@@ -715,16 +743,19 @@ impl TableBinding {
             backend,
             move |panel, backend, event: &DockVisibility, cx| {
                 let (block, id) = context(panel);
-                if block.entry(backend.read(cx)).is_none() && block.defaults_id(id) == event.0 {
+                if !block.is_preview()
+                    && !block.column_ownership(backend.read(cx)).1
+                    && block.defaults_id(id) == event.0
+                {
                     apply(panel, cx);
                     cx.notify();
                 }
             },
         )
-        .detach();
+        .until_release(cx);
     }
 
-    /// Record the resulting entry before GPUI delivers the queued backend notification.
+    /// Consume preview changes locally. A live edit snapshots before its backend notification.
     pub(crate) fn edit_settings(
         &self,
         backend: &Entity<Backend>,
@@ -732,6 +763,9 @@ impl TableBinding {
         cx: &mut App,
         edit: impl FnOnce(&mut BlockSettings),
     ) -> bool {
+        if self.is_preview() {
+            return true;
+        }
         if !self.writes_block(backend.read(cx)) {
             return false;
         }

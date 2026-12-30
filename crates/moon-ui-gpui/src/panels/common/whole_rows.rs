@@ -1,27 +1,21 @@
-//! Fit panel copies to whole rows and suppress footer facts crossing a clip edge.
+//! Fade partial rows in editor layouts and suppress footer facts crossing a clip edge.
 
 use gpui::*;
-use moon_core::config::presets::ids::is_copy;
 use moon_ui::{MoonDataTable, MoonPalette, MoonVirtualListScrollHandle};
 
-use crate::design;
+use crate::panels::instance::{BlockCx, PanelSubscription as _};
+use crate::{Backend, design, shell::editor::gate};
 
 mod scrollbar;
 pub(crate) use scrollbar::vertical as vertical_bar;
 
-/// Leave the unused fraction below the last complete row.
-fn fitted_height(height: f32, header: f32, row: f32) -> f32 {
-    header + ((height - header) / row).floor().max(1.0) * row
-}
-
-/// Only editor copies reserve a whole-row viewport. An ordinary table uses every pixel
-/// of its flex slot, including a partial row immediately above the footer.
+/// A detached panel keeps its owning group. Standalone tools have no block name.
 pub(crate) fn host(
     id: impl Into<SharedString>,
     empty: bool,
     message: impl IntoElement,
     palette: MoonPalette,
-    block: &crate::panels::instance::BlockCx,
+    (backend, block): (&Entity<Backend>, &BlockCx),
     scroll: Option<MoonVirtualListScrollHandle>,
     table: MoonDataTable,
 ) -> impl IntoElement {
@@ -30,7 +24,7 @@ pub(crate) fn host(
         empty,
         message: message.into_any_element(),
         palette,
-        copy: is_copy(&block.name),
+        owner: (!block.name.is_empty()).then(|| (backend.clone(), block.group.clone())),
         scroll,
         table,
     }
@@ -43,7 +37,7 @@ struct TableHost {
     empty: bool,
     message: AnyElement,
     palette: MoonPalette,
-    copy: bool,
+    owner: Option<(Entity<Backend>, String)>,
     scroll: Option<MoonVirtualListScrollHandle>,
     table: MoonDataTable,
 }
@@ -63,56 +57,89 @@ impl RenderOnce for TableHost {
                 .clone()
         });
         let table = self.table.track_scroll(&scroll);
-        let content = if self.copy {
-            Rows(table).into_any_element()
-        } else {
-            table.into_any_element()
-        };
-        super::data_table_host(self.id, self.empty, self.message, self.palette, cx, content)
-            .child(vertical_bar(scroll, self.palette))
+        #[cfg(test)]
+        if tests::viewport::bare() {
+            return super::data_table_host(
+                self.id,
+                self.empty,
+                self.message,
+                self.palette,
+                cx,
+                table,
+            );
+        }
+        let mut host =
+            super::data_table_host(self.id, self.empty, self.message, self.palette, cx, table);
+        if let Some((backend, group)) = self.owner {
+            let b = backend.read(cx);
+            let editing = gate::is_edited(b, window.window_handle());
+            let marked = b.editor_chart_layout(&group);
+            // A cached dock tab with unchanged data needs a wake on engine transitions.
+            // Only use the previous mark for invalidation. Render from the live mark above.
+            window.use_keyed_state("table-engine", cx, |_, cx| {
+                cx.observe(&backend, move |previous, backend, cx| {
+                    let next = backend.read(cx).editor_chart_layout(&group);
+                    if std::mem::replace(previous, next) != next {
+                        cx.notify();
+                    }
+                })
+                .until_release(cx);
+                marked
+            });
+            if (editing || marked) && !self.empty {
+                host = host.child(fade(scroll.clone(), self.palette));
+            }
+        }
+        host.child(vertical_bar(scroll, self.palette))
     }
 }
 
-/// The additional measuring layer belongs to copies only.
-#[derive(IntoElement)]
-struct Rows(MoonDataTable);
+/// Paint after the rows and before the vertical thumb. A canvas registers no hitbox.
+fn fade(scroll: MoonVirtualListScrollHandle, palette: MoonPalette) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |slot, (), window, cx| {
+            if let Some(strip) = partial_row(&scroll, slot, design::table_row_h(cx)) {
+                // MoonVirtualList paints shell_high over the table body in every skin.
+                let surface = palette.shell_high;
+                let band =
+                    design::facet_band(design::moon_alpha(surface, 0.), design::moon(surface));
+                window.paint_quad(fill(strip, band));
+                #[cfg(test)]
+                tests::viewport::record_fade(strip);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
 
-impl RenderOnce for Rows {
-    /// Measure the flex slot independently of the table so rounding never feeds back into layout.
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let header = design::table_head_h(cx);
-        let row = design::table_row_h(cx);
-        let state = window.use_keyed_state("whole-rows", cx, |_, _| header + row);
-        let height = *state.read(cx);
-        div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        let next = fitted_height(f32::from(bounds.size.height), header, row);
-                        if next != height {
-                            state.update(cx, |state, cx| {
-                                *state = next;
-                                cx.notify();
-                            });
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .h(px(height))
-                    .flex_none()
-                    .debug_selector(|| "whole-table".into())
-                    .child(self.0),
-            )
+/// MoonUI's list already excludes the header and any horizontal track. Include the
+/// fractional offset of the first row when finding the top of the last one.
+fn partial_row(
+    scroll: &MoonVirtualListScrollHandle,
+    slot: Bounds<Pixels>,
+    row: f32,
+) -> Option<Bounds<Pixels>> {
+    // The list distinguishes an unscrollable viewport from one at its last row.
+    if scroll.is_scrolled_to_end() != Some(false) {
+        return None;
     }
+    let handle = &scroll.0.borrow().base_handle;
+    let offset = -handle.offset().y;
+    let rows = handle.bounds();
+    if rows.is_empty() {
+        return None;
+    }
+    let visible = f32::from(rows.size.height + offset).rem_euclid(row);
+    if visible == 0. || row - visible <= 2. {
+        return None;
+    }
+    let top = (rows.bottom() - px(visible)).max(rows.top());
+    Some(Bounds::from_corners(
+        point(slot.left(), top),
+        point(slot.right(), rows.bottom()),
+    ))
 }
 
 /// A fact has its natural width. Flex overflow drops the entire fact at the clip edge.
@@ -196,3 +223,6 @@ impl Element for Figure {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(in crate::panels) use tests::viewport::observe;

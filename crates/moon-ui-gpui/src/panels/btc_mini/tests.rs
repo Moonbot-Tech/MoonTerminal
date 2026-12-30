@@ -191,6 +191,102 @@ fn btc_mini_switch_releases_old_pair_and_restores_the_choice() {
     assert_eq!(layout.mini_coin("A"), MiniCoin::Btc);
 }
 
+/// A rail change must rebind both interests even when the price repaint gate is closed.
+#[test]
+fn rail_replaces_mini_market_in_both_panels() {
+    use crate::{panels::common::tests::with_panel, test_support::fixtures};
+    use moon_core::{
+        config::WorkspaceMode,
+        feed::{Level, OrderBook},
+        market::{MarketQuantityUnit, OrderSizeRules},
+    };
+    const GROUP: &str = "UNIT_01";
+    with_panel(
+        concat!(module_path!(), "::rail_replaces_mini_market_in_both_panels"),
+        |t| {
+            t.backend.update(&mut t.app, |b, c| {
+                *b.session.store_mut() = fixtures::core_store(3, 0, 0, 0, 0);
+                b.layout
+                    .mini_coin_by_group
+                    .insert(GROUP.into(), MiniCoin::Eth);
+                let source = b.session.market_source();
+                for (core, price) in [(1, 100.), (2, 200.)] {
+                    source.seed_market(
+                        core,
+                        "ETHUSDT",
+                        core as f64,
+                        OrderSizeRules {
+                            unit: MarketQuantityUnit::Coins,
+                            min_order_usd: Some(1.),
+                        },
+                        &OrderBook {
+                            bids: vec![Level { price, qty: 1. }],
+                            asks: vec![Level {
+                                price: price + 2.,
+                                qty: 1.,
+                            }],
+                        },
+                    );
+                    assert_eq!(
+                        source
+                            .catalog_lookup(core)
+                            .unwrap()
+                            .exact_pair("ETH", "USDT")
+                            .as_deref(),
+                        Some("ETHUSDT")
+                    );
+                }
+                b.initialize_main_chart_target(GROUP, Some((1, "XALPHAUSDT".into())));
+                assert!(b.set_workspace_mode(GROUP, WorkspaceMode::AutoTrading, c));
+                assert!(b.select_auto_workspace_core(GROUP, Some(2), c));
+            });
+            let panels =
+                ["BtcMini", "BtcMini~copy"].map(|name| t.detached::<super::BtcMiniPanel>(name));
+            for (mode, rail, expected) in [
+                (WorkspaceMode::AutoTrading, Some(2), Some(2)),
+                (WorkspaceMode::AutoTrading, Some(3), None),
+                (WorkspaceMode::AutoTrading, None, Some(1)),
+                (WorkspaceMode::AutoTrading, Some(2), Some(2)),
+                (WorkspaceMode::Classic, None, Some(1)),
+            ] {
+                t.backend.update(&mut t.app, |b, c| {
+                    b.set_workspace_mode(GROUP, mode, c);
+                    if mode == WorkspaceMode::AutoTrading {
+                        b.select_auto_workspace_core(GROUP, rail, c);
+                    }
+                    assert_eq!(b.main_chart_target_ref(GROUP), Some((1, "XALPHAUSDT")));
+                });
+                t.app.run_until_parked();
+                for panel in &panels {
+                    panel.read_with(&t.app, |p, c| {
+                        assert_eq!(
+                            p.held.current().cloned(),
+                            expected.map(|id| (id, "ETHUSDT".to_owned())),
+                            "{mode:?} {rail:?}"
+                        );
+                        if let Some((id, market)) = p.held.current() {
+                            assert_eq!(
+                                p.backend
+                                    .read(c)
+                                    .session
+                                    .market_source()
+                                    .price_tick(*id, market),
+                                Some(*id as f64)
+                            );
+                        }
+                    });
+                    assert_eq!(
+                        t.draw_panel(panel.clone())
+                            .debug_bounds("btc-mini-empty")
+                            .is_some(),
+                        expected.is_none()
+                    );
+                }
+            }
+        },
+    );
+}
+
 /// Exercise MoonUI's real dock controls with the same selector as the mini chart.
 struct HeaderProbe(MiniCoin, super::RenderGate);
 
@@ -598,6 +694,7 @@ fn mini_coin_override_leaves_group_layout_alone() {
                     panel.update(cx, |panel, cx| {
                         panel.set_block(
                             super::BlockCx {
+                                preview: None,
                                 group: "A".into(),
                                 name: "BtcMini~ab12".into(),
                             },

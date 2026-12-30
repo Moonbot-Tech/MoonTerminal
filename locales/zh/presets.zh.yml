@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "%{names} 现在显示全部内核"
+
 presets.skipped: "已跳过 %{names}，此版本不支持"
 
 presets.name.style_moonbot: "经典"
@@ -13,6 +15,16 @@ presets.description.full_auto: "查看所有内核的汇总、成交和订单，
 presets.name.mine: "我的"
 
 presets.title: "窗口预设"
+presets.edit: "编辑"
+presets.new: "新建预设"
+presets.from_window: "基于当前窗口"
+presets.blank: "空白"
+presets.taken: "名称已被占用"
+presets.suggested: "已填入可用名称。"
+presets.unfinished: "“%{name}”尚未编辑完毕"
+presets.resume: "继续编辑"
+presets.cancelled: "已取消更改"
+presets.restore: "恢复"
 presets.builtins: "内置预设"
 presets.personal: "我的预设"
 presets.migrated: "来自上一版本的窗口，无法删除。"

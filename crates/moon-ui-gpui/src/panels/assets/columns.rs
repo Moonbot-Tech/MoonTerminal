@@ -367,6 +367,14 @@ fn cmp_f64(a: f64, b: f64) -> std::cmp::Ordering {
 }
 
 impl AssetsView {
+    /// Expose every field including the action column, whose data header has no caption.
+    pub(crate) fn editor_columns() -> Vec<(&'static str, String, bool)> {
+        AssetCol::ALL
+            .into_iter()
+            .map(|col| (col.key(), col.title(), true))
+            .collect()
+    }
+
     /// Visible columns in canonical order, always at least one.
     pub(super) fn visible_cols(&self) -> Vec<AssetCol> {
         AssetCol::ALL

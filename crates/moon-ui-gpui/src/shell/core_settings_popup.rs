@@ -484,6 +484,7 @@ fn action_row(
                 .w_full()
                 .items_center()
                 .gap(design::ui_px(cx, 10.0))
+                .debug_selector(|| "core-command-row".into())
                 .child(restart_btn)
                 .child(emu_check)
                 .child(div().flex_1())

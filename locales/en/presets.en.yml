@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "Now showing all cores in %{names}"
+
 presets.skipped: "Skipped: %{names} — unavailable in this version"
 
 presets.name.style_moonbot: "Classic"
@@ -13,6 +15,16 @@ presets.description.full_auto: "Monitor automated trading with an overview of al
 presets.name.mine: "My workspace"
 
 presets.title: "Window preset"
+presets.edit: "Edit"
+presets.new: "New preset"
+presets.from_window: "From this window"
+presets.blank: "Empty"
+presets.taken: "Name taken"
+presets.suggested: "A free name has been suggested."
+presets.unfinished: "Unfinished edit of “%{name}”"
+presets.resume: "Resume editing"
+presets.cancelled: "Changes cancelled"
+presets.restore: "Bring back"
 presets.builtins: "Built-in"
 presets.personal: "Mine"
 presets.migrated: "Your window from the previous version. It can’t be deleted."

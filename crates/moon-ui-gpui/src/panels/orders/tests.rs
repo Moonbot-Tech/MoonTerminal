@@ -6,6 +6,35 @@ use std::time::Instant;
 
 use moon_core::feed::OrderRow;
 
+impl super::OrdersPanel {
+    /// Inspect the keys used by the row painter, independently of saved preferences.
+    pub(crate) fn painted_keys(&self) -> Vec<&str> {
+        self.view
+            .visible_columns()
+            .iter()
+            .map(|col| col.key())
+            .collect()
+    }
+
+    /// Simulate a live picker change before its dock dump.
+    pub(crate) fn pick_for_editor(&mut self) {
+        self.sel_cores = [2].into();
+        self.view.kind = super::OrderKind::Emu;
+    }
+
+    /// Count actual row builds, including work repeated before paint.
+    pub(crate) fn preview_cache_builds(&self) -> usize {
+        self.cache_builds
+    }
+
+    /// Read the rows published to the table, independently of the feed store.
+    pub(crate) fn has_order(&self, market: &str) -> bool {
+        self.cached_entries
+            .iter()
+            .any(|entry| entry.row.market == market)
+    }
+}
+
 use super::sort::orders_signatures_from;
 use super::{
     CoreId, ObserveAction, OrdCol, OrderEntry, OrdersCacheKey, OrdersInputs, OrdersViewState,
@@ -13,16 +42,16 @@ use super::{
     orders_observe_step, prepare_entries,
 };
 
-/// Rounding an ordinary dock down hides an almost complete fifth order above the footer.
+/// A copy must have the same fifth order as the first instance, down to the last pixel.
 #[test]
-fn fifth_order_reaches_the_footer_except_in_a_copy() {
+fn fifth_order_reaches_the_footer_in_every_copy() {
     use crate::panels::common::tests::with_panel;
     use gpui::px;
 
     with_panel(
         concat!(
             module_path!(),
-            "::fifth_order_reaches_the_footer_except_in_a_copy"
+            "::fifth_order_reaches_the_footer_in_every_copy"
         ),
         |t| {
             t.backend.update(&mut t.app, |b, _| {
@@ -54,7 +83,7 @@ fn fifth_order_reaches_the_footer_except_in_a_copy() {
                 let slot = view.debug_bounds("table-slot").expect("resized table");
                 assert_eq!(slot.size.height, px(height));
                 let visible = scroll.bounds().size.height - px(4. * row);
-                assert_eq!(visible, px(if name == "Orders" { row - 1. } else { 0. }));
+                assert_eq!(visible, px(row - 1.), "{name}");
             }
         },
     );
@@ -1143,6 +1172,7 @@ fn two_blocks_keep_disjoint_rows_and_footer_counts() {
                     let mut build = |name: &str, cx: &mut gpui::App| {
                         cx.new(|cx| {
                             let block = BlockCx {
+                                preview: None,
                                 group: group.clone(),
                                 name: name.into(),
                             };

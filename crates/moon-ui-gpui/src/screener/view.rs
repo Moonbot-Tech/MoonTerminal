@@ -322,7 +322,13 @@ impl ScreenerView {
         )
         .detach();
         let volumes = cx.new(|cx| {
-            VolumePopup::new(backend.clone(), Home::Coins, parse_vol(bar.dvol.trim()), cx)
+            VolumePopup::new(
+                backend.clone(),
+                Home::Coins,
+                parse_vol(bar.dvol.trim()),
+                window,
+                cx,
+            )
         });
         // The rows are here already: other floors are another selection of them.
         cx.subscribe(&volumes, |this: &mut Self, _, _: &VolumesChanged, cx| {
@@ -446,6 +452,14 @@ impl ScreenerView {
             .screener_rows_per_core
             .unwrap_or(false);
         let focus = cx.focus_handle();
+        crate::shell::editor::gate::on_window_begin(
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, cx| {
+                this.companion.cancel_resize(cx);
+            },
+        );
         let mut this = Self {
             companion: companion::Companion::new(&backend, focus.clone(), cx),
             backend,

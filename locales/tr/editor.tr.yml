@@ -1,0 +1,35 @@
+# In-window preset editor and block settings.
+_version: 1
+
+editor.close_tab: "Sekmeyi kapat"
+editor.last_column: "En az bir sütun görünür kalmalı"
+
+editor.available: "“%{name}” kullanılabilir."
+
+editor.set_taken: "%{name} · Kullanımda"
+
+editor.blocks: "Bloklar"
+editor.search: "Blok veya düğme bul"
+editor.not_found: "Sonuç bulunamadı"
+editor.charts: "Grafikler"
+editor.trading: "İşlemler"
+editor.tables: "Tablolar"
+editor.market: "Piyasa"
+editor.empty: "Buraya bir blok sürükleyin"
+editor.back: "Tüm bloklar"
+editor.duplicate: "Çoğalt"
+editor.remove: "Kaldır"
+editor.header: "Başlık"
+editor.filters: "Filtre satırı"
+editor.tab: "Sekme"
+editor.main: "Main"
+editor.add: "Add"
+editor.undo: "Geri al"
+editor.redo: "Yinele"
+editor.saving: "Kaydediliyor…"
+editor.retry: "Yeniden dene"
+editor.not_applied: "Ön ayar uygulanmadı"
+editor.taken: "Ad kullanımda · Kullanılabilir bir ad önerildi."
+editor.no_room: "Alan yetersiz · Gereken %{need}, mevcut %{have}"
+editor.minimum: "En küçük boyut"
+editor.limit: "Sınıra ulaşıldı"

@@ -687,6 +687,11 @@ pub fn presets_state_path() -> PathBuf {
     cfg_dir().join("presets.json")
 }
 
+/// Recover a definition and its journal together before opening the catalogue.
+pub fn preset_commit_path() -> PathBuf {
+    cfg_dir().join("preset-commit.pending.json")
+}
+
 /// Default directory for native preset export prompts, if the OS has a user home.
 pub fn preset_export_home() -> Option<PathBuf> {
     dirs::home_dir()

@@ -65,6 +65,17 @@ pub(super) fn order_keys() -> &'static [&'static str] {
     &COLUMN_KEYS
 }
 
+impl CoreStatusView {
+    /// Temporary width drops and uniform rows must not remove options from the editor.
+    pub(crate) fn editor_columns() -> Vec<(&'static str, String, bool)> {
+        COLUMN_KEYS
+            .into_iter()
+            .zip(columns(&COLUMN_KEYS))
+            .map(|(key, col)| (key, col.title.to_string(), true))
+            .collect()
+    }
+}
+
 /// Return the canonical Flat column keys that still belong in the table.
 ///
 /// A column the Columns menu keeps checked is drawn whether or not any core has a value for it:
@@ -633,7 +644,7 @@ pub(super) fn core_status_table(
     // is already being updated` in a non-unwinding frame: the process dies as the panel renders.
     // `view` itself stays: cloning a handle and calling `update` from a deferred closure is fine,
     // it is only the SYNCHRONOUS read that is illegal here.
-    let backend = backend.clone();
+    let row_backend = backend.clone();
     // Taken from `columns()` rather than written as a literal: a heading row must emit EXACTLY as
     // many cells as there are columns, or `MoonDataTable` skips the whole cell permutation for it.
     // Deriving the count keeps a column added elsewhere in this table a no-op for the headings.
@@ -664,7 +675,7 @@ pub(super) fn core_status_table(
         empty,
         scope_marker::scope_empty_text(Some(marker), t!("core_status.empty").to_string()),
         p,
-        block,
+        (backend, block),
         None,
         MoonDataTable::new(id, row_count, move |ix, _window, app| match &lines[ix] {
             FlatLine::Section(section) => {
@@ -677,7 +688,7 @@ pub(super) fn core_status_table(
                 &table_rows[*row],
                 &row_column_keys,
                 &server_names,
-                Some(&backend),
+                Some(&row_backend),
                 row_selection.contains(row_order.get(ix).copied().flatten()),
                 p,
                 app,

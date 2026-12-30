@@ -1,0 +1,35 @@
+# In-window preset editor and block settings.
+_version: 1
+
+editor.close_tab: "Cerrar pestaña"
+editor.last_column: "Debe quedar al menos una columna visible"
+
+editor.available: "«%{name}» está disponible."
+
+editor.set_taken: "%{name} · En uso"
+
+editor.blocks: "Bloques"
+editor.search: "Buscar un bloque o botón"
+editor.not_found: "Sin resultados"
+editor.charts: "Gráficos"
+editor.trading: "Operaciones"
+editor.tables: "Tablas"
+editor.market: "Mercado"
+editor.empty: "Arrastra un bloque aquí"
+editor.back: "Todos los bloques"
+editor.duplicate: "Duplicar"
+editor.remove: "Quitar"
+editor.header: "Título"
+editor.filters: "Fila de filtros"
+editor.tab: "Pestaña"
+editor.main: "Main"
+editor.add: "Add"
+editor.undo: "Deshacer"
+editor.redo: "Rehacer"
+editor.saving: "Guardando…"
+editor.retry: "Reintentar"
+editor.not_applied: "No se aplicó el preajuste"
+editor.taken: "Nombre en uso · Se ha sugerido uno disponible."
+editor.no_room: "Falta espacio · Se necesita %{need}, hay %{have}"
+editor.minimum: "Tamaño mínimo"
+editor.limit: "Se alcanzó el límite"

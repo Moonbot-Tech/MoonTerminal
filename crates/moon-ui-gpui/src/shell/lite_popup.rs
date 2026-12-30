@@ -221,6 +221,7 @@ impl Shell {
                 (f32::from(window.viewport_size().height) - 84.).max(100.)
             ))
             .overflow_y_scroll()
+            .track_scroll(&self.picker.popup)
             .child(picker::heading(
                 title,
                 "header-lite-close",

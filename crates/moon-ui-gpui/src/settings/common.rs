@@ -1021,7 +1021,12 @@ pub(super) fn confirm(window: &mut Window, cx: &mut App, c: Confirm) {
                 ConfirmKind::DangerSolid => button.variant(MoonButtonVariant::Red),
                 ConfirmKind::Primary => button.variant(MoonButtonVariant::Blue),
             };
-            footer = footer.child(button.render());
+            let button = button.render();
+            #[cfg(test)]
+            let button = h_flex()
+                .debug_selector(|| format!("settings-confirm-{index}"))
+                .child(button);
+            footer = footer.child(button);
         }
         let body = body.clone();
         dialog

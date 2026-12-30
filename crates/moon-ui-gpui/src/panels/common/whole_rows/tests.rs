@@ -1,22 +1,26 @@
 //! Fractional viewport heights and whole footer items at both supported zoom extremes.
 
-use super::{figure, fitted_height, host};
+pub(super) mod viewport;
+
+use super::{TableHost, figure};
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
 use moon_ui::{MoonDataRow, MoonDataTable, MoonPalette};
 
-/// Rounding up would leave a clipped last row above the footer.
-#[test]
-fn fits_every_complete_row_and_keeps_a_minimum() {
-    for zoom in [1.0, 2.0] {
-        let row = 23.0 * zoom;
-        let head = 21.0 * zoom;
-        for height in (112..=400).step_by(7) {
-            let available = height as f32 * zoom;
-            let fit = fitted_height(available, head, row);
-            assert_eq!((fit - head) % row, 0.0);
-            assert!(fit <= available && fit + row > available);
-        }
-        assert_eq!(fitted_height(head, head, row), head + row);
+/// Synthetic tables have no workspace. Real marked and unmarked panels run in viewport.
+fn standalone(
+    table: MoonDataTable,
+    empty: bool,
+    scroll: Option<moon_ui::MoonVirtualListScrollHandle>,
+    cx: &gpui::App,
+) -> TableHost {
+    TableHost {
+        id: "probe-host".into(),
+        empty,
+        message: "".into_any_element(),
+        palette: MoonPalette::active(cx),
+        owner: None,
+        scroll,
+        table,
     }
 }
 
@@ -30,15 +34,7 @@ impl Render for Probe {
         let table = MoonDataTable::new("probe-table", 0, |_, _, _| MoonDataRow::new([]));
         moon_ui::v_flex()
             .size_full()
-            .child(host(
-                "probe-host",
-                false,
-                "",
-                MoonPalette::active(cx),
-                &crate::panels::common::tests::instance("Orders~ab12"),
-                None,
-                table,
-            ))
+            .child(standalone(table, false, None, cx))
             .child(
                 moon_ui::h_flex()
                     .w_full()
@@ -78,13 +74,8 @@ fn whole_figures_at_both_scales(cx: &mut gpui::TestAppContext) {
             } else {
                 assert!(width < 270.);
             }
-            let table = crate::test_scale::bounds_of(&mut view, "whole-table".into());
-            view.update(|_, cx| {
-                let header = crate::design::table_head_h(cx);
-                let row = crate::design::table_row_h(cx);
-                let lines = (f32::from(table.size.height) - header) / row;
-                assert!((lines - lines.round()).abs() < 0.01);
-            });
+            let table = crate::test_scale::bounds_of(&mut view, "table-slot".into());
+            assert_eq!(table.bottom(), first.top());
         }
     }
 }
@@ -98,15 +89,9 @@ impl Render for ScrollProbe {
         let table = MoonDataTable::new("scroll-table", 100, |_, _, _| MoonDataRow::new([]))
             .row_height(crate::design::table_row_h(cx))
             .header_height(crate::design::table_head_h(cx));
-        moon_ui::v_flex().size_full().child(host(
-            "scroll-host",
-            false,
-            "",
-            MoonPalette::active(cx),
-            &crate::panels::common::tests::instance("Orders~ab12"),
-            Some(self.0.clone()),
-            table,
-        ))
+        moon_ui::v_flex()
+            .size_full()
+            .child(standalone(table, false, Some(self.0.clone()), cx))
     }
 }
 
@@ -135,7 +120,7 @@ fn tablefix_scroll_preserves_motion_until_the_end(cx: &mut gpui::TestAppContext)
         let _ = w.draw(cx);
     });
     assert_eq!(scroll.offset().y, -end);
-    assert_eq!(f32::from(end) % row, 0.);
+    assert_eq!(end + scroll.bounds().size.height, px(100. * row));
 }
 
 /// A report-style table with retained widths and independently scrollable rows.
@@ -158,14 +143,11 @@ impl Render for Viewport {
         )])
         .width_policy(moon_ui::MoonDataTableWidthPolicy::Preserve)
         .horizontal_scrollbar_visibility(moon_ui::MoonScrollbarVisibility::Always);
-        moon_ui::v_flex().size_full().child(host(
-            "viewport-host",
-            self.count == 0,
-            "",
-            MoonPalette::active(cx),
-            &crate::panels::common::tests::instance("Report"),
-            Some(self.scroll.clone()),
+        moon_ui::v_flex().size_full().child(standalone(
             table,
+            self.count == 0,
+            Some(self.scroll.clone()),
+            cx,
         ))
     }
 }

@@ -80,6 +80,13 @@ struct Picker {
 pub(super) struct Opened(Weak<Picker>);
 
 impl Opened {
+    /// A frame can still hold the old menu after Root has discarded its overlay.
+    pub(super) fn dismiss(&self) {
+        if let Some(menu) = self.0.upgrade() {
+            menu.keys.take();
+        }
+    }
+
     /// Whether the menu is still up.
     pub(super) fn is_open(&self) -> bool {
         self.0.upgrade().is_some()

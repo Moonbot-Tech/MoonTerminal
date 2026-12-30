@@ -86,19 +86,23 @@ pub(crate) fn covered_input(
     .into_any_element()
 }
 
-/// Shipped preset labels are public. Resolve ownership only when taking a picture.
+/// A draft name can be private even above a shipped preset. Resolve the saved
+/// identity only when it is actually on screen during a capture.
 pub(crate) fn preset(
     backend: &gpui::Entity<crate::Backend>,
     group: &str,
+    draft_private: Option<bool>,
     picker: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    if map::active() {
-        let b = backend.read(cx);
-        let id = b.presets.active(group, b.workspace_mode(group).into());
-        if b.presets.users.iter().any(|p| p.id == id) {
-            return covered_name(Alias::Preset, picker);
-        }
+    if map::active()
+        && draft_private.unwrap_or_else(|| {
+            let b = backend.read(cx);
+            let id = b.presets.active(group, b.workspace_mode(group).into());
+            b.presets.users.iter().any(|p| p.id == id)
+        })
+    {
+        return covered_name(Alias::Preset, picker);
     }
     picker
 }

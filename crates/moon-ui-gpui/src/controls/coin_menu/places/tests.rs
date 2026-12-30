@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use moon_core::config::TakeProfitMode;
-use moon_core::feed::{ClientSettings, FIELD_COINS_BLACK_LIST, StrategyRow, TempBlacklistRow};
+use crate::test_support::fixtures::client_settings;
+use moon_core::feed::{FIELD_COINS_BLACK_LIST, StrategyRow, TempBlacklistRow};
 use moon_core::session::CoreId;
 use moon_core::session::store::CoreData;
 
@@ -15,33 +15,6 @@ const CORE_B: CoreId = 22;
 /// Arrival instant the temporary-ban deadlines below are measured from.
 const BAN_AT_MS: i64 = 1_000_000;
 const BAN_REMAINING: Duration = Duration::from_secs(3_600);
-
-fn settings(enabled: bool, text: &str) -> ClientSettings {
-    ClientSettings {
-        take_profit_pct: 0.0,
-        take_profit_main_pct: 0.0,
-        take_profit_extended: false,
-        take_profit_mode: TakeProfitMode::Normal,
-        fixed_sell_mode: false,
-        stop_loss_pct: 0.0,
-        trailing_drop_pct: 0.0,
-        use_global_take_profit: false,
-        global_take_profit_pct: 0.0,
-        panic_if_price_drop: false,
-        emu_mode: false,
-        buy_iceberg: false,
-        sell_iceberg: false,
-        sign_orders: false,
-        use_stop_market: false,
-        vol_drop_level: 0,
-        use_blacklist: enabled,
-        blacklist_text: text.to_string(),
-        fixed_sell_pcts: [0.0; 6],
-        fixed_sell_slot: 1,
-        use_manual_strategy: false,
-        manual_strategy_id: 0,
-    }
-}
 
 fn strategy(id: u64, name: &str, folder: &str, blacklist: Option<&str>) -> StrategyRow {
     let mut fields = Vec::new();
@@ -69,7 +42,7 @@ fn core_with(
 ) -> CoreData {
     let mut data = CoreData::default();
     if let Some((enabled, text)) = list {
-        data.client_settings = Some(settings(enabled, text));
+        data.client_settings = Some(client_settings(enabled, text));
     }
     data.strategies = strategies;
     if !bans.is_empty() {

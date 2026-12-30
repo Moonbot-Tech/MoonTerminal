@@ -624,6 +624,7 @@ pub fn toolbar(
                                 .child(settings)
                         }))
                         .when(!folded.is_empty(), |section| {
+                            let section = section.debug_selector(|| "folded-launchers".into());
                             let overflow = overflow_button(folded, backend.clone(), p, cx);
                             section.child(match folded_flashing {
                                 Some(control) => lite.mark(control, overflow, cx),
