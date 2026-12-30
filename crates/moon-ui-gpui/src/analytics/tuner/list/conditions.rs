@@ -170,7 +170,7 @@ fn condition_row(
                 .child(
                     div()
                         .w(design::ui_px(cx, 100.0))
-                        .child(covers::covered_sum(input)),
+                        .child(covers::covered_cell(input)),
                 )
                 .child(remove),
         )

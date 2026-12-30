@@ -23,12 +23,17 @@ impl RenderState {
         fg: Hsla,
     ) -> anyhow::Result<PlacedLabel> {
         let label = &self.panes[pane].order_labels[source];
+        let masked = self
+            .report_text
+            .recording()
+            .then(|| report::order_text(&label.text, label.priority, label.age.is_some()));
+        let painted = masked.as_deref().unwrap_or(&label.text);
         let m = draw_label_text_run(
             &mut self.text_runs,
             &mut self.text_run_cursor,
             ctx,
             self.label_font_delta,
-            &label.text,
+            painted,
             x,
             y,
             1.,
@@ -62,7 +67,7 @@ impl RenderState {
                     self.text_run_cursor,
                     ctx,
                     self.label_font_delta,
-                    amount,
+                    painted[..painted.find('[').expect("preserved buy tag")].trim_end(),
                 )
                 .width
                 .as_f32();
@@ -484,7 +489,11 @@ impl RenderState {
                         self.text_run_cursor,
                         ctx,
                         self.label_font_delta,
-                        &label.text,
+                        &if self.report_text.recording() {
+                            report::order_text(&label.text, label.priority, label.age.is_some())
+                        } else {
+                            std::borrow::Cow::Borrowed(label.text.as_str())
+                        },
                     );
                     captions.push(OrderCaption {
                         source: li,

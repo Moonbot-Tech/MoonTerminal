@@ -21,7 +21,11 @@ pub(crate) fn window(
     let view = cx.new(|cx| {
         let mut view = AnalyticsView::from_preferences(backend, window, cx);
         let core = format!("CORE_{suffix}");
-        let amount = if suffix == 'A' { 41.25 } else { 42.25 };
+        let amount = match suffix {
+            'A' => 41.25,
+            'L' => 123_456.78,
+            _ => 42.25,
+        };
         let percent = case.ends_with("-pct");
         let profit = if percent { amount - 34. } else { amount };
         let unit = if percent {

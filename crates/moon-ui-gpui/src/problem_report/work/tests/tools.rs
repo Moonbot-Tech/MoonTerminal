@@ -27,6 +27,10 @@ fn title(native: isize, scale: f32) -> image::RgbImage {
 
 /// Mount the same registered content as the paired glyph tests.
 fn tool(name: &str, window: &mut Window, cx: &mut App) -> (AnyView, Entity<crate::Backend>) {
+    if name == "main" {
+        let (shell, backend) = covers::leak_tests::shell::fixture('A', window, cx);
+        return (shell.into(), backend);
+    }
     if name == "strategies" {
         let (view, backend) = StrategiesView::report_fixture(Scene::Full, 'A', window, cx);
         return (view.into(), backend);
@@ -37,6 +41,7 @@ fn tool(name: &str, window: &mut Window, cx: &mut App) -> (AnyView, Entity<crate
         "monitor" => monitor::window(monitor::Scene::Core, 'A', backend.clone(), window, cx),
         "analytics" => analytics::window(backend.clone(), "summary", 'A', window, cx),
         "calendar" => analytics::window(backend.clone(), "month", 'A', window, cx),
+        "day" | "year" => analytics::window(backend.clone(), name, 'A', window, cx),
         "tuner" => analytics::window(backend.clone(), "filter", 'A', window, cx),
         _ => panic!("unknown client"),
     };
@@ -88,7 +93,8 @@ fn covered_tool() {
                 .open_window(opts, |window, cx| {
                     let (w, h) = match name.as_str() {
                         "monitor" => (780, 500),
-                        "analytics" | "calendar" | "tuner" => (1480, 960),
+                        "analytics" | "calendar" | "day" | "year" | "tuner" => (1480, 960),
+                        "main" => (1700, 960),
                         "strategies" => (1580, 900),
                         _ => (1340, 640),
                     };

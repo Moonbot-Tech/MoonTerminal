@@ -103,6 +103,12 @@ impl RenderState {
             let Some(text) = texts.get(slot.label) else {
                 continue;
             };
+            let original = text;
+            let text = if self.report_text.recording() && report::cursor(slot.label).is_some() {
+                report::SLOT
+            } else {
+                original
+            };
             let (x, ax) = match slot.anchor {
                 CursorLabelAnchor::Chart => (frame.zone_left - READOUT_PAD_X, 1.0),
                 CursorLabelAnchor::Book => (frame.zone_left + READOUT_PAD_X, 0.0),
@@ -160,7 +166,7 @@ impl RenderState {
             };
             if self.report_text.recording() {
                 self.report_text
-                    .label(ctx, text, &placement, report::cursor(slot.label));
+                    .label(ctx, original, &placement, report::cursor(slot.label));
             }
             placed.push(placement);
         }

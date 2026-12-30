@@ -670,9 +670,11 @@ fn result_el(
                             .id(SharedString::from(format!("{id}-caption")))
                             // A measured basis survives GPUI's intrinsic-width pass even for
                             // one chip. Only this viewport shrinks for an oversized caption.
-                            .w(px(
+                            .w(px(if crate::problem_report::covers::active() {
+                                design::ui_value(cx, 96.0)
+                            } else {
                                 design::mono_caption_text_width(cx, &c.text, 400.0).ceil()
-                            ))
+                            }))
                             .min_w_0()
                             .truncate()
                             .tooltip(crate::panels::common::text_tooltip_value(c.text.clone()))

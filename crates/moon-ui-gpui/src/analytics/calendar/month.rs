@@ -283,8 +283,19 @@ impl AnalyticsView {
         let total = (pos + neg).max(1) as f32;
         let result_count = |label: &str, count: usize| {
             let text = format!("{label} {count}");
-            let digits = label.len() + 1..text.len();
-            covers::covered_span(covers::Kind::Sum, text, digits)
+            if !covers::active() {
+                return text.into_any_element();
+            }
+            h_flex()
+                .gap(design::ui_px(cx, 8.0))
+                .child(label.to_owned())
+                .child(covers::covered_cell(
+                    div()
+                        .w(design::font_w_px(cx, 28.))
+                        .overflow_hidden()
+                        .child(count.to_string()),
+                ))
+                .into_any_element()
         };
         v_flex()
             .flex_none()
@@ -391,25 +402,25 @@ fn cal_cell(
         // yet moved money, and blanking it would lose a figure the month total still carries.
         let right = if let Some(d) = day.filter(|d| d.has_activity()) {
             let t = &d.totals;
-            v_flex()
+            let figures = v_flex()
                 .items_end()
-                .child(crate::analytics::covered_figure(
+                .when(covers::active(), |el| {
+                    el.w_full().min_w_0().overflow_hidden().whitespace_nowrap()
+                })
+                .child(
                     div()
                         .text_size(design::t_title(cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(moon(sign_color(p, t.profit)))
                         .child(fmt_signed(t.profit)),
-                ))
+                )
                 // Rate first, with the counts it rests on — the shape the month KPI uses too.
                 .child(match t.winrate() {
-                    Some(wr) => {
-                        covers::covered_whole(muted(format!("{wr:.1}% ({}/{})", t.wins, t.trades)))
-                    }
-                    None => muted(t!("analytics.heat.trades_full", n = 0).to_string())
-                        .into_any_element(),
+                    Some(wr) => muted(format!("{wr:.1}% ({}/{})", t.wins, t.trades)),
+                    None => muted(t!("analytics.heat.trades_full", n = 0).to_string()),
                 })
                 .children(t.volume.map(|volume| {
-                    covers::covered_sum(muted(match t.fee {
+                    muted(match t.fee {
                         Some(fee) => format!(
                             "{} · {} {}",
                             fmt_volume(volume),
@@ -417,22 +428,32 @@ fn cal_cell(
                             fmt_amount(fee, t.fee_is_complete())
                         ),
                         None => fmt_volume(volume),
-                    }))
+                    })
                 }))
                 .children(t.funding.filter(|funding| *funding != 0.0).map(|funding| {
                     div()
                         .text_size(design::t_caption(cx))
                         .text_color(moon(sign_color(p, funding)))
-                        .child(covers::covered_sum(format!(
+                        .child(format!(
                             "{} {}",
                             t!("analytics.cal.funding_short"),
                             fmt_signed(funding)
-                        )))
-                }))
-                .children(
-                    t.avg_duration_secs()
-                        .map(|secs| muted(format!("~{}", fmt_duration_short(secs)))),
-                )
+                        ))
+                }));
+            // One fixed block keeps the turnover, fee and funding lines from forming steps.
+            let amounts = if covers::active() {
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_end()
+                    .child(covers::covered_cell(figures))
+            } else {
+                figures
+            };
+            amounts.children(
+                t.avg_duration_secs()
+                    .map(|secs| muted(format!("~{}", fmt_duration_short(secs)))),
+            )
         } else {
             v_flex()
                 .items_end()
@@ -447,8 +468,12 @@ fn cal_cell(
         h_flex()
             .w_full()
             .items_start()
+            .when(covers::active(), |el| el.gap(pad))
             .child(date_el)
-            .child(div().flex_1())
+            .when(
+                !covers::active() || !day.is_some_and(|d| d.has_activity()),
+                |el| el.child(div().flex_1()),
+            )
             .child(right)
             .into_any_element()
     };

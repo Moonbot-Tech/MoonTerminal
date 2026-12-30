@@ -186,8 +186,13 @@ impl Cols {
         };
         let square = f32::from(design::ui_px(cx, 10.0)) + f32::from(design::ui_px(cx, 6.0));
         for r in cores {
-            c.name = c.name.max(square + mono(&r.name, 400.0));
             c.trades = c.trades.max(mono(&r.trades, 400.0));
+            if covers::active() {
+                c.name = c.name.max(square + design::ui_value(cx, 100.0));
+                c.profit = c.profit.max(design::ui_value(cx, 90.0));
+                continue;
+            }
+            c.name = c.name.max(square + mono(&r.name, 400.0));
             c.winrate = c.winrate.max(mono(&r.winrate, 400.0));
             c.pf = c.pf.max(mono(&r.pf, 400.0));
             c.profit = c.profit.max(mono(&r.profit, 600.0));

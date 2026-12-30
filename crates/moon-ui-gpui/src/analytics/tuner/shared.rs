@@ -157,7 +157,7 @@ fn card_header_layout(
                 .text_size(design::t_caption(cx))
                 .text_color(moon(p.text_muted))
                 .debug_selector(|| "an-tuner-card-caption".to_string())
-                .child(covers::covered_whole(sub)),
+                .child(covers::inline_caption(sub)),
         );
     }
     let text = text.children(help.map(|help| div().flex_none().child(help)));

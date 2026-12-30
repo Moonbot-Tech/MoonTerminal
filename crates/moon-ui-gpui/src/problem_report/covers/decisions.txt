@@ -1,6 +1,7 @@
 analytics/calendar/day.rs hour_cell .child(label covered-hour-result
 analytics/calendar/mod.rs cal_nav .child(label public-control-label
 analytics/calendar/mod.rs cal_nav .label(label public-control-label
+analytics/calendar/month.rs cal_bottom .child(label public-control-label
 analytics/calendar/month.rs kpi_tile .child(label public-control-label
 analytics/calendar/year.rs year_month_cell .child(name public-month
 analytics/profit_monitor/days.rs day_header .child(group public-date-controls

@@ -2,7 +2,7 @@
 
 pub(super) mod coins;
 
-use super::{Alias, Kind, Plate, Refusal, arm, covered_name, map};
+use super::{Alias, Kind, Plate, Refusal, arm, covered, map};
 use gpui::{
     AnyView, AppContext, Context, Entity, IntoElement, ParentElement, Render, StyleRefinement,
     Styled, TestAppContext, Window, div, px, size,
@@ -27,8 +27,8 @@ struct Row;
 impl Render for Row {
     /// Force the mask, rather than the child's own bounds, to limit the plate.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().overflow_hidden().child(covered_name(
-            Alias::Core(7),
+        div().size_full().overflow_hidden().child(covered(
+            Kind::Name(Alias::Core(7)),
             div()
                 .absolute()
                 .left(px(10.))

@@ -1375,6 +1375,9 @@ fn cached_metric_widths(
     groups: Option<&[GroupStat]>,
     cx: &App,
 ) -> Arc<[f32]> {
+    if covers::active() {
+        return metric_col_widths(&[], cx).into();
+    }
     let scale = design::font_scale(cx);
     let locale = rust_i18n::locale();
     if let Some(cached) = cache
