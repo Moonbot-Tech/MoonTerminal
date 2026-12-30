@@ -475,21 +475,21 @@ fn observed_uid_floor(
     .max()
 }
 
-/// Seed the tuner tail floor from a loaded layout before station jobs can read it.
+/// Seed the tuner's tail floor and the model's settings from a loaded layout: station jobs and AI
+/// clients read them before an Analytics window opens.
 ///
 /// Args:
 ///     layout: The layout loaded at startup. A saved `analytics_ticks.min_tail_s` is installed;
-///         `None` installs the axis default.
+///         `None` installs the axis default. So are the saved `analytics_ticks.model` settings.
 ///
 /// Returns:
 ///     Nothing.
 pub(crate) fn seed_tuner_floor(layout: &WindowLayout) {
-    crate::analytics::AnalyticsView::seed_tape_min_tail_s(
-        layout
-            .analytics_ticks
-            .as_ref()
-            .and_then(|saved| saved.min_tail_s),
-    );
+    let saved = layout.analytics_ticks.as_ref();
+    crate::analytics::AnalyticsView::seed_tape_min_tail_s(saved.and_then(|saved| saved.min_tail_s));
+    if let Some(saved) = saved {
+        crate::analytics::seed_model(saved.model);
+    }
 }
 
 /// Initialize persistence, configuration, application services, and the GPUI event loop.

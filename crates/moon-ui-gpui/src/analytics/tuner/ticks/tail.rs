@@ -24,6 +24,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui::*;
+use moon_core::db::tuner::ticks::replay::tail_fillable;
 use moon_core::db::tuner::ticks::tail::{
     DEFAULT_MIN_TAIL_S, clamp_min_tail_s, reaches as core_reaches,
 };
@@ -140,21 +141,7 @@ fn source_fillable_at(
     trail_ms: i64,
     now_ms: i64,
 ) -> bool {
-    use moon_core::market::trade_replay::venue_caps::{Fetchable, fetchable};
-    let from = close_ms.saturating_add(trail_ms.max(0));
-    matches!(
-        fetchable(address.venue, &address.market, from, now_ms),
-        Fetchable::Rest | Fetchable::Archive
-    ) || from >= now_ms.saturating_sub(moon_core::market::CORE_ARCHIVE_RETENTION_MS)
-}
-
-/// Keep all pre-close requirements while allowing an irrecoverable post-close shortfall.
-pub(in crate::analytics::tuner) fn through_close(
-    window: &moon_core::market::trade_replay::ReplayWindow,
-) -> moon_core::market::trade_replay::Coverage {
-    moon_core::db::tuner::ticks::required_spans(window).clip(
-        &moon_core::market::trade_replay::Coverage::one((window.from_ms, window.close_ms)),
-    )
+    tail_fillable(address.venue, &address.market, close_ms, trail_ms, now_ms)
 }
 
 /// A typed value in seconds: a whole number, clamped to the store's longest margin; anything

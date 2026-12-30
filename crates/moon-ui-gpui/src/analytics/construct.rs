@@ -232,19 +232,17 @@ impl AnalyticsView {
         let saved_time_train = backend.read(cx).layout.analytics_time_train.unwrap_or(100) as usize;
         let saved_tuner_fields = backend.read(cx).layout.analytics_tuner_fields.clone();
         let saved_tuner_compose = backend.read(cx).layout.analytics_tuner_compose;
-        // The tape axes' settings, each from its own slot. The model's are process-wide — every
-        // replay path reads them (`ticks::model_cfg`) — and the saved ones are what the last
-        // window left.
+        // The tape axes' settings, each from its own slot. The model's are process-wide and in force
+        // since startup (`ticks::model_cfg`).
         let mut ticks = tuner::PerAxis::new(tuner::TicksState::new);
         if let Some(saved) = backend.read(cx).layout.analytics_backtest.as_ref() {
             ticks[tuner::TicksAxis::Backtest].restore(saved);
         }
         if let Some(saved) = backend.read(cx).layout.analytics_ticks.as_ref() {
             ticks.restore(saved);
-            tuner::ticks::model_cfg::replace(saved.model);
         }
         // Which kinds owe their entry order's life follows the restored ticks and the method
-        // just put in force; no rows are loaded yet, so nothing is judged again.
+        // in force; no rows are loaded yet, so nothing is judged again.
         ticks.adopt_entry_tape();
         backend.update(cx, |backend, cx| {
             backend.station_min_tail_sync(tuner::ticks::tail::current_s(), cx);

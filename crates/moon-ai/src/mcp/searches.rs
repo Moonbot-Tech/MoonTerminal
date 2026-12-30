@@ -3,8 +3,12 @@
 //! A search is a thread of its own and one of a kind goes at a time, for each takes every
 //! processor it can. What it found is kept in memory for the caller that began it alone.
 
+pub(super) mod fields;
+
 use std::collections::VecDeque;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use moon_core::db::tuner::threshold_search::SearchHandle;
@@ -19,6 +23,9 @@ pub(super) const STOP: &str = "search_stop";
 
 /// Searches kept to be read; those under way are never let go of.
 const KEPT: usize = 4;
+
+/// How often a search under way looks whether its caller may still read.
+const GRANT_LOOK: Duration = Duration::from_secs(1);
 
 /// How soon a search under way is worth reading again.
 const POLL_AFTER_MS: u32 = 1_500;
@@ -99,7 +106,7 @@ impl Searches {
     pub(super) fn over_trades(&self) -> Result<OwnedSemaphorePermit> {
         self.over_trades.clone().try_acquire_owned().map_err(|_| {
             anyhow::anyhow!(
-                "another filter search is under way on this host; stop it with search_stop if it is yours, or retry later"
+                "another search over trades is under way on this host; stop it with search_stop if it is yours, or retry later"
             )
         })
     }
@@ -124,8 +131,8 @@ pub(super) fn answers(name: &str) -> bool {
 /// Args:
 ///     cores: The cores a reader needs.
 ///     leave: Held for as long as it searches.
-///     search: The work. The access of the caller is looked at when the answer is read, and a
-///         search whose service is gone answers nobody.
+///     search: The work. It is given up once the caller's access to those cores is withdrawn, or the
+///         service is gone: nobody else could stop it, and the next one waits for it.
 pub(super) fn start(
     shared: &Arc<Shared>,
     who: &Caller,
@@ -143,6 +150,7 @@ pub(super) fn start(
         stage: Mutex::new(Stage::Searching),
     });
     let work = begun.clone();
+    let (watched, who, work_cores) = (Arc::downgrade(shared), who.clone(), begun.cores.clone());
     std::thread::Builder::new()
         .name("ai-search".into())
         .spawn(move || {
@@ -150,7 +158,23 @@ pub(super) fn start(
             // Whatever ends the thread without an answer must not read as a search still going.
             let ended = Ended(&work);
             let started = std::time::Instant::now();
-            let found = search(&work.handle);
+            let found = std::thread::scope(|scope| {
+                // Dropped with the search, a panic included: the watch ends with it.
+                let (_over, ended) = std::sync::mpsc::channel::<()>();
+                let handle = &work.handle;
+                scope.spawn(move || {
+                    while ended.recv_timeout(GRANT_LOOK) == Err(RecvTimeoutError::Timeout) {
+                        let shared = watched.upgrade();
+                        let allowed = shared.is_some_and(|shared| {
+                            who.still(&shared, Scope::Read, &work_cores).is_ok()
+                        });
+                        if !allowed {
+                            return handle.cancel();
+                        }
+                    }
+                });
+                search(handle)
+            });
             log::info!(
                 "AI search {} ({}): {} after {} ms",
                 work.id,
@@ -213,13 +237,13 @@ pub(super) fn schemas() -> [(&'static str, &'static str, Value, &'static [&'stat
     [
         (
             READ,
-            "Read a search begun by filter_candidates or backtest_search, or an estimate, an import or a cut of the Backtest page's sets: how far it is, or its answer. Call it again after poll_after_ms while state is searching or stopping. The last few searches are kept until the host restarts.",
+            "Read a search begun by filter_candidates, entry_exit_search or backtest_search, or an estimate, an import or a cut of the Backtest page's sets: how far it is, or its answer. Call it again after poll_after_ms while state is searching or stopping. The last few searches are kept until the host restarts.",
             json!({"search":search}),
             &["search"],
         ),
         (
             STOP,
-            "Stop a search under way. It finishes the best answer it has reached; read that with search_read. An estimate or a cut has none by then, and an import keeps what is stored. Do not repeat the call to hurry a backtest_search: a second one gives up what is not finished.",
+            "Stop a search under way. It finishes the best answer it has reached; read that with search_read. A search over trades has none while it still reads them, an estimate or a cut never has, and an import keeps what is stored. Do not repeat the call to hurry a search: a second one gives up what is not finished.",
             json!({"search":search}),
             &["search"],
         ),

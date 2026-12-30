@@ -429,7 +429,7 @@ fn ready_real_data_bench() {
     };
     let timing_before = (
         replay_timing::STRATEGY_VALUES.read(),
-        replay_timing::KLINES.read(),
+        replay_timing::BESIDE.read(),
     );
     let started = Instant::now();
     let (counts, reached) = std::thread::scope(|s| {
@@ -494,10 +494,10 @@ fn ready_real_data_bench() {
     );
     let (sv, kl) = (
         replay_timing::STRATEGY_VALUES.read(),
-        replay_timing::KLINES.read(),
+        replay_timing::BESIDE.read(),
     );
     eprintln!(
-        "[+] reads inside the pass's replay (summed over threads): strategy_values_at {} call(s) {:.1} s | deltas::track_for {} call(s) {:.1} s",
+        "[+] reads inside the pass's replay (summed over threads): strategy_values_at {} call(s) {:.1} s | replay::Beside::read {} call(s) {:.1} s",
         sv.0 - timing_before.0.0,
         sv.1 - timing_before.0.1,
         kl.0 - timing_before.1.0,
@@ -779,4 +779,149 @@ fn ready_real_data_bench() {
         std::fs::write(&path, text).expect("parity dump");
         eprintln!("[+] parity dump: {}", path.display());
     }
+}
+
+/// The trades an AI client's search takes of a strategy (`automation::entry_exit`) are the ones this
+/// page takes of it, replayed to the same end, and the same search over them gives the same answer.
+///
+/// `MOON_TICKS_DATA_DIR` as above; `MOON_READY_BENCH_KEY` is `<strategy>@<core>`, the period and the
+/// defaults are the bench's.
+#[test]
+#[ignore = "needs MOON_TICKS_DATA_DIR and MOON_READY_BENCH_KEY"]
+fn a_search_for_an_ai_client_takes_this_pages_trades() {
+    use moon_core::automation::backtest::Scope;
+    use moon_core::automation::entry_exit::{self, Wanted};
+
+    let root = std::env::var_os("MOON_TICKS_DATA_DIR").expect("MOON_TICKS_DATA_DIR");
+    assert!(paths::set_data_dir_override(PathBuf::from(root)));
+    let _permit = moon_core::db::report_recovery::prepare().expect("the replica's lease");
+    let key = std::env::var("MOON_READY_BENCH_KEY").expect("MOON_READY_BENCH_KEY");
+    let (strategy, core) = key.split_once('@').expect("<strategy>@<core>");
+    let (strategy, core): (i64, u64) = (strategy.parse().unwrap(), core.parse().unwrap());
+    let period = (
+        env_or("MOON_READY_BENCH_FROM", 0i64),
+        env_or("MOON_READY_BENCH_TO", i64::from(u32::MAX) / 2),
+    );
+    let scope = moon_core::db::analytics::Query {
+        from: period.0,
+        to: period.1,
+        cores: vec![core],
+        strategies: vec![(strategy, Some(core))],
+        emulator: Some(false),
+        metric: moon_core::db::ProfitMetric::Percent,
+        ..Default::default()
+    };
+    let deals = moon_core::db::tuner::ticks::read_deals(&scope)
+        .expect("deals")
+        .deals;
+    let cache = moon_core::market::trade_replay::trade_cache::handle().expect("the tape store");
+    let inventory = cache.inventory().expect("an answer").expect("markets").keys;
+    let exchanges = core_exchanges();
+    let addresses = addresses(&deals, &exchanges, &inventory, &btc_markets());
+    let held = moon_core::market::keep::TAPES_HELD;
+    let klines = KlineCache::open_beside(paths::klines_db_path(), held);
+    let (defaults, model) = (HashMap::new(), ModelSettings::default());
+
+    // The page: its own reads, calibration and rules.
+    let targets: Vec<(Deal, Arc<RowAddress>)> = (deals.iter())
+        .filter_map(|deal| {
+            let place = (deal.core_uid, deal.coin.clone());
+            Some((deal.clone(), addresses.get(&place)?.clone()?))
+        })
+        .collect();
+    let long = moon_core::market::trade_replay::long_position_ms();
+    let fetched = fetch_batch(targets, long);
+    calibrate_lags(&fetched, &defaults, model);
+    let now_ms = moon_core::util::now_unix_ms_i64();
+    let rows = replay_fetched(fetched, &defaults, model, klines.as_ref(), now_ms, None);
+    let admission = Admission::current();
+    let own = Arc::new(moon_core::db::tuner::strategy_current_values(
+        strategy,
+        Some(core),
+        &param_keys(),
+    ));
+    let pending: Vec<PendingDeal> = (rows.iter())
+        .filter(|row| row.fit_with(&admission))
+        .map(|row| PendingDeal {
+            deal: row.deal.clone(),
+            tape: row.ticks.clone().expect("a fit row's tape"),
+            entry_line: row.entry_line.clone(),
+            trail_ms: row.held.map_or(0, |(_, trail)| trail),
+            own: own.clone(),
+        })
+        .collect();
+    let page = prepare_sample(pending);
+
+    // The AI client's.
+    let address = addresses.values().flatten().next().expect("an address");
+    let scope = Scope::unconnected(core, &address.exchange_key, address.btc_market.as_deref());
+    let kind = page.first().expect("a fit trade").deal.kind.clone();
+    let grids = auto_grids_for(&kind, &own, &defaults);
+    let started = Instant::now();
+    let found = entry_exit::sample(
+        &paths::trades_db_path_no_create(),
+        &scope,
+        klines.as_ref(),
+        &crate::analytics::replay_rules(),
+        &Wanted {
+            strategy: strategy as u64,
+            period,
+            percent: true,
+            include_emulator: false,
+            fields: &moon_core::db::tuner::ticks::TICK_PARAMS
+                .iter()
+                .collect::<Vec<_>>(),
+            own: own.clone(),
+            defaults: &defaults,
+        },
+        &|_, coin| {
+            let address = addresses.get(&(core, coin.to_owned()))?.as_ref()?;
+            Some(address.market.clone())
+        },
+        &|| true,
+    )
+    .expect("a sample");
+    eprintln!(
+        "[+] {key} {kind}: {} closed, page {} / client {} searched in {} | {:?} | {:?} | {} without lines",
+        found.trades,
+        page.len(),
+        found.deals.len(),
+        ms(started.elapsed()),
+        found.left_out,
+        found.repeated,
+        found.without_order_lines
+    );
+    assert_eq!(page.len(), found.deals.len());
+    for (ours, theirs) in page.iter().zip(&found.deals) {
+        assert_eq!(format!("{:?}", ours.deal), format!("{:?}", theirs.deal));
+        assert_eq!(ours.trail_ms, theirs.trail_ms);
+        assert_eq!(ours.entry_line, theirs.entry_line);
+        assert_eq!(format!("{:?}", ours.ticks), format!("{:?}", theirs.ticks));
+    }
+    let (none, locked) = (HashMap::new(), HashSet::new());
+    let params = SearchParams {
+        held: &none,
+        defaults: &defaults,
+        kind: &kind,
+        vary_entry: moon_core::db::tuner::ticks::entry_model_for(&kind),
+        vary_exit: true,
+        locked: &locked,
+        grids: &grids,
+        restarts: 2,
+        min_n: None,
+        seed: Some(1),
+        train_frac: 0.7,
+        max_passes: 2,
+        model,
+        keep_corridor: true,
+        risk: Default::default(),
+        screen_entry: true,
+    };
+    let answer = |sample| {
+        let found = suggest_with_candidate(sample, &params, &SearchHandle::new());
+        mask_count(&format!("{:?}", found.result), "fills_reused: ")
+    };
+    let (ours, theirs) = (answer(&page), answer(&found.deals));
+    eprintln!("[+] {theirs}");
+    assert_eq!(ours, theirs);
 }

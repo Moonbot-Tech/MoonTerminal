@@ -123,7 +123,7 @@ impl Ground {
             let core = play.core_uid;
             self.round_trips.entry(core).or_insert_with(|| {
                 // "Entry/Exit" may have found it already.
-                lags::round_trip_of(core)
+                (lags::clocks_of(core).round_trip_ms)
                     .or_else(|| round_trip_ms(core, &self.listed.list.deals.deals))
             });
         }

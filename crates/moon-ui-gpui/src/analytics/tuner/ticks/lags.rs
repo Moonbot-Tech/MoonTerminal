@@ -5,7 +5,7 @@
 //! cluster at a time, too few lines to take a median from — so a replay before the first load
 //! of the axis in this process runs its core on the plain schedule; the load's own stage C
 //! replays every row after calibrating, which is what the table and the variants then read.
-//! The calibration itself is `moon_core::db::tuner::ticks::calibrate`.
+//! The calibration itself is `moon_core::db::tuner::ticks::replay::calibrate_clocks`.
 //!
 //! The same load also takes each core's replace round trip off the archived Entry lines — the
 //! time a re-placed MoonShot order takes to reach the exchange — and the entry model replays
@@ -17,9 +17,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use moon_core::db::tuner::strategy_values_at;
-use moon_core::db::tuner::ticks::{calibrate, params};
+use moon_core::db::tuner::ticks::replay::{self, ArchivedLines, Clocks};
+use moon_core::db::tuner::ticks::{Deal, params};
 
-use super::load::ArchivedLines;
 use super::state::{DealKey, DealRow};
 
 /// Core uid → its step lag, milliseconds.
@@ -59,61 +59,20 @@ pub(super) fn calibrate_from<'a>(
     model: moon_core::db::tuner::ticks::ModelSettings,
 ) {
     let keys = params::param_keys();
-    let mut samples: HashMap<u64, Vec<i64>> = HashMap::new();
-    let mut round_trips: HashMap<u64, Vec<i64>> = HashMap::new();
-    for row in rows {
-        // Only MoonShot: another kind's entry line moves on its own
-        // rules and would skew the median a MoonShot of the same core runs on.
-        if let Some(points) = traces
-            .get(&row.deal.key())
-            .filter(|_| row.deal.kind == moon_core::db::tuner::ticks::entry::KIND_MOONSHOT)
-            .and_then(|lines| lines.entry_points.as_deref())
-        {
-            round_trips
-                .entry(row.deal.core_uid)
-                .or_default()
-                .extend(calibrate::replace_round_trip_samples(points));
-        }
-        // Two steps at least, after the take: nothing shorter holds a pair of steps.
-        let Some(points) = traces
-            .get(&row.deal.key())
-            .and_then(|lines| lines.exit_points.as_deref())
-            .filter(|points| points.len() >= 3)
-        else {
-            continue;
-        };
-        let Some(values) = strategy_values_at(
-            row.deal.strategy_id,
-            Some(row.deal.core_uid),
-            row.deal.buy_ms,
-            &keys,
-        ) else {
-            continue;
-        };
-        let exit = params::exit_params(
-            &params::StrategyValues {
-                values: &values,
-                defaults,
-            },
-            model,
-        );
-        samples
-            .entry(row.deal.core_uid)
-            .or_default()
-            .extend(calibrate::step_lag_samples(&row.deal, &exit, points));
-    }
+    let rows = rows
+        .into_iter()
+        .filter_map(|row| Some((&row.deal, traces.get(&row.deal.key())?)));
+    let values = |deal: &Deal| {
+        let core = Some(deal.core_uid);
+        strategy_values_at(deal.strategy_id, core, deal.buy_ms, &keys)
+    };
     let mut moved = false;
-    let mut store = lags();
-    for (core, mut core_samples) in samples {
-        if let Some(lag) = calibrate::median_step_lag(&mut core_samples) {
-            moved |= store.insert(core, lag) != Some(lag);
+    for (core, clocks) in replay::calibrate_clocks(rows, values, defaults, model) {
+        if let Some(lag) = clocks.step_lag_ms {
+            moved |= lags().insert(core, lag) != Some(lag);
         }
-    }
-    drop(store);
-    let mut store = held(&ROUND_TRIPS);
-    for (core, mut core_samples) in round_trips {
-        if let Some(round_trip) = calibrate::median_step_lag(&mut core_samples) {
-            moved |= store.insert(core, round_trip) != Some(round_trip);
+        if let Some(round_trip) = clocks.round_trip_ms {
+            moved |= held(&ROUND_TRIPS).insert(core, round_trip) != Some(round_trip);
         }
     }
     if moved {
@@ -151,13 +110,11 @@ pub(in crate::analytics::tuner) fn set_for_test(core: u64, lag: f64) {
     }
 }
 
-/// The step lag of `core`, milliseconds; 0 when no load has calibrated it.
-pub(super) fn step_lag_of(core: u64) -> f64 {
-    lags().get(&core).copied().unwrap_or(0.0)
-}
-
-/// The replace round trip of `core`, milliseconds; `None` when no load has calibrated it, and
-/// its orders replay on the model settings' latency.
-pub(super) fn round_trip_of(core: u64) -> Option<f64> {
-    held(&ROUND_TRIPS).get(&core).copied()
+/// The clocks of `core` as some load calibrated them: a core none did steps on the plain schedule,
+/// and its orders replay on the model settings' latency.
+pub(super) fn clocks_of(core: u64) -> Clocks {
+    Clocks {
+        step_lag_ms: lags().get(&core).copied(),
+        round_trip_ms: held(&ROUND_TRIPS).get(&core).copied(),
+    }
 }

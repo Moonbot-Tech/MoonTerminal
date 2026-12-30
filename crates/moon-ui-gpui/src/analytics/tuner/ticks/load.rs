@@ -25,7 +25,7 @@ use super::axis::TicksAxis;
 use super::sections::table_numbers;
 use super::signature::{ReloadKey, SamplePolicy};
 use super::state::{
-    DealId, DealKey, DealRow, NowValue, OwnValues, RowAddress, SearchStop, SettledMiss, TapeStatus,
+    DealKey, DealRow, NowValue, OwnValues, RowAddress, SearchStop, SettledMiss, TapeStatus,
     TicksData,
 };
 use super::tape;
@@ -33,16 +33,12 @@ use super::unmodelled::{UnmodelledMap, unmodelled_map};
 use crate::analytics::bg::ReadLane;
 use crate::analytics::refresh::{CatchUpOutcome, report_result_is_stale};
 use moon_core::db::ReadFail;
-use moon_core::db::order_traces::{TraceEntry, read_many};
 use moon_core::db::tuner::ticks::known_fields::range_spans;
 use moon_core::db::tuner::ticks::params::range::FieldSpan;
+use moon_core::db::tuner::ticks::replay::{ArchivedLines, held_sides};
 use moon_core::db::tuner::ticks::unmodelled::watched_keys;
-use moon_core::db::tuner::ticks::{
-    Deal, DealsRead, EntryParams, ModelSettings, OwnLines, deltas, infer_tick, model_window,
-    params, prepare_deal, quotes, required_spans, verify,
-};
+use moon_core::db::tuner::ticks::{Deal, DealsRead, ModelSettings, model_window, params, replay};
 use moon_core::db::tuner::{StrategyValuesReader, strategy_current_values, strategy_values_at};
-use moon_core::feed::report_traces::ArchivedLineKind;
 use moon_core::feed::strategy_deps::FieldDeps;
 use moon_core::feed::types::Tick;
 use moon_core::market::kline_cache::KlineCache;
@@ -1285,65 +1281,11 @@ fn own_values(deals: &[Deal], keys: &[String]) -> OwnValues {
     out
 }
 
-/// What the order archive holds of one deal's own lines: the entry line's points, the exit
-/// line's points, and whether the core answered for the deal with lines at all — without them
-/// a missing entry line proves nothing (`record::entry_placement`).
-#[derive(Clone, Debug, Default)]
-pub(in crate::analytics::tuner) struct ArchivedLines {
-    pub(in crate::analytics::tuner) entry_points: Option<Arc<[(i64, f64)]>>,
-    pub(in crate::analytics::tuner) exit_points: Option<Vec<(i64, f64)>>,
-    pub(in crate::analytics::tuner) answered: bool,
-}
-
-impl ArchivedLines {
-    /// Read from one archived entry.
-    pub(super) fn of(entry: &TraceEntry) -> Self {
-        let TraceEntry::Lines(lines) = entry else {
-            return Self::default();
-        };
-        let entry_points = lines
-            .iter()
-            .find(|l| l.own && l.kind == ArchivedLineKind::Entry)
-            .map(|l| l.points.iter().map(|&(t, p)| (t as i64, p)).collect());
-        let exit_points = lines
-            .iter()
-            .find(|l| l.own && l.kind == ArchivedLineKind::Exit)
-            .map(|l| l.points.iter().map(|&(t, p)| (t as i64, p)).collect());
-        Self {
-            entry_points,
-            exit_points,
-            answered: true,
-        }
-    }
-}
-
-/// Read archived lines once per core and keep that core in each key when the results merge.
+/// The rows' archived lines ([`replay::archived_lines`]).
 pub(in crate::analytics::tuner) fn archived_lines(
     rows: &[DealRow],
 ) -> HashMap<DealKey, ArchivedLines> {
-    let mut by_core: HashMap<u64, Vec<i64>> = HashMap::new();
-    if moon_core::db::current_is_cancelled() {
-        return HashMap::new();
-    }
-    for row in rows.iter().filter(|row| row.deal.report_uid != 0) {
-        by_core
-            .entry(row.deal.core_uid)
-            .or_default()
-            .push(row.deal.report_uid);
-    }
-    let mut out = HashMap::new();
-    for (core, uids) in by_core {
-        if moon_core::db::current_is_cancelled() {
-            break;
-        }
-        let Ok(entries) = read_many(core, &uids) else {
-            continue;
-        };
-        for (uid, entry) in entries {
-            out.insert((core, DealId::ReportUid(uid)), ArchivedLines::of(&entry));
-        }
-    }
-    out
+    replay::archived_lines(rows.iter().map(|row| &row.deal))
 }
 
 /// The held prints of one deal's window, their coverage, and the window that was asked for.
@@ -1427,9 +1369,8 @@ macro_rules! timed {
 /// Run the model on one row from a tape already asked for. A covered row keeps its tape and
 /// its archived entry start for the variants; a row without an address is left as it is.
 ///
-/// The model inputs read off the order archive go through `prepare_deal`, and the live deltas
-/// through `deltas::track_for` — the same calls the `real_data` bench makes, so what it measures
-/// is what this table shows. Without the kline cache the deal keeps the report's snapshot.
+/// The model is run by [`replay::judge`], as an AI client's search runs it. Without the kline cache
+/// the deal keeps the report's snapshot.
 ///
 /// Returns whether the row's short tail was admitted, once there was a tape to judge.
 pub(super) fn replay_row_with(
@@ -1453,12 +1394,7 @@ pub(super) fn replay_row_with(
         row.verdict = None;
         return None;
     };
-    row.held = covered.hull().map(|(from, to)| {
-        (
-            row.deal.buy_ms.saturating_sub(from).max(0),
-            to.saturating_sub(row.deal.close_ms).max(0),
-        )
-    });
+    row.held = replay::held_around(&covered, &row.deal);
     // Coverage is the worker's own word on what was walked; a quiet run-up with no print in it
     // is covered all the same, which the tape's first stamp could not tell from a missing one.
     // What must be covered is the model's own rule (`required_spans`), not the whole margin.
@@ -1476,7 +1412,6 @@ pub(super) fn replay_row_with(
         row.verdict = None;
         return Some(short_allowed);
     }
-    let entry_short = !entry_held;
     let keys = params::param_keys();
     let values = timed!(STRATEGY_VALUES, || {
         let (sid, core, at) = (
@@ -1490,120 +1425,44 @@ pub(super) fn replay_row_with(
         }
     })
     .unwrap_or_default();
-    let sv = params::StrategyValues {
-        values: &values,
-        defaults,
+    // The entry order's life is owed only while the ticks admit an entry field of the deal's kind
+    // (`entry_tape.rs`): then the row waits for that stretch like any missing tape. Otherwise the
+    // fact's entry is taken and the exit is judged on the tape it has.
+    let entry_owed = super::entry_tape::required_for(&row.deal.kind);
+    let clocks = super::lags::clocks_of(row.deal.core_uid);
+    let beside = |deal: &Deal| {
+        let Some(cache) = klines else {
+            return replay::Beside::default();
+        };
+        let place = (address.exchange_key.as_str(), address.market.as_str());
+        let btc = address.btc_market.as_deref();
+        timed!(BESIDE, || replay::Beside::read(
+            cache, place, btc, deal, &ticks, &covered
+        ))
     };
-    let entry = params::entry_params_for(&row.deal.kind, &sv, model);
-    let exit = params::exit_params(&sv, model);
-    // An entry model walks the order from its creation; a tape that starts later cannot judge it.
-    // Owed only while the ticks admit an entry field of the deal's kind (`entry_tape.rs`): then
-    // the row waits for
-    // that stretch like any missing tape. Otherwise the fact's entry is taken and the exit is
-    // judged on the tape it has.
-    let entry_unjudgeable = entry_short && !matches!(entry, EntryParams::Fact);
-    if entry_unjudgeable && super::entry_tape::required_for(&row.deal.kind) {
-        row.tape = TapeStatus::Missing;
-        row.verdict = None;
+    let verdict = replay::judge(
+        &mut row.deal,
+        (&ticks, &covered),
+        &values,
+        defaults,
+        model,
+        &lines,
+        clocks,
+        entry_held,
+        entry_owed,
+        beside,
+    );
+    row.tape = if verdict.is_some() {
+        TapeStatus::Covered
+    } else {
+        TapeStatus::Missing
+    };
+    row.verdict = verdict;
+    if row.verdict.is_none() {
         return Some(short_allowed);
     }
-    row.tape = TapeStatus::Covered;
-    // The price grid off the prints themselves, as the `real_data` bench reads it: the live
-    // catalog has no tick to give — its `price_step` is the chart's `ask / 5000`, off the grid, and
-    // rounding every level to it moved the lines off the core's on every row (2026-09-26: the
-    // axis ✓ 65 % where the bench on the same trades read 92 %).
-    row.deal.tick = infer_tick(&ticks);
-    // The deltas along the window, before the record's inputs: the stop anchor reads the stop
-    // through them. The bars they were read off go with the deal for SellLevel's look-back.
-    if let Some(cache) = klines {
-        let history = timed!(KLINES, || {
-            deltas::track_for(
-                cache,
-                &address.exchange_key,
-                &address.market,
-                address.btc_market.as_deref(),
-                &row.deal,
-                &ticks,
-                &covered,
-            )
-        });
-        row.deal.delta_track = history.track;
-        row.deal.bars = history.bars;
-        // The recorded market list is the terminal's own store like the kline cache, read with it:
-        // the mark delta along the window and the book the stops read.
-        row.deal.quotes = timed!(KLINES, || {
-            quotes::read_for(&address.exchange_key, &address.market, &row.deal)
-        });
-    }
-    // What the core's own record fixes: the ask its take was lifted to, the take as placed,
-    // where the entry order was placed, what the fact proves about the stop, the entry the
-    // trade ran with.
-    prepare_deal(
-        &mut row.deal,
-        &entry,
-        &exit,
-        OwnLines {
-            entry: lines.entry_points.as_deref(),
-            exit: lines.exit_points.as_deref(),
-            answered: lines.answered,
-        },
-        &covered,
-    );
-    // The core's own clock for its PriceDown steps, as the last load calibrated it.
-    row.deal.step_lag_ms = super::lags::step_lag_of(row.deal.core_uid);
-    // And its own replace round trip for the entry's re-places.
-    row.deal.round_trip_ms = super::lags::round_trip_of(row.deal.core_uid);
-    row.verdict = Some(verify(
-        &row.deal,
-        &ticks,
-        if entry_unjudgeable {
-            &EntryParams::Fact
-        } else {
-            &entry
-        },
-        &exit,
-        lines.entry_points.as_deref(),
-        lines.exit_points.as_deref(),
-    ));
-    // The ticker phase that reproduced the stop is the deal's: its variants replay under it.
-    row.deal.ticker_phase = row.verdict.as_ref().and_then(|v| v.ticker_phase);
     row.ticks = Some(tape::PackedTape::pack(ticks));
     Some(short_allowed)
-}
-
-/// What a deal's held coverage reaches, as `(exit, entry)`: the exit model starts at the fill,
-/// so it owes the window opened there; the entry model walks the order from its creation, where
-/// the window itself opens. The station and the close-time capture both record from the fill, so
-/// an order that waited longer than the margin less the run-up holds the first and not the
-/// second.
-///
-/// Args:
-///     covered: The worker's coverage of the window.
-///     window: The deal's window (`model_window`), opened at the order's creation when known.
-///     buy_ms: The fill.
-///     short_allowed: An unfillable short tail is admitted: only the stretch through the close
-///         is owed (`tail::through_close`).
-fn held_sides(
-    covered: &Coverage,
-    window: &ReplayWindow,
-    buy_ms: i64,
-    short_allowed: bool,
-) -> (bool, bool) {
-    let required = |window: &ReplayWindow| {
-        if short_allowed {
-            super::tail::through_close(window)
-        } else {
-            required_spans(window)
-        }
-    };
-    let from_fill = ReplayWindow {
-        open_ms: window.open_ms.max(buy_ms),
-        ..*window
-    };
-    (
-        covered.covers(&required(&from_fill)),
-        covered.covers(&required(window)),
-    )
 }
 
 /// Whether a row may be judged on the tape through its close alone: its held trail is below the
@@ -1732,7 +1591,7 @@ fn replay_line(rows: &[DealRow]) -> String {
         .iter()
         .filter(|r| r.tape == TapeStatus::Covered)
         .count();
-    let exit = verify::share(
+    let exit = moon_core::db::tuner::ticks::verify::share(
         rows.iter()
             .filter_map(|r| r.verdict.as_ref())
             .map(|v| v.exit),
@@ -1872,8 +1731,8 @@ pub(in crate::analytics::tuner) mod replay_timing {
 
     /// `strategy_values_at`, once per replayed row.
     pub(in crate::analytics::tuner) static STRATEGY_VALUES: Slot = Slot::new();
-    /// `deltas::track_for`, the kline reads of the live deltas.
-    pub(in crate::analytics::tuner) static KLINES: Slot = Slot::new();
+    /// `replay::Beside::read`: the bars, the live deltas read off them and the recorded ticker.
+    pub(in crate::analytics::tuner) static BESIDE: Slot = Slot::new();
 }
 
 #[cfg(test)]

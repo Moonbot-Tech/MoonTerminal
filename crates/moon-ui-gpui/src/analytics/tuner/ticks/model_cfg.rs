@@ -1,13 +1,14 @@
 //! The model's settings (`moon_core::db::tuner::ticks::ModelSettings`), held for the whole
 //! process like the step lags (`lags.rs`): every path that replays a row — the load, the fetch
 //! job, the startup autoload — and the variant columns and the search read them from here, so a
-//! row's ✓ never depends on which path replayed it. Seeded from the saved layout when an
-//! analytics view opens; written by the model settings popover.
+//! row's ✓ never depends on which path replayed it. Seeded from the saved layout at startup, for an
+//! AI client may ask before an Analytics window opens; written by the model settings popover.
 //!
 //! Also the popover's field list: which setting, under which caption, in which unit.
 
 use std::sync::{Mutex, OnceLock};
 
+use moon_core::automation::entry_exit::Rules;
 use moon_core::db::tuner::ticks::ModelSettings;
 
 /// The settings in force.
@@ -23,6 +24,22 @@ fn store() -> std::sync::MutexGuard<'static, ModelSettings> {
 /// The settings every replay runs on, sanitized.
 pub(in crate::analytics) fn current() -> ModelSettings {
     *store()
+}
+
+/// Put the saved settings in force at startup, before any window reads them.
+pub(crate) fn seed_model(settings: ModelSettings) {
+    replace(settings);
+}
+
+/// How this page judges trades, for a search of them outside its window.
+pub(crate) fn replay_rules() -> Rules {
+    Rules {
+        model: current(),
+        min_tail_s: super::tail::effective_s(),
+        refused: super::fetch::station::refusal_snapshot().1,
+        max_prints: super::state::MAX_RETAINED_BYTES
+            / std::mem::size_of::<super::tape::PackedPrint>(),
+    }
 }
 
 /// Put `settings` in force; answers whether anything changed.

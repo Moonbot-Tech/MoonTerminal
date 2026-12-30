@@ -15,6 +15,7 @@ pub use bridge::{ActionAccess, ActionIdentity, Kept, Owner};
 mod capture;
 mod chart;
 mod edit_view;
+mod entry_exit;
 mod history;
 mod http;
 mod knowledge;
@@ -36,6 +37,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
+use moon_core::automation::entry_exit::Rules;
 use moon_core::config::AppConfig;
 use moon_core::session::SessionManager;
 use moon_core::station_api::mcp::{
@@ -237,8 +239,13 @@ pub struct Host {
     pub backtest: Calculated,
     /// The Backtest page's saved sets and their downloads, where the host has that page.
     pub sets: Option<Arc<Shelf>>,
+    /// How trades are replayed for a search: the settings of the host's Entry/Exit page.
+    pub replay: Box<dyn Fn() -> Rules + Send + Sync>,
     pub words: Words,
 }
+
+/// The prints a search may hold on a station, about a hundred megabytes: it runs on small servers.
+const STATION_PRINTS: usize = 4_000_000;
 
 /// What a host says of itself to the AI clients it answers.
 #[derive(Clone, Copy)]
@@ -270,6 +277,12 @@ impl Host {
             tape: moon_core::config::paths::tape_recorder_db_path_no_create(),
             backtest: Calculated::ByCore,
             sets: None,
+            replay: Box::new(|| Rules {
+                model: Default::default(),
+                min_tail_s: moon_core::market::trade_replay::min_tail_s(),
+                refused: Default::default(),
+                max_prints: STATION_PRINTS,
+            }),
             words: Words::STATION,
         }
     }
@@ -423,6 +436,8 @@ fn drain_calls(
             })
         } else if sets::answers(&call.name) {
             sets::request(session, cfg, shared, &call.who, &call.name, call.arguments)
+        } else if entry_exit::answers(&call.name) {
+            entry_exit::request(session, cfg, shared, &call.who, call.arguments)
         } else if backtest::answers(&call.name) {
             backtest::request(
                 session,

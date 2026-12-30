@@ -132,6 +132,25 @@ pub struct Suggested {
     pub searched: Vec<String>,
 }
 
+impl Suggested {
+    /// Hold the answer to the sample floor over the deals that were scored: those the strategies as
+    /// they stand leave open, or place nearer the price than the trade did, are cut from a sample
+    /// first. A sample too small to search has no point worth showing beside its refusal either.
+    ///
+    /// Args:
+    ///     sample: The deals the search was given.
+    pub fn over_floor(mut self, sample: usize) -> Self {
+        self.result = self.result.and_then(|found| {
+            let cut = found.stats.left_open + found.stats.nearer_corridor;
+            sample_floor(sample.saturating_sub(cut)).map(|()| found)
+        });
+        if matches!(self.result, Err(SearchMiss::TooFew { .. })) {
+            self.candidate = None;
+        }
+        self
+    }
+}
+
 /// Run the search, and keep the point that leaves deals open beside its answer
 /// ([`Suggested::candidate`]); arguments as for [`suggest`].
 pub fn suggest_with_candidate(
