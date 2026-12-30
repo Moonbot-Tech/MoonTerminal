@@ -18,6 +18,7 @@ key space — splitting into files is purely organisational, by UI area:
 | File                         | Area                                                          |
 |------------------------------|--------------------------------------------------------------|
 | `shell.<lang>.yml`           | top bar, status bar, toolbar, chart tab/window                |
+| `chart_cut.<lang>.yml`       | the cut tool of a live chart and the card it asks with         |
 | `tick_volume.<lang>.yml`     | cursor volume readout and the hovered candle's bucket        |
 | `auto_figures.<lang>.yml`    | the Auto figures popup on the chart tab strip and its row editor |
 | `auto_figures_chart.<lang>.yml` | auto-figure captions, hover and the right-click menu on the chart |

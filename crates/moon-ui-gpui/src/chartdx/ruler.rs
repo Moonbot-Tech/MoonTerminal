@@ -195,7 +195,7 @@ fn pct_text(from: f64, to: f64) -> Option<String> {
 /// Under a second it is whole milliseconds: on a stretched chart a drag across part of one second
 /// is a real span, and `0с` would say nothing lasted (#1359). A non-finite span has no duration
 /// and stays `0с`.
-pub(super) fn duration_text(ms: f64) -> String {
+pub(crate) fn duration_text(ms: f64) -> String {
     if ms.is_finite() && ms < 1000.0 {
         return format!(
             "{}{}",

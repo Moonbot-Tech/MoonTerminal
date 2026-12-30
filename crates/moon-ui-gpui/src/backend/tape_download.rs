@@ -73,7 +73,7 @@ pub(crate) struct TapeDownloads {
     still: u32,
 }
 
-/// The saved sets were changed by an AI client, or tapes came or went by its wish.
+/// The saved sets were changed by an AI client or by a cut on a chart, or tapes came or went by it.
 impl EventEmitter<SetsChange> for TapeDownloads {}
 
 /// What an order would take, being found out. Let go of, it is given up.
@@ -182,8 +182,8 @@ impl TapeDownloads {
         self.watch(cx);
     }
 
-    /// An AI client changed the sets or the jobs: whoever shows them is told, and what it set going
-    /// is looked at.
+    /// An AI client changed the sets or the jobs, or a piece of a chart was put into a set: whoever
+    /// shows them is told, and what was set going is looked at.
     pub(crate) fn changed_outside(&mut self, change: SetsChange, cx: &mut Context<Self>) {
         self.awaits_news();
         self.refresh(cx);

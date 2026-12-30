@@ -1,12 +1,13 @@
 //! What the files' side says, in the page's words.
 
 use moon_core::market::share::{
-    BadFile, Better, Lacking, Look, Outcome, Placed, PutError, SaveError, Saved, Why,
+    BadFile, Better, Look, Outcome, Placed, PutError, SaveError, Saved, Why,
 };
 use rust_i18n::t;
 
 use super::super::card::exchange_label;
 use super::{Landed, Told};
+use crate::panels::chart::cut::file::{self, counted};
 
 /// A clock by how far east of UTC it is.
 pub(super) fn clock_label(minutes: i32) -> String {
@@ -19,56 +20,12 @@ pub(super) fn clock_label(minutes: i32) -> String {
     }
 }
 
-/// Causes counted, the most common first, a line each.
-fn counted(causes: impl Iterator<Item = String>) -> String {
-    let mut told: Vec<(String, usize)> = Vec::new();
-    for cause in causes {
-        match told.iter_mut().find(|(known, _)| *known == cause) {
-            Some((_, n)) => *n += 1,
-            None => told.push((cause, 1)),
-        }
-    }
-    told.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-    let lines: Vec<String> = (told.into_iter())
-        .map(|(cause, n)| t!("backtest_files.left_out", n = n, why = cause).to_string())
-        .collect();
-    lines.join("\n")
-}
-
-fn lacking(why: &Lacking) -> String {
-    let key = match why {
-        Lacking::Tape { .. } => "backtest_files.lacking.tape",
-        Lacking::Quiet => "backtest_files.lacking.quiet",
-        Lacking::ContractSize => "backtest_files.lacking.contract",
-        Lacking::TooLarge => "backtest_files.lacking.large",
-        Lacking::Busy => "backtest_files.lacking.busy",
-    };
-    t!(key).to_string()
-}
-
-fn left_out(of: &[(usize, Lacking)]) -> String {
-    counted(of.iter().map(|(_, why)| lacking(why)))
-}
-
 /// A file was written.
 pub(super) fn saved(saved: Saved) -> Told {
-    let name = saved.path.file_name().unwrap_or_default().to_string_lossy();
-    let size = moon_tg::size_text(saved.bytes);
-    let mut text = t!(
-        "backtest_files.saved",
-        n = saved.written,
-        name = name,
-        size = size
-    )
-    .to_string();
-    // A .bin has no place for them, and that is said where it is offered.
-    let ending = saved.path.extension().unwrap_or_default();
-    if ending.eq_ignore_ascii_case("zip") && !saved.candles {
-        text = format!("{text} · {}", t!("backtest_files.saved_bare"));
-    }
+    let (text, more) = file::saved(&saved);
     Told {
         text,
-        more: left_out(&saved.left_out),
+        more,
         bad: false,
         path: Some(saved.path),
     }
@@ -76,14 +33,10 @@ pub(super) fn saved(saved: Saved) -> Told {
 
 /// No file was written.
 pub(super) fn unsaved(cause: SaveError) -> Told {
-    match cause {
-        SaveError::Nothing(why) => Told {
-            more: left_out(&why),
-            ..Told::bad(t!("backtest_files.nothing").to_string())
-        },
-        SaveError::TooMany(most) => Told::bad(t!("backtest_files.too_many", n = most).to_string()),
-        SaveError::Stopped => Told::bad(t!("backtest_files.save_stopped").to_string()),
-        SaveError::Disk(error) => Told::bad(t!("backtest_files.disk", error = error).to_string()),
+    let (text, more) = file::unsaved(&cause);
+    Told {
+        more,
+        ..Told::bad(text)
     }
 }
 

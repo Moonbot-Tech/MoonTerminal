@@ -1,8 +1,8 @@
 //! Figure-drawing cluster of a chart host's header: the tools, and the ⚙ of the one in hand.
 //!
 //! The tools are a row of buttons, one press each, and the dropdown they were before when the row
-//! has no room for them ([`super::strip_fit`]). Both are built from [`pick_groups`]: "Cursor" and
-//! Sells-to-zone, then the tools Moonbot also draws, in the order of the core's own chart-object
+//! has no room for them ([`super::strip_fit`]). Both are built from [`pick_groups`]: "Cursor",
+//! Sells-to-zone and the cut tool, then the tools Moonbot also draws, in the order of the core's own chart-object
 //! types, then the ones only we have. Which group a tool lands in is read from
 //! [`ToolDef::alertable`](moon_core::figures::ToolDef::alertable), the same flag that decides
 //! whether it can be armed as an alert, so a tool moves between the groups by becoming sendable and
@@ -19,8 +19,8 @@
 
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonSegment, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonMenuItem,
-    MoonMenuSize, MoonPalette, MoonSize, MoonTheme, h_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonSegment, MoonButtonSize, MoonButtonVariant,
+    MoonDropdown, MoonMenuItem, MoonMenuSize, MoonPalette, MoonSize, MoonTheme, h_flex,
 };
 
 use moon_core::figures::FigureTool;
@@ -79,6 +79,8 @@ pub(super) struct FigState {
     tool: FigureTool,
     /// Whether the Sells-to-zone mode is armed.
     sells_zone: bool,
+    /// Whether the cut tool is in hand. It stands over the other three.
+    cut: bool,
 }
 
 impl FigState {
@@ -88,6 +90,7 @@ impl FigState {
             draw_mode: b.fig_draw_mode,
             tool: b.fig_tool,
             sells_zone: b.sells_zone_armed(),
+            cut: b.cut_armed(),
         }
     }
 
@@ -98,6 +101,9 @@ impl FigState {
     /// entry instead: two would give two answers to "what does a click do", and clicking a lit
     /// Zone would silently end the mode.
     fn current(self) -> FigPick {
+        if self.cut {
+            return FigPick::Cut;
+        }
         match (self.sells_zone, self.draw_mode) {
             (true, _) => FigPick::SellsZone,
             (false, true) => FigPick::Tool(self.tool),
@@ -109,23 +115,30 @@ impl FigState {
     fn armed_tool(self) -> Option<FigureTool> {
         match self.current() {
             FigPick::Tool(tool) => Some(tool),
-            FigPick::Cursor | FigPick::SellsZone => None,
+            FigPick::Cursor | FigPick::SellsZone | FigPick::Cut => None,
         }
     }
 
     /// The hint on every entry. It is the only place the Ctrl gesture is written down now that the
     /// pencil's tooltip is gone; while Sells-to-zone runs that gesture means something else.
     fn hint(self) -> String {
-        if self.sells_zone {
+        if self.cut {
+            t!("chart_cut.tip").to_string()
+        } else if self.sells_zone {
             t!("chart.fig.sells_zone_tip").to_string()
         } else {
             t!("chart.fig.draw_tip").to_string()
         }
     }
 
-    /// The hint under the entry's name, where its face shows only a mark.
+    /// The hint under the entry's name, where its face shows only a mark. The cut tool is no
+    /// drawing and says what it does before it is taken too.
     fn tip(self, pick: FigPick) -> String {
-        format!("{}\n{}", pick.name(), self.hint())
+        let hint = match pick {
+            FigPick::Cut => t!("chart_cut.tip").to_string(),
+            FigPick::Cursor | FigPick::SellsZone | FigPick::Tool(_) => self.hint(),
+        };
+        format!("{}\n{hint}", pick.name())
     }
 }
 
@@ -136,6 +149,8 @@ enum FigPick {
     Cursor,
     /// The Sells-to-zone mode.
     SellsZone,
+    /// The cut tool: a stretch of the chart into a file or a set.
+    Cut,
     /// A tool of the registry.
     Tool(FigureTool),
 }
@@ -146,6 +161,7 @@ impl FigPick {
         match self {
             Self::Cursor => "cursor",
             Self::SellsZone => "sells-zone",
+            Self::Cut => "cut",
             Self::Tool(tool) => tool.def().key,
         }
     }
@@ -155,8 +171,14 @@ impl FigPick {
         match self {
             Self::Cursor => "↖",
             Self::SellsZone => "✎",
+            Self::Cut => "#",
             Self::Tool(tool) => tool.def().glyph,
         }
+    }
+
+    /// The icon a button wears in place of the mark: the one the Backtest page cuts its tapes with.
+    fn icon(self) -> Option<&'static str> {
+        (self == Self::Cut).then_some("icons/frame.svg")
     }
 
     /// The entry's localized name.
@@ -164,6 +186,7 @@ impl FigPick {
         match self {
             Self::Cursor => t!("chart.fig.cursor").to_string(),
             Self::SellsZone => t!("chart.fig.sells_zone").to_string(),
+            Self::Cut => t!("chart_cut.tool").to_string(),
             Self::Tool(tool) => t!(tool.def().locale_key).to_string(),
         }
     }
@@ -178,15 +201,16 @@ impl FigPick {
         backend.update(app, |b, bcx| {
             match self {
                 Self::Cursor => {
-                    // Cursor means "no tool places anything", which an armed Sells-to-zone mode
-                    // would contradict on the next click. Restored first so the tool the mode
+                    // Cursor means "no tool places anything", which an armed Sells-to-zone mode or
+                    // the cut tool would contradict on the next click. Restored first so the tool the mode
                     // interrupted is the one that comes back when drawing is switched on again.
-                    b.disarm_sells_zone();
+                    b.end_tool_modes();
                     b.fig_draw_mode = false;
                 }
                 // The mode itself, so it can be seen and left with the mouse: the hotkey is not
                 // the only way out.
                 Self::SellsZone => b.toggle_sells_zone_arm(),
+                Self::Cut => b.toggle_cut(),
                 // Picking a tool is also how drawing is entered: choosing one and then being told
                 // to turn something else on would be a step with no purpose.
                 Self::Tool(tool) => b.select_fig_tool(tool),
@@ -196,7 +220,7 @@ impl FigPick {
     }
 }
 
-/// Every entry, group by group: Cursor and the mode, then the two groups split on `alertable`.
+/// Every entry, group by group: Cursor and the two modes, then the two groups split on `alertable`.
 ///
 /// Both tool groups are the registry in its own order, so nothing here names a tool, and a group
 /// that turns out empty is dropped, so no separator stands alone.
@@ -209,7 +233,7 @@ fn pick_groups() -> Vec<Vec<FigPick>> {
             .collect::<Vec<_>>()
     };
     let mut groups = vec![
-        vec![FigPick::Cursor, FigPick::SellsZone],
+        vec![FigPick::Cursor, FigPick::SellsZone, FigPick::Cut],
         tools(true),
         tools(false),
     ];
@@ -346,7 +370,7 @@ fn dropdown(
         .trigger_tooltip(tip)
         .label(face)
         .trigger_caret(true)
-        .trigger_variant(if state.draw_mode {
+        .trigger_variant(if state.draw_mode || state.cut {
             MoonButtonVariant::Blue
         } else {
             MoonButtonVariant::Soft
@@ -381,11 +405,15 @@ fn buttons(prefix: &str, state: FigState, backend: &Entity<Backend>, cx: &App) -
         out.extend(group.into_iter().map(|pick| {
             let lit = state.current() == pick;
             let backend = backend.clone();
-            MoonButton::new(SharedString::from(format!(
+            let button = MoonButton::new(SharedString::from(format!(
                 "{prefix}fig-tool-{}",
                 pick.key()
-            )))
-            .segment(MoonButtonSegment::new(pick.glyph()).font_size(design::BODY_TEXT))
+            )));
+            match pick.icon() {
+                Some(icon) => button.leading_icon(MoonButtonIconSlot::new(icon)),
+                None => button
+                    .segment(MoonButtonSegment::new(pick.glyph()).font_size(design::BODY_TEXT)),
+            }
             .size(MoonSize::Xs)
             .width(width)
             .padding_x(0.0)

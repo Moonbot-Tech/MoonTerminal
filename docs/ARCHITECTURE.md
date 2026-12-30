@@ -696,6 +696,15 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
 - A cut (`tapes::pane::cut`) is marked in a mode of its own, on the chart or on the strip under it,
   so a plain drag and the wheel keep moving the chart and Shift keeps the ruler. It takes only what
   the store holds inside it: over a gap it is several stretches.
+- A piece of an open live chart is cut there (`panels::chart::cut`), with the tool that stands beside
+  the figure tools: while it is in hand (`Backend::cut_armed`) the left button over the plot is its
+  own, and one mark puts it down. The card that follows tells what the terminal has of the marked time
+  (`market::live_cut`): the store's prints and those of the core's ring, where a break the candles were
+  traded through is a hole and never counted as held. Only when the piece is used are the ring's prints
+  filed in the store, with the ten minutes before it that a set is run up over, and the store's cleaning
+  is held off until the file or the collection is written. A file takes the pieces Moonbot plays, ten
+  trades or more. An open Backtest page hears of it as it does of an AI client's change
+  (`TapeDownloads::changed_outside`).
 - "All+" and the candles' column ask `moon_backtest::tuner::history::lacking_candles`, which reads
   the rows a run is given: 300 closed five-minute candles of the coin before the tape, and BTC's
   before and along it.

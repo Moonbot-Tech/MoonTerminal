@@ -485,6 +485,10 @@ impl Render for ChartPanel {
                         cx.listener(render_input::mouse_down_left),
                     )
                     .on_mouse_up(MouseButton::Left, cx.listener(render_input::mouse_up_left))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(render_input::mouse_up_left_out),
+                    )
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(render_input::mouse_down_right),

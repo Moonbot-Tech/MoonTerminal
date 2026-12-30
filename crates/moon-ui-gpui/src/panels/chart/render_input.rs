@@ -478,6 +478,7 @@ pub(super) fn mouse_down_left(
     // A ruler still held here lost its release outside the slot: a new press is a new gesture, and
     // left alive the ruler would claim the drag that follows — an ordinary pan included.
     this.end_ruler(cx);
+    this.drop_cut();
     // Count the press against the series THIS panel saw before a trading gesture reads it as a
     // double click; `e.click_count` pairs presses per window, blind to which chart received them.
     // The `<= 1` gates below stay on the NATIVE count: their question is "is this the second press
@@ -543,6 +544,16 @@ pub(super) fn mouse_down_left(
         && this.try_open_arb_venue(pos, e.position, super::arb_open::ArbOpen::Chart, window, cx)
     {
         cx.notify();
+        cx.stop_propagation();
+        return;
+    }
+    // The cut tool in hand owns the whole press over the plot, before figures and trading: a mark
+    // starts wherever its piece does, an order line under it included. It reaches no other surface,
+    // so the order book goes on trading.
+    if within && this.try_start_cut(pos, cx) {
+        if this.fig_settings.take().is_some() {
+            cx.notify();
+        }
         cx.stop_propagation();
         return;
     }
@@ -751,6 +762,9 @@ pub(super) fn mouse_up_left(
         cx.stop_propagation();
         return;
     }
+    if release_cut(this, e, window, cx) {
+        return;
+    }
     // A draw-drag-release gesture (Command/Ctrl down, drag, release) completes a segment/channel
     // without a second click. A stationary click is not a drag gesture and waits for click two.
     let release = this.chart_local(e.position);
@@ -804,6 +818,35 @@ pub(super) fn mouse_up_left(
         crate::diag::bump(&crate::diag::CHART_INPUT_NOTIFY);
         cx.notify();
     }
+}
+
+/// The cut tool's release, over the chart or anywhere else: the mark is made, and asks what is to
+/// become of it.
+fn release_cut(
+    this: &mut ChartPanel,
+    e: &MouseUpEvent,
+    window: &mut Window,
+    cx: &mut Context<ChartPanel>,
+) -> bool {
+    if !this.cut_held() {
+        return false;
+    }
+    if let Some((pos, _)) = this.chart_local(e.position) {
+        this.update_cut(pos);
+    }
+    this.finish_cut(window, cx);
+    cx.stop_propagation();
+    true
+}
+
+/// Routes a left-button up outside the slot: a mark drawn past the chart's edge is made there.
+pub(super) fn mouse_up_left_out(
+    this: &mut ChartPanel,
+    e: &MouseUpEvent,
+    window: &mut Window,
+    cx: &mut Context<ChartPanel>,
+) {
+    release_cut(this, e, window, cx);
 }
 
 /// Routes right-button down through figure/order menus, trading, and chart pan/zoom.
@@ -1184,6 +1227,7 @@ pub(super) fn mouse_move(
         // coming back with the button still held picks the ruler up again.
         if within {
             this.end_ruler(cx);
+            this.drop_cut();
         }
         // No button held means no press held either, including one whose mouse-up never reached a
         // handler — released outside the slot, or stolen with the capture. A draft's `down` is the
@@ -1272,9 +1316,10 @@ pub(super) fn mouse_move(
         e.pressed_button == Some(MouseButton::Left),
         e.pressed_button == Some(MouseButton::Right),
     );
-    // The ruler owns the pointer while the left button holds it: the crosshair follows, the chart
-    // does not pan. The modifier may be let go mid-drag — the press already chose the gesture.
-    if this.ruler_held() && e.pressed_button == Some(MouseButton::Left) {
+    // The ruler and the cut tool own the pointer while the left button holds them: the crosshair
+    // follows, the chart does not pan. A modifier may be let go mid-drag — the press already chose
+    // the gesture.
+    if (this.ruler_held() || this.cut_held()) && e.pressed_button == Some(MouseButton::Left) {
         this.input.cursor = within.then_some(pos);
         this.input.hovered_pane = if within {
             this.input.pane_at(pos.0, pos.1)
@@ -1283,6 +1328,7 @@ pub(super) fn mouse_move(
         };
         this.sync_native_cursor(cx);
         this.update_ruler(pos, e.modifiers, cx);
+        this.update_cut(pos);
         cx.stop_propagation();
         return;
     }
@@ -1437,6 +1483,7 @@ pub(super) fn hide(this: &mut ChartPanel, cx: &mut Context<ChartPanel>) {
     this.fig_hover_probe = None;
     this.fig_draft_probe = None;
     this.end_ruler(cx);
+    this.drop_cut();
     let had_hover = this.fig_hover.take().is_some();
     if !this.finish_fig_drag(cx) && had_hover {
         this.sync_fig_visual(cx);
