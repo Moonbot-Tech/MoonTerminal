@@ -9,6 +9,138 @@ mod matrix;
 mod regression;
 mod surroundings;
 
+/// Display numbers in prose refer to the plates, but the same digits on the
+/// wire are a distinct identity. Neither form can consume the other's number.
+#[test]
+fn descriptions_keep_displayed_numbers_while_logs_resolve_ids() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    assert_eq!(cleaner.strategy(3, 900), "Стратегия 1");
+    assert_eq!(cleaner.strategy(3, 901), "Стратегия 2");
+    assert_eq!(cleaner.words("strat 1 failed"), "стратегия 1 failed");
+    assert_eq!(cleaner.words("strategy=2"), "strategy=стратегия 2");
+    assert_eq!(
+        cleaner.log("strat 1 failed\n", Source::CoreUid(3)).text,
+        "стратегия 3 failed\n"
+    );
+    assert_eq!(cleaner.words("strat 1 failed"), "стратегия 1 failed");
+}
+
+/// Copies on different cores may have the same spelling. A local collision
+/// or missing source must stay anonymous even if another core has one match.
+#[test]
+fn core_records_resolve_shared_strategy_spellings_within_their_owner() {
+    let mut names = values();
+    names.strategies = vec![
+        (1, 42, "UNIT_01".into()),
+        (2, 53, "UNIT_01".into()),
+        (3, 64, "UNIT_01".into()),
+        (3, 75, "UNIT_01".into()),
+    ];
+    let mut cleaner = Cleaner::new(names).unwrap();
+    assert_eq!(cleaner.strategy(2, 53), "Стратегия 1");
+    assert_eq!(cleaner.strategy(1, 42), "Стратегия 2");
+    for (source, expected) in [
+        (Source::CoreUid(1), "Стратегия 2"),
+        (Source::CoreUid(2), "Стратегия 1"),
+        (Source::CoreUid(3), "стратегия ?"),
+        (Source::Own, "стратегия ?"),
+    ] {
+        assert_eq!(
+            cleaner.log("strategy <UNIT_01>\n", source).text,
+            format!("strategy <{expected}>\n")
+        );
+        assert_eq!(
+            cleaner.log("strategy=UNIT_01\n", source).text,
+            format!("strategy={expected}\n")
+        );
+        assert_eq!(
+            cleaner.log("UNIT_01 failed\n", source).text,
+            format!("{expected} failed\n")
+        );
+    }
+}
+
+/// A refresh must not renumber pictures, nor let another report inherit their sequence.
+#[test]
+fn strategy_numbers_survive_refresh_and_restart_per_report() {
+    let masks = MaskHistory::default();
+    let history = masks.for_report();
+    let mut names = values();
+    names.strategies = vec![(3, 42, "UNIT_01".into()), (3, 99, "UNIT_02".into())];
+    let mut cleaner = Cleaner::with_history(names.clone(), history.clone()).unwrap();
+    assert_eq!(history.strategy_number(Some(3), 99), Some(1));
+    assert_eq!(cleaner.words("strategy=42"), "strategy=стратегия 2");
+    names.strategies.push((3, 42, "UNIT_03".into()));
+    cleaner.refresh(names).unwrap();
+    assert_eq!(cleaner.quote("UNIT_03 UNIT_02"), "Стратегия 2 Стратегия 1");
+    assert_eq!(
+        cleaner.log("strat 42 «OLD»\n", Source::Own).text,
+        "стратегия 2\n"
+    );
+    assert_eq!(
+        cleaner.log("edit strategy 42 failed\n", Source::Own).text,
+        "edit стратегия 2 failed\n"
+    );
+    assert_eq!(history.strategy_number(Some(3), 42), Some(2));
+    assert_eq!(masks.for_report().strategy_number(Some(3), 42), Some(1));
+}
+
+/// Manual orders cannot reserve a number. A repeated wire id needs its core
+/// even if a command was dropped or a log arrived without a strategy name.
+#[test]
+fn strategy_labels_respect_core_and_manual_orders() {
+    let mut names = values();
+    names.strategies = vec![(1, 42, "UNIT_01".into()), (2, 42, "UNIT_02".into())];
+    let mut cleaner = Cleaner::new(names).unwrap();
+    assert_eq!(
+        cleaner.quote("strat_id=0 eff_strat=0"),
+        "strat_id=стратегия ? eff_strat=стратегия ?"
+    );
+    assert_eq!(cleaner.strategy(2, 0), "стратегия ?");
+    assert_eq!(cleaner.words("UNIT_02 UNIT_01"), "Стратегия 1 Стратегия 2");
+    assert_eq!(
+        cleaner.log("strat 42 «UNIT_02»\n", Source::Own).text,
+        "стратегия 1\n"
+    );
+    assert_eq!(
+        cleaner
+            .log(
+                "core 1 «CORE_A» DisableRunningStrategy id=42\n",
+                Source::Own
+            )
+            .text,
+        "Ядро 1 DisableRunningStrategy id=стратегия 2\n"
+    );
+    assert_eq!(
+        cleaner.log("strat 42\n", Source::CoreUid(1)).text,
+        "стратегия 2\n"
+    );
+    assert_eq!(cleaner.log("strat 42\n", Source::Own).text, "стратегия ?\n");
+}
+
+/// Consuming only the leading digits would leak a private suffix and would
+/// rewrite a number copied from a picture into the description.
+#[test]
+fn numeric_prefixes_stay_inside_private_names() {
+    let mut names = values();
+    names.strategies.push((1, 42, "5 MIN PUMP".into()));
+    let mut cleaner = Cleaner::new(names).unwrap();
+    assert_eq!(
+        cleaner.words("strategy 5 MIN PUMP failed"),
+        "strategy Стратегия 1 failed"
+    );
+    assert_eq!(
+        cleaner.words("my strategy 1 failed"),
+        "my strategy 1 failed"
+    );
+    assert_eq!(
+        cleaner
+            .log("strategy 5 MIN PUMP failed\n", Source::Own)
+            .text,
+        "strategy Стратегия 1 failed\n"
+    );
+}
+
 /// Use the same inventory for prose, quotes and log expectations.
 fn values() -> KnownValues {
     KnownValues {
@@ -54,12 +186,12 @@ fn cached_aliases_survive_a_rename_but_raw_names_do_not() {
         cleaner
             .recheck_record(first.text.trim_end(), Source::Own)
             .as_deref(),
-        Some("Ядро 2 lost connection Стратегия 7")
+        Some("Ядро 2 lost connection Стратегия 1")
     );
     for source in [Source::Own, Source::Core] {
         for alias in aliases {
             let row = format!("{alias} | SilverFinch");
-            let expected = format!("{alias} | Стратегия 7");
+            let expected = format!("{alias} | Стратегия 1");
             let checked = cleaner.recheck_record(&row, source).unwrap();
             assert_eq!(checked, expected);
             assert_eq!(cleaner.recheck_record(&checked, source).unwrap(), expected);
@@ -195,7 +327,7 @@ fn golden_own_log() {
         ),
         (
             "manual order refused: core 1 «DESK 1» selects the Manual strategy strat 55 «OLD FOX», which is not in its retained snapshot",
-            "manual order refused: Ядро 1 selects the Manual strategy стратегия 55, which is not in its retained snapshot",
+            "manual order refused: Ядро 1 selects the Manual strategy стратегия 1, which is not in its retained snapshot",
         ),
         (
             "live backend core 19 «OLD CORE» failed: no route; planned",
@@ -203,7 +335,7 @@ fn golden_own_log() {
         ),
         (
             "стратегии(db): core 1 «DESK 1» strat 55 «OLD FOX» → версия 7",
-            "стратегии(db): Ядро 1 стратегия 55 → версия 7",
+            "стратегии(db): Ядро 1 стратегия 1 → версия 7",
         ),
         (
             "core restart not sent to core 19 «OLD CORE»: busy",
@@ -366,11 +498,8 @@ fn writer_labels() {
     words(
         &mut cleaner,
         &[
-            ("strat ? strat 77", "стратегия ? стратегия 77"),
-            (
-                "19 «TEST NAME» strat 19 «TEST NAME»",
-                "Ядро ?1 стратегия 19",
-            ),
+            ("strat ? strat 77", "стратегия ? стратегия 1"),
+            ("19 «TEST NAME» strat 19 «TEST NAME»", "Ядро ?1 стратегия 2"),
             ("core 1 «TEST NAME\nPRIVATE", "<скрыто>"),
             ("password=before core 1 «NAME» after", "password=<ключ>"),
             (
@@ -589,7 +718,7 @@ fn three_mb() {
         let elapsed = start.elapsed();
         eprintln!("{} bytes in {elapsed:?}", log.len());
         assert_eq!(clean.dropped, 0);
-        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>, order sent\n").count(), count * copies);
+        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 1 (48190) size=<сумма>, order sent\n").count(), count * copies);
         assert_eq!(clean.text.matches("password=<ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("password: <ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("core=Ядро ?\n").count(), copies);
@@ -597,7 +726,7 @@ fn three_mb() {
         assert_eq!(
             clean
                 .text
-                .matches("связь прервана Стратегия 499 <ключ>\n")
+                .matches("связь прервана Стратегия 2 <ключ>\n")
                 .count(),
             count * copies
         );

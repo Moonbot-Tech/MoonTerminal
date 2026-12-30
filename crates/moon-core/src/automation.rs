@@ -23,6 +23,7 @@ pub(crate) mod settings;
 pub(crate) mod start_stop;
 mod strategies;
 pub mod strategy_history;
+pub(crate) mod temp_blacklist;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
@@ -93,6 +94,15 @@ pub enum Action {
     },
     SettingsPatch {
         fields: BTreeMap<String, Value>,
+    },
+    /// Ban new entries on some of the core's markets for a time, or lift such a ban.
+    TempBlacklist {
+        /// Exact native market names of this core, as market_catalogue spells them.
+        #[schemars(length(min = 1, max = 50))]
+        markets: Vec<String>,
+        /// Whole hours from now; replaces a ban the market already has. 0 lifts it at once.
+        #[schemars(range(min = 0, max = 2376))]
+        hours: u32,
     },
     /// Amount is denominated in the core account balance currency; it is not base-coin quantity or margin.
     OrderPlace {
@@ -213,7 +223,9 @@ impl Action {
             Self::StrategyEdit { .. }
             | Self::StrategyCreate { .. }
             | Self::StrategyDelete { .. } => Scope::Strategies,
-            Self::Autodetect { .. } | Self::SettingsPatch { .. } => Scope::Settings,
+            Self::Autodetect { .. } | Self::SettingsPatch { .. } | Self::TempBlacklist { .. } => {
+                Scope::Settings
+            }
             _ => Scope::Trading,
         }
     }
@@ -235,6 +247,7 @@ impl Action {
             Self::HedgeMode { .. } => "hedge_mode",
             Self::RuntimeRestart => "runtime_restart",
             Self::SettingsPatch { .. } => "settings_patch",
+            Self::TempBlacklist { .. } => "temp_blacklist",
         }
     }
 }
@@ -866,7 +879,8 @@ pub(crate) fn preview_matches(action: &Action, expected: &Value, current: &Value
     }
     let (before, now) = (&expected["before"], &current["before"]);
     match action {
-        Action::Trading { running: false } => true,
+        // Both ask for an end state whatever was there: a ban that ran out meanwhile changes nothing.
+        Action::Trading { running: false } | Action::TempBlacklist { .. } => true,
         Action::Trading { running: true }
             if expected["start_membership"]["checked_ids"].is_array() =>
         {
@@ -897,6 +911,9 @@ pub(crate) fn preview(
     match action {
         Action::SettingsPatch { fields } => {
             settings::preview(&client.settings().build_shared_config()?, fields)
+        }
+        Action::TempBlacklist { markets, hours } => {
+            temp_blacklist::preview(client, markets, *hours)
         }
         Action::StrategyEdit { .. }
         | Action::StrategyCreate { .. }
@@ -1107,7 +1124,8 @@ pub(crate) fn preview(
                 Action::RuntimeRestart => "Start/restart the market runtime, leave passive mode and start checked strategies. This can start trading.",
                 Action::Trading { running: true } => "Explicit Start reconciles saved checked strategies with active membership. Order, worker and Watcher subscription effects require independent observation.",
                 Action::Trading { running: false } => "Stop the global strategy engine. Position and order effects require independent observation.",
-                Action::Autodetect { .. } => "Change the market autodetection flag.",
+                Action::Autodetect { enabled: true } => "Leave passive mode: strategies that are running look for entries again and may place real orders at once. Stopped strategies stay stopped.",
+                Action::Autodetect { enabled: false } => "Enter passive mode: no new entries by detection. Position and order effects require independent observation.",
                 _ => "Change the account hedge-mode setting; exchange constraints still apply."
             }});
             if matches!(action, Action::Trading { running: true }) {

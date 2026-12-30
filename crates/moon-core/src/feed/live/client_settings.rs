@@ -192,6 +192,46 @@ pub(in crate::feed) struct ClientSettingsSequence {
     /// Consecutive sends of the head mutation that came back unconfirmed; see
     /// [`MAX_EXIT_ATTEMPTS`]. Cleared whenever the queue actually advances.
     attempts: u8,
+    /// The temporary bans of the retained snapshot as the core sent them, and when they were first
+    /// seen. The rows themselves tell a new snapshot: the feed drives this queue before it reads
+    /// the event that announces one, and a stamp of the event alone would age fresh rows by old
+    /// hours. The event clears it, for rows that come back the same to the last bit.
+    bans_seen: Option<(std::time::Instant, Vec<(String, f64)>)>,
+    /// The AI client's temporary ban still on its way through the queue.
+    automation: Option<PendingTempBan>,
+}
+
+/// A temporary-blacklist action of an AI client, until the queue is done with it.
+struct PendingTempBan {
+    adds: Vec<(String, std::time::Duration)>,
+    removes: Vec<String>,
+    reply: std::sync::mpsc::SyncSender<std::result::Result<crate::automation::Receipt, String>>,
+}
+
+/// What a ban that ran out since the snapshot is planned with, and at or below which none is sent.
+///
+/// Not zero: a lift of a row at zero counts as done, and the coin menu, which still shows the row,
+/// would keep offering a lift that sends nothing.
+const RUN_OUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Take the time gone since the snapshot arrived off its temporary bans.
+///
+/// The core clears its whole list on every settings packet and takes the rows it is sent. It sends
+/// its own settings only when they change, so rows returned as they came would give every ban its
+/// past hours back.
+fn age_temp_blacklist(settings: &mut moonproto::ClientSettingsCommand, age: std::time::Duration) {
+    let rows = crate::feed::temp_blacklist_rows(settings);
+    settings.set_temp_blacklist_entries(rows.into_iter().map(|row| {
+        let left = row.remaining.saturating_sub(age);
+        (row.symbol, left.max(RUN_OUT.min(row.remaining)))
+    }));
+}
+
+/// Leave out of a packet the bans that have run out: the core would start them again.
+fn drop_run_out(settings: &mut moonproto::ClientSettingsCommand) {
+    let mut rows = crate::feed::temp_blacklist_rows(settings);
+    rows.retain(|row| row.remaining > RUN_OUT);
+    settings.set_temp_blacklist_entries(rows.into_iter().map(|row| (row.symbol, row.remaining)));
 }
 
 impl ClientSettingsSequence {
@@ -202,6 +242,106 @@ impl ClientSettingsSequence {
             waiting_since: None,
             pending_confirmation: None,
             attempts: 0,
+            bans_seen: None,
+            automation: None,
+        }
+    }
+
+    /// Queue an AI client's temporary ban through the same writer as the coin menu's.
+    ///
+    /// Queued is not done: the reply says so, and [`Self::observe_automation`] sends the outcome.
+    pub(super) fn submit_automation(
+        &mut self,
+        client: &MoonClient,
+        request: &crate::automation::Submission,
+    ) -> anyhow::Result<()> {
+        let crate::automation::Action::TempBlacklist { markets, hours } = &request.action else {
+            anyhow::bail!("not a temporary blacklist action");
+        };
+        anyhow::ensure!(
+            self.automation.is_none(),
+            "another temporary ban on this core is on its way; read its result and preview again"
+        );
+        crate::automation::temp_blacklist::admit(client, markets, *hours)?;
+        request.admitted(client)?;
+        let (adds, removes) = crate::automation::temp_blacklist::delta(markets, *hours);
+        self.enqueue_temp_blacklist(adds.clone(), removes.clone());
+        let _ = request.reply.try_send(Ok(serde_json::json!({
+            "status":"submitted","pending":true,"execution_confirmed":false
+        })
+        .into()));
+        self.automation = Some(PendingTempBan {
+            adds,
+            removes,
+            reply: request.reply.clone(),
+        });
+        Ok(())
+    }
+
+    /// Tell the AI client how its ban ended, once no temporary ban is left in the queue.
+    ///
+    /// The core's rows alone would not do: a lift asked while an earlier ban of the same market is
+    /// still on its way finds no row and would be told as done before it was sent. The queue ends
+    /// every write by itself, by the core's echo or after its retries.
+    fn observe_automation(&mut self, settings: &moonproto::ClientSettingsCommand) {
+        let queued = |op: &SequenceOp| {
+            matches!(
+                op,
+                SequenceOp::Mutation(SettingsMutation::TempBlacklist { .. })
+            )
+        };
+        if self.automation.is_none() || self.queue.iter().any(queued) {
+            return;
+        }
+        let Some(pending) = self.automation.take() else {
+            return;
+        };
+        let result = if temp_blacklist_satisfied(settings, &pending.adds, &pending.removes) {
+            serde_json::json!({"status":"confirmed","execution_confirmed":true,
+                "confirmation":"The core's own settings show it. A standing entry it cancels is confirmed separately: read core_state section orders."})
+        } else {
+            serde_json::json!({"status":"unknown","execution_confirmed":false,
+                "reason":"It was sent, and the core's settings do not show it. Read core_state section temp_blacklist before asking again."})
+        };
+        let _ = pending.reply.try_send(Ok(result.into()));
+    }
+
+    /// The retained settings with their temporary bans as they stand at `now`.
+    fn aged(
+        &mut self,
+        retained: &moonproto::ClientSettingsCommand,
+        now: std::time::Instant,
+    ) -> moonproto::ClientSettingsCommand {
+        let seen_at = self.see_bans(retained, now);
+        let mut settings = retained.clone();
+        age_temp_blacklist(&mut settings, now.saturating_duration_since(seen_at));
+        settings
+    }
+
+    /// When the retained bans were first seen: `now` for rows that differ from the last ones.
+    fn see_bans(
+        &mut self,
+        retained: &moonproto::ClientSettingsCommand,
+        now: std::time::Instant,
+    ) -> std::time::Instant {
+        let rows = || {
+            retained
+                .temp_blacklist_entries()
+                .map(|row| (row.symbol, row.remaining_days()))
+        };
+        match &self.bans_seen {
+            Some((at, seen))
+                if rows().eq(seen.iter().map(|(name, days)| (name.as_str(), *days))) =>
+            {
+                *at
+            }
+            _ => {
+                let seen = rows()
+                    .map(|(name, days)| (name.to_string(), days))
+                    .collect();
+                self.bans_seen = Some((now, seen));
+                now
+            }
         }
     }
 
@@ -211,6 +351,11 @@ impl ClientSettingsSequence {
     /// now. The next user action starts a fresh generation instead of growing a queue behind a
     /// packet the dropped client can never answer.
     pub(in crate::feed) fn prepare_reconnect(&mut self) {
+        if let Some(pending) = self.automation.take() {
+            let lost = serde_json::json!({"status":"unknown","execution_confirmed":false,
+                "reason":"The connection was lost before the core showed it. Read core_state section temp_blacklist before asking again."});
+            let _ = pending.reply.try_send(Ok(lost.into()));
+        }
         self.queue.clear();
         self.waiting_since = None;
         self.pending_confirmation = None;
@@ -333,6 +478,7 @@ impl ClientSettingsSequence {
 
     /// Allow the next plan after a ClientSettingsUpdated echo.
     pub(super) fn observe_update(&mut self) {
+        self.bans_seen = None;
         self.waiting_since = None;
     }
 
@@ -344,19 +490,40 @@ impl ClientSettingsSequence {
         let Some(snapshot) = client.snapshot() else {
             return false;
         };
-        let Some(settings) = snapshot.settings().client_settings.as_ref() else {
+        let Some(retained) = snapshot.settings().client_settings.as_ref() else {
             return false;
         };
+        let now = std::time::Instant::now();
+        // Also with nothing to send: this is what notes when the rows arrived.
+        self.see_bans(retained, now);
+        if self.is_idle() && self.automation.is_none() {
+            return false;
+        }
+        let settings = self.aged(retained, now);
+        let order_submitted = self.drive_queue(client, &snapshot, &settings, server_id, tx);
+        self.observe_automation(&settings);
+        order_submitted
+    }
 
+    /// Send, wait or place until the queue has nothing it may do now.
+    fn drive_queue(
+        &mut self,
+        client: &MoonClient,
+        snapshot: &moonproto::MoonStateSnapshot,
+        settings: &moonproto::ClientSettingsCommand,
+        server_id: u64,
+        tx: &FeedTx,
+    ) -> bool {
         let mut order_submitted = false;
         loop {
             match self.next_action(settings, server_id) {
                 SequenceAction::Idle => return order_submitted,
                 SequenceAction::Send {
-                    settings: next,
+                    settings: mut next,
                     mutation_count,
                     temp_expectation,
                 } => {
+                    drop_run_out(&mut next);
                     match client.settings().send(next.clone()) {
                         Ok(()) => {
                             self.observe_send_success(&next, mutation_count, temp_expectation);
@@ -379,7 +546,7 @@ impl ClientSettingsSequence {
                     let known = order
                         .arm
                         .as_ref()
-                        .map(|_| trade::market_uids(&snapshot, &order.market));
+                        .map(|_| trade::market_uids(snapshot, &order.market));
                     let result = match order.kind {
                         ManualOrderKind::Immediate { planned_sell } => trade::place_order(
                             client,

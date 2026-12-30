@@ -344,7 +344,7 @@ fn slot_fallback_never_overrides_an_identity() {
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(cleaner.words("AlphaSlot"), "Стратегия 55");
+    assert_eq!(cleaner.words("AlphaSlot"), "Стратегия 1");
     assert_eq!(cleaner.words("BetaSlot"), "стратегия ?");
 }
 
@@ -542,7 +542,7 @@ fn drive(
     }
     let ui = ui::Ui::new(backend.clone(), snap.history_seed(), cx);
     let shots = if timing {
-        shots::capture_all(&ui, windows, started, at)
+        shots::capture_all(&ui, windows, started, at, || {})
     } else {
         synthetic_shots(at)
     };
@@ -661,6 +661,7 @@ pub(super) fn synthetic_shots(at: i64) -> Vec<shots::ShotBody> {
             theme: moon_core::config::UiThemeMode::Light,
             labels: crate::problem_report::picture::Labels::new("ru"),
         },
+        &Default::default(),
     )
     .expect("fixture geometry");
     vec![shots::ShotBody {

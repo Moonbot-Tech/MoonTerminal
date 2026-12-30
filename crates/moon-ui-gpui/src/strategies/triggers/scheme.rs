@@ -772,7 +772,7 @@ impl StrategiesView {
                         .truncate()
                         .font_family(design::mono())
                         .text_color(moon(if pl.on { p.text } else { p.text_soft }))
-                        .child(covered_name(Alias::Strategy(id), pl.name.clone())),
+                        .child(covered_name(Alias::Strategy(core, id), pl.name.clone())),
                 )
                 .child(
                     div()

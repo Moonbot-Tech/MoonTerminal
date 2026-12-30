@@ -5,13 +5,14 @@ use super::{
 };
 use image::{ImageEncoder, Rgb, RgbImage, codecs::png::PngEncoder};
 use moon_core::config::UiThemeMode;
-use moon_core::problem_report::compose::CleanWords;
+use moon_core::problem_report::{clean::MaskHistory, compose::CleanWords};
 use rust_i18n::t;
 
 /// Resolve translations on the UI thread, before the worker can see another language.
 pub(super) struct Labels {
     core: String,
     strategy: String,
+    short_strategy: String,
     group: String,
     preset: String,
     unknown: String,
@@ -26,6 +27,8 @@ impl Labels {
                 .trim_end()
                 .to_owned(),
             strategy: t!("problem_report.picture.strategy", locale = locale).into_owned(),
+            short_strategy: t!("problem_report.picture.short_strategy", locale = locale)
+                .into_owned(),
             group: t!("problem_report.picture.group", locale = locale).into_owned(),
             preset: t!("problem_report.picture.preset", locale = locale).into_owned(),
             unknown: t!("problem_report.picture.unknown", locale = locale).into_owned(),
@@ -33,15 +36,22 @@ impl Labels {
         }
     }
 
-    /// No trader-supplied text can become a replacement label.
-    fn alias(&self, kind: Kind) -> Option<String> {
-        Some(match kind {
-            Kind::Name(Alias::Core(id)) => format!("{} {id}", self.core),
-            Kind::Name(Alias::Strategy(id)) => format!("{} {id}", self.strategy),
-            Kind::Name(Alias::Group) => self.group.clone(),
-            Kind::Name(Alias::Preset) => self.preset.clone(),
-            Kind::Whole | Kind::Sum => return None,
-        })
+    /// Shorten only the word, preserving the report's complete strategy number.
+    fn alias(&self, alias: Alias, masks: &MaskHistory) -> impl Iterator<Item = String> {
+        let mut shorter = None;
+        let full = match alias {
+            Alias::Core(id) => format!("{} {id}", self.core),
+            Alias::Strategy(core, id) => {
+                let number = masks
+                    .strategy_number(Some(core), id)
+                    .map_or_else(|| "?".to_owned(), |n| n.to_string());
+                shorter = Some([format!("{} {number}", self.short_strategy), number.clone()]);
+                format!("{} {number}", self.strategy)
+            }
+            Alias::Group => self.group.clone(),
+            Alias::Preset => self.preset.clone(),
+        };
+        std::iter::once(full).chain(shorter.into_iter().flatten())
     }
 }
 
@@ -142,8 +152,14 @@ pub(super) struct Body {
 }
 
 impl Body {
-    /// Mismatched geometry invalidates the entire picture, never just one plate.
-    pub(super) fn cover(mut image: RgbImage, map: CoverMap, strip: Strip) -> Option<Self> {
+    /// Reject mismatched geometry. Even a clipped row gets an opaque plate,
+    /// but only paint ink if a normal-sized label fits its visible bounds.
+    pub(super) fn cover(
+        mut image: RgbImage,
+        map: CoverMap,
+        strip: Strip,
+        masks: &MaskHistory,
+    ) -> Option<Self> {
         if image.dimensions() != (map.width, map.height)
             || map.frames.is_empty()
             || !map.scale.is_finite()
@@ -171,11 +187,13 @@ impl Body {
                     image.put_pixel(x, y, Rgb(fill));
                 }
             }
-            if let Some(label) = strip.labels.alias(p.kind) {
-                let px = ((12. * map.scale).round() as u32).min(h * 3 / 4).max(1);
-                if let Some(tile) = text(&label, px, fill, colors.ink, false)
-                    && tile.width() <= w
-                    && tile.height() <= h
+            if let Kind::Name(alias) = p.kind {
+                let px = (12. * map.scale).round().max(1.) as u32;
+                if let Some(tile) = strip
+                    .labels
+                    .alias(alias, masks)
+                    .filter_map(|label| text(&label, px, fill, colors.ink, false))
+                    .find(|tile| tile.width() <= w && tile.height() <= h)
                 {
                     image::imageops::replace(
                         &mut image,

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::record::{LABEL, MASK, Record, UNIT};
-use super::vocabulary::{GROUP_ALIAS, Kind, PRESET_ALIAS, STRATEGY_LABEL, SUFFIXES, kind};
+use super::vocabulary::{GROUP_ALIAS, Kind, PRESET_ALIAS, SUFFIXES, kind};
 use super::{Cleaner, fixed, word};
 
 /// A header of any class, including innocuous fields that terminate preceding values.
@@ -380,7 +380,13 @@ pub(super) fn keys(record: &mut Record) {
 
 impl Cleaner {
     /// Resolve whole identities and hide unknown values through the same bounds in every source.
-    pub(super) fn fields(&mut self, record: &mut Record, slots: &super::known::Slots) {
+    pub(super) fn fields(
+        &mut self,
+        record: &mut Record,
+        slots: &super::known::Slots,
+        core: Option<u64>,
+        prose: bool,
+    ) {
         record.edit(|text, out| {
             for (kind, span) in spans(text, &slots.headers, Some(&self.known)) {
                 let raw = &text[span.clone()];
@@ -398,7 +404,7 @@ impl Cleaner {
                         let alias = if kind == Kind::Core {
                             self.core_number(head)
                         } else {
-                            format!("{STRATEGY_LABEL} {head}")
+                            self.strategy_label(core, head, prose)
                         };
                         out.hide(span.start..span.start + head.len(), &alias);
                     }
@@ -418,7 +424,7 @@ impl Cleaner {
                 }
                 let alias = match kind {
                     Kind::Core => self.known.core(value),
-                    Kind::Strategy => self.known.strategy(value),
+                    Kind::Strategy => self.known.strategy(value, core),
                     Kind::Group => GROUP_ALIAS.into(),
                     Kind::Preset if self.known.shipped.contains(&value.to_lowercase()) => {
                         value.into()

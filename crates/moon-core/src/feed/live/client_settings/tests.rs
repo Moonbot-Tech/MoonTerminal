@@ -1,6 +1,7 @@
 use super::{
     ClientSettingsSequence, GroupExitSettings, MAX_EXIT_ATTEMPTS, ManualOrder, ManualOrderKind,
-    SequenceAction, TakeProfitMode, client_settings_from_proto,
+    PendingTempBan, SequenceAction, TakeProfitMode, client_settings_from_proto, drop_run_out,
+    temp_blacklist_satisfied,
 };
 use crate::feed::ClientSettingsEdit;
 
@@ -839,4 +840,86 @@ fn a_lost_connection_drops_waiting_orders_and_settings() {
         sequence.next_action(&core_holds, TEST_CORE),
         SequenceAction::Idle
     ));
+}
+
+/// Breakage guarded: a packet sent hours after the core's last settings gave every ban its past
+/// hours back and revived one that had run out, because the core takes the rows as they are sent.
+#[test]
+fn bans_lose_the_time_since_the_snapshot_before_they_are_sent_back() {
+    let hour = Duration::from_secs(3600);
+    let arrived = std::time::Instant::now();
+    let retained = snapshot_with_temp(&[("OLDUSDT", hour), ("LONGUSDT", 24 * hour)]);
+    let mut sequence = ClientSettingsSequence::new();
+    sequence.see_bans(&retained, arrived);
+    let mut settings = sequence.aged(&retained, arrived + 3 * hour);
+    // Still there to be lifted, and not to be sent.
+    assert!(!temp_blacklist_satisfied(
+        &settings,
+        &[],
+        &["OLDUSDT".into()]
+    ));
+    drop_run_out(&mut settings);
+    let rows = temp_rows(&settings);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "LONGUSDT");
+    assert!(rows[0].1.abs_diff(21 * hour) < Duration::from_secs(1));
+}
+
+/// Breakage guarded: rows the core has just sent were aged by the hours of the ones before them,
+/// which cut short or dropped bans it had set a moment ago.
+#[test]
+fn new_rows_are_not_aged_by_the_snapshot_before_them() {
+    let hour = Duration::from_secs(3600);
+    let arrived = std::time::Instant::now();
+    let mut sequence = ClientSettingsSequence::new();
+    sequence.see_bans(&snapshot_with_temp(&[("BTCUSDT", 9 * hour)]), arrived);
+    let fresh = snapshot_with_temp(&[("BTCUSDT", 2 * hour)]);
+    let settings = sequence.aged(&fresh, arrived + 8 * hour);
+    assert!(temp_rows(&settings)[0].1.abs_diff(2 * hour) < Duration::from_secs(1));
+    // The same ban set again comes back with the very same rows; only the event tells it.
+    sequence.observe_update();
+    let settings = sequence.aged(&fresh, arrived + 20 * hour);
+    assert!(temp_rows(&settings)[0].1.abs_diff(2 * hour) < Duration::from_secs(1));
+}
+
+/// An AI client is told "confirmed" only by the core's own rows and only once its write left the
+/// queue; a write the core did not take, or a lost connection, is told as unknown.
+#[test]
+fn an_ai_ban_is_told_by_what_the_core_shows() {
+    let day = Duration::from_secs(24 * 3600);
+    let waiting = || {
+        let (reply, answers) = std::sync::mpsc::sync_channel(2);
+        let mut sequence = ClientSettingsSequence::new();
+        sequence.automation = Some(PendingTempBan {
+            adds: Vec::new(),
+            removes: vec!["BTCUSDT".into()],
+            reply,
+        });
+        (sequence, answers)
+    };
+    let status =
+        |answers: &std::sync::mpsc::Receiver<Result<crate::automation::Receipt, String>>| {
+            let answer = answers.try_recv().ok()?;
+            Some(answer.unwrap().value["status"].as_str().unwrap().to_owned())
+        };
+    let (lifted, held) = (
+        snapshot_with_temp(&[]),
+        snapshot_with_temp(&[("BTCUSDT", day)]),
+    );
+    // The menu's ban of the same coin is still on its way: no row yet is not a lift done.
+    let (mut sequence, answers) = waiting();
+    sequence.enqueue_temp_blacklist(vec![("BTCUSDT".into(), day)], Vec::new());
+    sequence.observe_automation(&lifted);
+    assert_eq!(status(&answers), None);
+    sequence.queue.clear();
+    sequence.observe_automation(&lifted);
+    assert_eq!(status(&answers).as_deref(), Some("confirmed"));
+
+    let (mut sequence, answers) = waiting();
+    sequence.observe_automation(&held);
+    assert_eq!(status(&answers).as_deref(), Some("unknown"));
+
+    let (mut sequence, answers) = waiting();
+    sequence.prepare_reconnect();
+    assert_eq!(status(&answers).as_deref(), Some("unknown"));
 }

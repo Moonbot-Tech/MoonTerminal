@@ -416,7 +416,7 @@ pub fn manual_strategy_controls(
                         .render();
                     if sel_row.is_some() {
                         crate::problem_report::covers::covered_name(
-                            crate::problem_report::covers::Alias::Strategy(id),
+                            crate::problem_report::covers::Alias::Strategy(core, id),
                             pill,
                         )
                     } else {
@@ -549,7 +549,7 @@ pub fn manual_strategy_controls(
                     })
                     .child(match (shows_name, sid) {
                         (true, Some(id)) => crate::problem_report::covers::covered_name(
-                            crate::problem_report::covers::Alias::Strategy(id),
+                            crate::problem_report::covers::Alias::Strategy(core, id),
                             btn.render(),
                         ),
                         (true, None) => crate::problem_report::covers::covered_whole(btn.render()),

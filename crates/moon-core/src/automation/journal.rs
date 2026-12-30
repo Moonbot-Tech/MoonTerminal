@@ -67,6 +67,10 @@ pub fn summarize(action: &Action, preview: &Value) -> Summary {
                 .map(|field| change(field, &before[field.as_str()], &after[field.as_str()]))
                 .collect(),
         ),
+        Action::TempBlacklist { markets, hours } => (
+            Some(markets.join(", ")),
+            vec![change("hours", &Value::Null, &json!(hours))],
+        ),
         Action::Trading { running } => (
             None,
             vec![change(

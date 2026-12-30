@@ -129,8 +129,13 @@ fn covered_tool() {
                 let windows = cx.update(|app| ui::inventory(&backend, Some(handle.into()), app).0);
                 assert_eq!(windows.len(), 1);
                 cx.background_spawn(async move {
-                    let shots =
-                        shots::capture_all(&ui, windows, start, moon_core::util::now_unix_ms_i64());
+                    let shots = shots::capture_all(
+                        &ui,
+                        windows,
+                        start,
+                        moon_core::util::now_unix_ms_i64(),
+                        || {},
+                    );
                     let shot = &shots[0];
                     let Some(body) = &shot.body else {
                         eprintln!("{name} refused: {:?}", shot.offer.picture.as_ref().err());

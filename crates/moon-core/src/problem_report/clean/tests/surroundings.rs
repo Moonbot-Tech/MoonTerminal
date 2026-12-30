@@ -29,7 +29,7 @@ fn strategy_angles() {
     for (input, expected) in [
         (
             "<Night Fox> <UNIT_01> <SOLUSDT> <42> <имя>",
-            "<стратегия ?> <Стратегия 7> <SOLUSDT> <42> <имя>",
+            "<стратегия ?> <Стратегия 1> <SOLUSDT> <42> <имя>",
         ),
         ("<temp> <USDT-SOL> <1.25>", "<temp> <USDT-SOL> <1.25>"),
         ("lost <Night Fox\nnext", "lost <стратегия ?\nnext"),
@@ -276,6 +276,7 @@ fn private_shapes_and_diagnostics() {
         ("C:/Users/St.Petrov, Ivan/bot.log", "<путь>"),
         ("C:/Users/J.O'Brien", "<путь>"),
         (r#""D:\\Moonbot 7.73 NIGHT\\MoonBot.exe""#, "\"<путь>\""),
+        ("strategy=PUMP failed", "strategy=Стратегия 1 failed"),
         ("strategy=PUMP Long NIGHT failed", "strategy=стратегия ?"),
         ("strategy=PUMP NIGHT failed", "strategy=стратегия ?"),
         ("core=ALPHA lost connection", "core=Ядро 1 lost connection"),
@@ -327,7 +328,7 @@ fn private_shapes_and_diagnostics() {
         ("folder: Ivan Petrov", "folder: <путь>"),
         ("core=CORE_A lost connection", "core=Ядро 1 lost connection"),
         ("core=CORE_A lost login: YDELTA", "core=Ядро ?"),
-        ("strategy=UNIT_01 failed", "strategy=Стратегия 9 failed"),
+        ("strategy=UNIT_01 failed", "strategy=Стратегия 2 failed"),
         ("strategy=UNIT_01 YDELTA: failed", "strategy=стратегия ?"),
         ("core=Ядро 1 Петров lost", "core=Ядро ?"),
         (
@@ -369,7 +370,7 @@ fn numbers_in_names() {
             ("strategy=5 MIN PUMP failed", "strategy=стратегия ?"),
             ("core=5 MIN PUMP failed", "core=Ядро ?"),
             ("core=Ядро 1 Петров lost", "core=Ядро ?"),
-            ("strategy=5 next=1", "strategy=стратегия 5 next=1"),
+            ("strategy=5 next=1", "strategy=стратегия 1 next=1"),
         ] {
             assert_eq!(twice(&mut cleaner, input, mode), expected, "{input}");
         }
@@ -443,9 +444,9 @@ fn trading_facts() {
                 }
             }
         }
-        assert_eq!(cleaner.words(name), "Стратегия 9");
+        assert_eq!(cleaner.words(name), "Стратегия 1");
         let expected = if name == "Long" {
-            "live::order::Стратегия 9"
+            "live::order::Стратегия 1"
         } else {
             "live::order::Long"
         };
@@ -454,7 +455,7 @@ fn trading_facts() {
         }
         assert_eq!(
             cleaner.words(&format!("strategy={}", name.to_lowercase())),
-            "strategy=Стратегия 9"
+            "strategy=Стратегия 1"
         );
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

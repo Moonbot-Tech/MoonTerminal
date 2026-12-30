@@ -139,8 +139,8 @@ fn private_identities() {
         ("Night\tFox", "Ядро 4"),
         ("123-456-789 01_02_03 123456", "<имя> группа 123456"),
         ("X123-456-789", "X123-456-789"),
-        ("strategy=Night Fox failed", "strategy=Стратегия 7 failed"),
-        ("strategy=\"Night Fox\"", "strategy=Стратегия 7"),
+        ("strategy=Night Fox failed", "strategy=Стратегия 1 failed"),
+        ("strategy=\"Night Fox\"", "strategy=Стратегия 1"),
         ("strategy=CORE_B", "strategy=стратегия ?"),
         ("core=Night Fox", "core=Ядро 4"),
         ("CORE_A::timeout", "Ядро 1::timeout"),
@@ -171,7 +171,7 @@ fn task_brackets() {
     for (input, expected) in [
         (
             "strategy <EMA>20 Night Fox> price > 3",
-            "strategy <Стратегия 2> price > 3",
+            "strategy <Стратегия 1> price > 3",
         ),
         ("strategy <Old>20 Night Fox>", "strategy <стратегия ?>"),
         ("strategy <EMA>30 Night Fox>", "strategy <стратегия ?>"),
@@ -179,7 +179,7 @@ fn task_brackets() {
             "strategy <EMAfoo>) Night Fox> price=7",
             "strategy <стратегия ?> price=7",
         ),
-        ("strategy <RSI<30 Night Fox>", "strategy <Стратегия 6>"),
+        ("strategy <RSI<30 Night Fox>", "strategy <Стратегия 2>"),
         ("strategy <RSI< 30 Night Fox>", "strategy <стратегия ?>"),
         ("strategy < RSI<30>", "strategy <стратегия ?>"),
         (
@@ -213,12 +213,12 @@ fn bare_angle_assignments() {
     for (input, expected) in [
         (
             "SOLUSDT <Night v=2 Fox> opened",
-            "SOLUSDT <Стратегия 7> opened",
+            "SOLUSDT <Стратегия 1> opened",
         ),
         ("lost <Night RSI=30 Fox>", "lost <стратегия ?>"),
         (
             "lost <Night v=2 Fox> price=7 > 3",
-            "lost <Стратегия 7> price=7 > 3",
+            "lost <Стратегия 1> price=7 > 3",
         ),
         (
             "lost <Other v=2 Fox> price=7 > 3",
@@ -398,8 +398,8 @@ fn name_boundaries_and_headers() {
         ("core_a down", "Ядро 1 down", "core_a"),
         ("co\u{200b}re_A down", "Ядро 1 down", "re_A"),
         ("бе\u{200d}та lost", "Ядро 4 lost", "та"),
-        ("strategy=unit_01", "strategy=Стратегия 7", "unit_01"),
-        ("strategy=sol", "strategy=Стратегия 8", "sol"),
+        ("strategy=unit_01", "strategy=Стратегия 1", "unit_01"),
+        ("strategy=sol", "strategy=Стратегия 2", "sol"),
         (
             "my_server: lost connection",
             "Ядро 3: lost connection",
@@ -443,7 +443,7 @@ fn structured_values() {
         ("Srv=OLDNAME", "Srv=Ядро ?", "OLDNAME"),
         (
             "strategy=strat 55 «X» failed",
-            "strategy=стратегия 55 failed",
+            "strategy=стратегия 1 failed",
             "X",
         ),
         ("core=core 3 «OLD» failed", "core=Ядро 3 failed", "OLD"),
@@ -499,7 +499,7 @@ fn structured_values() {
             &["abc77"],
         );
     }
-    check(&mut cleaner, "strat=55", "strat=стратегия 55", &[]);
+    check(&mut cleaner, "strat=55", "strat=стратегия 1", &[]);
     for key in ["strategy", "core", "group", "preset"] {
         for literal in ["none", "true", "false", "?"] {
             let fact = format!("{key}={literal}");
@@ -621,7 +621,7 @@ fn private_currency_names_keep_their_unit_role() {
         ("USDT 12 480.5", "<сумма>"),
         ("2k usdc", "<сумма>"),
         ("BTC 250k", "<сумма>"),
-        ("strategy=BTC", "strategy=Стратегия 7"),
+        ("strategy=BTC", "strategy=Стратегия 1"),
         ("USDT failed", "<имя> failed"),
     ] {
         check(&mut cleaner, input, expected, &[]);

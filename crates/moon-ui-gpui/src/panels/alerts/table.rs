@@ -214,7 +214,7 @@ fn cell_for(col: AlCol, row: &FigRow, ctx: &RowCtx, app: &mut App) -> MoonDataCe
                 MoonDataCell::text(t!("alerts.arm.different").to_string()).tone(MoonTone::Warning)
             }
             (true, _) if row.strategy_id != 0 => MoonDataCell::element(covered_name(
-                Alias::Strategy(row.strategy_id),
+                Alias::Strategy(row.core, row.strategy_id),
                 strategy_cell(row, ctx),
             )),
             (true, _) => MoonDataCell::element(strategy_cell(row, ctx)),

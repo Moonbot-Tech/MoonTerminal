@@ -719,6 +719,14 @@ pub(super) fn drain_commands(
                     ) {
                         let _ = request.reply.try_send(Err(error.to_string()));
                     }
+                } else if matches!(
+                    request.action,
+                    crate::automation::Action::TempBlacklist { .. }
+                ) {
+                    if let Err(error) = client_settings_sequence.submit_automation(client, &request)
+                    {
+                        let _ = request.reply.try_send(Err(error.to_string()));
+                    }
                 } else {
                     let result = automation::execute(
                         client,

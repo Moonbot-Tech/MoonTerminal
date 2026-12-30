@@ -7,7 +7,7 @@ use regex::Regex;
 use super::{
     Cleaner, fixed,
     record::{MASK, Record},
-    vocabulary::{GROUP_ALIAS, PRESET_ALIAS, STRATEGY_LABEL},
+    vocabulary::{GROUP_ALIAS, PRESET_ALIAS},
     word,
 };
 
@@ -17,8 +17,14 @@ pub(super) static LABELS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl Cleaner {
-    /// Preserve the writer's id even for old names, and never parse a strategy id as a core.
-    pub(super) fn labels(&mut self, record: &mut Record) {
+    /// Resolve the writer's id even for old names, keeping strategy and core numbers distinct.
+    pub(super) fn labels(
+        &mut self,
+        record: &mut Record,
+        source_core: Option<u64>,
+        prose: bool,
+    ) -> Option<u64> {
+        let mut core = source_core;
         record.edit(|text, out| {
             for m in LABELS.find_iter(text) {
                 if m.start() < out.at {
@@ -54,11 +60,41 @@ impl Cleaner {
                     }
                     "preset" => PRESET_ALIAS.into(),
                     s if s.starts_with("strat ") => {
-                        format!("{STRATEGY_LABEL} {}", &s["strat ".len()..])
+                        let digits = &s["strat ".len()..];
+                        let owner = core.or_else(|| self.known.strategy_core(name, digits));
+                        self.strategy_label(owner, digits, prose && name.is_empty())
                     }
-                    s => self.core_number(s.strip_prefix("core ").unwrap_or(s)),
+                    s => {
+                        let digits = s.strip_prefix("core ").unwrap_or(s);
+                        core = source_core.or_else(|| digits.parse().ok());
+                        self.core_number(digits)
+                    }
                 };
                 out.label(m.start()..end, &alias);
+            }
+        });
+        core
+    }
+
+    /// Resolve legacy command diagnostics only after whole private names have
+    /// been hidden. A trader's prose may already refer to the displayed number.
+    pub(super) fn command_strategies(&self, record: &mut Record, core: Option<u64>) {
+        static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+            fixed(r"\b(?:strategy |(?:DisableRunning|Delete|Restore)Strategy id=)([0-9]+)\b")
+        });
+        record.edit(|text, out| {
+            for matched in COMMAND.captures_iter(text) {
+                if let (Some(full), Some(id)) = (matched.get(0), matched.get(1)) {
+                    let start = if full.as_str().starts_with("strategy ") {
+                        full.start()
+                    } else {
+                        id.start()
+                    };
+                    out.label(
+                        start..id.end(),
+                        &self.strategy_label(core, id.as_str(), false),
+                    );
+                }
             }
         });
     }
