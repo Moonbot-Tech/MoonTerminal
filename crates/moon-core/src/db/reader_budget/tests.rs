@@ -4,9 +4,20 @@ use std::time::Duration;
 
 use super::*;
 
+/// The budget is one for the process, and each test here needs every slot of it to itself: `cargo
+/// test` runs them side by side.
+static WHOLE_BUDGET: Mutex<()> = Mutex::new(());
+
+fn whole_budget() -> std::sync::MutexGuard<'static, ()> {
+    WHOLE_BUDGET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// A pending tile must leave capacity for a foreground Report, even during a backlog.
 #[test]
 fn background_tile_cannot_claim_the_last_report_permit() {
+    let _whole = whole_budget();
     let held = (1..READER_BUDGET)
         .map(|_| acquire(Duration::ZERO).unwrap())
         .collect::<Vec<_>>();
@@ -23,6 +34,7 @@ fn background_tile_cannot_claim_the_last_report_permit() {
 /// and issue #667 returns with no error.
 #[test]
 fn a_ninth_reader_times_out_until_a_slot_is_freed() {
+    let _whole = whole_budget();
     assert_eq!(
         available(),
         READER_BUDGET,
