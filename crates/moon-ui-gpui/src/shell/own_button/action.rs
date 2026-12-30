@@ -53,10 +53,12 @@ impl Toggle {
                 !manual && b.write_aligned_group_exit(group).fixed_sell_slot == Some(i + 1)
             }
             Self::SellsToRect => b.sells_zone_armed(),
-            // With a visible picker this button cycles, so it has no pressed state.
+            // With a visible picker this button cycles, so it has no pressed state. Nor does it
+            // while a tool stands over the drawing one: the press then takes a figure tool.
             Self::Drawing => {
                 b.fig_draw_mode
                     && !b.sells_zone_armed()
+                    && !b.cut_armed()
                     && crate::chrome::lite::config_hides(
                         b,
                         group,

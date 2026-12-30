@@ -20,6 +20,7 @@ use crate::persistence::chart_persist::StackOrientation;
 use crate::shell::Shell;
 use crate::test_support::fixtures;
 
+mod cut;
 mod window_look;
 
 /// The chart Main holds while another tab covers it.

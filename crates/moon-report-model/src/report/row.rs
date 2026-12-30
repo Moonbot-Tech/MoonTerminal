@@ -323,13 +323,21 @@ pub fn decode_automation_trade<'a>(
     })
 }
 
-/// The strategy name a row's `channelname` recorded: the text in its last `<…>`.
+/// The strategy name a row's `channelname` recorded.
 ///
 /// Two shapes are known, `(strategy <NAME>)` on 99.9 % of a year's rows and `JoinKey: 17 <NAME>`.
+/// Both are anchored on the text around the brackets, because a name may hold `<` or `>` itself.
+/// Any other text gives its last `<…>`.
 pub fn name_in_channel(channel: &str) -> Option<&str> {
-    let open = channel.rfind('<')?;
-    let close = open + channel[open..].find('>')?;
-    let name = channel[open + 1..close].trim();
+    let name = channel
+        .rsplit_once("(strategy <")
+        .and_then(|(_, tail)| Some(tail.split_once(">)")?.0))
+        .or_else(|| {
+            let (_, tail) = channel.strip_prefix("JoinKey:")?.split_once('<')?;
+            tail.trim_end().strip_suffix('>')
+        })
+        .or_else(|| Some(channel.rsplit_once('<')?.1.split_once('>')?.0))?
+        .trim();
     (!name.is_empty()).then_some(name)
 }
 

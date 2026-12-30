@@ -12,7 +12,8 @@ use crate::quote::{QuoteCurrency, QuoteScope};
 pub struct GroupStat {
     /// Group key: `strategyid@core_uid` for strategies, or the coin name for coins.
     pub key: String,
-    /// Display name, read from strategies.sqlite for strategies or falling back to the id.
+    /// Display name. For a strategy: its head in strategies.sqlite, or its own trades when it has
+    /// no head, or the id.
     pub name: String,
     /// Whether [`Self::name`] is that fallback — the bare `strategyid` text — rather than a name.
     ///
@@ -20,7 +21,8 @@ pub struct GroupStat {
     /// CALLED "12345" is indistinguishable from the id fallback by comparison, and a consumer
     /// that compared would relabel it. Always `false` for a coin group, whose key IS its label.
     pub name_is_id: bool,
-    /// Strategy type (`SignalType` of the current version); empty for coins or without the DB.
+    /// Strategy type (`SignalType` of the current version, or of a deleted strategy's last one);
+    /// empty for coins, without the DB, or for a strategy the DB holds no version of.
     pub kind: String,
     /// One core name from the group and the number of distinct cores (`Core` column).
     pub core: String,
@@ -47,8 +49,8 @@ pub struct GroupStat {
     pub pf: f64,
     pub best: f64,
     pub worst: f64,
-    /// Strategy's last edit date — the `LastEditDate` field from the current version's
-    /// raw_json (strategies.sqlite). Empty for coins / when the strategy DB is absent.
+    /// Strategy's last edit date — the `LastEditDate` field of the version [`Self::kind`] comes
+    /// from. Empty wherever that is empty, which says nothing about deletion: [`Self::alive`] does.
     pub lastedit: String,
     /// How many DISTINCT coins the strategy's `CoinsBlackList` / `CoinsWhiteList` name.
     ///

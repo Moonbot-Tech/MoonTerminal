@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use moon_core::automation::candles::venue_of_key;
 use moon_core::market::MarketDataSource;
@@ -43,6 +44,9 @@ const EXAMPLE: &str = "BNT, RLC, SUSHI";
 pub(super) struct Listed {
     pub(super) market: String,
     pub(super) coin: String,
+    /// The coin itself, whatever the exchange calls its token (`BONK` for `1000BONK`); empty for a
+    /// row the list does not have.
+    pub(super) identity: String,
     /// Over the last day, in dollars; `None` where the quote cannot be told in them.
     pub(super) turnover: Option<f64>,
 }
@@ -116,6 +120,7 @@ fn read(source: &MarketDataSource, exchange: &str, cores: &[CoreId]) -> Vec<List
                 Listed {
                     market: row.market.clone(),
                     coin: label.display_coin().to_string(),
+                    identity: label.identity(),
                     turnover: turnover.filter(|of| of.is_finite()),
                 },
             ));
@@ -148,9 +153,8 @@ pub(super) fn markets_of(text: &str, exchange: &str) -> Vec<String> {
         .and_then(|(code, _)| code.parse().ok());
     let family = code.map_or(Exchange::Unknown, Exchange::from_code);
     let is_spot = venue_of_key(exchange).is_some_and(|venue| venue.kind == MarketKind::Spot);
-    let words = text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';'));
     let mut out: Vec<String> = Vec::new();
-    for word in words.filter(|word| !word.is_empty()) {
+    for word in words_of(text) {
         let word = word.to_uppercase();
         let market = if is_market(&word, family) {
             word
@@ -171,6 +175,12 @@ pub(super) fn markets_of(text: &str, exchange: &str) -> Vec<String> {
     out
 }
 
+/// The names typed in a row.
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    let words = text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';'));
+    words.filter(|word| !word.is_empty())
+}
+
 /// Whether a word names a market and not a coin. Not by any quote it may end with: `WBTC` and `PYUSD`
 /// are coins.
 fn is_market(word: &str, family: Exchange) -> bool {
@@ -179,6 +189,88 @@ fn is_market(word: &str, family: Exchange) -> bool {
     let by_quote = is_dollar && !parts.base.is_empty();
     let is_perp = family == Exchange::Bybit && word.len() > 4 && word.ends_with("PERP");
     by_quote || is_perp || (word.contains(['_', '-']) && !parts.quote.is_empty())
+}
+
+/// The markets of a row of names in the search: more than one market is a list, one word is a search.
+/// A coin the exchange's list carries under another market (`BONK` as `1000BONKUSDT`, `BTC` as the
+/// USDC one) is that market, the exchange's own token first; a market typed whole is kept as typed.
+fn list_of(search: &str, exchange: &str, listed: &[Listed]) -> Option<Vec<String>> {
+    let markets = markets_of(search, exchange);
+    if markets.len() < 2 {
+        return None;
+    }
+    let typed = search.to_uppercase();
+    let mut out: Vec<String> = Vec::new();
+    for market in markets {
+        let as_is = words_of(&typed).any(|word| word == market)
+            || listed.iter().any(|of| of.market == market);
+        let key = coin_match_key(&coin_name(&market, &List::NoCore, exchange));
+        let by_token = || listed.iter().find(|of| coin_match_key(&of.coin) == key);
+        let by_coin = || listed.iter().find(|of| coin_match_key(&of.identity) == key);
+        let same_coin = (!as_is).then(|| by_token().or_else(by_coin)).flatten();
+        let market = same_coin.map_or(market, |of| of.market.clone());
+        if !out.contains(&market) {
+            out.push(market);
+        }
+    }
+    Some(out)
+}
+
+/// A row for a market the exchange's list does not have.
+fn unlisted(market: String, exchange: &str) -> Listed {
+    Listed {
+        coin: coin_name(&market, &List::NoCore, exchange),
+        identity: String::new(),
+        market,
+        turnover: None,
+    }
+}
+
+/// The rows under the search: the coins of a typed list, or what the search finds with, above it,
+/// what is ticked or typed and is not on the exchange's list.
+fn shown(
+    listed: &[Listed],
+    picked: &BTreeSet<String>,
+    search: &str,
+    exchange: &str,
+) -> Vec<Listed> {
+    if let Some(list) = list_of(search, exchange, listed) {
+        let row = |market: String| {
+            let of = listed.iter().find(|of| of.market == market);
+            of.cloned().unwrap_or_else(|| unlisted(market, exchange))
+        };
+        return list.into_iter().map(row).collect();
+    }
+    let mut rows: Vec<Listed> = found(listed, search).into_iter().cloned().collect();
+    // One the exchange lists no more is not in the list, and may be had all the same.
+    let known = |market: &str| listed.iter().any(|of| of.market == market);
+    let added = picked.iter().filter(|of| !known(of.as_str())).cloned();
+    let typed = markets_of(search, exchange).into_iter();
+    let typed = typed.filter(|of| rows.is_empty() && !known(of));
+    let beside: BTreeSet<String> = added.chain(typed).collect();
+    rows.splice(0..0, beside.into_iter().map(|of| unlisted(of, exchange)));
+    rows
+}
+
+/// Tick the coins of a typed list, beside the ones already ticked. Whether there was a list.
+fn tick_list(
+    picked: &mut BTreeSet<String>,
+    search: &str,
+    exchange: &str,
+    listed: &[Listed],
+) -> bool {
+    let list = list_of(search, exchange, listed);
+    let is_list = list.is_some();
+    picked.extend(list.into_iter().flatten());
+    is_list
+}
+
+/// A pasted text of several lines as one line; `None` where there is one line and the input may take
+/// it itself. The single-line input drops line feeds, which glues the names on their two sides.
+fn one_line(text: &str) -> Option<String> {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    text.contains('\n')
+        .then(|| lines.collect::<Vec<_>>().join(" "))
 }
 
 /// What a market is called in a sentence.
@@ -224,11 +316,19 @@ impl Coins {
         };
         let (search, top) = (input("", window, cx), input(TOP, window, cx));
         let typed = input("", window, cx);
-        cx.subscribe(&search, |_, _, event: &MoonInputEvent, cx| {
-            if matches!(event, MoonInputEvent::Change) {
-                cx.notify();
-            }
-        })
+        // A list typed into the search is ticked when it is finished, not by the keystroke: `ET` of
+        // a coming `ETH` would be ticked and stay.
+        cx.subscribe_in(
+            &search,
+            window,
+            |this, _, event: &MoonInputEvent, window, cx| match event {
+                MoonInputEvent::Change => cx.notify(),
+                MoonInputEvent::PressEnter { .. } | MoonInputEvent::Blur => {
+                    this.finish_list(window, cx)
+                }
+                _ => {}
+            },
+        )
         .detach();
         cx.subscribe_in(
             &top,
@@ -367,10 +467,37 @@ impl DownloadWindow {
                 self.read_coins(cores, cx);
             }
         }
+        // Closing leaves the box: a typed list is not lost with the popover.
+        if !open {
+            self.finish_list(window, cx);
+        }
         cx.notify();
     }
 
+    /// The list typed into the search is finished: tick it and count the order anew.
+    fn finish_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.take_list(window, cx) {
+            self.form_changed(window, cx);
+        }
+    }
+
+    /// Tick the list typed into the search and clear the box; whether there was one. Whatever acts
+    /// on the ticks from inside the popover takes it first: its buttons do not move the focus.
+    fn take_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let coins = &mut self.form.coins;
+        let List::Known(listed) = &coins.list else {
+            return false;
+        };
+        let search = coins.search.read(cx).value();
+        if !tick_list(&mut coins.picked, &search, &self.form.exchange, listed) {
+            return false;
+        }
+        (coins.search).update(cx, |search, cx| search.set_value("", window, cx));
+        true
+    }
+
     fn tick(&mut self, market: String, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_list(window, cx);
         match on {
             true => self.form.coins.picked.insert(market),
             false => self.form.coins.picked.remove(&market),
@@ -380,6 +507,7 @@ impl DownloadWindow {
 
     /// Tick the most traded ones, and no others.
     fn tick_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_list(window, cx);
         let coins = &self.form.coins;
         let (List::Known(listed), Some(top)) = (&coins.list, coins.top(cx)) else {
             return;
@@ -413,12 +541,13 @@ impl DownloadWindow {
                     .w_full()
                     .min_w_0()
                     .gap(design::ui_px(cx, 3.0))
-                    .child(
+                    .child(one_line_paste(
+                        &coins.typed,
                         MoonInput::new("tape-download-coins")
                             .state(&coins.typed)
                             .placeholder(EXAMPLE)
                             .size(design::INPUT_SIZE),
-                    )
+                    ))
                     .child(note(why.to_string()))
                     .into_any_element();
             }
@@ -466,23 +595,8 @@ impl DownloadWindow {
                 .mono(false)
         };
         let search = coins.search.read(cx).value().to_string();
-        let mut rows: Vec<Listed> = found(listed, &search).into_iter().cloned().collect();
-        // One the exchange lists no more is not in the list, and may be had all the same.
-        let known = |market: &str| listed.iter().any(|of| of.market == market);
-        let added = coins
-            .picked
-            .iter()
-            .filter(|of| !known(of.as_str()))
-            .cloned();
-        let typed = markets_of(&search, &self.form.exchange);
-        let typed = typed.into_iter().filter(|of| rows.is_empty() && !known(of));
-        let beside: BTreeSet<String> = added.chain(typed).collect();
-        let beside = beside.into_iter().map(|market| Listed {
-            coin: coin_name(&market, &List::NoCore, &self.form.exchange),
-            market,
-            turnover: None,
-        });
-        rows.splice(0..0, beside);
+        let is_list = list_of(&search, &self.form.exchange, listed).is_some();
+        let rows = shown(listed, &coins.picked, &search, &self.form.exchange);
         let picked: Rc<HashSet<String>> = Rc::new(coins.picked.iter().cloned().collect());
         let row_h = f32::from(design::fit_h_px(cx, 24.0, 12.0, 6.0));
         let height = row_h * rows.len().clamp(1, ROWS) as f32;
@@ -538,6 +652,7 @@ impl DownloadWindow {
                     t!("backtest_download.coins.all", n = listed.len()).to_string(),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    this.take_list(window, cx);
                     let all = markets.iter().map(|of| of.market.clone());
                     this.form.coins.picked.extend(all);
                     this.form_changed(window, cx);
@@ -551,6 +666,7 @@ impl DownloadWindow {
                 )
                 .disabled(coins.picked.is_empty())
                 .on_click(cx.listener(|this, _, window, cx| {
+                    this.take_list(window, cx);
                     this.form.coins.picked.clear();
                     this.form_changed(window, cx);
                 }))
@@ -563,12 +679,13 @@ impl DownloadWindow {
             .font_family(design::ui_font())
             .text_size(design::t_body(cx))
             .text_color(moon(p.text_soft))
-            .child(
+            .child(one_line_paste(
+                &coins.search,
                 MoonInput::new("tape-download-coins-search")
                     .state(&coins.search)
                     .placeholder(t!("backtest_download.coins.search").to_string())
                     .size(design::INPUT_SIZE),
-            )
+            ))
             .child(ways)
             .child(match count {
                 0 => crate::load_state::muted(
@@ -577,7 +694,24 @@ impl DownloadWindow {
                     p,
                     cx,
                 ),
-                _ => div().w_full().h(px(height)).child(list).into_any_element(),
+                _ => div()
+                    .w_full()
+                    .h(px(height))
+                    // A press on the rows would take the focus off the box and tick the list before
+                    // the press lands, on rows that have moved by then.
+                    .when(is_list, |rows| {
+                        rows.capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    })
+                    .child(list)
+                    .into_any_element(),
+            })
+            .when(is_list, |body| {
+                body.child(
+                    div()
+                        .text_size(design::t_caption(cx))
+                        .text_color(moon(p.text_muted))
+                        .child(t!("backtest_download.coins.list_hint").to_string()),
+                )
             })
             .child(
                 div()
@@ -589,6 +723,25 @@ impl DownloadWindow {
             )
             .into_any_element()
     }
+}
+
+/// A field of coin names that keeps the lines of a pasted text apart: the paste is taken before
+/// the input drops the line feeds.
+fn one_line_paste(state: &Entity<MoonInputState>, input: impl IntoElement) -> Div {
+    let state = state.clone();
+    div()
+        .w_full()
+        .capture_action(move |_: &gpui_component::input::Paste, window, cx| {
+            let pasted = cx.read_from_clipboard().and_then(|of| of.text());
+            let Some(line) = pasted.as_deref().and_then(one_line) else {
+                return;
+            };
+            cx.stop_propagation();
+            state.update(cx, |state, cx| {
+                state.replace(line, window, cx);
+            });
+        })
+        .child(input)
 }
 
 /// One coin of the list.

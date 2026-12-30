@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use super::super::super::AnalyticsView;
 use super::super::auto_picks::{AutoClass, AutoEmpty, AutoFilter, cell_tip};
-use super::super::columns::{MetricCol, TotalRule, strategy_metric_cell};
+use super::super::columns::{MetricCol, TotalRule, strategy_metric_cell, untraded_metric_cell};
 use super::super::ready::ReadyFilter;
 use super::super::{
     AUTO_MIN_W, AUTO_W, COL_BIT_AUTO, COL_BIT_CORE, COL_BIT_KIND, COL_BIT_LASTEDIT, COL_BIT_READY,
@@ -30,6 +30,8 @@ use moon_core::db::analytics::GroupStat;
 
 /// The "Tuning" cell, progress line and empty states ("Entry/Exit" only).
 mod ready;
+/// The lines of the strategies with no trade ("Backtest" only).
+mod untraded;
 #[cfg(test)]
 use ready::{ready_cell_el, ready_cell_text, ready_computing_el, ready_empty_el};
 
@@ -126,7 +128,8 @@ impl AnalyticsView {
                     .strategy_data
                     .data()
                     .map(|d| core_col_w(&d.strategies, scale, cx))
-                    .unwrap_or(CORE_W);
+                    .unwrap_or(CORE_W)
+                    .max(core_col_w(self.untraded_source(), scale, cx));
                 self.strat_core_w = Some((scale, w));
                 w
             }
@@ -135,6 +138,8 @@ impl AnalyticsView {
         self.ensure_auto_picks(cx);
         // So does the readiness pass, on "Entry/Exit".
         self.ensure_ready_pass(cx);
+        // And the strategies with no trade, on "Backtest".
+        self.ensure_untraded(cx);
         // The filter bar creates the search input (needs &mut) — build it before the immutable
         // data read below.
         let filter_bar = self.strat_filter_bar(p, window, cx);
@@ -142,7 +147,7 @@ impl AnalyticsView {
         // cannot run while a borrow into `strategy_data` is alive.
         let data = self
             .strategy_data
-            .view(|d| d.strategies.is_empty())
+            .view(|d| d.strategies.is_empty() && self.untraded_source().is_empty())
             .map(Arc::clone);
         let (list, total, shown, pool): (AnyElement, usize, usize, super::ListCounts) = match data {
             Ok(d) => {
@@ -154,9 +159,11 @@ impl AnalyticsView {
                     .map(|v| v.pool)
                     .unwrap_or_default();
                 let shown = total.min(MAX_ROWS);
+                // The strategies with no trade follow, and are no part of the counts.
+                let lines = shown + self.untraded_lines();
                 let empty_face = self.auto_picks.empty_face(self.auto_filter());
                 let ready_face = self.ready.empty_face(self.ready_filter());
-                if shown == 0
+                if lines == 0
                     && self.strat_conditions.applied() > 0
                     && super::conditions_clear_restores_rows(
                         pool,
@@ -165,7 +172,7 @@ impl AnalyticsView {
                     )
                 {
                     (self.conditions_empty(p, cx), 0, 0, pool)
-                } else if shown == 0 && ready_face == Some(AutoEmpty::Computing) {
+                } else if lines == 0 && ready_face == Some(AutoEmpty::Computing) {
                     // The readiness pass has not answered yet: "none can be tuned" would be
                     // a guess. The rows appear as the pass counts them.
                     (
@@ -174,17 +181,17 @@ impl AnalyticsView {
                         0,
                         pool,
                     )
-                } else if shown == 0 && ready_face == Some(AutoEmpty::NoFinding) {
+                } else if lines == 0 && ready_face == Some(AutoEmpty::NoFinding) {
                     (self.ready_empty_state(p, cx), 0, 0, pool)
-                } else if shown == 0 && empty_face == Some(AutoEmpty::Computing) {
+                } else if lines == 0 && empty_face == Some(AutoEmpty::Computing) {
                     // The batch has not answered yet: "no strategy has a finding" would be a
                     // guess. The rows appear as soon as it lands; the progress line says how far.
                     (auto_computing_el(p, cx), 0, 0, pool)
-                } else if shown == 0 && empty_face == Some(AutoEmpty::NoFinding) {
+                } else if lines == 0 && empty_face == Some(AutoEmpty::NoFinding) {
                     // The auto-pick filter emptied the list: name the settings that produced
                     // that answer and offer the one click that undoes it.
                     (self.auto_empty_state(p, cx), 0, 0, pool)
-                } else if shown == 0 {
+                } else if lines == 0 {
                     // Raw data exists but the filters/search matched nothing — say so instead
                     // of leaving a blank area.
                     let note = div()
@@ -203,7 +210,7 @@ impl AnalyticsView {
                     (
                         MoonVirtualList::new(
                             "an-strat-rows",
-                            shown,
+                            lines,
                             strat_row_h(cx),
                             move |ix, _w, app| {
                                 weak.upgrade()
@@ -213,14 +220,25 @@ impl AnalyticsView {
                                         // it was not computed against.
                                         let view = e.read(app);
                                         let all = &view.strategy_data.data()?.strategies;
-                                        let g = view
-                                            .visible_indices()
-                                            .get(ix)
-                                            .and_then(|i| all.get(*i))?;
+                                        let mut traded =
+                                            view.visible_indices().iter().take(MAX_ROWS);
+                                        let of_untraded = ix.checked_sub(traded.len());
+                                        if let Some(ix) = of_untraded {
+                                            return view.untraded_line(
+                                                &weak,
+                                                ix,
+                                                p,
+                                                core_w,
+                                                &row_metric_widths,
+                                                app,
+                                            );
+                                        }
+                                        let g = traded.nth(ix).and_then(|i| all.get(*i))?;
                                         Some(strategy_row(
                                             view,
                                             &weak,
                                             g,
+                                            true,
                                             p,
                                             core_w,
                                             &row_metric_widths,
@@ -634,6 +652,8 @@ fn totals_metric_cell(
 ///     view: Current Analytics state.
 ///     weak: Weak callback owner that avoids a retained-element cycle.
 ///     g: Strategy aggregate represented by the row.
+///     has_trades: Whether the report has any of it; without, its figures are dashes and there is
+///         no Report to open.
 ///     p: Active palette.
 ///     core_w: Shared measured core-column width.
 ///     metric_widths: Shared preferred widths of the formatted numeric values.
@@ -645,11 +665,17 @@ fn strategy_row(
     view: &AnalyticsView,
     weak: &WeakEntity<AnalyticsView>,
     g: &GroupStat,
+    has_trades: bool,
     p: MoonPalette,
     core_w: f32,
     metric_widths: &[f32],
     cx: &App,
 ) -> AnyElement {
+    let metric_cell = if has_trades {
+        strategy_metric_cell
+    } else {
+        untraded_metric_cell
+    };
     // Anchor = amber; Ctrl- or Shift-selected extras = a lighter amber. The anchor drives the
     // right-hand scope (suggest/KPI/detail); extras are bulk-write addressees.
     let is_anchor = view.sel_strategy.as_ref().is_some_and(|(k, _)| *k == g.key);
@@ -702,6 +728,7 @@ fn strategy_row(
     // The header uses the same two flex groups to keep every column aligned on resize.
     let mut row = h_flex()
         .id(SharedString::from(format!("an-strat-{}", g.key)))
+        .debug_selector(|| format!("an-strat-row-{}", g.key))
         .w_full()
         .h(px(strat_row_h(cx)))
         .pl(design::ui_px(cx, 8.0))
@@ -765,7 +792,7 @@ fn strategy_row(
                         .iter()
                         .enumerate()
                         .filter(|(i, _)| view.col_shown(metric_bit(*i)))
-                        .map(|(i, c)| strategy_metric_cell(c, g, p, metric_widths[i])),
+                        .map(|(i, c)| metric_cell(c, g, p, metric_widths[i])),
                 )
                 .children(view.col_shown(COL_BIT_LASTEDIT).then(|| {
                     lastedit_spacing(div(), cx)
@@ -825,7 +852,9 @@ fn strategy_row(
                 let _ = weak.update(app, |this, cx| match intent {
                     super::RowClick::OpenReport => {
                         this.select_for_report(&key, &name, cx);
-                        this.open_strategy_report(&key, name, window, cx);
+                        if has_trades {
+                            this.open_strategy_report(&key, name, window, cx);
+                        }
                     }
                     super::RowClick::Range => this.select_range(key, name, cx),
                     super::RowClick::Multi => this.toggle_multi(key, name, cx),

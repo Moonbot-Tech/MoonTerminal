@@ -503,6 +503,9 @@ analytics.strat.active_only: "仅已启用"
 analytics.strat.active_only_tip: "仅显示在内核上已勾选的策略。"
 analytics.strat.active_only_unavailable: "所选内核的策略本地副本尚未收到：无法确定哪些策略已启用。过滤器暂不生效。"
 analytics.strat.no_match: "无匹配 — 请调整过滤器/搜索"
+analytics.strat.no_trades_tip: "在所选时段和上方过滤器下，报表中没有该策略的交易。它仍可像其他策略一样在行情带上回测。"
+analytics.strat.untraded_disabled: "显示未启用且无交易的策略：%{n}"
+analytics.strat.untraded_disabled_tip: "取消勾选“%{filter}”。"
 analytics.strat.scope_all: "全部策略"
 # Multi-selection aggregates numbers across the ENTIRE set, so the heading shows its count; naming
 # one strategy above a sum covering N strategies would be misleading.

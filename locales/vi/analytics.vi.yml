@@ -505,6 +505,9 @@ analytics.strat.active_only: "Chỉ đang bật"
 analytics.strat.active_only_tip: "Chỉ hiện chiến lược có ô chọn đang bật trên core."
 analytics.strat.active_only_unavailable: "Bản sao chiến lược của các core đã chọn chưa tới: chưa nhận ra chiến lược đang bật. Bộ lọc tạm được bỏ qua."
 analytics.strat.no_match: "không khớp — chỉnh bộ lọc hoặc từ tìm"
+analytics.strat.no_trades_tip: "Với khoảng thời gian đã chọn và các bộ lọc phía trên, báo cáo không có giao dịch nào của chiến lược này. Vẫn có thể chạy nó trên các băng như mọi chiến lược khác."
+analytics.strat.untraded_disabled: "Hiện chiến lược đang tắt, chưa có giao dịch: %{n}"
+analytics.strat.untraded_disabled_tip: "Bỏ chọn “%{filter}”."
 analytics.strat.scope_all: "mọi chiến lược"
 # Multi-selection aggregates numbers across the ENTIRE set, so the heading shows its count; naming
 # one strategy above a sum covering N strategies would be misleading.

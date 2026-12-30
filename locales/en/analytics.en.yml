@@ -503,6 +503,9 @@ analytics.strat.active_only: "Enabled only"
 analytics.strat.active_only_tip: "Show only strategies whose checkbox is selected on the core."
 analytics.strat.active_only_unavailable: "The strategies replica for the selected cores has not arrived yet: enabled strategies cannot be identified. The filter is temporarily bypassed."
 analytics.strat.no_match: "no matches — adjust the filter/search"
+analytics.strat.no_trades_tip: "The report has no trades of this strategy in the chosen period under the filters above. It can be run over the tapes like any other."
+analytics.strat.untraded_disabled: "Show disabled ones with no trades: %{n}"
+analytics.strat.untraded_disabled_tip: "Clears “%{filter}”."
 analytics.strat.scope_all: "all strategies"
 # Multi-selection aggregates numbers across the ENTIRE set, so the heading shows its count; naming
 # one strategy above a sum covering N strategies would be misleading.

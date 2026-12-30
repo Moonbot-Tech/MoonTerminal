@@ -317,6 +317,8 @@ pub struct AnalyticsView {
     /// scope/suggest/detail; these are bulk-write addressees only, stored as `(key, name)`.
     /// Empty = single selection. Order matters — removing the anchor promotes the first entry.
     pub(super) sel_extra: Vec<(String, String)>,
+    /// The strategies with no trade in the report, which the "Backtest" page lists as well.
+    untraded: tuner::Untraded,
     /// Strategy-list filter bar (see tuner::list): name search text, kind filter (None = all),
     /// and "active only" (default on — hides strategies no longer present in any core).
     pub(super) strat_search: String,

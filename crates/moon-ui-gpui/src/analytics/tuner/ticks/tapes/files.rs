@@ -24,7 +24,6 @@ use moon_core::db::tuner::ticks::tapes::Tape;
 use moon_core::market::share::{
     self, Answer, Hints, Look, PutError, Save, Step, Stores, Stretch, To, Totals,
 };
-use moon_core::market::trade_replay::trade_cache;
 use moon_core::market::trade_replay::venue_caps::TickValue;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonContextMenuWindowExt as _, MoonMenuItem,
@@ -37,6 +36,7 @@ use super::sets::{Chosen, stretch_of};
 use super::tree::Picked;
 use crate::analytics::AnalyticsView;
 use crate::design::{self, moon, moon_alpha};
+use crate::panels::chart::cut::file;
 use crate::persistence::with_ending;
 
 /// How often work under way is looked at.
@@ -221,12 +221,7 @@ fn other_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
 impl AnalyticsView {
     /// The stores files are written from and put into; `None` without the tape store.
     fn share_stores(&self, cx: &App) -> Option<Stores> {
-        let source = self.backend.read(cx).session.market_source();
-        Some(Stores {
-            trades: trade_cache::handle()?,
-            klines: source.kline_cache(),
-            prices: Some(paths::market_prices_db_path_no_create()).filter(|path| path.exists()),
-        })
+        file::stores(&self.backend.read(cx).session.market_source())
     }
 
     /// Whether files are being written or put in.
@@ -303,13 +298,7 @@ impl AnalyticsView {
             self.tell_files(t!("backtest_files.empty").to_string(), cx);
             return;
         }
-        let offered = Save {
-            name: &name,
-            stretches: &of,
-            worth: &|_| TickValue::Unknown,
-            btc: &|_| None,
-        }
-        .file_name();
+        let offered = file::offered(&name, &of);
         let chosen = cx.prompt_for_new_path(
             &paths::preset_export_home().unwrap_or_default(),
             Some(&offered),

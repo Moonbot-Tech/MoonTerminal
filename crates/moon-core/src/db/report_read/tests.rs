@@ -4054,6 +4054,7 @@ mod enabled_only;
 mod historical_axis;
 mod scale;
 mod sqlite_merge;
+mod unarchived;
 
 /// The bot's and the Mini App's reads never ask for the one column whose spend basis is measured
 /// by scanning the whole replica; the Report table keeps it.

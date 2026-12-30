@@ -652,6 +652,11 @@ struct Backend {
     /// ends; the previous tool then comes back, so a mode entered for one job does not silently
     /// redefine what the next Ctrl+click draws.
     sells_zone_arm: Option<(moon_core::figures::FigureTool, bool)>,
+    /// Whether the cut tool is in hand: a left drag over a live chart marks a stretch of time to be
+    /// saved. It stands over the drawing state and leaves it as it is, so putting it down brings the
+    /// tool before it back. Taken and put down in `backend::figures` alone, where it and
+    /// Sells-to-zone exclude each other.
+    cut_armed: bool,
     /// Style for new figures — colour, thickness, dash pattern and fill — PER TOOL, keyed by
     /// `ToolDef::key`. A tool absent from the map has never been styled and draws in
     /// `DrawStyle::default()`; read it through `Backend::fig_style`.

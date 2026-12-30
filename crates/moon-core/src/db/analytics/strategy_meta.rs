@@ -23,6 +23,7 @@ use rusqlite::{Connection, types::Value};
 
 use crate::db::ReadResult;
 use crate::db::read_fail::read_fail_on;
+use crate::db::strategy_trade_names::unarchived_strategy_names;
 
 /// Metadata for one numeric strategy/core identity.
 #[derive(Clone, Debug, Default)]
@@ -38,11 +39,11 @@ pub(in crate::db) struct StrategyMetadata {
 }
 
 impl StrategyMetadata {
-    /// The head's name when it is one a human can read, and `None` when it is not.
+    /// The strategy's name when it is one a human can read, and `None` when it is not.
     ///
     /// THE ONE PLACE for the blank rule, for the same reason [`Self::list_count`] owns the
     /// live-head gate. `strategies.name` is `NOT NULL DEFAULT ''`, so a head that exists with no
-    /// name resolves to `Some("")`. Every caller wants that treated exactly like an ABSENT head —
+    /// name resolves to `Some("")`. Every caller wants that treated exactly like NO name at all —
     /// the label falls back to the bare id — and before this method each caller reached for
     /// `name.clone()` directly and got an empty string it then rendered as an empty cell.
     ///
@@ -199,6 +200,9 @@ pub(in crate::db) struct SummaryMetadata {
 
 /// Load strategy heads and current versions in bounded batches for requested Analytics pairs.
 ///
+/// A pair without a head is named by its own trades ([`unarchived_strategy_names`]) and stays what an absent head means
+/// everywhere else: `has_head` false, `alive` 0.
+///
 /// Args:
 ///     conn: Pinned report snapshot with the strategy database attached.
 ///     pairs: Numeric strategy/core identities eligible for enrichment.
@@ -250,6 +254,17 @@ pub(in crate::db) fn read_metadata(
         }
         drop(heads);
     }
+    if pairs
+        .iter()
+        .any(|pair| pair.0 != 0 && !metadata.contains_key(pair))
+    {
+        let names = unarchived_strategy_names(conn).map_err(|e| read_fail_on(conn, CTX, e))?;
+        for pair in &pairs {
+            if let Some(name) = names.get(&(pair.1, pair.0)) {
+                metadata.entry(*pair).or_default().name = Some(name.clone());
+            }
+        }
+    }
 
     let heads = metadata.clone();
     if let Err(error) = read_version_metadata(conn, &pairs, &mut metadata) {
@@ -267,12 +282,16 @@ pub(in crate::db) fn read_metadata(
     })
 }
 
-/// Add fields from the first current-version row SQLite emits for each loaded head.
+/// Add the version-derived fields: from the current version, or from a deleted strategy's last.
+///
+/// A deletion closes the version that was in effect, so a deleted strategy has no current one,
+/// and its type is what its last version says. `strategies.kind` is no substitute: it spells some
+/// kinds differently (`Drops` for `DropsDetection`) and keeps `?` for a kind unknown when written.
 ///
 /// Args:
 ///     conn: Pinned report snapshot with the strategy database attached.
 ///     pairs: Numeric strategy/core identities to query in bounded chunks.
-///     metadata: Head map updated from the first emitted current-version row for each pair.
+///     metadata: Head map updated from each pair's version.
 ///
 /// Returns:
 ///     Success when every version row was decoded and applied.
@@ -281,8 +300,42 @@ fn read_version_metadata(
     pairs: &[(i64, i64)],
     metadata: &mut HashMap<(i64, i64), StrategyMetadata>,
 ) -> ReadResult<()> {
+    let mut seen = HashSet::new();
+    apply_versions(conn, pairs, "v.valid_to IS NULL", metadata, &mut seen)?;
+    let closed = pairs
+        .iter()
+        .copied()
+        .filter(|pair| !seen.contains(pair) && metadata.get(pair).is_some_and(|item| item.deleted))
+        .collect::<Vec<_>>();
+    apply_versions(
+        conn,
+        &closed,
+        "v.valid_from = (SELECT MAX(l.valid_from) FROM strat.strategy_versions l
+                         WHERE l.core_uid = v.core_uid AND l.strategy_id = v.strategy_id)",
+        metadata,
+        &mut seen,
+    )
+}
+
+/// Apply the first version row SQLite emits for each pair among those `which` selects.
+///
+/// Args:
+///     conn: Pinned report snapshot with the strategy database attached.
+///     pairs: Numeric strategy/core identities to query in bounded chunks.
+///     which: SQL predicate over the version row `v`.
+///     metadata: Head map updated from each pair's version.
+///     seen: Pairs that already have their version; the ones applied here join it.
+///
+/// Returns:
+///     Success when every version row was decoded and applied.
+fn apply_versions(
+    conn: &Connection,
+    pairs: &[(i64, i64)],
+    which: &str,
+    metadata: &mut HashMap<(i64, i64), StrategyMetadata>,
+    seen: &mut HashSet<(i64, i64)>,
+) -> ReadResult<()> {
     const CTX: &str = "analytics: summary strategy versions";
-    let mut seen_versions = HashSet::new();
     for chunk in pairs.chunks(400) {
         let (filter, params) = metadata_filter(chunk);
         let versions_sql = format!(
@@ -291,8 +344,8 @@ fn read_version_metadata(
                     json_extract(raw_json, '$.LastEditDate'),
                     CAST(json_extract(raw_json, '$.CoinsBlackList') AS TEXT),
                     CAST(json_extract(raw_json, '$.CoinsWhiteList') AS TEXT)
-             FROM strat.strategy_versions
-             WHERE valid_to IS NULL
+             FROM strat.strategy_versions v
+             WHERE {which}
                AND (core_uid, strategy_id) IN ({filter})"
         );
         let mut versions = conn
@@ -314,7 +367,7 @@ fn read_version_metadata(
             let (core_uid, strategy_id, kind, lastedit, blacklist, whitelist) =
                 row.map_err(|error| read_fail_on(conn, CTX, error))?;
             let pair = (strategy_id, core_uid);
-            if !seen_versions.insert(pair) {
+            if !seen.insert(pair) {
                 continue;
             }
             let item = metadata.entry(pair).or_default();

@@ -197,6 +197,9 @@ pub(in crate::chartdx) struct RenderState {
     /// The percent ruler while a drag holds it (`ruler.rs`): its band rides the readout batch and
     /// its text the text pass, both redrawn per present, so moving it costs no layer rebuild.
     pub(in crate::chartdx) ruler: Option<ruler::RulerReadout>,
+    /// The stretch the cut tool marks, or has marked and asks about (`cut_band.rs`); in the readout
+    /// batch like the ruler's band.
+    pub(in crate::chartdx) cut_band: Option<super::CutBand>,
     /// The auto line under the pointer, by pane: the text pass prints an `OnHover` caption only
     /// for it. Set by the panel's hover hit test; changing it costs a present, never a rebuild.
     pub(in crate::chartdx) auto_hover: Option<(usize, super::auto_figures_sync::LineKey)>,
@@ -746,6 +749,7 @@ impl RenderState {
             arrival_alpha(self.arrival_pulse.map(|at| at.elapsed()), self.arrival_hold);
         let arrival_color = self.arrival_pulse_color;
         let ruler = self.ruler.as_ref().map(|r| r.span);
+        let (cut, cut_ink) = (self.cut_band.as_ref(), self.cursor_color);
 
         for (idx, pr) in self.panes.iter_mut().enumerate() {
             pr.readout_rects.clear();
@@ -794,6 +798,11 @@ impl RenderState {
                     m: [sf, 1.0, 1.0, 0.0],
                 });
             }
+
+            // The cut tool's band, below every plate and label as the ruler's is.
+            let cut = cut.filter(|cut| pr.core == Some(cut.core) && pr.market == cut.market);
+            pr.readout_rects
+                .extend(cut.and_then(|cut| cut.rect(&pr.view, pr.epoch_ms, cut_ink, sf)));
 
             // Collapsed comparison panes still need the plates for their labels.
             for (dst, opaque) in pr.caption_plates.into_iter().zip(pr.opaque_plates) {

@@ -1283,7 +1283,8 @@ pub fn dispatch_from_chart(
     })
 }
 
-/// Let Escape leave the Sells-to-zone mode before anything else acts on it.
+/// Let Escape leave the Sells-to-zone mode, or put the cut tool down, before anything else acts on
+/// it. What is said of the mode below holds for the tool.
 ///
 /// Matched on the RAW key rather than on a resolved action: the mode's own posture is Ctrl held
 /// down, and `resolve` only reads Escape as "close the chart" when no modifier is present — so
@@ -1311,12 +1312,11 @@ pub fn escape_leaves_sells_zone(
         return false;
     }
     backend.update(cx, |b, bcx| {
-        if !b.sells_zone_armed() {
-            return false;
+        let left = b.end_tool_modes();
+        if left {
+            bcx.notify();
         }
-        b.disarm_sells_zone();
-        bcx.notify();
-        true
+        left
     })
 }
 
@@ -1330,7 +1330,8 @@ pub fn escape_leaves_sells_zone(
 fn lite_silences_drawing(b: &Backend, group: &str, action: HotkeyAction) -> bool {
     let turns_off = match action {
         HotkeyAction::FigTool(tool) => {
-            b.fig_draw_mode && b.fig_tool == tool && !b.sells_zone_armed()
+            let over = b.sells_zone_armed() || b.cut_armed();
+            b.fig_draw_mode && b.fig_tool == tool && !over
         }
         HotkeyAction::SellsToRect => b.sells_zone_armed(),
         _ => false,
@@ -1391,9 +1392,11 @@ pub(crate) fn apply(
             // The armed mode ends first, so the toggle below tests the user's OWN tool: the mode
             // leaves `Channel` selected, and testing that instead would make the Zone binding turn
             // drawing off rather than select the Zone.
-            b.disarm_sells_zone();
+            // The cut tool stood over whatever was selected, so its key takes the tool in hand.
+            let over = b.cut_armed();
+            b.end_tool_modes();
             // Repeating the active tool disables drawing; another tool selects it and enables drawing.
-            if b.fig_draw_mode && b.fig_tool == tool {
+            if b.fig_draw_mode && b.fig_tool == tool && !over {
                 b.fig_draw_mode = false;
             } else {
                 b.select_fig_tool(tool);
@@ -1403,9 +1406,10 @@ pub(crate) fn apply(
         }
         A::SwitchFigure => {
             // The key always cycles. A pressed custom button also offers a way out of
-            // drawing when the picker is hidden. The temporary sell zone is a separate tool.
+            // drawing when the picker is hidden. The temporary sell zone and the cut tool are
+            // separate tools, so the cycle starts from the tool they stood over.
             let stop = button.is_some_and(|face| face.pressed);
-            b.disarm_sells_zone();
+            b.end_tool_modes();
             if stop {
                 b.fig_draw_mode = false;
             } else {

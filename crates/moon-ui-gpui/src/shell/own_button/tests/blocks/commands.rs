@@ -130,6 +130,77 @@ fn dock_size_sell_and_drawing_buttons_update_their_live_owners() {
     );
 }
 
+/// The cut tool stands over the drawing state, so a button is lit by what its press will end.
+///
+/// Mutation: leave the cut tool out of `Toggle::Drawing`, and with the picker hidden the button
+/// stays lit under it and its press turns drawing off instead of taking a figure tool.
+#[test]
+fn dock_drawing_buttons_answer_for_the_cut_tool() {
+    terminal(
+        concat!(
+            module_path!(),
+            "::dock_drawing_buttons_answer_for_the_cut_tool"
+        ),
+        |t| {
+            let id = install(t, ButtonAction::Key(K::SwitchFigure), false);
+            for hidden in [false, true] {
+                t.backend.update(&mut t.cx, |b, cx| {
+                    let mut lite = LiteCfg {
+                        on: hidden,
+                        ..Default::default()
+                    };
+                    lite.controls.insert("chart.fig_tools".into(), !hidden);
+                    b.layout.lite_by_group.insert(GROUP.into(), lite);
+                    cx.notify();
+                });
+                t.settle();
+                let cut = |t: &mut Terminal| {
+                    t.backend.update(&mut t.cx, |b, cx| {
+                        b.toggle_cut();
+                        assert!(b.cut_armed() && b.fig_draw_mode && !b.sells_zone_armed());
+                        cx.notify();
+                    });
+                    t.settle();
+                };
+
+                // Lit over drawing where the picker is hidden, and repainted as the tool is taken.
+                assert_eq!(
+                    assign(t, id, ButtonAction::Key(K::SwitchFigure)).pressed,
+                    hidden
+                );
+                let next = t.backend.read_with(&t.cx, |b, _| b.next_fig_tool());
+                cut(t);
+                assert!(!shown(t, "Button").pressed, "hidden: {hidden}");
+                tap(t, BUTTON);
+                t.settle();
+                t.backend.read_with(&t.cx, |b, _| {
+                    assert!(!b.cut_armed() && b.fig_draw_mode);
+                    assert_eq!(b.fig_tool, next);
+                });
+                assert_eq!(shown(t, "Button").pressed, hidden);
+
+                // The sell zone takes the place of the cut tool, and gives way to it.
+                assign(t, id, ButtonAction::Key(K::SellsToRect));
+                cut(t);
+                assert!(!shown(t, "Button").pressed);
+                tap(t, BUTTON);
+                t.settle();
+                assert!(shown(t, "Button").pressed);
+                (t.backend).read_with(&t.cx, |b, _| {
+                    assert!(b.sells_zone_armed() && !b.cut_armed())
+                });
+                cut(t);
+                assert!(!shown(t, "Button").pressed);
+                assert!(take_sent_core_commands().is_empty());
+                t.backend.update(&mut t.cx, |b, cx| {
+                    assert!(b.end_tool_modes());
+                    cx.notify();
+                });
+            }
+        },
+    );
+}
+
 /// Navigation and screenshot actions target the marked strip even when its peer is first.
 #[test]
 fn dock_navigation_and_capture_use_the_second_marked_chart() {

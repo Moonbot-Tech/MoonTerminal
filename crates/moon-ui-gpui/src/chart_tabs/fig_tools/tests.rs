@@ -37,6 +37,12 @@ fn the_lit_entry_is_what_a_click_does() {
         draw_mode,
         tool: FigureTool::Channel,
         sells_zone,
+        cut: false,
+    };
+    // The cut tool stands over the drawing state, which waits for it to be put down.
+    let cut = FigState {
+        cut: true,
+        ..state(true, false)
     };
     for (state, lit, armed) in [
         (state(false, false), FigPick::Cursor, None),
@@ -46,6 +52,7 @@ fn the_lit_entry_is_what_a_click_does() {
             Some(FigureTool::Channel),
         ),
         (state(true, true), FigPick::SellsZone, None),
+        (cut, FigPick::Cut, None),
     ] {
         assert_eq!((state.current(), state.armed_tool()), (lit, armed));
     }

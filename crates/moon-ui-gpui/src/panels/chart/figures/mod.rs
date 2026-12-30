@@ -54,6 +54,9 @@ const SNAP_PX: f32 = 8.0;
 /// which the UI font is already proven to draw.
 const SELLS_ZONE_BADGE: &str = "✎";
 
+/// The same for the cut tool, as its menu row is marked.
+const CUT_BADGE: &str = "#";
+
 /// Drag state for an existing figure.
 pub(super) struct FigDrag {
     pub core: CoreId,
@@ -1039,9 +1042,13 @@ impl ChartPanel {
         // so a draft started on the other side of that switch is abandoned here too: entering the
         // mode must not adopt a half-drawn figure as a live command, and leaving it must not turn a
         // half-drawn command into a stored figure.
-        let (tool, drawing, sells_zone) = {
+        //
+        // The cut tool takes the button a draft would go on with, so it abandons one; and put down,
+        // it takes its own half-made mark with it.
+        let (tool, drawing, sells_zone, cut) = {
             let b = self.backend.read(cx);
-            (b.fig_tool, b.fig_draw_mode, b.sells_zone_armed())
+            let (sells_zone, cut) = (b.sells_zone_armed(), self.cut_in_hand(cx));
+            (b.fig_tool, b.fig_draw_mode && !cut, sells_zone, cut)
         };
         if self
             .fig_draft
@@ -1050,12 +1057,18 @@ impl ChartPanel {
         {
             self.fig_draft = None;
         }
+        if !cut {
+            self.drop_cut();
+        }
         // The badge riding the crosshair. Published from here rather than from the render path
         // because this runs on the backend observer: the mode becomes visible on the keypress
         // itself, through the chart's own present, instead of waiting for the next GPUI repaint —
         // and it costs no userdata rebuild.
-        self.chart
-            .set_cursor_badge(sells_zone.then_some(SELLS_ZONE_BADGE));
+        self.chart.set_cursor_badge(match (cut, sells_zone) {
+            (true, _) => Some(CUT_BADGE),
+            (false, true) => Some(SELLS_ZONE_BADGE),
+            (false, false) => None,
+        });
         let b = self.backend.read(cx);
         let key = self
             .fig_draft

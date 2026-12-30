@@ -203,6 +203,7 @@ impl Backend {
             self.disarm_sells_zone();
             return;
         }
+        self.cut_armed = false;
         self.sells_zone_arm = Some((self.fig_tool, self.fig_draw_mode));
         self.fig_tool = FigureTool::Channel;
         self.fig_draw_mode = true;
@@ -219,13 +220,37 @@ impl Backend {
         }
     }
 
+    /// Whether the cut tool is in hand.
+    pub(crate) fn cut_armed(&self) -> bool {
+        self.cut_armed
+    }
+
+    /// Takes the cut tool in hand, or puts it down when it already is.
+    pub(crate) fn toggle_cut(&mut self) {
+        let was = self.cut_armed;
+        self.end_tool_modes();
+        self.cut_armed = !was;
+    }
+
+    /// Puts down whatever has the left button of a chart to itself, Sells-to-zone or the cut tool,
+    /// and leaves the drawing state as it was before it.
+    ///
+    /// Returns:
+    ///     Whether there was anything to put down.
+    pub(crate) fn end_tool_modes(&mut self) -> bool {
+        let was = self.sells_zone_armed() || self.cut_armed;
+        self.disarm_sells_zone();
+        self.cut_armed = false;
+        was
+    }
+
     /// Selects a drawing tool and enters drawing, as the toolbar and the per-tool hotkeys do.
     ///
     /// The single place that pair is written, so a caller cannot select a tool while leaving the
     /// Sells-to-zone mode armed — which would hand the next band drawn to the core as a live
     /// bulk move.
     pub(crate) fn select_fig_tool(&mut self, tool: FigureTool) {
-        self.disarm_sells_zone();
+        self.end_tool_modes();
         self.fig_tool = tool;
         self.fig_draw_mode = true;
     }

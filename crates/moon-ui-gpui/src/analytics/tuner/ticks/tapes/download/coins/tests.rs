@@ -1,11 +1,15 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::{List, Listed, found, in_order, markets_of, names_text};
+use super::{
+    List, Listed, found, in_order, list_of, markets_of, names_text, one_line, shown, tick_list,
+};
 
 fn of(market: &str, coin: &str, turnover: Option<f64>) -> Listed {
     Listed {
         market: market.into(),
         coin: coin.into(),
+        identity: coin.into(),
         turnover,
     }
 }
@@ -75,4 +79,80 @@ fn many_coins_are_counted_and_a_few_named() {
         text(&["AUSDT", "BUSDT", "CUSDT", "DUSDT", "EUSDT"]),
         "A, B, C and 2 more"
     );
+}
+
+/// Binance Futures, with a coin whose market is not spelled by its name.
+const BINANCE: &str = "4:00000000";
+
+fn three() -> [Listed; 3] {
+    [
+        of("BTCUSDT", "BTC", None),
+        of("ETHUSDT", "ETH", None),
+        // As Binance sends it: the token keeps the multiplier, only the identity is the coin.
+        Listed {
+            identity: "BONK".into(),
+            ..of("1000BONKUSDT", "1000BONK", None)
+        },
+    ]
+}
+
+fn set(markets: &[&str]) -> BTreeSet<String> {
+    markets.iter().map(|of| of.to_string()).collect()
+}
+
+/// A list adds its coins to the ticked ones; one word ticks nothing.
+///
+/// Mutation: replace the ticks instead of adding, drop the unlisted name, or take one word for a
+/// list, and a half-typed `ET` gets ticked.
+#[test]
+fn a_typed_list_is_ticked_beside_the_ticked_ones() {
+    let listed = three();
+    let mut picked = set(&["XRPUSDT"]);
+    for word in ["ET", " ETH ", "eth,", "", "btc, BTC"] {
+        assert!(!tick_list(&mut picked, word, BINANCE, &listed), "{word}");
+    }
+    assert_eq!(picked, set(&["XRPUSDT"]));
+    assert!(tick_list(&mut picked, "btc, eth;gone", BINANCE, &listed));
+    assert_eq!(picked, set(&["XRPUSDT", "BTCUSDT", "ETHUSDT", "GONEUSDT"]));
+}
+
+/// A coin of the list is ticked as the list has it, and a market typed whole is left alone.
+///
+/// Mutation: take the parsed market as it is, and `BONK` asks for `BONKUSDT`, which is nowhere;
+/// redirect every unlisted market by its coin, and a typed `BTCUSDC` becomes the USDT one.
+#[test]
+fn a_name_of_the_list_is_its_market() {
+    let listed = three();
+    let list = |search: &str| list_of(search, BINANCE, &listed).unwrap_or_default();
+    assert_eq!(list("bonk btc"), ["1000BONKUSDT", "BTCUSDT"]);
+    assert_eq!(list("1000bonk, BONK"), ["1000BONKUSDT"]);
+    // `BONKUSDT` is inside the whole market typed beside it, and is still the coin `BONK`.
+    assert_eq!(list("1000BONKUSDT, BONK"), ["1000BONKUSDT"]);
+    assert_eq!(list("btcusdc, ethusdt"), ["BTCUSDC", "ETHUSDT"]);
+}
+
+/// While a list is typed the rows are its coins and nothing else; a search is as before.
+#[test]
+fn the_rows_are_the_coins_of_a_typed_list() {
+    let listed = three();
+    let picked = set(&["OLDUSDT"]);
+    let rows = |search: &str| -> Vec<String> {
+        let rows = shown(&listed, &picked, search, BINANCE).into_iter();
+        rows.map(|of| of.market).collect()
+    };
+    assert_eq!(rows("eth, gone, btc"), ["ETHUSDT", "GONEUSDT", "BTCUSDT"]);
+    assert_eq!(rows("bt"), ["OLDUSDT", "BTCUSDT"]);
+    assert_eq!(rows("gone"), ["GONEUSDT", "OLDUSDT"]);
+    assert_eq!(rows("").len(), 4);
+}
+
+/// Lines of a paste stay apart; a single line is left to the input.
+#[test]
+fn pasted_lines_are_kept_apart() {
+    assert_eq!(
+        one_line("BTC\nETH\r\n\r\n XRP \n").as_deref(),
+        Some("BTC ETH XRP")
+    );
+    assert_eq!(one_line("BTC\r\n").as_deref(), Some("BTC"));
+    assert_eq!(one_line("BTC, ETH"), None);
 }

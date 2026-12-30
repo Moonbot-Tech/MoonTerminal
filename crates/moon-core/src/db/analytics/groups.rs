@@ -184,7 +184,7 @@ fn group_from_row(
     let group = GroupStat {
         key,
         // Every field below that the strategy database owns is filled by `enrich`; the bare id
-        // (or the coin) stands in until then, and stays if no head names this pair.
+        // (or the coin) stands in until then, and stays if nothing names this pair.
         name: r.get(1)?,
         // Every STRATEGY group starts out holding its own id text in `name`; a coin group's key
         // IS its label and is never a fallback. Read off `by_strategy`, never off `pair`: the
@@ -570,8 +570,8 @@ fn enrich(conn: &Connection, groups: &mut [(GroupStat, Option<(i64, i64)>)], has
             continue;
         };
         let details = by_pair.get(pair);
-        // A present but nameless head, and a pair with no head at all, both keep the bare id
-        // already sitting in `name` — never an empty label.
+        // A present but nameless head, and a pair neither the archive nor its own trades name,
+        // both keep the bare id already sitting in `name` — never an empty label.
         if let Some(name) = details.and_then(super::strategy_meta::StrategyMetadata::display_name) {
             group.name = name;
             group.name_is_id = false;

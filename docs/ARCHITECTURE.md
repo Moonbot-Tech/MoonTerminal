@@ -657,6 +657,12 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
 - The tapes (`tapes::load`) and the selected strategies are two reads that know nothing of each
   other. The rows appear off the store's indexes, their badges when the report has been read. A
   report that moves reloads neither: the page offers a refresh.
+- The strategies' own list has more of them here than on the tuner's other pages: under the ones the
+  report has trades of stand the rest that the cores in scope hold now (`tuner::list::untraded`, off
+  the strategies store), with a dash for every figure of trades, outside the counts and the totals. A
+  strategy that trades moves up under the same key, and stays picked. The other pages have nothing to
+  show for one without trades: it leaves the choice with the page and comes back with it, together
+  with what was counted, unless something else was picked in between.
 - The list is a tree (`tapes::tree`): a coin of an exchange, and in it its stretches inside the
   period of the header. The calculation knows nothing of it. After a count the stretches nobody
   entered on are hidden, and stay checked and played. A highlight is apart from the boxes: a box says
@@ -705,6 +711,15 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
 - A cut (`tapes::pane::cut`) is marked in a mode of its own, on the chart or on the strip under it,
   so a plain drag and the wheel keep moving the chart and Shift keeps the ruler. It takes only what
   the store holds inside it: over a gap it is several stretches.
+- A piece of an open live chart is cut there (`panels::chart::cut`), with the tool that stands beside
+  the figure tools: while it is in hand (`Backend::cut_armed`) the left button over the plot is its
+  own, and one mark puts it down. The card that follows tells what the terminal has of the marked time
+  (`market::live_cut`): the store's prints and those of the core's ring, where a break the candles were
+  traded through is a hole and never counted as held. Only when the piece is used are the ring's prints
+  filed in the store, with the ten minutes before it that a set is run up over, and the store's cleaning
+  is held off until the file or the collection is written. A file takes the pieces Moonbot plays, ten
+  trades or more. An open Backtest page hears of it as it does of an AI client's change
+  (`TapeDownloads::changed_outside`).
 - "All+" and the candles' column ask `moon_backtest::tuner::history::lacking_candles`, which reads
   the rows a run is given: 300 closed five-minute candles of the coin before the tape, and BTC's
   before and along it.
@@ -759,7 +774,11 @@ name filter, Orders and the Strategies tree share `moon_core::strategy_query` (c
 and `*` zero or more. Inside literal brackets they stay within a single tag, so `[????]` finds
 `[AB12]` but skips `[A][B]`. Use `\?`, `\*` and `\\` for the literal symbols.
 Analytics calls `mt_strategy_name_match` in SQL and Report resolves matching strategy ids
-once per read. An exclusion-only query keeps rows without strategy metadata.
+once per read. An exclusion-only query keeps rows of a strategy nothing names.
+A strategy deleted on its core before this terminal first connected has trades and no head in
+`strategies.sqlite`. Its name is read from its newest trade's `channelname`
+(`db::strategy_trade_names`) at read time and never stored, for the Report picker, the Analytics
+groups and top trades, and both masks; it still counts as deleted, and an archived head always wins.
 The Report applies it through the shared `ReportFilter`, so rows,
 totals, stale-result identity, and export cannot diverge. The Strategies tree prunes its selection
 to the rows the filter shows, with the search prune debounced until the text settles. Strategy catalog discovery clears all three
