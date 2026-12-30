@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use moon_ai::mcp::SetsChange;
+use moon_core::db::backtest_sets;
 use moon_core::market::tape_download::{CoinState, Snapshot, Stage};
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonPalette, MoonProgress, MoonTone, h_flex,
@@ -113,7 +115,54 @@ impl AnalyticsView {
         let downloads = self.backend.read(cx).tape_download.clone();
         cx.observe(&downloads, |this, _, cx| this.tape_downloads_moved(cx))
             .detach();
+        cx.subscribe(&downloads, |this, _, change: &SetsChange, cx| {
+            this.sets_changed_outside(change, cx);
+        })
+        .detach();
         self.tape_downloads_moved(cx);
+    }
+
+    /// An AI client changed the sets.
+    fn sets_changed_outside(&mut self, change: &SetsChange, cx: &mut Context<Self>) {
+        for &set in &change.gone {
+            self.drop_cut_of(set);
+        }
+        self.cleaning_outside(change.clean, change.cleaned);
+        let sets = &self.ticks[TicksAxis::Backtest].tapes.sets;
+        let chosen = sets.chosen;
+        let is_chosen = |of: &[i64]| of.iter().any(|set| chosen == Chosen::Set(*set));
+        if is_chosen(&change.gone) {
+            self.choose_set(Chosen::All, cx);
+        }
+        if is_chosen(&change.sets) && self.ticks[TicksAxis::Backtest].tapes.collection().is_none() {
+            self.read_rule_again(cx);
+            if change.tapes {
+                self.tapes_downloaded(&change.sets, cx);
+            }
+        } else if change.tapes || is_chosen(&change.sets) {
+            self.tapes_downloaded(&change.sets, cx);
+        } else {
+            self.count_sets(cx);
+        }
+        self.weigh_sets(cx);
+    }
+
+    /// Put the chosen rule on the page as it is saved now.
+    fn read_rule_again(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let heads = cx.background_spawn(async { backtest_sets::heads() }).await;
+            let _ = this.update(cx, |this, cx| {
+                let sets = &mut this.ticks[TicksAxis::Backtest].tapes.sets;
+                let chosen = sets.chosen;
+                if let Ok(heads) = heads {
+                    sets.heads = heads;
+                    this.choose_set(chosen, cx);
+                }
+                // An error is told by the count, which reads the same file.
+                this.count_sets(cx);
+            });
+        })
+        .detach();
     }
 
     /// The downloads told of themselves.

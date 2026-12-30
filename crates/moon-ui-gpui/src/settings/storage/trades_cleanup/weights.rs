@@ -40,10 +40,24 @@ pub(crate) fn recount(backend: &Backend, cx: &App) {
 /// Delete what is nobody's now and give the space back, in the background. How far it is, is in
 /// `TAPE_WEIGHTS.snapshot()`; it runs to its end whatever becomes of the task's holder that
 /// detached it.
-pub(crate) fn clean(backend: &Backend, cx: &App) -> Task<anyhow::Result<Cleaned>> {
+///
+/// Args:
+///     is_counted_first: Count anew before it. The page's button deletes what the figures beside it
+///         told; an AI client was shown none, and what came since an older count would stay without a
+///         word.
+pub(crate) fn clean(
+    backend: &Backend,
+    is_counted_first: bool,
+    cx: &App,
+) -> Task<anyhow::Result<Cleaned>> {
     let context = CleanupContext::of(backend);
     cx.background_executor().spawn(async move {
-        let cleaned = TAPE_WEIGHTS.clean(&|inventory| context.trade_claims(inventory));
+        let claims = |inventory: &_| context.trade_claims(inventory);
+        let counted = is_counted_first.then(|| TAPE_WEIGHTS.count(&claims));
+        let cleaned = match counted.transpose() {
+            Ok(_) => TAPE_WEIGHTS.clean(&claims),
+            Err(error) => Err(error),
+        };
         if let Err(error) = &cleaned {
             log::warn!("[x] tapes not cleaned: {error:#}");
         }

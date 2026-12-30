@@ -1,7 +1,7 @@
 _version: 1
 ai_access.title: "Доступ ИИ"
 ai_access.keywords: "ии mcp claude chatgpt gemini cursor права клиенты подключить"
-ai_access.read_only: "Только чтение: торговать и менять настройки ИИ не может."
+ai_access.read_only: "Торговать и менять настройки ИИ не может. Менять наборы бэктеста может."
 ai_access.enabled: "ИИ может читать мои ядра, пока открыт MoonTerminal"
 ai_access.look_again: "Искать снова"
 ai_access.looking: "Ищем приложения…"

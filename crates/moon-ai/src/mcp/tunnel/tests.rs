@@ -185,6 +185,7 @@ fn shared() -> Arc<Shared> {
         candle_slots: Arc::new(Semaphore::new(1)),
         backtests: Default::default(),
         searches: Default::default(),
+        set_work: Arc::new(tokio::sync::Semaphore::new(1)),
     })
 }
 

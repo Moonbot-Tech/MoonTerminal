@@ -104,14 +104,13 @@ pub(crate) fn suggest_from_rows(
             column.into_iter().map(effective).collect()
         })
         .collect();
-    let order = chronological_order(&closes, &profits, &vals);
-    let sample = (
-        gather(&profits, &order),
-        vals.iter().map(|column| gather(column, &order)).collect(),
-        order.iter().map(|at| closes[*at]).collect(),
-    );
     moon_tape_model::threshold_search::suggest_from_sample(
-        sample, true, params, handle, ne, clock_seed,
+        oldest_first((profits, vals, closes)),
+        true,
+        params,
+        handle,
+        ne,
+        clock_seed,
     )
 }
 
@@ -119,6 +118,16 @@ pub(crate) fn suggest_from_rows(
 /// entry in `FIELDS`, and the close timestamps the split is cut on. Rows are ordered oldest
 /// first — see [`chronological_order`].
 type Sample = (Vec<f64>, Vec<Vec<f64>>, Vec<i64>);
+
+/// The rows of a sample in the order the split needs, whatever order they were read in.
+fn oldest_first((profits, vals, closes): Sample) -> Sample {
+    let order = chronological_order(&closes, &profits, &vals);
+    (
+        gather(&profits, &order),
+        vals.iter().map(|column| gather(column, &order)).collect(),
+        order.iter().map(|at| closes[*at]).collect(),
+    )
+}
 
 /// Rows read between two cancellation checks during the scan.
 ///
@@ -194,8 +203,5 @@ fn scan_on(
             col.push(effective_field_value(FIELDS[fi].class, v));
         }
     }
-    let order = chronological_order(&closes, &profits, &vals);
-    let sorted_vals = vals.iter().map(|col| gather(col, &order)).collect();
-    let sorted_closes = order.iter().map(|t| closes[*t]).collect();
-    Ok(Some((gather(&profits, &order), sorted_vals, sorted_closes)))
+    Ok(Some(oldest_first((profits, vals, closes))))
 }

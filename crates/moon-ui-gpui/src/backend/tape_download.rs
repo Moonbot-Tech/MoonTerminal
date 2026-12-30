@@ -10,20 +10,21 @@
 pub(crate) mod words;
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use gpui::{App, Context, Task, WeakEntity, Window};
+use gpui::{App, Context, EventEmitter, Task, WeakEntity, Window};
+use moon_ai::mcp::SetsChange;
 use moon_core::automation::candles::venue_of_key;
 use moon_core::db::backtest_downloads::{self, Order, State};
 use moon_core::market::tape_download::{
-    self as download, CoinState, Estimate, Host, NoEstimate, NoReach, Reach, Snapshot, Speaker,
-    Stage, TapeDownload,
+    self as download, CoinState, Estimate, Host, NoEstimate, NoReach, Reach, Snapshot, Stage,
+    TapeDownload,
 };
 use moon_core::market::tape_weights::TAPE_WEIGHTS;
+use moon_core::market::trade_replay::trade_cache::cleanings;
 use moon_core::util::now_unix_ms_i64;
 
 use crate::Backend;
@@ -71,6 +72,9 @@ pub(crate) struct TapeDownloads {
     ticking: bool,
     still: u32,
 }
+
+/// The saved sets were changed by an AI client, or tapes came or went by its wish.
+impl EventEmitter<SetsChange> for TapeDownloads {}
 
 /// What an order would take, being found out. Let go of, it is given up.
 pub(crate) struct Estimating {
@@ -178,6 +182,14 @@ impl TapeDownloads {
         self.watch(cx);
     }
 
+    /// An AI client changed the sets or the jobs: whoever shows them is told, and what it set going
+    /// is looked at.
+    pub(crate) fn changed_outside(&mut self, change: SetsChange, cx: &mut Context<Self>) {
+        self.awaits_news();
+        self.refresh(cx);
+        cx.emit(change);
+    }
+
     /// Find out what an order would take, before it is given.
     pub(crate) fn estimate(
         &mut self,
@@ -211,15 +223,7 @@ impl TapeDownloads {
         cx: &mut Context<Self>,
         change: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
     ) -> Task<anyhow::Result<T>> {
-        // What comes from now on is news.
-        self.gone_over.get_or_insert_with(|| {
-            gone_over(
-                &self
-                    .work
-                    .as_ref()
-                    .map_or_else(Arc::default, |of| of.0.snapshot()),
-            )
-        });
+        self.awaits_news();
         cx.spawn(async move |this, cx| {
             // The cores first: the job may ask at once what a contract is worth.
             this.update(cx, |this, cx| this.host(cx)).ok().flatten();
@@ -232,24 +236,18 @@ impl TapeDownloads {
         })
     }
 
+    /// What comes from now on is news.
+    fn awaits_news(&mut self) {
+        let now = self.snapshot();
+        self.gone_over.get_or_insert_with(|| gone_over(&now));
+    }
+
     /// What the work needs of the terminal, with the cores as they are now; it is started by the
     /// first who asks. `None` when the terminal is on its way out.
     fn host(&mut self, cx: &mut Context<Self>) -> Option<Host> {
         let backend = self.backend.upgrade()?;
         let backend = backend.read(cx);
         let source = backend.session.market_source();
-        let mut speakers: HashMap<String, Speaker> = HashMap::new();
-        for server in &backend.config.servers {
-            let Ok(address) = source.replay_address(server.id) else {
-                continue;
-            };
-            speakers
-                .entry(address.exchange_key)
-                .or_insert_with(|| Speaker {
-                    core: server.id,
-                    btc: source.resolve_market(server.id, &server.market, "BTC"),
-                });
-        }
         let (_, host) = self.work.get_or_insert_with(|| {
             let host = Host {
                 source,
@@ -258,9 +256,10 @@ impl TapeDownloads {
             };
             let work = TapeDownload::start(host.clone());
             let _ = self.on_bar.work.set(work.clone());
+            backend.lend_downloads(&work, &host);
             (work, host)
         });
-        *(host.speakers.write()).unwrap_or_else(std::sync::PoisonError::into_inner) = speakers;
+        host.follow(&backend.config.servers);
         Some(host.clone())
     }
 
@@ -325,4 +324,27 @@ fn gone_over(snapshot: &Snapshot) -> usize {
     let coins = snapshot.jobs.iter().flat_map(|job| &job.coins);
     let is_over = |state: &CoinState| matches!(state, CoinState::Done | CoinState::Failed(_));
     coins.filter(|coin| is_over(&coin.state)).count()
+}
+
+/// Take what an AI client did to the saved sets to whoever shows them, and clean the tapes where it
+/// was told to.
+pub(crate) fn follow_ai(backend: &Backend, change: SetsChange, cx: &mut Context<Backend>) {
+    let downloads = backend.tape_download.clone();
+    if change.clean {
+        let cleaned = crate::settings::tape_weights::clean(backend, true, cx);
+        let (downloads, before) = (downloads.clone(), cleanings());
+        cx.spawn(async move |backend, cx| {
+            let cleaned = cleaned.await;
+            let _ = backend.update(cx, |backend, _| backend.tell_cleaned(cleaned));
+            // Whatever it came to, the lists may show tapes that are there no more.
+            let gone = SetsChange {
+                tapes: true,
+                cleaned: Some(cleanings() != before),
+                ..SetsChange::default()
+            };
+            cx.update(|cx| downloads.update(cx, |of, cx| of.changed_outside(gone, cx)));
+        })
+        .detach();
+    }
+    downloads.update(cx, |of, cx| of.changed_outside(change, cx));
 }

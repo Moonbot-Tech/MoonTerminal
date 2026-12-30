@@ -1,7 +1,7 @@
 _version: 1
 ai_access.title: "AI access"
 ai_access.keywords: "ai mcp claude chatgpt gemini cursor permissions clients connect"
-ai_access.read_only: "Read only: AI cannot trade or change settings."
+ai_access.read_only: "AI cannot trade or change settings. It can change your backtest sets."
 ai_access.enabled: "AI may read my cores while MoonTerminal is open"
 ai_access.look_again: "Look again"
 ai_access.looking: "Looking for applications…"

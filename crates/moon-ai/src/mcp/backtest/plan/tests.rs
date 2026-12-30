@@ -45,6 +45,23 @@ fn a_stretch_takes_the_part_of_a_tape_inside_it_and_no_minute_twice() {
     );
 }
 
+/// A set may hold a part of a tape: a selection over it takes what both have, and not the rest of the
+/// tape again.
+#[test]
+fn a_selection_over_a_set_stays_inside_the_set() {
+    let laid = pieces_of(
+        vec![tape("AUSDT", 1_000, 9_000)],
+        &[
+            stretch(Some("AUSDT"), 2_000, 3_000),
+            stretch(Some("AUSDT"), 6_000, 7_000),
+        ],
+    );
+    let told: Vec<_> = (narrowed(laid, &[stretch(None, 2_500, 8_000)]).iter())
+        .map(|piece| piece.trade)
+        .collect();
+    assert_eq!(told, [(2_500, 3_000), (6_000, 7_000)]);
+}
+
 #[test]
 fn a_variant_changes_only_strategies_of_the_run_in_their_own_spelling() {
     let changed = |id: &str| Changed {

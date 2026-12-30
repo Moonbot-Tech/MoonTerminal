@@ -70,6 +70,7 @@ impl Fixture {
             candle_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             backtests: Default::default(),
             searches: Default::default(),
+            set_work: Arc::new(tokio::sync::Semaphore::new(1)),
         });
         Self {
             router: router(shared.clone(), CancellationToken::new()),

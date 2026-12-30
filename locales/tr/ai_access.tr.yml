@@ -1,7 +1,7 @@
 _version: 1
 ai_access.title: "Yapay zekâ erişimi"
 ai_access.keywords: "yapay zekâ mcp claude chatgpt gemini cursor izinler istemciler bağla"
-ai_access.read_only: "Yalnızca okuma: yapay zekâ işlem yapamaz, ayarları değiştiremez."
+ai_access.read_only: "Yapay zekâ işlem yapamaz, ayarları değiştiremez. Backtest kümelerini değiştirebilir."
 ai_access.enabled: "MoonTerminal açıkken yapay zekâ çekirdeklerimi okuyabilir"
 ai_access.look_again: "Yeniden ara"
 ai_access.looking: "Uygulamalar aranıyor…"

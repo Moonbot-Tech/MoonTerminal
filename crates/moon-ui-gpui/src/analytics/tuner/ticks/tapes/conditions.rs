@@ -6,7 +6,6 @@
 //! A condition counts while its box is checked. An empty field is no bound; a checked condition
 //! without any is a mistake and is told as one, for it would else be dropped without a word.
 
-mod compare;
 mod draft;
 mod words;
 
@@ -22,7 +21,6 @@ use rust_i18n::t;
 use crate::design::{self, moon};
 use crate::panels::{RadioMark, radio_items};
 
-pub(crate) use compare::is_within;
 pub(crate) use draft::Wrong;
 use draft::{Draft, Field, Row};
 pub(crate) use words::{lines, name};

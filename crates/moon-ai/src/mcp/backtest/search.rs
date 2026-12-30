@@ -39,6 +39,7 @@ use super::super::{Caller, Shared};
 use super::inputs::{Ground, Inputs};
 use super::plan::{self, Plan, Stretch};
 use super::run::{Engine, Stopped, too_old};
+use super::set;
 
 /// How long a core may calculate one tape: its variants take seconds.
 const RUN_MOST: Duration = Duration::from_secs(300);
@@ -51,6 +52,7 @@ pub(super) struct Ask {
     _core: Value,
     strategy_id: Value,
     pub(super) select: Option<Vec<Stretch>>,
+    pub(super) set: Option<i64>,
     pub(super) same_tapes_as: Option<String>,
     fields: Vec<Field>,
     #[serde(default)]
@@ -138,25 +140,24 @@ impl Search {
             self.asked.same_tapes_as.clone(),
         );
         let before = self.before.as_deref().map(|run| &run.plan);
-        let plan = plan::make(&self.file, &self.scope, &ask, before)?;
-        let (head, own) = (backtest::strategies(self.scope.core, &[id])?.pop())
-            .context("the strategy is not known")?;
-        let fields = fields_of(&self.asked, &self.schema, &head.kind, &own)?;
+        let shared = self.shared.upgrade().context("the service is closing")?;
+        let klines = (shared.host.candles)();
+        drop(shared);
+        let laid = (self.asked.set)
+            .map(|set| set::lay(&self.file, &self.scope, set, &self.peers, klines.as_ref()))
+            .transpose()?;
+        let plan = plan::make(&self.file, &self.scope, &ask, before, laid)?;
+        let asked = &plan.strategies[0];
+        let fields = fields_of(&self.asked, &self.schema, &asked.kind, &asked.own)?;
         sample_floor(plan.pieces.len()).map_err(|miss| anyhow::anyhow!(missed(&miss)))?;
 
-        let shared = self.shared.upgrade().context("the service is closing")?;
-        let ground = Ground::new(
-            self.file.clone(),
-            self.peers.clone(),
-            (shared.host.candles)(),
-        );
-        drop(shared);
+        let ground = Ground::new(self.file.clone(), self.peers.clone(), klines);
         ground.fetch_candles(&self.scope, &plan, &|| !handle.is_cancelled());
         let inputs = ground.read(&self.scope, &plan)?;
 
         let tested = Arc::new(Tested {
-            kind: head.kind.clone(),
-            own: Arc::new(own),
+            kind: asked.kind.clone(),
+            own: asked.own.clone(),
         });
         let mut tasks = self.tasks(&plan, &inputs, &tested)?;
         TapeTask::sort(&mut tasks);
@@ -242,6 +243,7 @@ impl Search {
         };
         let mut answer = told(&found.suggested, found.checks.as_ref(), &tested.own);
         answer["tapes"] = json!(tasks.len());
+        answer["set_note"] = json!(plan.set_note);
         answer["tapes_without_an_answer"] = json!(found.work.failed_deals);
         answer["variants_calculated"] = json!(found.work.variants);
         answer["stopped_early"] = json!(stopped_early);
@@ -596,10 +598,11 @@ fn trusted(trust: &Trust) -> Value {
 /// Args:
 ///     core: The schema of an identity.
 ///     select: That of the stretches to run over.
+///     set: That of a saved set's id.
 ///     run: That of a run's handle.
-pub(super) fn schema(core: &Value, select: &Value, run: &Value) -> Value {
+pub(super) fn schema(core: &Value, select: &Value, set: &Value, run: &Value) -> Value {
     let number = json!({"type":"number"});
-    json!({"core":core,"strategy_id":core,"select":select,"same_tapes_as":run,
+    json!({"core":core,"strategy_id":core,"select":select,"set":set,"same_tapes_as":run,
         "fields":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","properties":{
             "name":{"type":"string","minLength":1,"maxLength":128},"from":number,"to":number,"step":number},
             "required":["name"],"additionalProperties":false}},

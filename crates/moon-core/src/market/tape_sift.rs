@@ -1,4 +1,4 @@
-//! A collection's prints held against conditions: which stretches of it are worth keeping, and what
+//! A saved collection's prints held against conditions: which stretches of it are worth keeping, and what
 //! they weigh. Nothing is written.
 //!
 //! A run of the cutter is a whole stored tape from its first print, the part before the collection's
@@ -17,42 +17,42 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use moon_core::db::backtest_sets::{RUN_UP_MS, SetMarket, Stretch};
-use moon_core::market::ChartCandle;
-use moon_core::market::cut::{Conditions, Cutter};
-use moon_core::market::share::Step;
-use moon_core::market::tape_weights::reading_threads;
-use moon_core::market::trade_replay::trade_cache::{KeepMap, TapeFile, part_of};
-use moon_core::market::trade_replay::venue_caps::TickValue;
-use moon_core::market::trade_replay::{Coverage, units};
+use crate::db::backtest_sets::{RUN_UP_MS, SetMarket, Stretch};
+use crate::market::ChartCandle;
+use crate::market::cut::{Conditions, Cutter};
+use crate::market::share::Step;
+use crate::market::tape_weights::reading_threads;
+use crate::market::trade_replay::trade_cache::{KeepMap, TapeFile, part_of};
+use crate::market::trade_replay::venue_caps::TickValue;
+use crate::market::trade_replay::{Coverage, units};
 
 const BAR_MS: i64 = 5 * 60_000;
 
 /// What came of it.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Found {
-    pub(super) by: Conditions,
+pub struct Found {
+    pub by: Conditions,
     /// What is kept.
-    pub(super) kept: Vec<Stretch>,
+    pub kept: Vec<Stretch>,
     /// What of the collection is not, of the markets that were judged.
-    pub(super) gone: BTreeMap<SetMarket, Coverage>,
+    pub gone: BTreeMap<SetMarket, Coverage>,
     /// The tapes that were judged.
-    pub(super) tapes: usize,
+    pub tapes: usize,
     /// What the kept stretches weigh, and what the collection does: packed bytes, by the rule the
     /// weights of the sets go by.
-    pub(super) bytes: i64,
-    pub(super) of_bytes: i64,
+    pub bytes: i64,
+    pub of_bytes: i64,
     /// The markets that could not be judged. All that is held of them stays with the collection.
-    pub(super) refused: Vec<(SetMarket, Refusal)>,
+    pub refused: Vec<(SetMarket, Refusal)>,
     /// The tapes whose volume before them is not known whole, for want of candles.
-    pub(super) blind: usize,
+    pub blind: usize,
     /// The collection's stretches the store no longer holds whole.
-    pub(super) missing: usize,
+    pub missing: usize,
 }
 
 /// Why a market could not be judged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Refusal {
+pub enum Refusal {
     /// What its contracts are worth is not known, and a condition is on volume.
     Unsized,
     /// Its prints are not in the order of time.
@@ -60,15 +60,15 @@ pub(super) enum Refusal {
 }
 
 /// What the prints alone do not tell.
-pub(super) struct Beside<'a> {
+pub struct Beside<'a> {
     /// What a contract of a market is worth; `None` where nobody knows.
-    pub(super) worth: &'a (dyn Fn(&SetMarket) -> Option<TickValue> + Sync),
+    pub worth: &'a (dyn Fn(&SetMarket) -> Option<TickValue> + Sync),
     /// A market's five-minute candles of a day and more before a moment, ascending.
-    pub(super) before: &'a (dyn Fn(&SetMarket, i64) -> Vec<ChartCandle> + Sync),
+    pub before: &'a (dyn Fn(&SetMarket, i64) -> Vec<ChartCandle> + Sync),
 }
 
 /// Told how far a count is; `false` ends it.
-pub(super) type Told<'a> = &'a (dyn Fn(Step) -> bool + Sync);
+pub type Told<'a> = &'a (dyn Fn(Step) -> bool + Sync);
 
 /// One market of the collection.
 struct Lot {
@@ -241,7 +241,7 @@ impl Sift<'_> {
                 if self.asks_volume() && !units::to_coins(&mut span.ticks, span.source, worth) {
                     return Ok(Err(Left::Refused(Refusal::Unsized)));
                 }
-                let asked = |tick: &moon_core::feed::types::Tick| tick.time_ms as i64 <= until_ms;
+                let asked = |tick: &crate::feed::types::Tick| tick.time_ms as i64 <= until_ms;
                 let prints = &span.ticks[..span.ticks.partition_point(asked)];
                 if let Err(back) = cutter.push(prints) {
                     log::warn!("[x] tapes: {exchange}/{market} cannot be cut: {back}");
@@ -333,7 +333,7 @@ impl Sift<'_> {
 ///
 /// Returns:
 ///     `None` where it was ended.
-pub(super) fn sift(
+pub fn sift(
     path: &Path,
     of: &[Stretch],
     by: &Conditions,

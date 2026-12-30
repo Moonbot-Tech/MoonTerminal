@@ -1,7 +1,7 @@
 _version: 1
 ai_access.title: "Acceso de IA"
 ai_access.keywords: "ia mcp claude chatgpt gemini cursor permisos clientes conectar"
-ai_access.read_only: "Solo lectura: la IA no puede operar ni cambiar ajustes."
+ai_access.read_only: "La IA no puede operar ni cambiar ajustes. Sí puede cambiar tus conjuntos de backtest."
 ai_access.enabled: "La IA puede leer mis núcleos mientras MoonTerminal está abierto"
 ai_access.look_again: "Buscar de nuevo"
 ai_access.looking: "Buscando aplicaciones…"

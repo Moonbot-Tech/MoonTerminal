@@ -1,6 +1,6 @@
 //! The page with its sets unfolded: a table of them with what each weighs and what deleting it would
 //! free ([`table`]), the cleaning of what nobody needs, and "Pick out…", which cuts a collection by
-//! conditions ([`cut`], [`sift`]). Like the view with the large chart ([`super::big`]) it is another
+//! conditions ([`cut`], [`tape_sift`]). Like the view with the large chart ([`super::big`]) it is another
 //! arrangement of the page: the strategies, the parameters and the comparison give way, the tree of
 //! tapes and the chart with the strip and the cutting stay the same views.
 //!
@@ -12,7 +12,6 @@ mod cut;
 #[cfg(test)]
 mod leak_fixture;
 mod lines;
-mod sift;
 mod table;
 mod words;
 
@@ -26,6 +25,7 @@ use std::time::{Duration, Instant};
 use gpui::*;
 use moon_core::db::backtest_sets::{self as store, Made};
 use moon_core::market::cut::Conditions;
+use moon_core::market::tape_sift;
 use moon_core::market::tape_weights::{Snapshot, TAPE_WEIGHTS, Work, is_rewriting};
 use moon_core::market::trade_replay::trade_cache::cleanings;
 use moon_ui::{
@@ -66,6 +66,8 @@ pub(in crate::analytics::tuner) struct ManageState {
     /// rest one is about to take.
     is_cleaning: bool,
     is_letting_go: bool,
+    /// How many cleanings AI clients asked for are not over.
+    cleanings_outside: usize,
     /// Whether the weights are being looked at.
     is_watched: bool,
     /// As they were last looked at: whether a download files tapes, and whether the store is being
@@ -81,7 +83,7 @@ pub(in crate::analytics::tuner) struct ManageState {
 struct Rest {
     source: i64,
     cut: i64,
-    found: Arc<sift::Found>,
+    found: Arc<tape_sift::Found>,
 }
 
 impl AnalyticsView {
@@ -98,7 +100,21 @@ impl AnalyticsView {
         let manage = &self.ticks[TicksAxis::Backtest].tapes.manage;
         manage.is_cleaning
             || manage.is_letting_go
+            || manage.cleanings_outside > 0
             || matches!(TAPE_WEIGHTS.snapshot().work, Work::Cleaning(_))
+    }
+
+    /// An AI client asked for a cleaning, or one is over and has deleted something or nothing.
+    pub(super) fn cleaning_outside(&mut self, is_asked: bool, cleaned: Option<bool>) {
+        let manage = self.manage();
+        manage.cleanings_outside += usize::from(is_asked);
+        if let Some(has_deleted) = cleaned {
+            // The page may be younger than the wish.
+            manage.cleanings_outside = manage.cleanings_outside.saturating_sub(1);
+            if has_deleted {
+                self.ticks[TicksAxis::Backtest].tapes.sets.deleted = None;
+            }
+        }
     }
 
     /// Whether a cleaning has to wait for a download: each portion one files holds the cleaning off,
@@ -267,7 +283,7 @@ impl AnalyticsView {
         // nothing goes.
         let (undo, before) = (sets.deleted.take(), cleanings());
         sets.said = None;
-        let cleaned = tape_weights::clean(self.backend.read(cx), cx);
+        let cleaned = tape_weights::clean(self.backend.read(cx), false, cx);
         self.watch_weights(cx);
         cx.spawn(async move |this, cx| {
             let cleaned = cleaned.await;

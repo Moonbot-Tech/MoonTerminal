@@ -1,6 +1,6 @@
 //! Whether one set of conditions can bring back what another one has already dropped.
 
-use moon_core::market::cut::{Bounds, Conditions, Shot};
+use super::{Bounds, Conditions, Shot};
 
 /// Whether everything one pair of bounds lets through the other does too.
 fn is_inside(new: Bounds, old: Bounds) -> bool {
@@ -19,25 +19,27 @@ fn is_movement_inside(new: Bounds, old: Bounds, (new_s, old_s): (i64, i64)) -> b
     old.asks() && is_inside(new, old) && (new_s == old_s || (new_s < old_s && old.to.is_none()))
 }
 
-/// Whether all that new conditions keep of a tape is within what old ones kept of it: where it is not,
-/// a collection cut by the old ones cannot answer the new ones, for it no longer holds the rest.
-pub(crate) fn is_within(new: &Conditions, old: &Conditions) -> bool {
-    if old.keeps_all() {
-        return true;
+impl Conditions {
+    /// Whether all that these keep of a tape is within what `old` ones kept of it: where it is not, a
+    /// collection cut by the old ones cannot answer these, for it no longer holds the rest.
+    pub fn is_within(&self, old: &Conditions) -> bool {
+        if old.keeps_all() {
+            return true;
+        }
+        if self.keeps_all()
+            || self.before_min > old.before_min
+            || self.after_min > old.after_min
+            || self.shortest_min < old.shortest_min
+        {
+            return false;
+        }
+        let volume = {
+            let (new, old) = (self.turnover, old.turnover);
+            !old.traded.asks() || (new.over == old.over && is_inside(new.traded, old.traded))
+        };
+        let burst = (old.burst).is_none_or(|old| self.burst.is_some_and(|new| new >= old));
+        volume && burst && are_movements_within(self, old)
     }
-    if new.keeps_all()
-        || new.before_min > old.before_min
-        || new.after_min > old.after_min
-        || new.shortest_min < old.shortest_min
-    {
-        return false;
-    }
-    let volume = {
-        let (new, old) = (new.turnover, old.turnover);
-        !old.traded.asks() || (new.over == old.over && is_inside(new.traded, old.traded))
-    };
-    let burst = (old.burst).is_none_or(|old| new.burst.is_some_and(|new| new >= old));
-    volume && burst && are_movements_within(new, old)
 }
 
 /// Any one movement makes a moment, so each of the new ones has to be within the old one of its kind;
@@ -60,3 +62,6 @@ fn are_movements_within(new: &Conditions, old: &Conditions) -> bool {
             .filter(|(new, ..)| new.asks())
             .all(|(new, old, windows)| is_movement_inside(new, old, windows))
 }
+
+#[cfg(test)]
+mod tests;

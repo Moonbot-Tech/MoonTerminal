@@ -24,6 +24,8 @@ mod local_fixture;
 mod market_diagnostics;
 mod recorded_archive;
 mod searches;
+mod sets;
+pub use sets::{SetsChange, Shelf};
 mod site;
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -233,6 +235,8 @@ pub struct Host {
     pub tape: std::path::PathBuf,
     /// Where a backtest is calculated.
     pub backtest: Calculated,
+    /// The Backtest page's saved sets and their downloads, where the host has that page.
+    pub sets: Option<Arc<Shelf>>,
     pub words: Words,
 }
 
@@ -265,6 +269,7 @@ impl Host {
             candles: Box::new(candle_cache),
             tape: moon_core::config::paths::tape_recorder_db_path_no_create(),
             backtest: Calculated::ByCore,
+            sets: None,
             words: Words::STATION,
         }
     }
@@ -302,6 +307,8 @@ struct Shared {
     backtests: backtest::Backtests,
     /// The searches clients started.
     searches: searches::Searches,
+    /// Held by an estimate, an import or a cut of the saved sets.
+    set_work: Arc<Semaphore>,
 }
 
 /// The station's candle copy (`klines.sqlite`), opened on first use and kept for the process.
@@ -358,6 +365,7 @@ impl Shared {
             candle_slots: Arc::new(Semaphore::new(2)),
             backtests: backtest::Backtests::default(),
             searches: searches::Searches::default(),
+            set_work: Arc::new(Semaphore::new(1)),
         });
         (shared, calls)
     }
@@ -413,6 +421,8 @@ fn drain_calls(
                     result: call.runtime.spawn(read.finish()),
                 }
             })
+        } else if sets::answers(&call.name) {
+            sets::request(session, cfg, shared, &call.who, &call.name, call.arguments)
         } else if backtest::answers(&call.name) {
             backtest::request(
                 session,

@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use moon_core::db::backtest_sets::{RUN_UP_MS, SetMarket, Stretch};
-use moon_core::feed::types::{Side, Tick};
-use moon_core::market::ChartCandle;
-use moon_core::market::cut::{Bounds, Conditions, Shot, Turnover, TurnoverWindow};
-use moon_core::market::trade_replay::trade_cache::TradeCache;
-use moon_core::market::trade_replay::venue_caps::TickValue;
-use moon_core::market::trade_replay::{Coverage, TileSource};
+use crate::db::backtest_sets::{RUN_UP_MS, SetMarket, Stretch};
+use crate::feed::types::{Side, Tick};
+use crate::market::ChartCandle;
+use crate::market::cut::{Bounds, Conditions, Shot, Turnover, TurnoverWindow};
+use crate::market::trade_replay::trade_cache::TradeCache;
+use crate::market::trade_replay::venue_caps::TickValue;
+use crate::market::trade_replay::{Coverage, TileSource};
 
 use super::{Beside, Found, Refusal, sift, sift_on};
 
@@ -249,7 +249,7 @@ fn the_answer_does_not_hang_on_the_threads() {
             worth: &|at| (at.market != "M05").then_some(TickValue::Base),
             before: &|_, _| Vec::<ChartCandle>::new(),
         };
-        let step = |step: moon_core::market::share::Step| {
+        let step = |step: crate::market::share::Step| {
             let mut told = told.lock().unwrap();
             told.push(step.done);
             told.len() < stop_at

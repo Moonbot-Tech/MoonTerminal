@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::paths;
 use crate::market::trade_replay::Coverage;
 use crate::market::trade_replay::trade_cache::KeepMap;
+use crate::symbol::coin_match_key;
 
 const SCHEMA_VERSION: &str = "1";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -72,6 +73,20 @@ pub struct SetRule {
     pub whole: bool,
     /// The coins that are listed but not played.
     pub off: Vec<SetMarket>,
+}
+
+impl SetRule {
+    /// Whether a tape is listed, asked with its exchange, its coin and whether a kind of strategy
+    /// fired on it. Whether its candles are whole ([`Self::whole`]) is for the caller to look at, who
+    /// has them.
+    pub fn lists(&self) -> impl Fn(&str, &str, &dyn Fn(u8) -> bool) -> bool + '_ {
+        let name = coin_match_key(&self.coin);
+        move |exchange, coin, fired| {
+            (self.exchanges.is_empty() || self.exchanges.iter().any(|of| of == exchange))
+                && (self.kinds.is_empty() || self.kinds.iter().any(|kind| fired(*kind)))
+                && coin_match_key(coin).contains(&name)
+        }
+    }
 }
 
 /// One saved set.

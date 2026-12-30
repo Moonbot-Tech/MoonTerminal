@@ -11,11 +11,11 @@ use std::sync::atomic::Ordering;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_backtest::tuner::History;
+use moon_backtest::tuner::history::candles_before;
 use moon_core::config::paths;
 use moon_core::db::backtest_sets::{self as store, Made, SetHead};
 use moon_core::market::cut::Conditions;
-use moon_core::market::kline_cache::KlineCache;
+use moon_core::market::tape_sift::{self, Beside, Found, Refusal};
 use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
@@ -23,7 +23,6 @@ use super::super::super::axis::TicksAxis;
 use super::super::conditions::{self, ConditionsForm};
 use super::super::files::Gauge;
 use super::super::sets::Chosen;
-use super::sift::{self, Beside, Found, Refusal};
 use super::{Rest, words};
 use crate::analytics::AnalyticsView;
 use crate::design::{self, moon};
@@ -55,19 +54,6 @@ impl Drop for CutPanel {
             gauge.stop();
         }
     }
-}
-
-/// A market's candles before a moment, as a run over the tape is given them.
-fn candles_before(
-    klines: Option<&KlineCache>,
-    at: &store::SetMarket,
-    from_ms: i64,
-) -> Vec<moon_core::market::ChartCandle> {
-    let Some(klines) = klines else {
-        return Vec::new();
-    };
-    let read = History::read(klines, &at.exchange, &at.market, None, (from_ms, from_ms));
-    read.map(|history| history.coin).unwrap_or_default()
 }
 
 impl AnalyticsView {
@@ -142,10 +128,12 @@ impl AnalyticsView {
                 let found = of.and_then(|of| {
                     let beside = Beside {
                         worth: &|at| worths.of(&at.exchange, &at.market).ok(),
-                        before: &|at, from_ms| candles_before(klines.as_ref(), at, from_ms),
+                        before: &|at, from_ms| {
+                            candles_before(klines.as_ref(), &at.exchange, &at.market, from_ms)
+                        },
                     };
                     let path = paths::trades_db_path_no_create();
-                    sift::sift(&path, &of, &by, beside, &|step| shared.step(step))
+                    tape_sift::sift(&path, &of, &by, beside, &|step| shared.step(step))
                 });
                 shared.end();
                 found
@@ -240,7 +228,7 @@ impl AnalyticsView {
     fn cut_warning(&self, source: i64, by: &Conditions) -> Option<String> {
         let sets = &self.ticks[TicksAxis::Backtest].tapes.sets;
         let made = sets.made.get(&source)?;
-        if conditions::is_within(by, &made.by) {
+        if by.is_within(&made.by) {
             return None;
         }
         let cut_by = conditions::name(&made.by);

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Result, bail, ensure};
 use moon_backtest::request::Variant;
@@ -50,6 +51,8 @@ pub(super) struct Ask {
     _core: Value,
     strategies: Vec<Value>,
     select: Option<Vec<Stretch>>,
+    /// A saved set of the Backtest page, by its id.
+    pub(super) set: Option<i64>,
     pub(super) same_tapes_as: Option<String>,
     #[serde(default)]
     variants: Vec<Changed>,
@@ -68,6 +71,8 @@ impl Ask {
             _core: Value::Null,
             strategies: vec![json!(strategy.to_string())],
             select,
+            // Laid by the caller: the plan is made with its tapes.
+            set: None,
             same_tapes_as,
             variants: Vec::new(),
             balance: None,
@@ -80,9 +85,9 @@ impl Ask {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Stretch {
-    market: Option<String>,
-    from_ms: i64,
-    to_ms: i64,
+    pub(super) market: Option<String>,
+    pub(super) from_ms: i64,
+    pub(super) to_ms: i64,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +118,8 @@ pub(super) struct Tested {
     pub(super) id: u64,
     pub(super) name: String,
     pub(super) kind: String,
+    /// Every field it holds, as it is saved.
+    pub(super) own: Arc<HashMap<String, String>>,
 }
 
 /// A run that can be calculated.
@@ -124,6 +131,14 @@ pub(super) struct Plan {
     pub(super) variants: Vec<Variant>,
     pub(super) pieces: Vec<Piece>,
     pub(super) balance: Option<f64>,
+    /// What of the set named is not in the run.
+    pub(super) set_note: Option<String>,
+}
+
+/// A saved set on the tapes there are.
+pub(super) struct Laid {
+    pub(super) pieces: Vec<Piece>,
+    pub(super) note: Option<String>,
 }
 
 /// Answer `backtest_tapes`.
@@ -156,7 +171,14 @@ pub(super) fn list(file: &Path, scope: &Scope, asked: &Listing) -> Result<Value>
 ///
 /// Args:
 ///     before: The plan of the run whose tapes are asked for again.
-pub(super) fn make(file: &Path, scope: &Scope, asked: &Ask, before: Option<&Plan>) -> Result<Plan> {
+///     laid: The set that is asked for.
+pub(super) fn make(
+    file: &Path,
+    scope: &Scope,
+    asked: &Ask,
+    before: Option<&Plan>,
+    laid: Option<Laid>,
+) -> Result<Plan> {
     let asked_ids = (asked.strategies.iter())
         .map(ids::parse)
         .collect::<Result<Vec<_>>>()?;
@@ -189,18 +211,26 @@ pub(super) fn make(file: &Path, scope: &Scope, asked: &Ask, before: Option<&Plan
             Ok(strategy::together(each)?)
         })
         .collect::<Result<Vec<_>>>()?;
-    let pieces = match (&asked.select, before) {
-        (Some(select), None) => {
-            for stretch in select {
-                ordered(stretch.from_ms, stretch.to_ms)?;
+    for stretch in asked.select.iter().flatten() {
+        ordered(stretch.from_ms, stretch.to_ms)?;
+    }
+    let mut set_note = None;
+    let pieces = match (&asked.select, before, laid) {
+        (select, None, Some(laid)) => {
+            set_note = laid.note;
+            match select {
+                Some(select) => narrowed(laid.pieces, select),
+                None => laid.pieces,
             }
+        }
+        (Some(select), None, None) => {
             let from = select.iter().map(|stretch| stretch.from_ms).min();
             let to = select.iter().map(|stretch| stretch.to_ms).max();
             let period = (needed(from, "a stretch")?, needed(to, "a stretch")? + 1);
             pieces_of(backtest::tapes(file, scope, period)?, select)
         }
-        (None, Some(before)) => before.pieces.clone(),
-        _ => bail!("supply either select or same_tapes_as"),
+        (None, Some(before), None) => before.pieces.clone(),
+        _ => bail!("supply select, set or both, or same_tapes_as alone"),
     };
     ensure!(
         !pieces.is_empty(),
@@ -208,14 +238,15 @@ pub(super) fn make(file: &Path, scope: &Scope, asked: &Ask, before: Option<&Plan
     );
     ensure!(
         pieces.len() <= MAX_TAPES,
-        "{} tapes are selected, at most {MAX_TAPES} fit one run; narrow the period or the markets",
+        "{} tapes are selected, at most {MAX_TAPES} fit one run; narrow the period or the markets by select",
         pieces.len()
     );
     let strategies = (asked_ids.into_iter().zip(saved))
-        .map(|(id, (head, _))| Tested {
+        .map(|(id, (head, own))| Tested {
             id,
             name: head.name,
             kind: head.kind,
+            own: Arc::new(own),
         })
         .collect();
     Ok(Plan {
@@ -224,6 +255,7 @@ pub(super) fn make(file: &Path, scope: &Scope, asked: &Ask, before: Option<&Plan
         variants,
         pieces,
         balance: asked.balance,
+        set_note,
     })
 }
 
@@ -259,18 +291,27 @@ fn spelt(value: &Value) -> String {
     }
 }
 
-/// The parts of the tapes the stretches take, earliest first. Stretches that overlap on a tape take
+/// The parts of the tapes the stretches take, earliest first.
+pub(super) fn pieces_of(tapes: Vec<Tape>, select: &[Stretch]) -> Vec<Piece> {
+    let whole = |tape: Tape| Piece {
+        trade: (tape.from_ms, tape.to_ms),
+        tape,
+    };
+    narrowed(tapes.into_iter().map(whole).collect(), select)
+}
+
+/// The parts of the pieces the stretches take, earliest first. Stretches that overlap on a piece take
 /// one part of it together: apart, their shared minutes would be counted twice.
-fn pieces_of(tapes: Vec<Tape>, select: &[Stretch]) -> Vec<Piece> {
+fn narrowed(pieces: Vec<Piece>, select: &[Stretch]) -> Vec<Piece> {
     let mut out = Vec::new();
-    for tape in tapes {
+    for Piece { tape, trade: held } in pieces {
         let wanted = (select.iter())
             .filter(|stretch| {
                 (stretch.market.as_deref()).is_none_or(|market| market == &*tape.market)
             })
             .map(|stretch| {
-                let from = tape.from_ms.max(stretch.from_ms);
-                (from, tape.to_ms.min(stretch.to_ms))
+                let from = held.0.max(stretch.from_ms);
+                (from, held.1.min(stretch.to_ms))
             })
             .filter(|(from, to)| from < to);
         for &trade in Coverage::from_spans(wanted).spans() {

@@ -1,7 +1,7 @@
 _version: 1
 ai_access.title: "AI 访问"
 ai_access.keywords: "ai 人工智能 mcp claude chatgpt gemini cursor 权限 客户端 连接"
-ai_access.read_only: "只读：AI 不能交易，也不能更改设置。"
+ai_access.read_only: "AI 不能交易，也不能更改设置，但可以更改回测集合。"
 ai_access.enabled: "MoonTerminal 打开时，AI 可以读取我的内核"
 ai_access.look_again: "重新查找"
 ai_access.looking: "正在查找应用…"

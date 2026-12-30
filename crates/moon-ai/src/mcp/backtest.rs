@@ -20,6 +20,7 @@ mod plan;
 mod run;
 pub(super) mod sample;
 mod search;
+mod set;
 mod view;
 
 use std::collections::VecDeque;
@@ -35,7 +36,7 @@ use moon_core::station_api::mcp::Scope;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{Caller, OwnerReply, Shared, searches, tools::report_read};
+use super::{Caller, OwnerReply, Shared, searches, sets, tools::report_read};
 use plan::{Ask, Listing};
 use run::{Engine, Run};
 use search::Search;
@@ -143,6 +144,9 @@ pub(super) fn request(
             plan::list(&file, &scope, &asked)
         }));
     }
+    if !args["set"].is_null() {
+        sets::shelf(shared)?;
+    }
     if name == SEARCH {
         let asked: search::Ask = serde_json::from_value(args)?;
         let schema = (session.store().core(core))
@@ -208,15 +212,15 @@ pub(super) fn request(
     let (runner, shared_by_run) = (who.clone(), Arc::downgrade(shared));
     let host = shared.clone();
     Ok(report(shared, who, cores.clone(), move || {
-        let plan = plan::make(
-            &file,
-            &scope,
-            &asked,
-            before.as_deref().map(|run| &run.plan),
-        )?;
+        let klines = (host.host.candles)();
+        let laid = (asked.set)
+            .map(|set| set::lay(&file, &scope, set, &peers, klines.as_ref()))
+            .transpose()?;
+        let before = before.as_deref().map(|run| &run.plan);
+        let plan = plan::make(&file, &scope, &asked, before, laid)?;
         let engine = engine.open(&host)?;
         let run = Arc::new(Run::new(runner.identity(), cores, plan, scope, engine)?);
-        let ground = inputs::Ground::new(file, peers, (host.host.candles)());
+        let ground = inputs::Ground::new(file, peers, klines);
         host.backtests.keep(run.clone());
         run::start(run.clone(), ground, calculator, runner, shared_by_run)?;
         Ok(view::started(&run))
@@ -348,6 +352,7 @@ pub(super) fn schemas(
     let ms = json!({"type":"integer","minimum":0,"maximum":9007199254740991_i64});
     let market = json!({"type":"string","minLength":1,"maxLength":128});
     let run = json!({"type":"string","pattern":"^[A-Za-z0-9_-]{16}$"});
+    let set = sets::id_schema();
     let place = json!({"type":"integer","minimum":0,"maximum":9999});
     let limit = json!({"type":"integer","minimum":1,"maximum":view::MAX_ROWS});
     let select = json!({"type":"array","minItems":1,"maxItems":100,"items":{"type":"object",
@@ -369,9 +374,9 @@ pub(super) fn schemas(
         ),
         (
             RUN,
-            "Calculate saved strategies over recorded tapes with Moonbot's own MoonBacktest on a virtual account. Sends no orders and changes no strategy or core. Choose 1-20 strategies of one core: they share the account and trigger keys on each tape, so test one alone by naming it alone. Choose tapes by select (each entry takes every recorded stretch of its market, or of all markets, inside inclusive UTC bounds, up to 1000 in all), or by same_tapes_as, the run whose tapes to repeat on. The strategies as saved are always variant 0; variants add changed fields by exact strategy_schema names, booleans as true/false. Each tape starts a fresh account with balance (default 1000000, more than strategies ask for). Missing five-minute candles are fetched from the exchange first. Returns a run handle at once; poll backtest_read. One calculation runs at a time. On MoonStation a connected core with MoonBacktest calculates, by default the strategies' own; calculate_on names another, for example one that does not trade. Elsewhere omit calculate_on.",
+            "Calculate saved strategies over recorded tapes with Moonbot's own MoonBacktest on a virtual account. Sends no orders and changes no strategy or core. Choose 1-20 strategies of one core: they share the account and trigger keys on each tape, so test one alone by naming it alone. Choose tapes by select (each entry takes every recorded stretch of its market, or of all markets, inside inclusive UTC bounds, up to 1000 in all), by set, a saved set of MoonTerminal's Backtest page (see backtest_sets; select then narrows it), or by same_tapes_as, the run whose tapes to repeat on. The strategies as saved are always variant 0; variants add changed fields by exact strategy_schema names, booleans as true/false. Each tape starts a fresh account with balance (default 1000000, more than strategies ask for). Missing five-minute candles are fetched from the exchange first. Returns a run handle at once; poll backtest_read. One calculation runs at a time. On MoonStation a connected core with MoonBacktest calculates, by default the strategies' own; calculate_on names another, for example one that does not trade. Elsewhere omit calculate_on.",
             json!({"core":core,"strategies":{"type":"array","minItems":1,"maxItems":plan::MAX_STRATEGIES,"uniqueItems":true,"items":core},
-                "select":select,"same_tapes_as":run,"variants":variants,
+                "select":select,"set":set,"same_tapes_as":run,"variants":variants,
                 "balance":{"type":"number","exclusiveMinimum":0,"maximum":1e12},"calculate_on":core}),
             &["core", "strategies"],
         ),
@@ -389,8 +394,8 @@ pub(super) fn schemas(
         ),
         (
             SEARCH,
-            "Search better values for up to 24 fields of one saved strategy over recorded tapes, as the terminal's Backtest page does with Pick. It calculates hundreds to thousands of variants with MoonBacktest and answers a handle at once: poll search_read, end it with search_stop. Choose the tapes as for backtest_run, by select or same_tapes_as; at least twenty are needed. Name fields by exact strategy_schema names. A number is searched over the range the live strategies of its kind hold unless from, to and step say another; switches and choices take no range. steps (default 20) is how many values a range is cut into. The later tapes, holdout_pct of them (default 30), are held back to check the answer. metric counts results in money (default) or percent. restarts (default 20) and passes (default 16) set how hard it looks. The answer has the values beside the saved ones, train and holdout against the strategy as saved, and trust: how many of the strategy's own trades on these tapes the library repeats. It changes no strategy. It takes the calculator of backtest_run, so neither starts while the other goes. On MoonStation a core calculates one tape at a time and gets each tape sent again for every batch: start with few fields and tapes.",
-            search::schema(core, &select, &run),
+            "Search better values for up to 24 fields of one saved strategy over recorded tapes, as the terminal's Backtest page does with Pick. It calculates hundreds to thousands of variants with MoonBacktest and answers a handle at once: poll search_read, end it with search_stop. Choose the tapes as for backtest_run, by select, set or same_tapes_as; at least twenty are needed. Name fields by exact strategy_schema names. A number is searched over the range the live strategies of its kind hold unless from, to and step say another; switches and choices take no range. steps (default 20) is how many values a range is cut into. The later tapes, holdout_pct of them (default 30), are held back to check the answer. metric counts results in money (default) or percent. restarts (default 20) and passes (default 16) set how hard it looks. The answer has the values beside the saved ones, train and holdout against the strategy as saved, and trust: how many of the strategy's own trades on these tapes the library repeats. It changes no strategy. It takes the calculator of backtest_run, so neither starts while the other goes. On MoonStation a core calculates one tape at a time and gets each tape sent again for every batch: start with few fields and tapes.",
+            search::schema(core, &select, &set, &run),
             &["core", "strategy_id", "fields"],
         ),
     ]

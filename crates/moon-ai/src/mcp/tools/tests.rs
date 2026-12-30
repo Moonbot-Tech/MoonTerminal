@@ -816,10 +816,11 @@ fn agent_market_chart_schema_separates_start_and_poll() {
 
 #[test]
 fn shared_catalogue_includes_every_tool_for_action_capable_grants() {
-    let names: std::collections::BTreeSet<_> =
-        visible_tools(true).map(|tool| tool.name.as_ref()).collect();
+    let names: std::collections::BTreeSet<_> = visible_tools(true, true)
+        .map(|tool| tool.name.as_ref())
+        .collect();
     assert_eq!(names.len(), catalog().len());
-    let read_only: std::collections::BTreeSet<_> = visible_tools(false)
+    let read_only: std::collections::BTreeSet<_> = visible_tools(true, false)
         .map(|tool| tool.name.as_ref())
         .collect();
     assert_eq!(
@@ -916,7 +917,7 @@ fn selected_book_discovery_describes_only_exact_start_and_bounded_continuations(
         .iter()
         .find(|(t, _)| t.name == super::super::book_observation::TOOL)
         .unwrap();
-    let advertised = visible_tools(false)
+    let advertised = visible_tools(true, false)
         .find(|candidate| candidate.name == tool.name)
         .expect("read-only clients can discover selected-book observations");
     assert_eq!(advertised.input_schema, tool.input_schema);

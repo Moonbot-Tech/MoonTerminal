@@ -1,7 +1,7 @@
 _version: 1
 ai_access.title: "Доступ ШІ"
 ai_access.keywords: "ші mcp claude chatgpt gemini cursor права клієнти підключити"
-ai_access.read_only: "Лише читання: торгувати й змінювати налаштування ШІ не може."
+ai_access.read_only: "Торгувати й змінювати налаштування ШІ не може. Змінювати набори бектесту може."
 ai_access.enabled: "ШІ може читати мої ядра, поки відкрито MoonTerminal"
 ai_access.look_again: "Шукати знову"
 ai_access.looking: "Шукаємо застосунки…"

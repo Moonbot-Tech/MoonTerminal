@@ -222,7 +222,7 @@ impl SearchHandle {
     /// forward through the run, not a regression within one stage. The comparison is one unsigned
     /// compare over the packed word above the `total` field, which orders it by `(step, done)`
     /// exactly because the two sit in that order inside it.
-    pub(super) fn advance_stage(&self, step: usize, done: usize, total: usize) {
+    pub fn advance_stage(&self, step: usize, done: usize, total: usize) {
         let next = pack_stage(step, done, total);
         let mut current = self.0.stage.load(Ordering::Relaxed);
         loop {

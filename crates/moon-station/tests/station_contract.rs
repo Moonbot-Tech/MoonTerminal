@@ -222,6 +222,7 @@ fn the_station_calls_only_its_share_of_the_session() {
     let mcp_chart = workspace().join("crates/moon-ai/src/mcp/chart.rs");
     let mcp_history = workspace().join("crates/moon-ai/src/mcp/history.rs");
     let mcp_backtest = workspace().join("crates/moon-ai/src/mcp/backtest.rs");
+    let mcp_sets = workspace().join("crates/moon-ai/src/mcp/sets.rs");
     let mcp_book = workspace().join("crates/moon-ai/src/mcp/book_observation.rs");
     for (path, code) in station_sources() {
         let mut allowed: BTreeSet<String> = SESSION_CALLS.iter().map(|s| s.to_string()).collect();
@@ -324,6 +325,16 @@ fn the_station_calls_only_its_share_of_the_session() {
                     "automation_calculator",
                 ]
                 .map(str::to_string),
+            );
+        }
+        if path == mcp_sets {
+            // The exchange of the core a download is asked for. A station keeps no sets and never
+            // comes so far.
+            allowed.insert("market_source".to_string());
+            assert_eq!(
+                methods_called_on(&code, "market_source()", false),
+                BTreeSet::from(["replay_address".to_string()]),
+                "the sets use the market source only to resolve a core's exchange"
             );
         }
         if path == mcp_capture {
