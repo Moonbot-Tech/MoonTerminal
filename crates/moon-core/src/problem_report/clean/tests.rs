@@ -9,6 +9,57 @@ mod matrix;
 mod regression;
 mod surroundings;
 
+/// Display numbers in prose refer to the plates, but the same digits on the
+/// wire are a distinct identity. Neither form can consume the other's number.
+#[test]
+fn descriptions_keep_displayed_numbers_while_logs_resolve_ids() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    assert_eq!(cleaner.strategy(3, 900), "Стратегия 1");
+    assert_eq!(cleaner.strategy(3, 901), "Стратегия 2");
+    assert_eq!(cleaner.words("strat 1 failed"), "стратегия 1 failed");
+    assert_eq!(cleaner.words("strategy=2"), "strategy=стратегия 2");
+    assert_eq!(
+        cleaner.log("strat 1 failed\n", Source::CoreUid(3)).text,
+        "стратегия 3 failed\n"
+    );
+    assert_eq!(cleaner.words("strat 1 failed"), "стратегия 1 failed");
+}
+
+/// Copies on different cores may have the same spelling. A local collision
+/// or missing source must stay anonymous even if another core has one match.
+#[test]
+fn core_records_resolve_shared_strategy_spellings_within_their_owner() {
+    let mut names = values();
+    names.strategies = vec![
+        (1, 42, "UNIT_01".into()),
+        (2, 53, "UNIT_01".into()),
+        (3, 64, "UNIT_01".into()),
+        (3, 75, "UNIT_01".into()),
+    ];
+    let mut cleaner = Cleaner::new(names).unwrap();
+    assert_eq!(cleaner.strategy(2, 53), "Стратегия 1");
+    assert_eq!(cleaner.strategy(1, 42), "Стратегия 2");
+    for (source, expected) in [
+        (Source::CoreUid(1), "Стратегия 2"),
+        (Source::CoreUid(2), "Стратегия 1"),
+        (Source::CoreUid(3), "стратегия ?"),
+        (Source::Own, "стратегия ?"),
+    ] {
+        assert_eq!(
+            cleaner.log("strategy <UNIT_01>\n", source).text,
+            format!("strategy <{expected}>\n")
+        );
+        assert_eq!(
+            cleaner.log("strategy=UNIT_01\n", source).text,
+            format!("strategy={expected}\n")
+        );
+        assert_eq!(
+            cleaner.log("UNIT_01 failed\n", source).text,
+            format!("{expected} failed\n")
+        );
+    }
+}
+
 /// A refresh must not renumber pictures, nor let another report inherit their sequence.
 #[test]
 fn strategy_numbers_survive_refresh_and_restart_per_report() {

@@ -237,12 +237,17 @@ impl Cleaner {
             Some(Source::CoreUid(uid)) => Some(uid),
             _ => None,
         };
-        let core = self.labels(&mut record, source_core);
+        let core = self.labels(&mut record, source_core, prose);
         if !code {
-            angles::hide(&mut record, source.unwrap_or(Source::Own), &self.known);
+            angles::hide(
+                &mut record,
+                source.unwrap_or(Source::Own),
+                &self.known,
+                core,
+            );
         }
-        let slots = self.known.hide(&mut record, code);
-        self.fields(&mut record, &slots, core);
+        let slots = self.known.hide(&mut record, code, core);
+        self.fields(&mut record, &slots, core, prose);
         if source.is_some() {
             self.command_strategies(&mut record, core);
         }
@@ -264,12 +269,28 @@ impl Cleaner {
         self.known.strategy_alias(Some((uid, id)))
     }
 
-    /// Preserve the label's lowercase grammar and leave missing or invalid ids unknown.
-    fn strategy_label(&self, core: Option<u64>, digits: &str) -> String {
+    /// A number copied from a plate into prose is already an alias. Numeric
+    /// log fields and complete typed labels always identify a wire strategy.
+    fn strategy_label(&self, core: Option<u64>, digits: &str, prose: bool) -> String {
         let number = digits
             .parse::<u64>()
             .ok()
-            .and_then(|id| self.known.label_number(core, id))
+            .and_then(|id| {
+                if prose && id != 0 {
+                    let number = usize::try_from(id).ok()?;
+                    let assigned = self
+                        .known
+                        .history
+                        .strategies
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .count;
+                    if number <= assigned {
+                        return Some(number);
+                    }
+                }
+                self.known.label_number(core, id)
+            })
             .map_or_else(|| "?".to_owned(), |n| n.to_string());
         format!("{} {number}", vocabulary::STRATEGY_LABEL)
     }

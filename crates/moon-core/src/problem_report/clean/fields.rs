@@ -385,6 +385,7 @@ impl Cleaner {
         record: &mut Record,
         slots: &super::known::Slots,
         core: Option<u64>,
+        prose: bool,
     ) {
         record.edit(|text, out| {
             for (kind, span) in spans(text, &slots.headers, Some(&self.known)) {
@@ -403,7 +404,7 @@ impl Cleaner {
                         let alias = if kind == Kind::Core {
                             self.core_number(head)
                         } else {
-                            self.strategy_label(core, head)
+                            self.strategy_label(core, head, prose)
                         };
                         out.hide(span.start..span.start + head.len(), &alias);
                     }
@@ -423,7 +424,7 @@ impl Cleaner {
                 }
                 let alias = match kind {
                     Kind::Core => self.known.core(value),
-                    Kind::Strategy => self.known.strategy(value),
+                    Kind::Strategy => self.known.strategy(value, core),
                     Kind::Group => GROUP_ALIAS.into(),
                     Kind::Preset if self.known.shipped.contains(&value.to_lowercase()) => {
                         value.into()

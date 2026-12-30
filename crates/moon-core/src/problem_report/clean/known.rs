@@ -45,7 +45,7 @@ impl fmt::Debug for KnownValues {
 enum Alias {
     Text(String),
     Core(Option<u64>),
-    Strategy(Option<(u64, u64)>),
+    Strategy,
 }
 
 /// A name's alias in prose and its eligibility outside a field or guillemets.
@@ -72,7 +72,7 @@ pub(super) struct Known {
     pub coins: HashSet<String>,
     pub exchanges: HashSet<String>,
     core_names: HashMap<String, Option<u64>>,
-    strategies: HashMap<String, Option<(u64, u64)>>,
+    strategies: HashMap<String, HashMap<u64, Option<u64>>>,
     strategy_cores: HashMap<u64, Option<u64>>,
     strategy_prefix: Option<Regex>,
     names: HashMap<String, Name>,
@@ -199,29 +199,24 @@ impl Known {
         for (name, identity) in &known.core_names {
             add(name.clone(), Alias::Core(*identity));
         }
-        for (uid, id, name) in &input.strategies {
+        for (uid, id, name) in input.strategies {
             // A configured slot alone has no numeric identity. Prefer a live or manual
             // match even if it is seen later, preserving ambiguity between real ids.
-            if *id == 0 {
+            let owners = known.strategies.entry(normalized(&name)).or_default();
+            if id == 0 {
                 continue;
             }
-            let identity = Some((*uid, *id));
-            let core = known.strategy_cores.entry(*id).or_insert(Some(*uid));
-            if *core != Some(*uid) {
+            let core = known.strategy_cores.entry(id).or_insert(Some(uid));
+            if *core != Some(uid) {
                 *core = None;
             }
-            let entry = known.strategies.entry(normalized(name)).or_insert(identity);
-            if *entry != identity {
+            let entry = owners.entry(uid).or_insert(Some(id));
+            if *entry != Some(id) {
                 *entry = None;
             }
         }
-        for (_, id, name) in input.strategies {
-            if id == 0 {
-                known.strategies.entry(normalized(&name)).or_insert(None);
-            }
-        }
-        for (name, identity) in &known.strategies {
-            add(name.clone(), Alias::Strategy(*identity));
+        for name in known.strategies.keys() {
+            add(name.clone(), Alias::Strategy);
         }
         for (names, alias) in [
             (input.groups, GROUP_ALIAS),
@@ -297,23 +292,34 @@ impl Known {
     }
 
     /// Only referenced identities need a position in the report.
-    fn alias<'a>(&self, name: &'a Name) -> std::borrow::Cow<'a, str> {
+    fn alias<'a>(&self, key: &str, name: &'a Name, core: Option<u64>) -> std::borrow::Cow<'a, str> {
         match &name.alias {
             Alias::Text(text) => text.as_str().into(),
             Alias::Core(uid) => self.core_alias(*uid).into(),
-            Alias::Strategy(id) => self.strategy_alias(*id).into(),
+            Alias::Strategy => self.strategy_alias(self.identity(key, core)).into(),
         }
     }
 
-    /// Unknown and ambiguous names must not implicate a specific strategy.
-    pub fn strategy(&self, value: &str) -> String {
-        let identity = self.strategies.get(&normalized(value)).copied().flatten();
-        self.strategy_alias(identity)
+    /// A core log supplies its owner. Without one the name must be unique
+    /// across all cores, and two ids on the same core remain ambiguous.
+    fn identity(&self, key: &str, core: Option<u64>) -> Option<(u64, u64)> {
+        let owners = self.strategies.get(key)?;
+        let uid = match core {
+            Some(uid) => uid,
+            None if owners.len() == 1 => *owners.keys().next()?,
+            None => return None,
+        };
+        Some((uid, owners.get(&uid).copied().flatten()?))
+    }
+
+    /// Resolve whole names in typed fields and bracketed log entries.
+    pub fn strategy(&self, value: &str, core: Option<u64>) -> String {
+        self.strategy_alias(self.identity(&normalized(value), core))
     }
 
     /// A named typed label can disambiguate a reused id even without a core prefix.
     pub(super) fn strategy_core(&self, name: &str, digits: &str) -> Option<u64> {
-        let (uid, id) = self.strategies.get(&normalized(name)).copied().flatten()?;
+        let (uid, id) = self.identity(&normalized(name), None)?;
         (digits.parse::<u64>().ok()? == id).then_some(uid)
     }
 
@@ -363,7 +369,7 @@ impl Known {
 
     /// A path made entirely of unambiguous private identifiers can share a single alias slot.
     /// Fall back to the full grammar for mixed paths and names spanning multiple segments.
-    fn private_path(&self, text: &str) -> Option<String> {
+    fn private_path(&self, text: &str, core: Option<u64>) -> Option<String> {
         if self.compound_paths {
             return None;
         }
@@ -388,7 +394,7 @@ impl Known {
             if !path.is_empty() {
                 path.push_str("::");
             }
-            path.push_str(&self.alias(name));
+            path.push_str(&self.alias(&key, name, core));
         }
         if text.ends_with("::") {
             path.push_str("::");
@@ -397,7 +403,7 @@ impl Known {
     }
 
     /// Keep module paths and case-distinct log words while retaining private header classes.
-    pub fn hide(&self, record: &mut Record, code: bool) -> Slots {
+    pub fn hide(&self, record: &mut Record, code: bool, core: Option<u64>) -> Slots {
         let mut slots = Slots::default();
         let Some(pattern) = &self.pattern else {
             return slots;
@@ -431,7 +437,7 @@ impl Known {
                     }
                     let key = normalized(unit.as_str());
                     if let Some(name) = self.names.get(&key).filter(|name| !name.weak) {
-                        out.unit(unit.range(), &self.alias(name));
+                        out.unit(unit.range(), &self.alias(&key, name, core));
                     }
                 }
             });
@@ -442,7 +448,7 @@ impl Known {
                 if text[m.end()..].starts_with("::")
                     && (m.start() == 0 || text[..m.start()].ends_with(char::is_whitespace))
                 {
-                    if let Some(path) = self.private_path(&text[m.start()..]) {
+                    if let Some(path) = self.private_path(&text[m.start()..], core) {
                         out.hide(m.start()..text.len(), &path);
                         break;
                     }
@@ -478,7 +484,7 @@ impl Known {
                     continue;
                 }
                 // Unicode simple folding can match a spelling outside the lowercase map.
-                let resolved = name.map(|n| self.alias(n));
+                let resolved = name.map(|n| self.alias(&key, n, core));
                 let alias = resolved.as_deref().unwrap_or("<скрыто>");
                 let class = header
                     .then(|| header_kind(m.as_str(), &key, tail))
@@ -498,12 +504,10 @@ impl Known {
                 if let Some(class) = class {
                     slots.headers.insert(out.last_slot(), class);
                 }
-                if let Some(identity) = self
-                    .strategies
-                    .get(&key)
-                    .filter(|_| matches!(name.map(|n| &n.alias), Some(Alias::Core(_))))
+                if matches!(name.map(|n| &n.alias), Some(Alias::Core(_)))
+                    && self.strategies.contains_key(&key)
                 {
-                    let alias = self.strategy_alias(*identity);
+                    let alias = self.strategy_alias(self.identity(&key, core));
                     slots.strategies.insert(out.last_slot(), alias);
                 }
             }

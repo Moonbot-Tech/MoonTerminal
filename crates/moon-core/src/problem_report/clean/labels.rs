@@ -18,7 +18,12 @@ pub(super) static LABELS: LazyLock<Regex> = LazyLock::new(|| {
 
 impl Cleaner {
     /// Resolve the writer's id even for old names, keeping strategy and core numbers distinct.
-    pub(super) fn labels(&mut self, record: &mut Record, source_core: Option<u64>) -> Option<u64> {
+    pub(super) fn labels(
+        &mut self,
+        record: &mut Record,
+        source_core: Option<u64>,
+        prose: bool,
+    ) -> Option<u64> {
         let mut core = source_core;
         record.edit(|text, out| {
             for m in LABELS.find_iter(text) {
@@ -57,7 +62,7 @@ impl Cleaner {
                     s if s.starts_with("strat ") => {
                         let digits = &s["strat ".len()..];
                         let owner = core.or_else(|| self.known.strategy_core(name, digits));
-                        self.strategy_label(owner, digits)
+                        self.strategy_label(owner, digits, prose && name.is_empty())
                     }
                     s => {
                         let digits = s.strip_prefix("core ").unwrap_or(s);
@@ -85,7 +90,10 @@ impl Cleaner {
                     } else {
                         id.start()
                     };
-                    out.label(start..id.end(), &self.strategy_label(core, id.as_str()));
+                    out.label(
+                        start..id.end(),
+                        &self.strategy_label(core, id.as_str(), false),
+                    );
                 }
             }
         });
