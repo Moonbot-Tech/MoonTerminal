@@ -9,11 +9,44 @@ use super::{Alias, Kind, map};
 
 /// Record an alias without keeping the original label.
 pub fn covered_name(alias: Alias, child: impl IntoElement) -> AnyElement {
-    covered(Kind::Name(alias), child)
+    if alias == Alias::Group {
+        // The group title is a flex container spanning the window's draggable region.
+        covered(Kind::Name(alias), child)
+    } else {
+        inline(Kind::Name(alias), child, 6.0)
+    }
 }
 
-/// Hide an amount or aggregate result while keeping adjacent order prices and single-deal returns visible.
+/// A standalone amount needs its own slot. A measured run would reveal the number of digits.
 pub fn covered_sum(child: impl IntoElement) -> AnyElement {
+    inline(Kind::Sum, child, 5.5)
+}
+
+/// Keep variable scope captions in a stable slot beside the card title.
+pub(crate) fn inline_caption(child: impl IntoElement) -> AnyElement {
+    inline(Kind::Whole, child, 6.0)
+}
+
+/// Reserve a constant advance before flex layout, then clip to any smaller space the parent
+/// grants. Expanding a rectangle after paint would hide neighbouring public values.
+fn inline(kind: Kind, child: impl IntoElement, width: f32) -> AnyElement {
+    if !map::active() {
+        return child.into_any_element();
+    }
+    covered(
+        kind,
+        div()
+            .w(gpui::rems(width))
+            .max_w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(child),
+    )
+}
+
+/// The caller already owns a fixed column or a plot. Keep its original flex and positioning.
+pub(crate) fn covered_cell(child: impl IntoElement) -> AnyElement {
     covered(Kind::Sum, child)
 }
 
@@ -83,7 +116,10 @@ pub(crate) fn private_cell(
     if !map::active() {
         return moon_ui::MoonDataCell::text(text);
     }
-    moon_ui::MoonDataCell::element(covered(kind, div().min_w_0().truncate().child(text)))
+    moon_ui::MoonDataCell::element(covered(
+        kind,
+        div().w_full().min_w_0().truncate().child(text),
+    ))
 }
 
 /// Observe the layer itself, which can paint after the trigger and outside its clip.
@@ -95,7 +131,7 @@ pub(crate) fn guarded_layer(child: impl IntoElement) -> AnyElement {
     .into_any_element()
 }
 
-/// Keep the same shaped line on screen while covering just the indicated UTF-8 bytes.
+/// Split only the captured line so both public neighbours keep their own space.
 pub(crate) fn covered_span(kind: Kind, text: String, range: std::ops::Range<usize>) -> AnyElement {
     if !map::active() || range.is_empty() {
         return text.into_any_element();
@@ -106,13 +142,17 @@ pub(crate) fn covered_span(kind: Kind, text: String, range: std::ops::Range<usiz
             return covered_whole(text);
         }
     }
-    let line = gpui::StyledText::new(text);
-    let layout = line.layout().clone();
-    Covered {
-        child: line.into_any_element(),
-        role: Role::Span(kind, layout, range),
-    }
-    .into_any_element()
+    moon_ui::h_flex()
+        .min_w_0()
+        .whitespace_nowrap()
+        .children(
+            (range.start > 0).then(|| div().flex_none().child(text[..range.start].to_owned())),
+        )
+        .child(inline(kind, text[range.clone()].to_owned(), 5.5))
+        .children(
+            (range.end < text.len()).then(|| div().flex_none().child(text[range.end..].to_owned())),
+        )
+        .into_any_element()
 }
 
 /// Keep public scope counts and the overview label visible.
@@ -145,7 +185,6 @@ pub(crate) fn covered(kind: Kind, child: impl IntoElement) -> AnyElement {
 enum Role {
     Private(Kind),
     Input(gpui::Entity<moon_ui::MoonInputState>),
-    Span(Kind, gpui::TextLayout, std::ops::Range<usize>),
     Layer,
     Stamp(u32),
 }
@@ -244,19 +283,6 @@ impl Element for Covered {
                 window.window_handle().window_id(),
                 super::Refusal::UnwrappedLayer,
             ),
-            Role::Span(kind, ref layout, ref range) => {
-                // A clipped, wrapped or reordered span has no safe single horizontal interval.
-                let rect = match (
-                    layout.position_for_index(range.start),
-                    layout.position_for_index(range.end),
-                ) {
-                    (Some(a), Some(b)) if a.y == b.y && a.x < b.x => {
-                        Bounds::new(a, gpui::size(b.x - a.x, layout.line_height()))
-                    }
-                    _ => bounds,
-                };
-                map::record(window, rect, kind);
-            }
             Role::Stamp(number) => {
                 map::painted(window, number);
                 super::layers::check_popovers(window, cx);

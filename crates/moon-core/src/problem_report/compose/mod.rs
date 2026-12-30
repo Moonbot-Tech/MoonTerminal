@@ -3,6 +3,7 @@
 mod cores;
 mod coverage;
 mod format;
+mod group;
 mod header;
 mod history;
 mod notes;

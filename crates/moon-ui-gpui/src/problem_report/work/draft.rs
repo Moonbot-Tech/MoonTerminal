@@ -1,4 +1,5 @@
 //! Revision ownership, typing pause and save ordering.
+use super::super::model::LogIssue;
 use super::{shots::ShotBody, *};
 #[cfg(test)]
 pub(super) mod tests;
@@ -484,7 +485,14 @@ impl Draft<'_> {
                 .logs
                 .iter()
                 .filter(|b| b.state != CoverageState::Whole)
-                .map(|b| (b.source, b.state))
+                .map(|b| {
+                    let issue = if b.state == CoverageState::Cut && b.notes.size_only {
+                        LogIssue::Limited
+                    } else {
+                        LogIssue::Warning(b.state)
+                    };
+                    (b.source, issue)
+                })
                 .collect(),
         };
         self.send.publish(rev, pictures, preview.clone())?;

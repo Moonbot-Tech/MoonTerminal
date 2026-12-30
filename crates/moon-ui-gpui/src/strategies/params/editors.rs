@@ -1,7 +1,7 @@
 //! Strategies parameter editors implementation.
 
 use super::*;
-use crate::problem_report::covers::{self, covered_sum, covered_whole};
+use crate::problem_report::covers::{self, covered_cell, covered_whole};
 
 /// A numeric editor can hold arbitrary pasted text before Apply. Check both the value
 /// and its unit before showing a number, including in snapshot comparisons.
@@ -25,7 +25,7 @@ fn covered_value(field: &SchemaField, value: &str, child: impl IntoElement) -> A
     if !typed {
         covered_whole(child)
     } else if private_strategy_number(&field.name) {
-        covered_sum(child)
+        covered_cell(child)
     } else {
         child.into_any_element()
     }

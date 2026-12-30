@@ -123,6 +123,11 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::editor::tests::screen::matrix::minimum_window_in_every_language",
     "problem_report::covers::leak_tests::analytics::analytics_private_values_never_reach_a_picture",
     "problem_report::covers::leak_tests::profit_monitor::monitor_masks_results_but_preserves_dates_and_counts",
+    "problem_report::covers::leak_tests::regions::header_and_toolbar_union_covers_both_armed_frames",
+    "problem_report::covers::leak_tests::regions::auto_rail_union_covers_both_armed_frames",
+    "problem_report::covers::leak_tests::regions::header_and_toolbar_record_each_armed_frame",
+    "problem_report::covers::leak_tests::regions::auto_rail_records_each_armed_frame",
+    "problem_report::covers::leak_tests::regions::report_cells_record_each_armed_frame",
     "problem_report::covers::leak_tests::screener::screener_keeps_public_market_data_visible",
     "problem_report::covers::leak_tests::strategies::strategies_pictures_keep_only_public_text",
     "panels::orders::report::tests::report_uses_only_the_published_scope",
@@ -155,6 +160,10 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::work::tests::retake_preserves_closed_and_included_windows",
     #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::tests::joined::editor_and_worker_share_revisions_and_recover",
+    #[cfg(any(windows, target_os = "macos"))]
+    "problem_report::work::shots::tests::last_guard_restores_other_cached_clients",
+    "problem_report::view::tests::log_folding_and_severity",
+    "problem_report::work::tests::unnamed_window_requires_an_owner",
     "problem_report::view::tests::footer_and_picture_fit",
     "problem_report::view::tests::disclosure_contrast_and_trade_labels",
     "problem_report::view::tests::language_change_preserves_draft_and_export",

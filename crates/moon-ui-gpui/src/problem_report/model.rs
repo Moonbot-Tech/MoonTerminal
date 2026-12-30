@@ -103,6 +103,13 @@ pub struct Picture {
     pub png: Arc<[u8]>,
 }
 
+/// Distinguish an intentional size cut from lost evidence before dropping the records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LogIssue {
+    Limited,
+    Warning(CoverageState),
+}
+
 /// The exact text of the file for one revision, or what is ready of it.
 #[derive(Clone)]
 pub struct Preview {
@@ -115,7 +122,7 @@ pub struct Preview {
     /// Sources still being collected, in report order. Empty means complete.
     pub pending: Vec<Source>,
     /// Sources that are not whole, with the reason the window names.
-    pub incomplete: Vec<(Source, CoverageState)>,
+    pub incomplete: Vec<(Source, LogIssue)>,
 }
 
 /// A core number of the report beside its real name, for the trader's own screen only.

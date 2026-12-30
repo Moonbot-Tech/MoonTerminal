@@ -62,6 +62,15 @@ pub(super) fn hidden_by(filter: Filter) -> String {
     }
 }
 
+/// Each population has its own emulator count, including orders still waiting for a market.
+fn order_count(total: Option<usize>, emulator: Option<usize>) -> String {
+    let mut count = number(total, "");
+    if emulator != Some(0) && (total.is_some() || emulator.is_some()) {
+        count.push_str(&format!(", из них эмулятор {}", number(emulator, "")));
+    }
+    count
+}
+
 /// Show filter names and presence only, never masks or private group names.
 pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
     let mut rows = vec![
@@ -85,10 +94,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
                 "–".into()
             }
         };
-        let mut open = number(c.open, "");
-        if c.emulator != Some(0) && (c.open.is_some() || c.emulator.is_some()) {
-            open.push_str(&format!(", из них эмулятор {}", number(c.emulator, "")));
-        }
+        let waiting = c.history.waiting.as_ref();
         let updated = c.history.last_order_set_ms.map_or_else(
             || UNKNOWN.to_owned(),
             |at| duration(input.pressed_at.saturating_sub(at)),
@@ -97,8 +103,8 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
             c.uid.to_string(),
             flag(c.feed_on, "вкл", "выкл"),
             updated,
-            open,
-            number(c.waiting.as_ref().map(Vec::len), ""),
+            order_count(c.open, c.emulator),
+            order_count(waiting.map(|w| w.count), waiting.map(|w| w.emulator)),
             count(r.and_then(|r| r.shown)),
             count(r.and_then(|r| r.hidden)),
         ]);
@@ -211,11 +217,13 @@ pub(super) fn display(facts: &DisplayFacts, primary: Option<&TableFacts>) -> Opt
         lines.push(format!("  Сейчас по номеру задачи: {state}"));
     }
     let explain = |lines: &mut Vec<String>, counts: &[(u64, Filter, usize)]| {
+        let mut filters = group::Filters::default();
         for &(uid, filter, count) in counts {
-            lines.push(format!(
-                "  Ядро {uid}, фильтр «{}» скрыл {count}",
-                hidden_by(filter)
-            ));
+            filters.add(uid, Some(filter), count);
+        }
+        for (subject, detail) in filters.lines(group::Place::Detail) {
+            let separator = if subject.ends_with(": ") { "" } else { ", " };
+            lines.push(format!("  {subject}{separator}{detail}"));
         }
     };
     if let Some((table, n)) = primary

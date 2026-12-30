@@ -409,7 +409,7 @@ fn hour_card(
                         .text_size(design::t_caption(cx))
                         .text_color(moon(p.text_muted))
                         .font_family(design::mono())
-                        .child(covers::covered_whole(scope)),
+                        .child(covers::inline_caption(scope)),
                 )
                 .child(caret),
         )

@@ -573,7 +573,6 @@ fn state(block: &LogBlock, live: bool, disk_off: bool) -> CoverageState {
         || n.join_unproven
         || n.between_launches.is_some()
         || n.ownership_unproven
-        || n.read_limit
         || n.clock_ran_back
         || n.offset_secs.is_none()
         || n.disk_off_from.is_some()
@@ -683,6 +682,11 @@ pub(in crate::problem_report) fn collect_in(
                 block.state = CoverageState::StreamOff;
                 block.notes.skipped_days.clear();
             }
+        }
+        // Keep source failures and disabled streams visible even if the log also hit the cap.
+        if block.state == CoverageState::Whole && block.notes.read_limit {
+            block.state = CoverageState::Cut;
+            block.notes.size_only = true;
         }
         raw.push((block, rows));
         // Share the reserve too, so selecting many noisy cores does not multiply cleaner work.

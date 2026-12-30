@@ -125,7 +125,11 @@ pub(crate) fn window(
         } else {
             GroupMode::Core
         };
-        let cents = if suffix == 'A' { 0.21 } else { 0.22 };
+        let cents = match suffix {
+            'A' => 0.21,
+            'L' => 123_456.78,
+            _ => 0.22,
+        };
         let summary = ProfitMonitorSummary {
             cores: (1..=3)
                 .map(|core_uid| ProfitMonitorCore {

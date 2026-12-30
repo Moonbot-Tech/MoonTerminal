@@ -116,11 +116,33 @@ impl RenderState {
         // during the pass: carrying entries across panes would leak a Vec per frame and let a
         // stale index draw the previous pane's sentence.
         self.caption_wraps.clear();
+        // Fitting and centring both depend on glyph advances. Substitute before either pass
+        // and leave the retained pane untouched for the next ordinary frame.
+        let masked = self.report_text.recording().then(|| {
+            let pane = &self.panes[idx];
+            let mut labels = texts.clone();
+            for entry in &mut labels {
+                let field = cfg
+                    .rows
+                    .get(entry.row)
+                    .and_then(|row| fit::caption_field(row, entry.part));
+                if matches!(
+                    super::report::caption(field, pane.core, pane.private_venue),
+                    Some(
+                        crate::problem_report::covers::Kind::Sum
+                            | crate::problem_report::covers::Kind::Name(_)
+                    )
+                ) {
+                    entry.text = super::report::SLOT.into();
+                }
+            }
+            labels
+        });
         let result = self.draw_all_zones(
             ctx,
             idx,
             &cfg,
-            &texts,
+            masked.as_deref().unwrap_or(&texts),
             geom,
             corner,
             caption_fg,

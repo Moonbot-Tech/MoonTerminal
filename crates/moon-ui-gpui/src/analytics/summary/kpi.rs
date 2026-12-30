@@ -342,7 +342,11 @@ fn group(i: usize, title: String, p: MoonPalette, cx: &App) -> Div {
 fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
     let r = &m.result;
     let value = hero_value(r.profit, &r.unit);
-    let value_w = hero_text_width(cx, &value);
+    let value_w = if crate::problem_report::covers::active() {
+        f32::from(design::font_w_px(cx, 100.0))
+    } else {
+        hero_text_width(cx, &value)
+    };
     let unit_w = design::mono_caption_text_width(cx, &r.unit, 400.0);
     let hero_size = px(f32::from(design::t_title(cx)) * HERO_SCALE);
     let hero = h_flex()
@@ -360,6 +364,9 @@ fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
                         .debug_selector(|| layout::kpi_value("hero"))
                         .flex_none()
                         .min_w(px(value_w))
+                        .when(crate::problem_report::covers::active(), |el| {
+                            el.w(px(value_w))
+                        })
                         .font_family(design::mono())
                         .text_size(hero_size)
                         .line_height(hero_size)
@@ -378,7 +385,7 @@ fn result_body(m: &KpiBand, p: MoonPalette, cx: &App) -> Div {
                         .child(r.unit.clone()),
                 ),
         )
-        .child(crate::analytics::covered_pnl(sparkline(
+        .child(crate::problem_report::covers::covered_cell(sparkline(
             r.spark.clone(),
             r.profit,
             p,
@@ -494,7 +501,11 @@ fn tile(
 ) -> Div {
     let name = metric.name;
     let value_w = design::mono_title_text_width(cx, &metric.value, 600.0);
-    let need = delta.as_ref().map_or(value_w, |d| value_w.max(d.1)).ceil() + 1.0;
+    let need = if crate::problem_report::covers::active() && name != "tr" {
+        f32::from(design::font_w_px(cx, 72.0))
+    } else {
+        delta.as_ref().map_or(value_w, |d| value_w.max(d.1)).ceil() + 1.0
+    };
     v_flex()
         .debug_selector(move || layout::kpi_tile(name))
         .flex_1()
@@ -538,7 +549,7 @@ fn tile(
                 figure.into_any_element()
             }
         })
-        .children(meter.map(crate::analytics::covered_pnl))
+        .children(meter.map(crate::problem_report::covers::covered_cell))
         .children(delta.map(|d| d.0.mt_auto().pt(design::ui_px(cx, 2.0))))
 }
 

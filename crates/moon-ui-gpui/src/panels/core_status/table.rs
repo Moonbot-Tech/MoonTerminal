@@ -1302,7 +1302,7 @@ fn name_cell(
 ) -> Stateful<Div> {
     // At eight characters the middle ellipsis can reserve two suffix digits
     // without stealing extra space for a short label.
-    let protect_tail = r.name.chars().nth(7).is_some();
+    let protect_tail = crate::problem_report::covers::active() || r.name.chars().nth(7).is_some();
     let reason = problem_reason(r, diag);
     let tip = name_hover(r, diag, column_keys);
     let mut cell = div()

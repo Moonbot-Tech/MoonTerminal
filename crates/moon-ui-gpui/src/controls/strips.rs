@@ -341,7 +341,7 @@ pub(super) fn size_strip(
                 .size(design::INPUT_SIZE),
         );
     }
-    crate::problem_report::covers::covered_sum(segment.render())
+    crate::problem_report::covers::covered_cell(segment.render())
 }
 
 /// Build the fixed-sell preset strip beside the main take-profit button.

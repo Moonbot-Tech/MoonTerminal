@@ -627,7 +627,7 @@ fn summary_side_column_keeps_insight_why_lines_and_one_trades_table() {
                 ".child(covers::covered_if(matches!(it.tag, InsightTag::Leader | InsightTag::Quality), it.what.clone(),))"
             )
             && ins.contains("line(\"why\")")
-            && renders(".child(crate::analytics::covered_pnl(why.clone()))"),
+            && renders(".child(covers::covered_cell(why.clone()))"),
         "an insight must draw its subject and, when it has one, its reason line"
     );
     assert!(
@@ -636,7 +636,7 @@ fn summary_side_column_keeps_insight_why_lines_and_one_trades_table() {
             && value.contains(".border_l_1()")
             && !value.contains(".truncate()")
             && renders(
-                ".child(crate::analytics::covered_pnl(h_flex().debug_selector(move || format!(\"sum-ins-value-{i}\"))"
+                ".child(covers::covered_cell(h_flex().debug_selector(move || format!(\"sum-ins-value-{i}\"))"
             )
             && renders(".child(it.value.clone()),))"),
         "the insight value must keep its full text in one shared column behind a rule"

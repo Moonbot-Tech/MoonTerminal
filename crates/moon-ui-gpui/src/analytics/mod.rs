@@ -116,7 +116,7 @@ fn covered_pnl(child: impl IntoElement) -> AnyElement {
 /// during capture while preserving the original layout and normal paint.
 fn covered_figure(cell: Div) -> AnyElement {
     if covers::active() {
-        covers::covered_sum(cell.overflow_hidden())
+        covers::covered_cell(cell.min_w_0().overflow_hidden().whitespace_nowrap())
     } else {
         cell.into_any_element()
     }

@@ -219,6 +219,17 @@ fn analytics_private_values_never_reach_a_picture() {
                     ("cut", &["SET_"], &[]),
                 ];
                 let mut failed = Vec::new();
+                // A different number of digits must not move any protected metric or neighbour.
+                for case in [
+                    "summary", "month", "year", "day", "filter", "coins", "time", "ticks",
+                ] {
+                    let short = picture(case, 'A').expect("short amount");
+                    let long = picture(case, 'L').expect("long amount");
+                    if std::panic::catch_unwind(|| compare(case, &short, &long, &[], &[])).is_err()
+                    {
+                        failed.push(case);
+                    }
+                }
                 for &(case, required, public) in cases {
                     if std::panic::catch_unwind(|| {
                         let a = picture(case, 'A').unwrap_or_else(|e| panic!("{case}: {e:?}"));

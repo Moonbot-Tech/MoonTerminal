@@ -494,6 +494,7 @@ pub(super) fn draft(input: &ReportInput) -> Vec<LogBlock> {
                     Reason::NoRunLog,
                 ],
                 read_limit: true,
+                size_only: false,
                 middle: omission(),
                 protected: omission(),
                 shortened: usize::MAX,

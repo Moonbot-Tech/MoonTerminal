@@ -219,23 +219,18 @@ impl AnalyticsView {
             );
             if hour_cnt[h] > 0 {
                 let avg = hour_sum[h] / hour_cnt[h] as f64;
-                hc = hc.child(
+                hc = hc.child(crate::analytics::covered_figure(
                     div()
+                        .when(crate::problem_report::covers::active(), |el| el.w_full())
                         .text_size(design::t_caption(cx))
                         .whitespace_nowrap()
                         .text_color(moon(sign_color(p, avg)))
-                        .child(crate::analytics::covered_pnl(
-                            if crate::analytics::pnl_is_pct() {
-                                format!("{}%", compact(avg, 1))
-                            } else {
-                                format!(
-                                    "{} {}",
-                                    compact(avg, 1),
-                                    crate::analytics::pnl_unit_label()
-                                )
-                            },
-                        )),
-                );
+                        .child(if crate::analytics::pnl_is_pct() {
+                            format!("{}%", compact(avg, 1))
+                        } else {
+                            format!("{} {}", compact(avg, 1), crate::analytics::pnl_unit_label())
+                        }),
+                ));
             }
             head = head.child(hc);
         }

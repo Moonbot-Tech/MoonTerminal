@@ -155,23 +155,26 @@ pub(super) fn region<K: PartialEq + 'static>(
     cx: &mut App,
 ) -> Slot {
     let content = Rc::new(Cell::new(None));
-    let inputs = inputs.filter(|_| !cx.has_active_drag()).map(|key| {
-        (
-            key,
-            Presentation {
-                scale: window.scale_factor(),
-                zoom: window.content_zoom(),
-                rem: window.rem_size(),
-                viewport: window.viewport_size(),
-                active: window.is_window_active(),
-                maximized: window.is_maximized(),
-                fullscreen: window.is_fullscreen(),
-                focus: window.focused(cx).map(|handle| handle.downgrade()),
-                locale: rust_i18n::locale().to_string(),
-                theme: moon_ui::MoonTheme::active_tokens(cx),
-            },
-        )
-    });
+    // Replayed paint skips cover recording. Discard its key until ordinary layout resumes.
+    let inputs = inputs
+        .filter(|_| !cx.has_active_drag() && !crate::problem_report::covers::active())
+        .map(|key| {
+            (
+                key,
+                Presentation {
+                    scale: window.scale_factor(),
+                    zoom: window.content_zoom(),
+                    rem: window.rem_size(),
+                    viewport: window.viewport_size(),
+                    active: window.is_window_active(),
+                    maximized: window.is_maximized(),
+                    fullscreen: window.is_fullscreen(),
+                    focus: window.focused(cx).map(|handle| handle.downgrade()),
+                    locale: rust_i18n::locale().to_string(),
+                    theme: moon_ui::MoonTheme::active_tokens(cx),
+                },
+            )
+        });
     let view = window.use_keyed_state(id, cx, |_, _| Region {
         inputs: None,
         content: Weak::new(),

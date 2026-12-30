@@ -133,6 +133,10 @@ impl ProfitCols {
     fn measure(axis: TicksAxis, rows: &[&ProfitRow], arrow: bool, cx: &App) -> Self {
         let width = |head: &str, text: fn(&ProfitRow) -> String| {
             let normal = FontWeight::NORMAL.0;
+            if covers::active() {
+                return design::font_w_px(cx, 78.0)
+                    .max(px(design::ui_caption_text_width(cx, head, normal)));
+            }
             let widest = rows
                 .iter()
                 .map(|row| design::mono_body_text_width(cx, &text(row), normal))
@@ -630,6 +634,13 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                         .font_weight(FontWeight::SEMIBOLD),
                 );
             for row in &m.changes {
+                let parameter = |value: &str| {
+                    if super::super::grid::private_parameter(&row.key, value) {
+                        covers::inline_caption(value.to_owned())
+                    } else {
+                        value.to_owned().into_any_element()
+                    }
+                };
                 changed = changed.child(
                     h_flex()
                         .w_full()
@@ -671,20 +682,14 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                                             format!("an-ticks-change-old-{}", row.key)
                                         })
                                         .text_color(moon(p.text_muted))
-                                        .child(covers::covered_if(
-                                            super::super::grid::private_parameter(
-                                                &row.key, &row.old,
-                                            ),
-                                            row.old.clone(),
-                                        )),
+                                        .child(parameter(&row.old)),
                                 )
                                 .child(div().text_color(moon(p.text_muted)).child("→"))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(
-                                    covers::covered_if(
-                                        super::super::grid::private_parameter(&row.key, &row.new),
-                                        row.new.clone(),
-                                    ),
-                                )),
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(parameter(&row.new)),
+                                ),
                         ),
                 );
             }

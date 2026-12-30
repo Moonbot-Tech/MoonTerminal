@@ -6,8 +6,8 @@ mod map;
 mod windows;
 
 pub(crate) use element::{
-    covered, covered_if, covered_input, covered_span, guarded_layer, pinned_core, preset,
-    private_cell, private_venue,
+    covered, covered_cell, covered_if, covered_input, covered_span, guarded_layer, inline_caption,
+    pinned_core, preset, private_cell, private_venue,
 };
 pub use element::{covered_name, covered_sum, covered_whole};
 pub(crate) use layers::observe_layers;
@@ -20,7 +20,7 @@ pub(crate) use windows::{Host, host_stamp, kind_of};
 mod tests;
 
 #[cfg(test)]
-mod leak_tests;
+pub(super) mod leak_tests;
 
 #[cfg(test)]
 mod source_tests;

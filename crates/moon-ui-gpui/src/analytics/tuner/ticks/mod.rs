@@ -300,7 +300,7 @@ impl AnalyticsView {
                             .text_size(design::t_caption(cx))
                             .text_color(moon(p.text_muted))
                             .font_family(design::mono())
-                            .child(covers::covered_whole(scope)),
+                            .child(covers::inline_caption(scope)),
                     )
                     // While a batch runs: how far it is and which markets it is on; while the
                     // tape stage reads: that. Nothing otherwise — the status line has the rest.

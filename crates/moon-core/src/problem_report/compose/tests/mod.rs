@@ -2,6 +2,8 @@
 
 mod evidence;
 mod fixtures;
+mod outage;
+mod shorter;
 
 use super::*;
 use crate::problem_report::{
@@ -194,7 +196,7 @@ fn pictured_markets_and_published_tables_stay_separate() {
         "таблица 2: скрыто 1",
         "(22) только у терминала",
         "(23) только в данных панели",
-        "неизвестно xнеизвестно",
+        "размер неизвестен",
     ] {
         assert!(text.contains(label), "{label}");
     }
@@ -1023,7 +1025,10 @@ fn repeated_receipts_leave_room_for_other_observations() {
     }
     h.events.push(HistoryEvent {
         at_ms: CLICK,
-        kind: EventKind::Released { uid: 31 },
+        kind: EventKind::Released {
+            uid: 31,
+            coin: "SOLUSDT".into(),
+        },
     });
     let other = case("windows");
     i.survived_panics = other.survived_panics;

@@ -1,6 +1,6 @@
 //! What happened to the orders of each core during the last half hour.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,11 +8,13 @@ use moonproto::state::{MarketsEvent, OrderEvent};
 use moonproto::{Event, OrderWorkerStatus};
 
 use super::feed_record;
-use crate::feed::live::parked::ParkedOrder;
+use super::input::Waiting;
+use crate::feed::live::parked::Observation;
 use crate::session::CoreId;
 
 pub(super) const WINDOW_MS: i64 = 30 * 60_000;
-const MAX_EVENTS: usize = 4096;
+pub(crate) const MAX_EVENTS: usize = 4096;
+const DISPLAYED_WAITING: usize = 12;
 const WARMUP: Duration = Duration::from_secs(60);
 const LATE_MS: i64 = 60_000;
 const STALL: Duration = Duration::from_secs(5);
@@ -77,13 +79,17 @@ pub enum EventKind {
     },
     Released {
         uid: u64,
+        coin: Arc<str>,
+    },
+    /// The client stopped observing the queue before learning the outcome.
+    WaitInterrupted {
+        uid: u64,
+        coin: Arc<str>,
+        since_ms: i64,
     },
     OrderSetReset {
         count: usize,
     },
-    // MoonProto emits neither reconciliation mark yet, so their absence proves nothing.
-    ReconcileStarted,
-    ReconcileFinished,
     Overslept {
         ms: i64,
     },
@@ -117,6 +123,13 @@ pub(super) fn coverage(start: Option<i64>, now: i64, gaps: &[Unwatched]) -> Opti
     Some(total + now.saturating_sub(cursor).max(0))
 }
 
+/// A warning observed by the terminal, without any guarantee of completeness after it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrderGap {
+    pub since_ms: i64,
+    pub until_ms: Option<i64>,
+}
+
 /// Owned facts for a background reader. Missing coverage means the core was never observed.
 #[derive(Clone, Debug, Default)]
 pub struct HistorySnapshot {
@@ -125,6 +138,8 @@ pub struct HistorySnapshot {
     pub last_order_set_ms: Option<i64>,
     pub grace_intervals: Vec<GraceInterval>,
     pub events: Vec<HistoryEvent>,
+    pub waiting: Option<Waiting>,
+    pub order_gaps: Vec<OrderGap>,
 }
 
 impl HistorySnapshot {
@@ -148,6 +163,7 @@ enum Receipt<'a> {
         terminal: bool,
     },
     Snapshot,
+    GapsChanged(bool),
     NewMarkets(&'a [String]),
 }
 
@@ -177,13 +193,14 @@ fn receipt(event: &Event) -> Option<Receipt<'_>> {
                 order.buy_order.create_time().unix_millis(),
                 order.sell_order.create_time().unix_millis(),
             ),
-            closed: order.job_is_done,
+            closed: order.job_is_done || order.status.is_terminal(),
         }),
         Event::Order(OrderEvent::Removed(order)) => Some(Receipt::Removed {
             uid: order.uid,
             terminal: order.status.is_terminal(),
         }),
         Event::Order(OrderEvent::Snapshot) => Some(Receipt::Snapshot),
+        Event::Order(OrderEvent::GapsChanged { has_gaps }) => Some(Receipt::GapsChanged(*has_gaps)),
         Event::Markets(MarketsEvent::NewMarketsAdded { names }) => Some(Receipt::NewMarkets(names)),
         _ => None,
     }
@@ -216,7 +233,9 @@ pub(super) struct OrderHistory {
     grace: VecDeque<GraceInterval>,
     awaiting_reset: bool,
     last_removals: Option<RemovalBatch>,
-    waiting: HashMap<u64, ParkedOrder>,
+    waiting: BTreeMap<u64, (Arc<str>, i64)>,
+    queues: VecDeque<(i64, Option<Waiting>)>,
+    order_gaps: VecDeque<OrderGap>,
 }
 
 impl OrderHistory {
@@ -283,6 +302,17 @@ impl OrderHistory {
     /// Forget expired identities without walking every active order on every price tick.
     fn prune(&mut self, now_ms: i64) {
         let cutoff = now_ms.saturating_sub(WINDOW_MS);
+        // The last observation before the cutoff can still be current.
+        while self.queues.get(1).is_some_and(|(at, _)| *at <= cutoff) {
+            self.queues.pop_front();
+        }
+        while self
+            .order_gaps
+            .front()
+            .is_some_and(|gap| gap.until_ms.is_some_and(|end| end < cutoff))
+        {
+            self.order_gaps.pop_front();
+        }
         self.grace.retain(|g| g.to_ms >= cutoff);
         while self.events.front().is_some_and(|e| e.at_ms < cutoff) {
             self.events.pop_front();
@@ -316,13 +346,8 @@ impl OrderHistory {
     }
 
     /// Project the domain queue once, before publication gates or filtering.
-    pub(super) fn drain(
-        &mut self,
-        turn: Turn,
-        events: &[Event],
-        waiting: Option<Vec<ParkedOrder>>,
-    ) {
-        self.observe(turn, events.iter().filter_map(receipt), waiting);
+    pub(super) fn drain(&mut self, turn: Turn, events: &[Event], sample: Option<Observation>) {
+        self.observe(turn, events.iter().filter_map(receipt), sample);
     }
 
     /// Consume one drain. A market announcement can follow its orders in the same drain.
@@ -330,7 +355,7 @@ impl OrderHistory {
         &mut self,
         turn: Turn,
         receipts: impl IntoIterator<Item = Receipt<'a>>,
-        waiting: Option<Vec<ParkedOrder>>,
+        sample: Option<Observation>,
     ) {
         let Turn {
             now_ms,
@@ -432,6 +457,7 @@ impl OrderHistory {
                     self.awaiting_reset = false;
                     self.last_order_set_ms = Some(now_ms);
                 }
+                Receipt::GapsChanged(active) => self.observe_gap(now_ms, active),
                 Receipt::NewMarkets(names) => markets.extend(names.iter().map(String::as_str)),
             }
         }
@@ -447,8 +473,11 @@ impl OrderHistory {
                 }
             }
         }
-        if let Some(orders) = waiting {
-            self.observe_waiting(now_ms, orders);
+        if let Some(sample) = sample {
+            if let Some(active) = sample.initial_gap {
+                self.observe_gap(now_ms, active);
+            }
+            self.observe_waiting(now_ms, sample.waiting);
         }
     }
 
@@ -471,24 +500,79 @@ impl OrderHistory {
     }
 
     /// Only compare confirmed queue snapshots, so an unavailable one cannot release orders.
-    fn observe_waiting(&mut self, now_ms: i64, orders: Vec<ParkedOrder>) {
+    fn observe_waiting(&mut self, now_ms: i64, mut queue: Waiting) {
         let mut previous = std::mem::take(&mut self.waiting);
-        for order in orders {
-            if previous.remove(&order.uid).is_none() {
+        for order in &queue.orders {
+            let since_ms = if let Some((_, since)) = previous.remove(&order.uid) {
+                since
+            } else {
                 self.seen(order.uid, now_ms).reported = true;
                 self.push(
                     now_ms,
                     EventKind::Waiting {
                         uid: order.uid,
                         coin: order.coin.clone(),
-                        created_ms: order.created_ms,
+                        created_ms: None,
                     },
                 );
-            }
-            self.waiting.insert(order.uid, order);
+                now_ms
+            };
+            self.waiting
+                .insert(order.uid, (order.coin.clone(), since_ms));
         }
-        for uid in previous.into_keys() {
-            self.push(now_ms, EventKind::Released { uid });
+        // A missing name in a truncated list is not proof of a release.
+        if queue.count == queue.orders.len() {
+            for (uid, (coin, _)) in previous {
+                self.push(now_ms, EventKind::Released { uid, coin });
+            }
+        }
+        // A worker can read after another change. Keep the counts and displayed names at the press.
+        queue.orders.truncate(DISPLAYED_WAITING);
+        queue.orders.shrink_to_fit();
+        self.record_queue(now_ms, Some(queue));
+    }
+
+    /// A new client has no evidence until it reads its own replica.
+    pub(super) fn end_observation(&mut self, now_ms: i64) {
+        self.observe_gap(now_ms, false);
+        self.record_queue(now_ms, None);
+        // Carry the start on the event itself: it may already be outside the retained tail.
+        for (uid, (coin, since_ms)) in std::mem::take(&mut self.waiting) {
+            self.push(
+                now_ms,
+                EventKind::WaitInterrupted {
+                    uid,
+                    coin,
+                    since_ms,
+                },
+            );
+        }
+    }
+
+    /// Retain only changes so a stable queue survives arbitrarily many ordinary turns.
+    fn record_queue(&mut self, now_ms: i64, queue: Option<Waiting>) {
+        if self.queues.back().and_then(|(_, old)| old.as_ref()) != queue.as_ref() {
+            if self.queues.len() == MAX_EVENTS {
+                self.queues.pop_front();
+            }
+            self.queues.push_back((now_ms, queue));
+        }
+    }
+
+    /// Preserve short gaps even if both edges arrived before the same drain.
+    fn observe_gap(&mut self, now_ms: i64, active: bool) {
+        if let Some(gap) = self.order_gaps.back_mut().filter(|g| g.until_ms.is_none()) {
+            if !active {
+                gap.until_ms = Some(now_ms);
+            }
+        } else if active {
+            if self.order_gaps.len() == MAX_EVENTS {
+                self.order_gaps.pop_front();
+            }
+            self.order_gaps.push_back(OrderGap {
+                since_ms: now_ms,
+                until_ms: None,
+            });
         }
     }
 
@@ -499,6 +583,26 @@ impl OrderHistory {
         self.events
             .retain(|e| e.at_ms >= now_ms.saturating_sub(WINDOW_MS));
         HistorySnapshot {
+            waiting: self
+                .queues
+                .iter()
+                .rev()
+                .find(|(at, _)| *at <= now_ms)
+                .and_then(|(_, queue)| queue.clone()),
+            order_gaps: self
+                .order_gaps
+                .iter()
+                .copied()
+                .filter(|g| {
+                    g.since_ms <= now_ms
+                        && g.until_ms
+                            .is_none_or(|end| end >= now_ms.saturating_sub(WINDOW_MS))
+                })
+                .map(|mut g| {
+                    g.until_ms = g.until_ms.filter(|&end| end <= now_ms);
+                    g
+                })
+                .collect(),
             complete_from_ms: self
                 .complete_from_ms
                 .map(|at| at.clamp(now_ms.saturating_sub(WINDOW_MS), now_ms)),

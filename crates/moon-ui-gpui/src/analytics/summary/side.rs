@@ -161,12 +161,16 @@ pub(in crate::analytics) fn insights_el(
     }
     // One value column for every row: the widest value, so the values share one right edge and
     // the rules before them one vertical.
-    let value_w = items
-        .iter()
-        .map(|it| design::mono_body_text_width(cx, &it.value, 600.0))
-        .fold(f32::from(design::ui_px(cx, 72.0)), f32::max)
-        .ceil()
-        + 1.0;
+    let value_w = if covers::active() {
+        design::ui_value(cx, 80.0)
+    } else {
+        items
+            .iter()
+            .map(|it| design::mono_body_text_width(cx, &it.value, 600.0))
+            .fold(f32::from(design::ui_px(cx, 72.0)), f32::max)
+            .ceil()
+            + 1.0
+    };
     let gap = design::ui_px(cx, 12.0);
     for (i, it) in items.iter().enumerate() {
         let (tone, cat) = category(it.tag, p);
@@ -212,7 +216,7 @@ pub(in crate::analytics) fn insights_el(
                     .font_family(design::ui_font())
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_muted))
-                    .child(crate::analytics::covered_pnl(why.clone()))
+                    .child(covers::covered_cell(why.clone()))
             }));
         let mut row = h_flex()
             .debug_selector(move || format!("sum-ins-row-{i}"))
@@ -229,9 +233,10 @@ pub(in crate::analytics) fn insights_el(
                     .bg(moon(tone)),
             )
             .child(text)
-            .child(crate::analytics::covered_pnl(
+            .child(covers::covered_cell(
                 h_flex()
                     .debug_selector(move || format!("sum-ins-value-{i}"))
+                    .when(covers::active(), |el| el.overflow_hidden())
                     .flex_none()
                     .w(px(value_w) + gap)
                     .pl(gap)

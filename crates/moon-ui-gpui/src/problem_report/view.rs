@@ -1,6 +1,6 @@
 //! Report editor and its keyboard-accessible secondary surfaces.
 use super::{
-    model::{NoPicture, Shot},
+    model::{LogIssue, NoPicture, Shot},
     state::{Draft, Layer, MAX_WORDS, Outcome, Stage},
     window::{self, Session},
 };
@@ -80,46 +80,64 @@ fn has_log(preview: &super::model::Preview, source: Source) -> bool {
     }
 }
 
-/// Disk recording is a report-wide setting. Keep its first position and mention any retained tail.
-fn log_notices(preview: &super::model::Preview) -> impl Iterator<Item = String> {
-    let mut disk_off = false;
-    preview
-        .incomplete
-        .iter()
-        .filter_map(move |&(source, reason)| {
-            let log = match source {
-                Source::Terminal => t!("problem_report.terminal").to_string(),
-                Source::Core(uid) => t!("problem_report.core_log", uid = uid).to_string(),
-            };
-            let mut label = match reason {
-                CoverageState::Whole => return None,
-                CoverageState::DiskOff => {
-                    if disk_off {
-                        return None;
-                    }
-                    disk_off = true;
-                    t!("problem_report.disk_off").to_string()
-                }
-                CoverageState::Busy => t!("problem_report.log_busy", source = log).to_string(),
-                CoverageState::StreamOff => {
-                    format!("{log}. {}", t!("problem_report.stream_off"))
-                }
-                CoverageState::Cut => format!("{log}. {}", t!("problem_report.cut")),
-                CoverageState::NoLines | CoverageState::NotTaken(_) => {
-                    format!("{log}. {}", t!("problem_report.missing"))
-                }
-            };
-            if (reason == CoverageState::Busy && has_log(preview, source))
-                || (reason == CoverageState::DiskOff
-                    && preview
-                        .sections
-                        .iter()
-                        .any(|s| s.title == "Лог терминала" || s.title.starts_with("Лог ядра ")))
-            {
-                label.push_str(&format!(", {}", t!("problem_report.tail")));
+/// Disk policy is global. Core sources share a line only when severity and retained tail agree.
+fn log_notices(preview: &super::model::Preview) -> impl Iterator<Item = (bool, String)> {
+    use CoverageState::*;
+    use LogIssue::*;
+    let mut groups: Vec<(_, Vec<Source>)> = Vec::new();
+    for &(source, issue) in &preview.incomplete {
+        let issue = match issue {
+            Warning(Whole) => continue,
+            Warning(NotTaken(_)) => Warning(NoLines),
+            other => other,
+        };
+        let disk = issue == Warning(DiskOff);
+        let tail = if disk {
+            preview
+                .sections
+                .iter()
+                .any(|s| s.title == "Лог терминала" || s.title.starts_with("Лог ядра "))
+        } else {
+            issue == Warning(Busy) && has_log(preview, source)
+        };
+        let key = (issue, !disk && source == Source::Terminal, tail);
+        if let Some((_, sources)) = groups.iter_mut().find(|(k, _)| *k == key) {
+            sources.push(source);
+        } else {
+            groups.push((key, vec![source]));
+        }
+    }
+    groups.into_iter().map(|((issue, _, tail), sources)| {
+        let log = match sources.as_slice() {
+            [Source::Terminal] => t!("problem_report.terminal").to_string(),
+            [Source::Core(uid)] => t!("problem_report.core_log", uid = uid).to_string(),
+            _ => {
+                let n = sources.len() as u64;
+                let key = crate::display_text::plural_key("problem_report.core_logs", n);
+                t!(key.as_str(), n = n).to_string()
             }
-            Some(label)
-        })
+        };
+        let plural = sources.len() > 1;
+        let mut label = match issue {
+            Warning(DiskOff) => t!("problem_report.disk_off").to_string(),
+            Warning(Busy) if plural => t!("problem_report.logs_busy", source = log).to_string(),
+            Warning(Busy) => t!("problem_report.log_busy", source = log).to_string(),
+            Warning(StreamOff) if plural => {
+                t!("problem_report.streams_off", source = log).to_string()
+            }
+            Warning(StreamOff) => t!("problem_report.stream_off", source = log).to_string(),
+            Limited | Warning(Cut) if plural => {
+                t!("problem_report.logs_cut", source = log).to_string()
+            }
+            Limited | Warning(Cut) => t!("problem_report.cut", source = log).to_string(),
+            _ if plural => t!("problem_report.logs_missing", source = log).to_string(),
+            _ => t!("problem_report.missing", source = log).to_string(),
+        };
+        if tail {
+            label.push_str(&format!(", {}", t!("problem_report.tail")));
+        }
+        (issue != Limited, label)
+    })
 }
 
 /// A missing or partial source must not promise a full log.
@@ -498,12 +516,14 @@ impl Report {
             .line_height(px(DISCLOSURE_LINE))
             .text_color(moon(readable(p.text_muted, p.window)));
         if let Some(preview) = &d.preview {
-            for label in log_notices(preview) {
+            for (warning, label) in log_notices(preview) {
                 col = col.child(
                     row()
                         .gap(px(8.))
-                        .text_color(moon(p.text))
-                        .child(icon("icons/triangle-alert.svg", p.amber))
+                        .when(warning, |row| {
+                            row.text_color(moon(p.text))
+                                .child(icon("icons/triangle-alert.svg", p.amber))
+                        })
                         .child(div().min_w_0().child(label)),
                 );
             }
