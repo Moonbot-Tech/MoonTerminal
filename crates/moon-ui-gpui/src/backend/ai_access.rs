@@ -199,6 +199,7 @@ impl Service {
                 Installer::new(paths::backtest_library_dir()).open()
             })),
             sets: Some(ai.sets.clone()),
+            replay: Box::new(crate::analytics::replay_rules),
             words: WORDS,
         })?;
         let grant = Grant::new(&peer, config);

@@ -2287,14 +2287,20 @@ need read access alone: no order, strategy or setting is touched.
   for the one tape and variant asked for, with the same seed and clock phase, and the answer says so
   if the inputs have changed since.
 
-**Searches for AI clients** (`mcp/searches.rs`): `filter_candidates` and `backtest_search` answer a
-handle at once; `search_read` and `search_stop` follow it. A search is a thread; the last four, and
+**Searches for AI clients** (`mcp/searches.rs`): `filter_candidates`, `entry_exit_search` and
+`backtest_search` answer a handle at once; `search_read` and `search_stop` follow it. A search is a thread; the last four, and
 any still under way, are kept in memory for the caller that began them. A stop finishes the best
-answer reached, a second one gives up finishing it.
+answer reached, a second one gives up finishing it. One whose caller lost its access is given up.
 - `filter_candidates` is the By filter page's search (`automation/reports/filters.rs`). It,
   `working_time_candidates` and `blacklist_candidates` take the report or, by `backtest`, the closed
   deals of a finished run of the caller (`mcp/backtest/sample.rs`): those become report rows in memory
-  (`automation/reports/run_sample.rs`) and are written nowhere. One such search goes at a time.
+  (`automation/reports/run_sample.rs`) and are written nowhere.
+- `entry_exit_search` is the Entry/Exit page's search (`mcp/entry_exit.rs`) over one strategy's closed
+  trades. `automation/entry_exit.rs` reads them with the prints of the host's tape FILE and counts
+  those left out by reason; `db/tuner/ticks/replay.rs` puts one trade before the model, for the page
+  too. The host says by which settings (`Host::replay`): the terminal's are the page's, in force since
+  startup; a station takes the defaults and holds fewer prints. Nothing is fetched. A search over
+  trades, this or `filter_candidates`, goes one at a time.
 - `backtest_search` is the Backtest page's Pick (`mcp/backtest/search.rs`) over `search_over`,
   `known_fields::range_spans` and `Trust`, which the page uses too. It holds the backtests'
   calculator. On a station the core makes the runs (`moon_backtest::pool::Runner`), one at a time.

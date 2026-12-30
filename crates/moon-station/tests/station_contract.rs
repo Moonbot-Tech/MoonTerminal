@@ -222,6 +222,7 @@ fn the_station_calls_only_its_share_of_the_session() {
     let mcp_chart = workspace().join("crates/moon-ai/src/mcp/chart.rs");
     let mcp_history = workspace().join("crates/moon-ai/src/mcp/history.rs");
     let mcp_backtest = workspace().join("crates/moon-ai/src/mcp/backtest.rs");
+    let mcp_entry_exit = workspace().join("crates/moon-ai/src/mcp/entry_exit.rs");
     let mcp_sets = workspace().join("crates/moon-ai/src/mcp/sets.rs");
     let mcp_book = workspace().join("crates/moon-ai/src/mcp/book_observation.rs");
     for (path, code) in station_sources() {
@@ -326,6 +327,11 @@ fn the_station_calls_only_its_share_of_the_session() {
                 ]
                 .map(str::to_string),
             );
+        }
+        if path == mcp_entry_exit {
+            // The core's exchange, whose recorded prints its trades are replayed on, and its strategy
+            // schema, to know which fields may be varied. Nothing is sent.
+            allowed.extend(["store", "automation_backtest_scope"].map(str::to_string));
         }
         if path == mcp_sets {
             // The exchange of the core a download is asked for. A station keeps no sets and never

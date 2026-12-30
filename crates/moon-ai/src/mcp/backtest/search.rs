@@ -14,27 +14,25 @@ use moon_backtest::tuner::tapes::{TapeKey, Tested, search_over};
 use moon_backtest::tuner::{Backtest, Missing, TapeBacktest, TapeRun, TapeTask, Trust};
 use moon_core::automation::backtest::{self, Scope};
 use moon_core::automation::ids;
-use moon_core::db::metrics::Tally;
 use moon_core::db::tuner::StrategyValuesReader;
 use moon_core::db::tuner::threshold_search::SearchHandle;
 use moon_core::db::tuner::ticks::batch_search::{Checks, suggest_batched};
-use moon_core::db::tuner::ticks::known_fields::{range_spans, schema_defaults};
-use moon_core::db::tuner::ticks::params::range::{
-    Grids, MAX_STEPS, MIN_STEPS, RangeError, TickRange, resolve_field, steps_of,
-};
 use moon_core::db::tuner::ticks::params::schema::{FieldUse, field_use};
-use moon_core::db::tuner::ticks::params::{ParamGroup, ParamKind, TickParam};
+use moon_core::db::tuner::ticks::params::{ParamGroup, TickParam};
 use moon_core::db::tuner::ticks::search::{
-    Candidate, DEFAULT_MAX_PASSES, DEFAULT_RESTARTS, MIN_SEARCH_DEALS, RiskLimits, SampleItem as _,
-    SearchMiss, SearchParams, Suggested, sample_floor, train_len,
+    DEFAULT_MAX_PASSES, DEFAULT_RESTARTS, RiskLimits, SampleItem as _, SearchMiss, SearchParams,
+    Suggested, sample_floor, train_len,
 };
 use moon_core::db::tuner::ticks::{Deal, ModelSettings};
-use moon_core::feed::strategy_deps::FieldDeps;
-use moon_core::feed::types::StrategySchemaModel;
+use moon_core::feed::types::{SchemaField, StrategySchemaModel};
 use moon_core::station_api::mcp::Scope as Right;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::super::searches::fields::{
+    Field, Metric, candidate, changed, common_schema, counted_in, default_holdout, fields_of,
+    grid_of, missed, seed_of, tally,
+};
 use super::super::{Caller, Shared};
 use super::inputs::{Ground, Inputs};
 use super::plan::{self, Plan, Stretch};
@@ -67,29 +65,6 @@ pub(super) struct Ask {
     pub(super) calculate_on: Option<Value>,
 }
 
-/// A field to search, over the range the page would take unless one is given.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Field {
-    name: String,
-    from: Option<f64>,
-    to: Option<f64>,
-    step: Option<f64>,
-}
-
-/// What a result is counted in.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Metric {
-    #[default]
-    Money,
-    Percent,
-}
-
-fn default_holdout() -> u32 {
-    30
-}
-
 /// Everything a search takes with it off the owner's thread.
 pub(super) struct Search {
     pub(super) asked: Ask,
@@ -105,18 +80,6 @@ pub(super) struct Search {
     pub(super) shared: Weak<Shared>,
 }
 
-/// What is searched and how: the fields with their candidate values.
-struct Fields {
-    /// Every field of the kind a run reads: a switch the search turns on brings the numbers behind
-    /// it, asked for or not.
-    all: Vec<&'static TickParam>,
-    /// Those asked for, in their order, and the rest, which are held.
-    knobs: Vec<&'static TickParam>,
-    locked: HashSet<String>,
-    grids: Grids,
-    defaults: HashMap<String, f64>,
-}
-
 impl Search {
     /// Tells whether the caller may still read what is searched in.
     fn allowed(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
@@ -130,10 +93,7 @@ impl Search {
     /// Search to the end or to a stop. Blocks.
     pub(super) fn run(self, handle: &SearchHandle) -> Result<Value> {
         let id = ids::parse(&self.asked.strategy_id)?;
-        let seed = (self.asked.seed.as_ref())
-            .map(|text| text.parse::<u64>())
-            .transpose()
-            .context("seed must be a decimal unsigned integer")?;
+        let seed = seed_of(self.asked.seed.as_deref())?;
         let ask = plan::Ask::alone(
             id,
             self.asked.select.clone(),
@@ -148,8 +108,15 @@ impl Search {
             .transpose()?;
         let plan = plan::make(&self.file, &self.scope, &ask, before, laid)?;
         let asked = &plan.strategies[0];
-        let fields = fields_of(&self.asked, &self.schema, &asked.kind, &asked.own)?;
-        sample_floor(plan.pieces.len()).map_err(|miss| anyhow::anyhow!(missed(&miss)))?;
+        let fields = fields_of(
+            &self.asked.fields,
+            self.asked.steps,
+            &self.schema,
+            &asked.kind,
+            &asked.own,
+            knob_of,
+        )?;
+        sample_floor(plan.pieces.len()).map_err(|miss| anyhow::anyhow!(missed(&miss, "tapes")))?;
 
         let ground = Ground::new(self.file.clone(), self.peers.clone(), klines);
         ground.fetch_candles(&self.scope, &plan, &|| !handle.is_cancelled());
@@ -247,11 +214,7 @@ impl Search {
         answer["tapes_without_an_answer"] = json!(found.work.failed_deals);
         answer["variants_calculated"] = json!(found.work.variants);
         answer["stopped_early"] = json!(stopped_early);
-        answer["counted_in"] = json!(match self.asked.metric {
-            Metric::Money => (self.scope.currency.clone())
-                .unwrap_or_else(|| "the core's quote currency".to_owned()),
-            Metric::Percent => "per cent of what is spent".to_owned(),
-        });
+        answer["counted_in"] = json!(counted_in(self.asked.metric, &self.scope));
         answer["grids"] = (fields.knobs.iter())
             .map(|knob| grid_of(knob, &fields.grids))
             .collect();
@@ -390,151 +353,16 @@ impl Engine {
     }
 }
 
-/// The fields asked for with their candidate values, by the core's live schema.
-fn fields_of(
-    asked: &Ask,
-    schema: &StrategySchemaModel,
-    kind: &str,
-    own: &HashMap<String, String>,
-) -> Result<Fields> {
-    let sections = (schema.kinds.iter())
-        .find(|known| known.name.eq_ignore_ascii_case(kind))
-        .map(|known| &known.sections)
-        .with_context(|| format!("the core's schema has no kind {kind}"))?;
-    let mut knobs: Vec<&'static TickParam> = Vec::new();
-    for field in &asked.fields {
-        let found = (sections.iter())
-            .flat_map(|section| section.fields.iter().map(move |known| (section, known)))
-            .find(|(_, known)| known.name.eq_ignore_ascii_case(&field.name));
-        let (section, known) =
-            found.with_context(|| format!("{kind} has no field {}", field.name))?;
-        let FieldUse::Searched(knob) = field_use(&section.title, known) else {
-            bail!(
-                "{} is no number, switch or choice that changes a run",
-                field.name
-            );
-        };
-        ensure!(
-            !knobs.iter().any(|before| before.key == knob.key),
-            "{} is named twice",
-            field.name
-        );
-        let ranged = field.from.or(field.to).or(field.step).is_some();
-        ensure!(
-            knob.kind == ParamKind::Num || !ranged,
-            "{} is a switch or a choice and takes no range",
-            field.name
-        );
-        knobs.push(knob);
-    }
-    let mut all: Vec<(&'static TickParam, bool)> = Vec::new();
-    for section in sections {
-        for known in &section.fields {
-            let FieldUse::Searched(knob) = field_use(&section.title, known) else {
-                continue;
-            };
-            if !all.iter().any(|(before, _)| before.key == knob.key) {
-                all.push((knob, known.type_name.starts_with("Int")));
-            }
-        }
-    }
-    let defaults = schema_defaults(schema);
-    let numbers: Vec<&'static str> = (all.iter())
-        .filter(|(knob, _)| knob.kind == ParamKind::Num)
-        .map(|(knob, _)| knob.key)
-        .collect();
-    let kinds = [kind.to_owned()];
-    let spans = range_spans(&numbers, &kinds, &[own], &defaults, &FieldDeps::load());
-    let typed = |knob: &TickParam| {
-        let at = knobs.iter().position(|asked| asked.key == knob.key)?;
-        let Field { from, to, step, .. } = asked.fields[at];
-        Some(TickRange { from, to, step })
-    };
-    let mut grids = Grids::default();
-    for &(knob, integer) in all.iter().filter(|(knob, _)| knob.kind == ParamKind::Num) {
-        let typed = typed(knob);
-        let range = typed.unwrap_or_default();
-        let steps = steps_of(asked.steps);
-        let resolved = resolve_field(knob.key, spans.get(knob.key), &range, integer, steps);
-        if typed.is_some() {
-            if let Some(error) = resolved.error {
-                bail!("{}: {}", knob.key, wrong_range(error));
-            }
-            ensure!(
-                resolved.points.len() > 1,
-                "{} has no other value to try: give from, to and step",
-                knob.key
-            );
-        }
-        if !resolved.points.is_empty() {
-            grids.insert(knob.key, resolved.points);
-        }
-    }
-    let locked = (all.iter())
-        .filter(|(knob, _)| !knobs.iter().any(|asked| asked.key == knob.key))
-        .map(|(knob, _)| knob.key.to_owned())
-        .collect();
-    Ok(Fields {
-        all: all.into_iter().map(|(knob, _)| knob).collect(),
-        knobs,
-        locked,
-        grids,
-        defaults,
-    })
-}
-
-fn wrong_range(error: RangeError) -> String {
-    match error {
-        RangeError::Inverted => "from is above to",
-        RangeError::BadStep => "step must be above zero",
-        RangeError::TooMany => return format!("the range has more than {MAX_STEPS} steps"),
-        RangeError::NoEdges => "give from and to: no strategy tells a range for it",
-    }
-    .to_owned()
-}
-
-/// The candidate values of a field, as they were tried.
-fn grid_of(knob: &TickParam, grids: &Grids) -> Value {
-    match knob.kind {
-        ParamKind::Num => {
-            let values = grids.values(knob);
-            json!({"field":knob.key,"from":values.first(),"to":values.last(),"values":values.len()})
-        }
-        ParamKind::Bool => json!({"field":knob.key,"choices":["NO","YES"]}),
-        ParamKind::Enum(choices) => json!({"field":knob.key,"choices":choices}),
-    }
-}
-
-/// Why a search has no answer.
-fn missed(miss: &SearchMiss) -> String {
-    match miss {
-        SearchMiss::Nothing => "nothing was searched before it was stopped".into(),
-        SearchMiss::Floor => "no values kept as many trades as they must".into(),
-        SearchMiss::Corridor => {
-            "no values kept MShotPriceMin below MShotPrice as the strategy has them".into()
-        }
-        SearchMiss::UnknownTake => "the take of some trade is not known".into(),
-        SearchMiss::Risk => "no values kept the risk within its limits".into(),
-        SearchMiss::Unclosed => "no values closed every trade".into(),
-        SearchMiss::TooFew { n } => format!(
-            "{n} tapes are too few to search on, at least {MIN_SEARCH_DEALS} are needed; choose a longer period or more markets"
-        ),
-    }
-}
-
-fn tally(tally: &Tally) -> Value {
-    let round = |value: f64| (value * 1e4).round() / 1e4 + 0.0;
-    json!({"trades":tally.n,"net":round(tally.profit),"winrate_pct":round(tally.winrate()),
-        "max_drawdown":round(tally.max_dd)})
-}
-
 /// The answer to a search that is over.
 fn told(found: &Suggested, checks: Option<&Checks>, own: &HashMap<String, String>) -> Value {
-    let beside = found.candidate.as_ref().map(|other| candidate(other, own));
+    let beside = found
+        .candidate
+        .as_ref()
+        .map(|other| candidate(other, own, "of_tapes"));
     let result = match &found.result {
         Ok(result) => result,
         Err(miss) => {
-            return json!({"state":"nothing_found","why":missed(miss),"leaves_trades_open":beside});
+            return json!({"state":"nothing_found","why":missed(miss, "tapes"),"leaves_trades_open":beside});
         }
     };
     let edges: Vec<&str> = (checks.iter())
@@ -566,23 +394,6 @@ fn best_share(checks: &Checks) -> Value {
     json!({"best":whole.best,"of_total":whole.total})
 }
 
-/// Values beside those the strategy has.
-fn changed(values: &[(String, String)], own: &HashMap<String, String>) -> Value {
-    let was = |name: &str| {
-        let held = own.iter().find(|(key, _)| key.eq_ignore_ascii_case(name));
-        held.map(|(_, value)| value)
-    };
-    (values.iter())
-        .map(|(name, value)| json!({"field":name,"value":value,"saved":was(name)}))
-        .collect()
-}
-
-/// Values that earn more on the trades they closed but leave some open.
-fn candidate(other: &Candidate, own: &HashMap<String, String>) -> Value {
-    json!({"values":changed(&other.values, own),"train":tally(&other.train),"open":other.open,
-        "of_tapes":other.deals})
-}
-
 fn trusted(trust: &Trust) -> Value {
     json!({
         "own_trades_judged": trust.judged,
@@ -601,19 +412,21 @@ fn trusted(trust: &Trust) -> Value {
 ///     set: That of a saved set's id.
 ///     run: That of a run's handle.
 pub(super) fn schema(core: &Value, select: &Value, set: &Value, run: &Value) -> Value {
-    let number = json!({"type":"number"});
-    json!({"core":core,"strategy_id":core,"select":select,"set":set,"same_tapes_as":run,
-        "fields":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","properties":{
-            "name":{"type":"string","minLength":1,"maxLength":128},"from":number,"to":number,"step":number},
-            "required":["name"],"additionalProperties":false}},
-        "metric":{"enum":["money","percent"]},
-        "holdout_pct":{"type":"integer","minimum":10,"maximum":50},
-        "min_trades":{"type":"integer","minimum":1,"maximum":100_000},
-        "restarts":{"type":"integer","minimum":1,"maximum":200},
-        "passes":{"type":"integer","minimum":1,"maximum":100},
-        "steps":{"type":"integer","minimum":MIN_STEPS,"maximum":MAX_STEPS},
-        "seed":{"type":"string","pattern":"^[0-9]{1,20}$"},
-        "calculate_on":core})
+    let mut all = common_schema();
+    let own = json!({"core":core,"strategy_id":core,"select":select,"set":set,"same_tapes_as":run,
+        "calculate_on":core});
+    for (name, argument) in own.as_object().into_iter().flatten() {
+        all[name] = argument.clone();
+    }
+    all
+}
+
+/// The knob of a schema field that a run reads.
+fn knob_of(title: &str, field: &SchemaField) -> Option<&'static TickParam> {
+    match field_use(title, field) {
+        FieldUse::Searched(knob) => Some(knob),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 
 pub mod backtest;
 pub mod candles;
+pub mod entry_exit;
 pub mod ids;
 pub mod journal;
 mod order_sizing;

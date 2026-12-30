@@ -24,7 +24,7 @@ use crate::db::{ReportAxis, ReportAxisLoad as _};
 use crate::market::MarketDataSource;
 use crate::market::trade_replay::trade_cache::TapeFile;
 use crate::market::trade_replay::venue_caps::TickValue;
-use crate::market::trade_replay::{Coverage, held_in_file};
+use crate::market::trade_replay::{Coverage, TickAnswer, held_in_file};
 use crate::session::{CoreId, SessionManager};
 use crate::strat_db::stats::{HeadRow, live_heads};
 use crate::symbol::{coin_of_market, strip_contract_suffix};
@@ -71,6 +71,38 @@ impl Scope {
             "" => strip_contract_suffix(coin_of_market(market)).to_string(),
             coin => coin.to_string(),
         })
+    }
+
+    /// The market a coin of the report is filed under: the catalogue's, or for a coin delisted since
+    /// the first of its spellings the file holds prints of.
+    ///
+    /// Args:
+    ///     quote: The core's quote setting.
+    pub fn market_of(&self, file: &TapeFile, quote: &str, coin: &str) -> Option<String> {
+        let held = |market: &String| {
+            let spans = file.spans(&self.exchange_key, market, 0, i64::MAX);
+            spans.is_ok_and(|mut spans| spans.any(|span| span.is_ok()))
+        };
+        (self.source.resolve_market(self.core, quote, coin)).or_else(|| {
+            let spellings = self.source.unlisted_spellings(self.core, quote, coin);
+            spellings.into_iter().find(held)
+        })
+    }
+
+    /// The prints the file holds of some stretches of a market, sized as the core tells.
+    pub(crate) fn held(
+        &self,
+        file: &TapeFile,
+        market: &str,
+        spans: &Coverage,
+    ) -> rusqlite::Result<TickAnswer> {
+        let key = (self.exchange_key.to_string(), market.to_owned());
+        held_in_file(
+            file,
+            &key,
+            spans,
+            self.source.replay_tick_value(self.core, market),
+        )
     }
 
     /// What a contract of a market is worth, by the core or else by the market's own tapes.
