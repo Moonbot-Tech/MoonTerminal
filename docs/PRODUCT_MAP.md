@@ -166,7 +166,16 @@ Import and Export carry one in a file. Presets are also how three small panels g
 MANUAL the "+" after the last bottom tab adds any ordinary panel the window does not show (Orders,
 Assets, Report, Figures, News, Core status, Log), and a right click on such a tab removes it.
 
-**Exchange books** (MANUAL only): order books of the coin on Main, or on another chart tab of its only
+**Preset editor** opens from Edit on the current preset or New preset in the picker. Start with
+the current window or an empty layout. Drag a block to split a slot or make a tab, add a copy
+for a second view, and use the side panel to change its settings. Cancel discards the draft.
+Done remembers changes to a built-in preset or updates a personal one. Save as creates a
+personal copy. In AUTO the core rail stays on the left.
+Drag its divider to set the width. The main chart can move or go, and every MANUAL block is
+available. Done updates all AUTO windows. Each keeps its own selected core and open tabs where
+they still exist.
+
+**Exchange books**: order books of the coin on Main, or on another chart tab of its only
 chart, of the comparison's lead or of the chart the pointer last rested on, from other markets — one column
 per exchange and market type (spot, futures) where a core shown in this window trades that coin in
 the same quote currency; an exchange gets no column while the window's active chart tab already draws
@@ -176,8 +185,8 @@ order. A click places an order on that exchange's core with the gestures of the 
 Long and New Short keys place a limit order on the exchange and row under the pointer, and nothing
 while the pointer is on the panel but off a row. A
 market that only this group's AUTO cores trade gets a column too, marked with an eye: it is for
-viewing and takes no orders. The panel comes with the Arbitrage and Scalping presets, or from
-Settings → Theme and colors → Open "Exchange books".
+viewing and takes no orders. Add the panel in the preset editor. In MANUAL it also comes with
+the Arbitrage and Scalping presets or from Settings → Theme and colors → Open "Exchange books".
 
 **Header**: MANUAL/AUTO mode, the active core, the Real/Emulator badge, balance,
 the manual strategy (the MS toggle, its picker and quick buttons, its Buy/Sell percentages and SL/TS,

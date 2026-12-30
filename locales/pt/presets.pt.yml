@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "Agora todos os núcleos aparecem em %{names}"
+
 presets.skipped: "Sem suporte nesta versão: %{names}"
 
 presets.name.style_moonbot: "Clássico"
@@ -13,6 +15,16 @@ presets.description.full_auto: "Resumo de todos os núcleos, negócios e ordens 
 presets.name.mine: "Meu espaço"
 
 presets.title: "Predefinição da janela"
+presets.edit: "Editar"
+presets.new: "Nova predefinição"
+presets.from_window: "Da janela atual"
+presets.blank: "Vazia"
+presets.taken: "Nome em uso"
+presets.suggested: "Foi sugerido um nome disponível."
+presets.unfinished: "Edição de “%{name}” não concluída"
+presets.resume: "Continuar editando"
+presets.cancelled: "Alterações canceladas"
+presets.restore: "Recuperar"
 presets.builtins: "Predefinições incluídas"
 presets.personal: "Minhas predefinições"
 presets.migrated: "Sua janela da versão anterior. Não é possível excluí-la."

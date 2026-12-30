@@ -410,7 +410,14 @@ pub fn open_scoped(
     let opened = cx.open_window(options, move |window, cx| {
         crate::window::windowing::configure_shell_clear_color(window, cx);
         let panel = cx.new(|cx| {
-            ReportPanel::new_with_scope(backend_for_window.clone(), group, Some(scope), window, cx)
+            ReportPanel::new_with_scope(
+                backend_for_window.clone(),
+                group,
+                Some(scope),
+                None,
+                window,
+                cx,
+            )
         });
         panel.update(cx, |panel, panel_cx| {
             panel.mark_standalone(window, singleton, panel_cx)

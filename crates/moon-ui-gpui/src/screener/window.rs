@@ -24,6 +24,9 @@ use crate::design::{moon, moon_alpha};
 use crate::tour::{self, ScreenerStop, TourTarget};
 use crate::{Backend, design};
 
+#[cfg(test)]
+mod tests;
+
 /// Design-unit height of the title bar.
 const HEADER_H: f32 = 32.0;
 
@@ -44,6 +47,12 @@ impl ScreenerWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::shell::editor::gate::on_window_begin(
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, _| this.settings_open = false,
+        );
         let tab = ScreenerTab::from_key(backend.read(cx).layout.screener_tab.as_deref());
         let page = tab.build(&backend, window, cx);
         // Keys a page listens for reach it only while the focus is inside it.

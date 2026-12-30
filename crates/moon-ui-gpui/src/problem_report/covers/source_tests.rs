@@ -230,6 +230,73 @@ fn every_reviewed_sink_rejects_a_missing_cover() {
 /// Each distinct private value has its own check, including both update row factories.
 const REQUIRED: &[(&str, &str, usize)] = &[
     (
+        "shell/editor/strip.rs",
+        "covers::covered_input(state.strip.field(),",
+        1,
+    ),
+    (
+        "shell/editor/strip.rs",
+        "covers::covered_if(private,v_flex()",
+        1,
+    ),
+    (
+        "shell/editor/pane/cards.rs",
+        "covers::covered_input(&state.pane.search,",
+        1,
+    ),
+    (
+        "shell/editor/pane/coin.rs",
+        "covers::covered_input(input,",
+        1,
+    ),
+    (
+        "shell/editor/scene.rs",
+        "ifcrate::problem_report::covers::active(){lettitle=panel_meta::panel_title(name);",
+        1,
+    ),
+    (
+        "shell/editor/pane/chart/strip.rs",
+        "covers::covered_if(matches!(self.action,Action::Open(_)),",
+        1,
+    ),
+    ("shell/editor/pane/chart.rs", "|_|Some(Kind::Whole)", 2),
+    (
+        "shell/editor/pane/chart.rs",
+        "Some(Kind::Name(Alias::Core(*uid)))",
+        1,
+    ),
+    (
+        "shell/editor/pane/form.rs",
+        "covers::covered_if(options.iter().any(|(key,_,_)|cover(key).is_some()),",
+        1,
+    ),
+    (
+        "shell/editor/pane/form.rs",
+        "covered(cover(&value),MoonButton::new(",
+        1,
+    ),
+    (
+        "shell/editor/pane/form.rs",
+        "covered(cover,MoonButton::new(id)",
+        1,
+    ),
+    ("shell/editor/pane/tables.rs", "core_cover(&current)", 1),
+    (
+        "shell/editor/pane/tables.rs",
+        "form::covered(core_cover(&key),",
+        1,
+    ),
+    (
+        "shell/editor/pane/columns.rs",
+        "covers::covered_if(private,div()",
+        1,
+    ),
+    (
+        "shell/editor/pane/columns.rs",
+        "form::covered(cover,div()",
+        1,
+    ),
+    (
         "panels/instance.rs",
         "twin_label::title(&self.cx.group,&self.cx.name,cx)",
         3,

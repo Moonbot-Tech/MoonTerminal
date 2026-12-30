@@ -150,10 +150,17 @@ def _orders_table(extra_rows: bool) -> str:
 
 
 def render_header(mode_id: str, zones: dict[str, dict], problems: Problems) -> str:
-    """Shared header chrome; Auto pins the core pill and hides Overview balance."""
+    """AUTO shows the preset selector before its rail-pinned core indicator."""
     n = lambda zid: _n(zones, zid, problems)
     auto = mode_id == "auto"
+    preset = ""
     if auto:
+        preset = _btn(
+            "preset",
+            n("preset"),
+            "pill ghost",
+            '<span data-i18n="ui.preset.auto">Автопилот</span><span class="caret">▾</span>',
+        ) + "\n          "
         ws_inner = '<span data-i18n="ui.ws.auto">AUTO режим</span><span class="caret">▾</span>'
         core_inner = (
             '<span class="dot accent"></span>'
@@ -181,7 +188,7 @@ def render_header(mode_id: str, zones: dict[str, dict], problems: Problems) -> s
     return f"""        <div class="hdr">
           {_brand(n("brand"))}
           {_btn("ws", n("ws"), "pill ghost", ws_inner)}
-          {_btn("core", n("core"), core_class, core_inner)}
+          {preset}{_btn("core", n("core"), core_class, core_inner)}
           {balance}<span class="grow"></span>
           {_btn("ticker", n("ticker"), "", '''
             <span class="mono">1 BTC = <b>62 773$</b></span>

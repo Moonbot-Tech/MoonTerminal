@@ -32,6 +32,14 @@ pub(in crate::shell::presets) fn restore(
     true
 }
 
+/// A pending preset can outlive its Shell. Read both controls from the same layout snapshot.
+pub(crate) fn saved(layout: &WindowLayout, group: &str) -> LiteSectionPayload {
+    LiteSectionPayload {
+        cfg: lite::resolve(layout.lite_for(group)),
+        silence_hidden_hotkeys: layout.lite_silences(group),
+    }
+}
+
 /// Keep the controls and their shortcut policy in one change.
 pub(crate) struct Lite;
 
@@ -44,11 +52,7 @@ impl SectionGlue for Lite {
     /// Resolve the shared legacy fallback before leaving.
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
         let b = cx.shell.backend.read(cx.app);
-        serde_json::to_value(LiteSectionPayload {
-            cfg: b.lite_cfg(&cx.group),
-            silence_hidden_hotkeys: b.layout.lite_silences(&cx.group),
-        })
-        .ok()
+        serde_json::to_value(saved(&b.layout, &cx.group)).ok()
     }
 
     /// Install the policy and visibility before bounding the selected order size.

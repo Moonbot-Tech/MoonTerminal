@@ -38,6 +38,17 @@ const MANUAL: [&str; 8] = [
 ];
 const AUTO: [&str; 3] = ["full_auto", "user_auto", "user_full_auto"];
 
+/// The v1 Manual fixture counted the selected tab of its closed left dock as an edit.
+/// Only these leaves changed semantics. The recorded dock itself stays exact on every leg.
+const TAB_ONLY: [&str; 6] = [
+    "user_full 1094x606 first journal edited",
+    "user_full 1094x606 back journal edited",
+    "user_full 1600x900 first journal edited",
+    "user_full 1600x900 back journal edited",
+    "user_full 2560x1440 first journal edited",
+    "user_full 2560x1440 back journal edited",
+];
+
 /// Built-ins still come from the embedded catalogue when the Shell resolves the target.
 fn fixture(name: &str) -> Preset {
     let path = Path::new(ROOT).join(format!("{name}.json"));
@@ -193,8 +204,24 @@ fn dock(shell: &Shell, cx: &gpui::App) -> Value {
     observed
 }
 
+/// Walk the one recorded tab group independently and require exact equality everywhere else.
+fn assert_tab_only(mut definition: Value, captured: &Value) {
+    let left = definition.pointer_mut("/left/0").expect("left side");
+    assert_eq!(left.get("kind"), Some(&json!("tabs")));
+    assert_eq!(left.get("panels"), Some(&json!(["News", "Alerts"])));
+    let chosen = left.get_mut("active").expect("selected tab");
+    assert_eq!(*chosen, "Alerts");
+    *chosen = json!("News");
+    assert_eq!(&definition, captured);
+}
+
 /// Match the picker's disposable capture and projection before comparing with the definition.
-fn journal(shell: &mut Shell, window: &mut gpui::Window, cx: &mut gpui::Context<Shell>) -> Value {
+fn journal(
+    shell: &mut Shell,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<Shell>,
+    tab_only: Option<&Preset>,
+) -> Value {
     let snapshot = shell.preset_snapshot(window, cx).expect("live snapshot");
     let mut state = shell.backend.read(cx).presets.clone();
     let mode = shell.applied_workspace_mode.into();
@@ -214,6 +241,17 @@ fn journal(shell: &mut Shell, window: &mut gpui::Window, cx: &mut gpui::Context<
     if let Some(value) = memory.get_mut(&id).and_then(|s| s.get_mut(key)) {
         project(value);
     }
+    if let Some(target) = tab_only {
+        assert_eq!(mode, PresetMode::Manual);
+        assert_eq!(id, target.id);
+        let mut base = target.sections.get(key).expect("defined dock").clone();
+        project(&mut base);
+        let captured = memory
+            .get(&id)
+            .and_then(|s| s.get(key))
+            .expect("captured dock");
+        assert_tab_only(base, captured);
+    }
     let edited = state.edited_with(
         GROUP,
         &id,
@@ -232,10 +270,10 @@ fn journal(shell: &mut Shell, window: &mut gpui::Window, cx: &mut gpui::Context<
 }
 
 /// Compare the public target for visible charts and the retained selection for hidden strips.
-fn observe(t: &mut Terminal) -> Value {
+fn observe(t: &mut Terminal, tab_only: Option<&Preset>) -> Value {
     let peer = t.peer.as_ref().map(|(shell, _)| shell.clone());
     t.with_shell(|shell, window, cx| {
-        let selection = journal(shell, window, cx);
+        let selection = journal(shell, window, cx, tab_only);
         let b = shell.backend.read(cx);
         let strip = b.preset_charts[GROUP].upgrade().expect("live strip");
         let tabs = strip.read(cx);
@@ -330,12 +368,17 @@ fn trip(name: &str, size: [u32; 2]) -> Value {
     if target.mode == PresetMode::Auto {
         auto(&mut t, size, &target.id);
     }
+    let measure = |t: &mut Terminal, step: &str| {
+        let [w, h] = size;
+        let path = format!("{name} {w}x{h} {step} journal edited");
+        observe(t, TAB_ONLY.contains(&path.as_str()).then_some(&target))
+    };
     t.choose(&target.id);
-    let first = observe(&mut t);
+    let first = measure(&mut t, "first");
     t.choose(&away);
-    let away = observe(&mut t);
+    let away = measure(&mut t, "away");
     t.choose(&target.id);
-    let back = observe(&mut t);
+    let back = measure(&mut t, "back");
     finish(t);
     json!({"first": first, "away": away, "back": back})
 }
@@ -397,6 +440,11 @@ impl Golden {
 
 /// Report the first changed leaf instead of printing the whole profile on failure.
 fn compare(path: &str, actual: &Value, expected: &Value) {
+    if TAB_ONLY.contains(&path) {
+        assert_eq!(expected, &json!(true), "{path} recorded");
+        assert_eq!(actual, &json!(false), "{path} current");
+        return;
+    }
     match (actual, expected) {
         (Value::Object(a), Value::Object(e)) => {
             for (key, value) in a {

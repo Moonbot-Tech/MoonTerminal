@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "У таблицях %{names} тепер показано всі ядра"
+
 presets.skipped: "Пропущено: %{names} — немає в цій версії"
 
 presets.name.style_moonbot: "Класика"
@@ -13,6 +15,16 @@ presets.description.full_auto: "Зведення за всіма ядрами, �
 presets.name.mine: "Мій"
 
 presets.title: "Пресет вікна"
+presets.edit: "Редагувати"
+presets.new: "Новий пресет"
+presets.from_window: "З поточного вікна"
+presets.blank: "Порожній"
+presets.taken: "Назва зайнята"
+presets.suggested: "Підставлено вільну назву."
+presets.unfinished: "Редагування «%{name}» не завершено"
+presets.resume: "Продовжити редагування"
+presets.cancelled: "Зміни скасовано"
+presets.restore: "Повернути"
 presets.builtins: "Готові"
 presets.personal: "Мої"
 presets.migrated: "Ваше вікно з попередньої версії. Видалити не можна."

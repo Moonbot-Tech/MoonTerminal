@@ -3,7 +3,9 @@
 use super::*;
 use crate::backend::ChartHistoryScope;
 use crate::persistence::chart_persist::{self, ChartTabSpec, WinGeom};
+mod loans;
 mod paint;
+mod routing;
 mod sets;
 mod settings;
 mod switching;
@@ -18,6 +20,30 @@ fn run(name: &str, check: impl FnOnce(&mut Stand) + Send + 'static) {
         let mut stand = pair(app, b);
         check(&mut stand);
         finish(stand);
+    });
+}
+
+/// Exercise loans in two independent groups of synthetic cores with both routing policies.
+fn loan_modes(name: &str, check: fn(&mut Stand)) {
+    with_cores(&format!("{}::{name}", module_path!()), move |app, b| {
+        for (split, backend) in [
+            (false, b),
+            (true, app.update(|cx| fixtures::backend_with_cores(4, cx))),
+        ] {
+            let mut s = pair(app, backend);
+            editor_split(&mut s, split);
+            check(&mut s);
+            finish(s);
+        }
+    });
+}
+
+/// Set the engine explicitly since the pair fixture also exercises ordinary windows.
+fn editor_split(s: &mut Stand, split: bool) {
+    event(s, |b, _| {
+        b.config.charts_split_by_core = split;
+        b.presets.group_mut(GROUP).live_manual.engine =
+            Some(moon_core::config::presets::DockEngine::Editor);
     });
 }
 
@@ -92,6 +118,7 @@ fn build(
         ChartTabs::for_block(
             b.clone(),
             BlockCx {
+                preview: None,
                 group: GROUP.into(),
                 name: name.into(),
             },
@@ -378,10 +405,10 @@ fn escape_on_one_strip_uses_selection() {
     });
 }
 
-/// Matching Add addresses merge. Independent sets, their settings and their spec survive.
+/// Equal numbers from different owners keep separate coins, settings and sets.
 #[test]
-fn handover_merges_equal_add_and_preserves_sets() {
-    run("handover_merges_equal_add_and_preserves_sets", |s| {
+fn handover_separates_equal_add_and_preserves_sets() {
+    loan_modes("handover_separates_equal_add_and_preserves_sets", |s| {
         s.add_tab(7, &[MAIN]);
         let copy = view(s, COPY);
         s.visual.update(|_, c| {
@@ -402,13 +429,12 @@ fn handover_merges_equal_add_and_preserves_sets() {
         });
         order(s, &[BARE]);
         s.tabs(|t, c| {
-            let mut merged = t
+            let own = t
                 .add_stack(7, &ChartBucket::Shared)
                 .unwrap()
                 .read(c)
                 .coins(c);
-            merged.sort();
-            assert_eq!(merged, [key(MAIN), key(THIRD)]);
+            assert_eq!(own, [key(MAIN)]);
             assert_eq!(
                 t.add_stack(8, &ChartBucket::Shared)
                     .unwrap()
@@ -429,8 +455,18 @@ fn handover_merges_equal_add_and_preserves_sets() {
             );
         });
         order(s, &[BARE, COPY]);
-        s.visual
-            .read(|c| assert_eq!(copy.read(c).custom[0].2.read(c).coins(c), [key(SECOND)]));
-        s.tabs(|t, _| assert!(t.custom.is_empty()));
+        s.visual.read(|c| {
+            let tabs = copy.read(c);
+            assert_eq!(tabs.custom[0].2.read(c).coins(c), [key(SECOND)]);
+            for n in [7, 8] {
+                let returned = tabs.add_stack(n, &ChartBucket::Shared).unwrap();
+                assert_eq!(returned.read(c).coins(c), [key(THIRD)]);
+                assert_eq!(returned.read(c).scale(), Some(0.2));
+            }
+        });
+        s.tabs(|t, c| {
+            assert!(t.custom.is_empty());
+            assert_eq!(t.add[0].2.read(c).coins(c), [key(MAIN)]);
+        });
     });
 }

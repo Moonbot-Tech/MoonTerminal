@@ -11,6 +11,7 @@ impl Focusable for OrdersPanel {
 impl Panel for OrdersPanel {
     /// Coalesces hidden-tab work into one rebuild when the panel becomes visible.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "orders")
             .with_window(|| _window.window_handle().window_id().as_u64());
         if active && !self.gate.is_active() {
@@ -35,10 +36,9 @@ impl Panel for OrdersPanel {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    // A single panel split out on its own keeps its header so it still has a drag handle and close
-    // button.
-    fn show_dock_header(&self, _cx: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         crate::persistence::panel_meta::panel_title(self.panel_name())
@@ -92,12 +92,14 @@ impl Panel for OrdersPanel {
             })),
         }
     }
+    /// Keep a weak view for the scene without changing the dock's ownership.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock_area, cx);
         self.dock = Some(dock_area);
     }
     fn toolbar_buttons(

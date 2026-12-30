@@ -57,6 +57,18 @@ enum Keys {
     Detached(Entity<DetachedChartHost>),
 }
 
+/// Use the same detached chart root for editor tests and cursor targeting tests.
+pub(crate) fn detached_root(
+    app: &mut gpui::TestAppContext,
+    backend: Entity<Backend>,
+    charts: &'static [(CoreId, &'static str)],
+) -> gpui::WindowHandle<moon_ui::Root> {
+    let (mut stand, _) = Stand::detached(app, backend, charts);
+    stand
+        .visual
+        .update(|window, _| window.window_handle().downcast().unwrap())
+}
+
 /// One open window over live synthetic cores.
 struct Stand {
     visual: VisualTestContext,

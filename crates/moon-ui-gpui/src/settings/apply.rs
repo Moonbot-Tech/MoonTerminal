@@ -529,7 +529,7 @@ impl SettingsView {
         );
     }
 
-    /// Keep registry retirement and publication independent of native window decoration.
+    /// Retire the draft owners with their windows, leaving the journal for the next Shell.
     fn rebuild_with(
         backend: &Entity<crate::Backend>,
         delta: &CoreDelta,
@@ -549,6 +549,8 @@ impl SettingsView {
             gone_groups.sort();
             let mut close: Vec<WindowHandle<Root>> = b.group_windows.values().copied().collect();
             b.group_windows.clear();
+            // The close callback can no longer look up a group by its old window id.
+            b.presets.drafts.open.clear();
             // Replacement windows restore the pruned specs without inheriting the
             // old strips' weak stack registrations or pending transfers.
             b.preset_charts.clear();
@@ -575,7 +577,13 @@ impl SettingsView {
                     changed |= s.detached.take().is_some();
                 }
             }
-            changed |= prune_orphaned_chart_specs(&mut b.chart_specs, &delta.moved, &delta.removed);
+            let prune = |charts: &mut Vec<_>| {
+                prune_orphaned_chart_specs(charts, &delta.moved, &delta.removed)
+            };
+            changed |= prune(&mut b.chart_specs);
+            if !delta.moved.is_empty() || !delta.removed.is_empty() {
+                changed |= b.persistence.borrow_mut().prune_pending_copies(prune);
+            }
             b.chart_specs_dirty |= changed;
             (close, groups, gone_groups)
         });
@@ -595,7 +603,7 @@ impl SettingsView {
 
     /// Reconcile group windows incrementally instead of calling [`Self::rebuild_group_windows`].
     ///
-    /// Close removed groups and their detached hosts, and open new groups.
+    /// Release only departing draft owners, close their hosts and open new groups.
     ///
     /// Retained group windows stay intact. Their `ChartTabs` signatures pick up added or removed
     /// cores, preserving open tabs and layout across server membership changes. Config invalidation,
@@ -618,6 +626,10 @@ impl SettingsView {
                 .cloned()
                 .collect();
             b.group_windows.retain(|g, _| want_set.contains(g.as_str()));
+            b.presets
+                .drafts
+                .open
+                .retain(|group, _| !gone.contains(group));
             b.opening_group_windows
                 .retain(|group| want_set.contains(group.as_str()));
             // A detached host keeps its group for life, so removed groups close their hosts.

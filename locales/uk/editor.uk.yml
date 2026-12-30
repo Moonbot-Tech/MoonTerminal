@@ -1,0 +1,35 @@
+# In-window preset editor and block settings.
+_version: 1
+
+editor.close_tab: "Закрити вкладку"
+editor.last_column: "Останній стовпець залишається"
+
+editor.available: "Вільна назва «%{name}»."
+
+editor.set_taken: "%{name} · Зайнятий"
+
+editor.blocks: "Блоки"
+editor.search: "Знайти блок або кнопку"
+editor.not_found: "Нічого не знайдено"
+editor.charts: "Графіки"
+editor.trading: "Торгівля"
+editor.tables: "Таблиці"
+editor.market: "Ринок"
+editor.empty: "Перетягніть блок сюди"
+editor.back: "Усі блоки"
+editor.duplicate: "Дублювати"
+editor.remove: "Прибрати"
+editor.header: "Заголовок"
+editor.filters: "Рядок фільтрів"
+editor.tab: "Вкладка"
+editor.main: "Main"
+editor.add: "Add"
+editor.undo: "Крок назад"
+editor.redo: "Крок уперед"
+editor.saving: "Збереження…"
+editor.retry: "Повторити"
+editor.not_applied: "Пресет не застосовано"
+editor.taken: "Ім’я зайняте · Підставлено вільне."
+editor.no_room: "Бракує місця · Потрібно %{need}, є %{have}"
+editor.minimum: "менше не можна"
+editor.limit: "Досягнуто межі"

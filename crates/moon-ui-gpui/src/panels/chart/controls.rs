@@ -175,6 +175,10 @@ impl ChartPanel {
                 self.default_kind,
             )
         };
+        if self.preview {
+            cx.notify();
+            return;
+        }
         self.requery_trade_history_on_trade_kinds(cx);
         self.requery_trade_history_on_core_scope(cx);
         // The style may have flipped to lines: resolve and hand over what is already resolved.

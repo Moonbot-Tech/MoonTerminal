@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "Ahora se muestran todos los núcleos en %{names}"
+
 presets.skipped: "Se omite lo siguiente por falta de compatibilidad con esta versión: %{names}"
 
 presets.name.style_moonbot: "Clásico"
@@ -13,6 +15,16 @@ presets.description.full_auto: "Resumen de todos los núcleos, operaciones y ór
 presets.name.mine: "Mi espacio"
 
 presets.title: "Preajuste de ventana"
+presets.edit: "Editar el preajuste"
+presets.new: "Nuevo preajuste"
+presets.from_window: "Desde esta ventana"
+presets.blank: "Vacío"
+presets.taken: "Nombre en uso"
+presets.suggested: "Se ha sugerido un nombre libre."
+presets.unfinished: "Edición de «%{name}» sin terminar"
+presets.resume: "Continuar editando"
+presets.cancelled: "Cambios cancelados"
+presets.restore: "Recuperar"
 presets.builtins: "Integrados"
 presets.personal: "Mis preajustes"
 presets.migrated: "Tu ventana de la versión anterior. No se puede eliminar."

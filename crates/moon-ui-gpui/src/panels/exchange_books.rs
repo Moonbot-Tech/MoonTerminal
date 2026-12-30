@@ -1,5 +1,6 @@
 //! Other venues' order books on the price grid of the group's Main chart.
 
+use crate::panels::instance::PanelSubscription as _;
 use std::collections::{HashMap, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
@@ -104,6 +105,12 @@ fn observe_eligibility(previous: &mut u64, current: u64, dirty: &mut bool) {
 /// One group-local reader. Closing or detaching it ends this instance's feedback and leases.
 pub struct ExchangeBooksPanel {
     backend: WeakEntity<Backend>,
+    /// Scene readers own no venue subscriptions, pointer registration or chart insets.
+    preview: Option<crate::panels::instance::BlockCx>,
+    /// A preview owns its poller so removal cancels even a pending tick.
+    preview_poll: Option<gpui::Task<()>>,
+    /// Only visible chart blocks from this editor participate in scene alignment.
+    scene_charts: Option<std::rc::Rc<source::Charts>>,
     group: String,
     name: String,
     removed: bool,
@@ -164,7 +171,7 @@ impl ExchangeBooksPanel {
         )
     }
 
-    /// Keep the legacy style handle exclusive to the first book in a group.
+    /// Keep the legacy style handle and all command subscriptions exclusive to live readers.
     pub(crate) fn for_block(
         backend: Entity<Backend>,
         block: crate::panels::instance::BlockCx,
@@ -172,7 +179,14 @@ impl ExchangeBooksPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let crate::panels::instance::BlockCx { group, name } = block;
+        if block.is_preview() {
+            let kind = cx.new(|_| None);
+            let mut panel = Self::empty(backend.downgrade(), block.group.clone(), kind, cx);
+            panel.name.clone_from(&block.name);
+            panel.preview = Some(block);
+            return panel.watch_feed(backend, cx);
+        }
+        let crate::panels::instance::BlockCx { group, name, .. } = block;
         let kind = if name == Self::NAME {
             let b = backend.read(cx);
             let saved = Self::initial_kind(info, &b.detached, &group);
@@ -190,6 +204,20 @@ impl ExchangeBooksPanel {
         };
         cx.observe(&kind, |this, _, cx| this.style_changed(cx))
             .detach();
+        crate::shell::editor::gate::on_window_begin(
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, cx| {
+                this.menu.update(cx, |menu, cx| menu.dismiss(cx));
+                if let Some(picker) = this.picker.take() {
+                    picker.dismiss();
+                }
+                this.click.reset();
+                this.last_press = None;
+                this.modifier_watch.interrupt();
+            },
+        );
         let mut panel = Self::reader(backend.downgrade(), group, kind, cx);
         panel.name = name;
         cx.observe(&panel.block_kind, |this, style, cx| {
@@ -233,6 +261,11 @@ impl ExchangeBooksPanel {
             cx.notify();
         })
         .detach();
+        panel.watch_feed(backend, cx)
+    }
+
+    /// The catalog and depth feeds are identical for docked, detached and draft readers.
+    fn watch_feed(mut self, backend: Entity<Backend>, cx: &mut Context<Self>) -> Self {
         let fingerprint = |b: &Backend, group: &str| {
             let source = b.session.market_source();
             eligibility_fingerprint(
@@ -248,9 +281,12 @@ impl ExchangeBooksPanel {
                 },
             )
         };
-        let mut previous = fingerprint(backend.read(cx), &panel.group);
-        let mut settings = panel.settings(backend.read(cx)).cloned();
+        let mut previous = fingerprint(backend.read(cx), &self.group);
+        let mut settings = self.settings(backend.read(cx)).cloned();
         cx.observe(&backend, move |this, backend, cx| {
+            if this.preview.is_some() && this.gate.defer_if_inactive() {
+                return;
+            }
             if settings.as_ref() != this.settings(backend.read(cx)) {
                 settings = this.settings(backend.read(cx)).cloned();
                 this.catalog_dirty = true;
@@ -258,14 +294,14 @@ impl ExchangeBooksPanel {
             let current = fingerprint(backend.read(cx), &this.group);
             observe_eligibility(&mut previous, current, &mut this.catalog_dirty);
         })
-        .detach();
+        .until_release(cx);
         let workspace = backend.read(cx).workspace_revision();
         cx.observe(&workspace, |this, _, cx| {
             this.catalog.invalidate();
             this.catalog_dirty = true;
             this.poll(cx);
         })
-        .detach();
+        .until_release(cx);
         let catalog = backend.read(cx).market_catalog_revision();
         cx.observe(&catalog, |this, _, _| {
             // Routing may change even if the provider's catalog count stays still.
@@ -273,24 +309,50 @@ impl ExchangeBooksPanel {
             this.catalog_dirty = true;
             this.market_dirty = true;
         })
-        .detach();
+        .until_release(cx);
         let data = backend.read(cx).market_data_revision();
         cx.observe(&data, |this, _, _| this.market_dirty = true)
-            .detach();
+            .until_release(cx);
         // The feed may go quiet after an enqueue or before a subscription installs its view.
         // Sample at the RenderGate floor so both cases make progress without a render callback.
+        if !self
+            .preview
+            .as_ref()
+            .is_some_and(crate::panels::instance::BlockCx::preview_covered)
+        {
+            self.start_polling(cx);
+        }
+        if self.preview.is_none() {
+            self.poll(cx);
+        }
+        self
+    }
+
+    /// Live books reconcile hidden leases. A covered scene book has no leases to maintain.
+    fn start_polling(&mut self, cx: &mut Context<Self>) {
         let executor = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
+        let poller = cx.spawn(async move |this, cx| {
             loop {
                 executor.timer(Duration::from_millis(250)).await;
                 if this.update(cx, |this, cx| this.poll(cx)).is_err() {
                     break;
                 }
             }
-        })
-        .detach();
-        panel.poll(cx);
-        panel
+        });
+        self.preview_poll =
+            crate::panels::instance::keep_preview_task(self.preview.is_some(), poller);
+    }
+
+    /// Recompute the catalog and displayed prices from a replacement snapshot in place.
+    pub(crate) fn set_block(
+        &mut self,
+        block: crate::panels::instance::BlockCx,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview = Some(block);
+        self.catalog_dirty = true;
+        self.market_dirty = true;
+        cx.notify();
     }
 
     /// The reader owns its chart reservation even if the dock drops it without on_removed.
@@ -312,9 +374,22 @@ impl ExchangeBooksPanel {
             b.book_panels.retain(|panel| panel.upgrade().is_some());
             b.book_panels.push(this);
         });
+        Self::empty(backend, group, kind, cx)
+    }
+
+    /// Allocate display state without enrolling the reader as a trading surface.
+    fn empty(
+        backend: WeakEntity<Backend>,
+        group: String,
+        kind: Entity<Option<BookKind>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let areas = pointer::Areas::default();
         Self {
             backend,
+            preview: None,
+            preview_poll: None,
+            scene_charts: None,
             group,
             name: Self::NAME.into(),
             removed: false,

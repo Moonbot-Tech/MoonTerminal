@@ -38,7 +38,7 @@ impl Backend {
         let backend = cx.entity();
         let group = group.to_owned();
         cx.defer(move |app| {
-            crate::chart_tabs::hosts::handover(&backend, &group, removed, app);
+            crate::chart_tabs::handover::handover(&backend, &group, removed, app);
         });
         cx.notify();
     }
@@ -463,15 +463,13 @@ impl Backend {
         if live.next().is_some() {
             return None;
         }
-        let marked = match self.workspace_mode(group) {
-            WorkspaceMode::Classic => self
-                .presets
-                .groups
-                .get(group)
-                .is_some_and(|g| g.live_manual.engine.is_some()),
-            WorkspaceMode::AutoTrading => self.presets.live_auto.engine.is_some(),
-        };
-        (marked || name != crate::persistence::chart_persist::FIRST_HOST).then_some(state)
+        (self.editor_chart_layout(group) || name != crate::persistence::chart_persist::FIRST_HOST)
+            .then_some(state)
+    }
+
+    /// Detached windows and saved loans follow the current dock's explicit editor mark.
+    pub(crate) fn editor_chart_layout(&self, group: &str) -> bool {
+        crate::shell::presets::marked(&self.presets, group, self.workspace_mode(group).into())
     }
 
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
@@ -490,7 +488,14 @@ impl Backend {
         {
             hosts.window_target()
         } else if let Some(strip) = self.single_editor_strip(group) {
-            if !strip.visible {
+            // Main and a comparison anchor keep their selection outside the viewport.
+            // An ordinary numbered tab can retain an unrelated previous Main target.
+            if !strip.visible
+                || (strip.tab.is_none()
+                    && strip.target.as_ref().is_some_and(|target| {
+                        !strip.panes.iter().any(|pane| &pane.market == target)
+                    }))
+            {
                 return (WindowTarget::NoChart, ExitScope::Covered);
             }
             match &strip.tab {

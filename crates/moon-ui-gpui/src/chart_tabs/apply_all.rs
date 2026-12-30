@@ -369,7 +369,7 @@ impl super::ChartTabs {
             let Some(requested) = values_for(false, stack.read(cx).default_kind()) else {
                 continue;
             };
-            let origin = self.setting_origin(num, &bucket, &stack, cx);
+            let origin = stack.read(cx).origin_host.clone();
             let values = applicable(
                 requested.as_ref(),
                 false,
@@ -396,21 +396,6 @@ impl super::ChartTabs {
                     }
                 },
             );
-        }
-    }
-
-    /// A window held for another strip must be addressed by the actual stack.
-    fn setting_origin(
-        &self,
-        num: u32,
-        bucket: &ChartBucket,
-        stack: &Entity<super::AddChartStack>,
-        cx: &App,
-    ) -> String {
-        if stack.read(cx).detached {
-            stack.read(cx).origin_host.clone()
-        } else {
-            self.stack_origin(num, bucket, cx).to_owned()
         }
     }
 
@@ -444,7 +429,7 @@ impl super::ChartTabs {
         if targets.has(self.main.read(cx).default_kind()) {
             self.main.update(cx, |s, c| s.apply_x_ppm(ppm, c));
         }
-        for (num, bucket, stack) in self.add.iter().chain(&self.custom).chain(&self.detached) {
+        for (num, bucket, stack) in self.group_stacks(cx) {
             if targets.has(stack.read(cx).default_kind()) {
                 stack.update(cx, |s, c| s.set_x_ppm(Some(ppm), true, c));
                 if stack.read(cx).detached {
@@ -453,8 +438,8 @@ impl super::ChartTabs {
                         &self.backend,
                         &self.group,
                         &origin,
-                        *num,
-                        bucket,
+                        num,
+                        &bucket,
                         cx,
                         |s| s.x_ppm = Some(ppm),
                     );
@@ -552,7 +537,7 @@ impl super::ChartTabs {
                 // CREATING a spec for a tab that never had one.
                 continue;
             }
-            let origin = self.setting_origin(num, &bucket, &stack, cx);
+            let origin = stack.read(cx).origin_host.clone();
             match clear.targets.has(kind) {
                 true => {
                     stack.update(cx, |s, c| {
@@ -607,13 +592,22 @@ impl super::ChartTabs {
             .any(|s| s.matches(&self.group, origin, num, bucket) && s.custom_coins.is_some())
     }
 
-    /// This group's stacks, wherever they live: Add tabs, custom tabs, detached windows.
-    fn group_stacks(&self, _cx: &App) -> Vec<(u32, ChartBucket, Entity<super::AddChartStack>)> {
+    /// Peer strips are visited separately, so only Main includes the group's parked loans.
+    fn group_stacks(&self, cx: &App) -> Vec<(u32, ChartBucket, Entity<super::AddChartStack>)> {
+        let parked = self
+            .backend
+            .read(cx)
+            .preset_charts
+            .get(&self.group)
+            .filter(|_| self.owns_main(cx))
+            .into_iter()
+            .flat_map(|hosts| &hosts.loans);
         self.add
             .iter()
-            .chain(self.custom.iter())
-            .chain(self.detached.iter())
-            .map(|(n, b, p)| (*n, b.clone(), p.clone()))
+            .chain(&self.custom)
+            .chain(&self.detached)
+            .chain(parked)
+            .cloned()
             .collect()
     }
 }

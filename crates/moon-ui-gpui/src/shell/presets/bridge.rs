@@ -14,7 +14,7 @@ use super::{
 };
 
 /// Read the live engine independently of the preset definition. A section can be absent or refused.
-pub(in crate::shell) fn marked(state: &PresetState, group: &str, mode: PresetMode) -> bool {
+pub(crate) fn marked(state: &PresetState, group: &str, mode: PresetMode) -> bool {
     match mode {
         PresetMode::Manual => state
             .groups

@@ -72,6 +72,7 @@ fn copy_titles_disappear_from_the_armed_dock() {
                                 BlockCx {
                                     group: GROUP.into(),
                                     name: name.into(),
+                                    preview: None,
                                 },
                                 Rc::new(MoonDockPanel::new("Orders", "Orders", |_, _| {
                                     div().into_any_element()

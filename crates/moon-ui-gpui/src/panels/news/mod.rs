@@ -26,6 +26,7 @@ mod tests;
 pub(crate) use card::{coin_news, coin_news_sig, news_row};
 // The card reuses this panel's badge so a source reads the same on both.
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use moon_core::config::presets::ids::BlockKind;
 use render::badge as news_badge;
 
@@ -60,8 +61,7 @@ const MAX_NEWS_DISPLAY: usize = 200;
 /// nothing. Cost of the guard: a genuine burst of more than this many items lands without a tint.
 const FLASH_BATCH_MAX: usize = 3;
 
-/// Stable panel identity: the dock persistence key, and the key this panel's tab-badge state
-/// (counter switches, read watermark) is stored under.
+/// The dock identity and counter preferences are shared. Each scoped feed owns its read mark.
 const PANEL_NAME: &str = "News";
 
 /// Theme-adaptive choices retained alongside the fixed RGB picker. Their symbolic keys persist
@@ -193,6 +193,13 @@ impl NewsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::shell::editor::gate::on_begin(
+            &block,
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, _| this.tags_open = false,
+        );
         let group = block.group.clone();
         let display_zone =
             moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone());
@@ -202,6 +209,9 @@ impl NewsView {
         // A moved watermark or a flipped switch is handled separately from a changed feed: it needs
         // the counters recomputed, not the cross-core merge redone.
         cx.observe(&backend, |this, backend, cx| {
+            if this.block.preview_covered() {
+                return;
+            }
             let b = backend.read(cx);
             let sig = this.news_sig(b);
             if this.cache_sig != Some(sig) {
@@ -218,17 +228,22 @@ impl NewsView {
                 // Fade the arrival tint from a 10 Hz timer rather than a GPUI animation: an
                 // animation repaints the whole window at vblank for its full 2 s. See
                 // `crate::pulse`.
-                crate::pulse::arm(this, cx, |s| s.flash.armed(), |s| s.flash.live());
+                if !this.block.is_preview() {
+                    crate::pulse::arm(this, cx, |s| s.flash.armed(), |s| s.flash.live());
+                }
                 cx.notify();
             } else if this.badge != this.badge_state(b) {
                 this.recount(b);
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
 
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
+            if this.block.preview_covered() {
+                return;
+            }
             let backend = this.backend.clone();
             let b = backend.read(cx);
             // WorkspaceRevision is authoritative even when two scopes collide in the folded news
@@ -237,7 +252,7 @@ impl NewsView {
             this.rebuild_workspace_scope(b);
             cx.notify();
         })
-        .detach();
+        .until_release(cx);
 
         let display_time_revision = backend.read(cx).display_time_revision.clone();
         cx.observe(&display_time_revision, |this, _revision, cx| {
@@ -249,7 +264,7 @@ impl NewsView {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
 
         // Search input: a change only re-filters at render time, so just repaint.
         let query = cx.new(|cx| MoonInputState::new(window, cx));
@@ -293,9 +308,12 @@ impl NewsView {
         this
     }
 
-    /// Rebuild just the displayed feed. A copy shares the group's read watermark.
+    /// Rebuild only the displayed feed. A covered scene refreshes on its next reveal.
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
         self.block = block;
+        if self.block.preview_covered() {
+            return;
+        }
         let backend = self.backend.clone();
         self.rebuild_workspace_scope(backend.read(cx));
         cx.notify();
@@ -335,7 +353,7 @@ impl NewsView {
     /// recounts its existing list, without repeating the cross-core merge.
     fn badge_state(&self, b: &Backend) -> (i64, bool, bool) {
         (
-            b.tab_badges.watermark(PANEL_NAME, &self.group),
+            b.tab_badges.watermark(&self.block.name, &self.group),
             b.tab_badges.counters_visible(PANEL_NAME),
             b.tab_badges.counters_merged(PANEL_NAME),
         )
@@ -396,13 +414,14 @@ impl NewsView {
         out
     }
 
+    /// A preview displays the same items without starting the live arrival pulse.
     fn rebuild(&mut self, b: &Backend) {
         // The FIRST build is the feed the panel opened with — it is history, not arrivals, so it
         // seeds the known set silently.
         let first_build = self.cache_sig.is_none();
         self.cache_sig = Some(self.news_sig(b));
         let next = self.collect(b);
-        if !first_build {
+        if !first_build && !self.block.is_preview() {
             let known: HashSet<&str> = self.cached.iter().map(|i| i.id.as_str()).collect();
             let fresh: Vec<String> = next
                 .iter()
@@ -450,7 +469,7 @@ impl NewsView {
         self.newest_ms = scan.newest_ms;
     }
 
-    /// Mark everything currently in the feed as read, if that moves the watermark forward.
+    /// Only an actual News reader may advance the shared watermark, including at cold start.
     ///
     /// The mark is [`Self::newest_ms`], which changes only on a rebuild, so a run of frames with no
     /// new news marks nothing. The write is DEFERRED: `tab_badges_dirty` is drained by the same
@@ -464,11 +483,11 @@ impl NewsView {
     /// there through the notify; this one does not depend on it.
     fn mark_read(&mut self, cx: &mut Context<Self>) {
         let mark = self.newest_ms;
-        if mark <= 0 || self.badge.0 >= mark {
+        if self.block.is_preview() || mark <= 0 || self.badge.0 >= mark {
             return;
         }
         self.backend.update(cx, |b, bcx| {
-            if b.tab_badges.mark_read(PANEL_NAME, &self.group, mark) {
+            if b.tab_badges.mark_read(&self.block.name, &self.group, mark) {
                 b.tab_badges_dirty = true;
                 bcx.notify();
             }
@@ -1056,6 +1075,14 @@ impl Focusable for NewsView {
 }
 
 impl Panel for NewsView {
+    /// On reveal, sample arrivals once without replaying their flashes or marking them read.
+    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
+        if active && self.block.is_preview() {
+            self.set_block(self.block.clone(), cx);
+        }
+    }
+
     fn panel_name(&self) -> &'static str {
         PANEL_NAME
     }
@@ -1085,8 +1112,9 @@ impl Panel for NewsView {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    fn show_dock_header(&self, _cx: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         crate::persistence::panel_meta::panel_title(self.panel_name())
@@ -1094,12 +1122,14 @@ impl Panel for NewsView {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group(PANEL_NAME, &self.group)
     }
+    /// Keep a weak view for the scene without changing the dock's ownership.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock_area, cx);
         self.dock = Some(dock_area);
     }
     fn toolbar_buttons(
@@ -1140,7 +1170,9 @@ impl Render for NewsView {
         // what stops the pile from being consumed unseen — an unfocused window still repaints on
         // the shell's clock tick, and "the tab was in front while you worked in another app" is
         // not "you read it".
-        if window.is_window_active() {
+        if window.is_window_active()
+            && !crate::shell::editor::gate::is_edited(self.backend.read(cx), window.window_handle())
+        {
             self.mark_read(cx);
         }
         let p = MoonPalette::active(cx);

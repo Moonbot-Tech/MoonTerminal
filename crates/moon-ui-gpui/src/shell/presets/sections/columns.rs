@@ -12,20 +12,27 @@ use crate::persistence::table_persist::{self as tables, PresetColumns};
 /// Capture and refresh panel-owned column preferences without touching widths.
 pub(crate) struct Columns;
 
-/// Find Orders regardless of the split or side that contains it.
-fn orders_info(state: &DockAreaState) -> Option<&PanelInfo> {
-    fn find(node: &PanelState) -> Option<&PanelInfo> {
-        if node.panel_name == "Orders" {
+/// Find the exact instance regardless of the split or side that contains it.
+fn panel_info<'a>(state: &'a DockAreaState, name: &str) -> Option<&'a PanelInfo> {
+    /// Structural nodes carry no table settings of their own.
+    fn find<'a>(node: &'a PanelState, name: &str) -> Option<&'a PanelInfo> {
+        if node.panel_name == name {
             return Some(&node.info);
         }
-        node.children.iter().find_map(find)
+        node.children.iter().find_map(|child| find(child, name))
     }
-    find(&state.center).or_else(|| {
+    find(&state.center, name).or_else(|| {
         [&state.left_dock, &state.right_dock, &state.bottom_dock]
             .into_iter()
             .flatten()
-            .find_map(|side| find(&side.panel))
+            .find_map(|side| find(&side.panel, name))
     })
+}
+
+/// A hidden instance keeps its own payload until it returns to the dock.
+pub(crate) fn saved_info<'a>(dock: Option<&'a StoredDock>, name: &str) -> Option<&'a PanelInfo> {
+    let dock = dock?;
+    panel_info(&dock.dock, name).or_else(|| dock.hidden.get(name).map(|p| &p.info))
 }
 
 fn orders_info_mut(state: &mut DockAreaState) -> Option<&mut PanelInfo> {
@@ -100,8 +107,7 @@ pub(crate) fn saved(
     group: &str,
     dock: Option<&StoredDock>,
 ) -> ColumnsSection {
-    let info =
-        dock.and_then(|d| orders_info(&d.dock).or_else(|| d.hidden.get("Orders").map(|p| &p.info)));
+    let info = saved_info(dock, "Orders");
     let mut orders = OrdersPanel::preset_columns(info);
     let visible = |base| {
         layout
@@ -166,6 +172,59 @@ pub(crate) fn update(layout: &mut WindowLayout, group: &str, columns: &ColumnsSe
     changed
 }
 
+/// Keep each shared list while a docked or detached instance still follows it.
+fn mask_owned(cx: &PresetCx<'_, '_>, columns: &mut ColumnsSection) {
+    use moon_core::config::presets::{
+        PresetMode,
+        ids::{BlockKind, kind_of},
+    };
+    let b = cx.shell.backend.read(cx.app);
+    let copies = std::cell::OnceCell::new();
+    for (kind, part) in [
+        (BlockKind::Orders, &mut columns.orders),
+        (BlockKind::Report, &mut columns.report),
+    ] {
+        let ownership =
+            |name: &str| tables::column_ownership(b.block_for_mode(&cx.group, name, cx.mode));
+        let (mut order, mut visible) = ownership(kind.panel_name());
+        if (order || visible) && super::super::bridge::marked(&b.presets, &cx.group, cx.mode) {
+            let names = copies.get_or_init(|| match cx.mode {
+                PresetMode::Auto => b
+                    .auto_dock_topology()
+                    .map(|t| t.panel_names())
+                    .unwrap_or_default(),
+                PresetMode::Manual => {
+                    let mut names = cx
+                        .shell
+                        .dock
+                        .read(cx.app)
+                        .topology_by_name(cx.app)
+                        .panel_names();
+                    let detached = super::super::detached_names(
+                        &cx.group,
+                        &names,
+                        &b.detached,
+                        b.detached_panel_windows.keys(),
+                    );
+                    names.extend(detached);
+                    names
+                }
+            });
+            for name in names.iter().filter(|n| kind_of(n) == Some(kind)) {
+                let (o, v) = ownership(name);
+                order &= o;
+                visible &= v;
+            }
+        }
+        if order {
+            part.order.clear();
+        }
+        if visible {
+            part.visible.clear();
+        }
+    }
+}
+
 impl SectionGlue for Columns {
     /// Match the columns codec.
     fn key(&self) -> &'static str {
@@ -176,44 +235,21 @@ impl SectionGlue for Columns {
     fn capture(&self, cx: &mut PresetCx<'_, '_>) -> Option<Value> {
         let b = cx.shell.backend.read(cx.app);
         let mut columns = saved(&b.layout, &cx.group, b.dock_states.get(&cx.group));
-        let orders_owned = b
-            .block_for_mode(&cx.group, "Orders", cx.mode)
-            .and_then(|e| e.settings.as_ref())
-            .is_some();
-        if orders_owned {
-            columns.orders = TableColumns::default();
-        }
-        if b.block_for_mode(&cx.group, "Report", cx.mode)
-            .and_then(|e| e.settings.as_ref())
-            .is_some()
-        {
-            columns.report = TableColumns::default();
-        }
-        if !orders_owned && cx.group == cx.shell.group {
+        if cx.group == cx.shell.group {
             let live = cx.shell.dock.read(cx.app).dump(cx.app);
-            if let Some(info) = orders_info(&live) {
+            if let Some(info) = panel_info(&live, "Orders") {
                 columns.orders.order = OrdersPanel::preset_columns(Some(info)).order;
             }
         }
+        mask_owned(cx, &mut columns);
         serde_json::to_value(columns).ok()
     }
 
     /// Update the retained dump too, as Auto cannot persist a Classic dock.
     fn apply(&self, value: &Value, cx: &mut PresetCx<'_, '_>) -> ApplyReport {
         if let Ok(mut columns) = serde_json::from_value::<ColumnsSection>(value.clone()) {
+            mask_owned(cx, &mut columns);
             cx.shell.backend.update(cx.app, |b, app| {
-                if b.block_for_mode(&cx.group, "Orders", cx.mode)
-                    .and_then(|e| e.settings.as_ref())
-                    .is_some()
-                {
-                    columns.orders = TableColumns::default();
-                }
-                if b.block_for_mode(&cx.group, "Report", cx.mode)
-                    .and_then(|e| e.settings.as_ref())
-                    .is_some()
-                {
-                    columns.report = TableColumns::default();
-                }
                 b.layout_dirty |= update(&mut b.layout, &cx.group, &columns);
                 if !columns.orders.order.is_empty() {
                     store_order(&mut b.dock_states, &cx.group, &columns.orders.order);

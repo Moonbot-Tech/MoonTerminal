@@ -659,13 +659,20 @@ impl Render for DetachedWindow {
                 self.group
             )
         };
+        let edit_frame = crate::shell::editor::gate::frame(self.backend.read(cx), window);
+        let header_h = crate::design::fit_h_px(cx, 34.0, 13.0, 10.5);
         v_flex()
             .size_full()
+            .relative()
+            .child(crate::shell::editor::gate::capture(
+                &self.backend,
+                &self.group,
+            ))
             .when(!facet, |this| this.bg(rgb(p.shell)))
             .text_color(rgb(p.text))
             .child(
                 h_flex()
-                    .h(crate::design::fit_h_px(cx, 34.0, 13.0, 10.5))
+                    .h(header_h)
                     .w_full()
                     .items_center()
                     .gap(crate::design::ui_px(cx, 8.0))
@@ -686,12 +693,16 @@ impl Render for DetachedWindow {
                     .when_some(mini, |bar, panel| bar.child(panel.title(window, cx)))
                     .child(crate::problem_report::covers::covered_name(
                         crate::problem_report::covers::Alias::Group,
-                        MoonWindowFrame::detached_panel("detached-panel-title-drag", 0.0)
-                            .title_cluster(title, cx)
-                            .h_full()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center(),
+                        crate::shell::editor::gate::mark(
+                            MoonWindowFrame::detached_panel("detached-panel-title-drag", 0.0)
+                                .title_cluster(title, cx)
+                                .debug_selector(|| "edit-title".into())
+                                .h_full()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center(),
+                            &edit_frame,
+                        ),
                     ))
                     // Recalculate panel table widths when this button is clicked, matching the
                     // active dock tab action.
@@ -699,13 +710,15 @@ impl Render for DetachedWindow {
                         this.child(crate::persistence::table_persist::reset_button(id, &state))
                     })
                     .when(crate::design::show_custom_window_controls(), |this| {
-                        this.child(
+                        this.child(crate::shell::editor::gate::mark(
                             MoonWindowFrame::detached_panel("detached-panel-window-controls", 0.0)
                                 .controls(moon_ui::MoonWindowFrameControls::MinimizeMaximizeClose)
                                 .header_height(34.0)
                                 .show_controls(true)
-                                .visual_controls(cx),
-                        )
+                                .visual_controls(cx)
+                                .debug_selector(|| "window-controls".into()),
+                            &edit_frame,
+                        ))
                     }),
             )
             .child(
@@ -718,6 +731,12 @@ impl Render for DetachedWindow {
             // The window-level activity hook, installed when this is painted.
             .child(activity_hook)
             .child(crate::panels::chart::watch_presses(&self.backend))
+            .child(crate::shell::editor::gate::finish_release(&self.backend))
+            .children(crate::shell::editor::gate::shield(
+                self.backend.read(cx),
+                window,
+                header_h,
+            ))
             // Last, so that nothing in the title hides the window from the pointer.
             .track_focus(&self.focus)
             .when_some(books, |root, panel| {
@@ -826,6 +845,7 @@ pub fn spawn(
                         .filter(|_| spec.panel != kind.name)
                 {
                     let block = crate::panels::instance::BlockCx {
+                        preview: None,
                         group: spec.group.clone(),
                         name: spec.panel.clone(),
                     };

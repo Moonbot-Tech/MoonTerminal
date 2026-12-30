@@ -39,7 +39,7 @@ impl Render for LabelProbe {
             .font_family(crate::design::ui_font())
             .child(presets::catalogue(
                 &[row],
-                None,
+                &presets::Picker::default(),
                 presets::Picker::default().problem(self.1, false),
                 Rc::new(move |action, _, _| actions.borrow_mut().push(action)),
                 super::picker::Room::new(width, window),
@@ -291,6 +291,8 @@ impl Render for Probe {
                 own: true,
             },
         ];
+        let mut picker = presets::Picker::default();
+        picker.editor = Some(self.0.clone());
         div().w(px(viewport)).h(px(COMPACT_HEIGHT / self.1)).child(
             div()
                 .debug_selector(|| "picker".into())
@@ -299,7 +301,7 @@ impl Render for Probe {
                 .p(px(12.))
                 .child(presets::catalogue(
                     &list,
-                    Some(&self.0),
+                    &picker,
                     Some(presets::Problem::Name),
                     Rc::new(|_, _, _| {}),
                     super::picker::Room::new(width, window),
@@ -460,7 +462,11 @@ fn editing_full_starts_from_everything_visible() {
 
 /// Inspect the actual picker dispatch boundaries that require a live window to execute.
 fn picker_source() -> &'static str {
-    include_str!("presets.rs")
+    concat!(
+        include_str!("presets.rs"),
+        "\n",
+        include_str!("../notices.rs")
+    )
 }
 
 /// The real Shell must schedule a repaint when a layout event drops the cache.
@@ -859,7 +865,7 @@ impl Render for NamesProbe {
         let actions = self.actions.clone();
         div().w(px(width)).child(presets::catalogue(
             &list,
-            None,
+            &presets::Picker::default(),
             presets::Picker::default().problem(self.writable, false),
             Rc::new(move |action, _, _| actions.borrow_mut().push(action)),
             super::picker::Room::new(width, window),
@@ -897,8 +903,17 @@ fn names_window(
 /// A press on the circle selects its preset once. A locked catalogue ignores it.
 #[gpui::test]
 fn preset_circle_selects_exactly_once(cx: &mut gpui::TestAppContext) {
+    // The descriptions above this row wrap differently in each language.
+    // Hold its layout steady from measurement through mouse-up.
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        check_preset_circle(cx, language.code());
+    }
+}
+
+/// Check both permission states on the same translated catalogue.
+fn check_preset_circle(cx: &mut gpui::TestAppContext, language: &str) {
     use moon_core::config::presets::PresetMode;
-    crate::test_locale::warm();
     for writable in [true, false] {
         let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
         let probe = NamesProbe {
@@ -915,11 +930,14 @@ fn preset_circle_selects_exactly_once(cx: &mut gpui::TestAppContext) {
             assert!(
                 matches!(actions.borrow().as_slice(),
                     [presets::Action::Select(id)] if *id == PresetId::builtin("scalping")),
-                "{} actions",
+                "{language}: {} actions",
                 actions.borrow().len()
             );
         } else {
-            assert!(actions.borrow().is_empty());
+            assert!(
+                actions.borrow().is_empty(),
+                "{language}: locked preset acted"
+            );
         }
         visual.update(|w, _| w.remove_window());
     }

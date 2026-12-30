@@ -425,6 +425,84 @@ fn observe_mode_switch() -> Value {
     Value::Array(frames)
 }
 
+/// A second crash after restart must still replay any installation whose live write failed.
+#[test]
+fn restarted_install_survives_draft_and_failed_live_writes() {
+    use crate::persistence::coordinator::PersistenceSnapshot;
+    use moon_core::config::presets::{LoadResult, PresetState};
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::restarted_install_survives_draft_and_failed_live_writes"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                install(true);
+                let journal = || {
+                    let LoadResult::Loaded(state) = PresetState::load() else {
+                        panic!("missing journal");
+                    };
+                    *state
+                };
+                let mut pending = journal();
+                pending.group_mut(GROUP).pending_manual_apply = true;
+                assert!(pending.save());
+                let mut profile = Profile::start(1);
+                profile.backend.update(&mut profile.app, |b, _| {
+                    assert!(!b.presets.groups[GROUP].pending_manual_apply);
+                    let writer = b.persistence.clone();
+                    let mut queue = writer.borrow_mut();
+                    assert!(queue.queue_draft(b.presets.clone()));
+                    queue.finish_pending();
+                    assert!(journal().groups[GROUP].pending_manual_apply);
+                    for path in [
+                        paths::layout_path(),
+                        paths::docks_path(),
+                        paths::charts_path(),
+                    ] {
+                        let original = path.with_extension("before");
+                        fs::rename(&path, &original).expect("retire original");
+                        fs::create_dir(&path).expect("block live file");
+                        assert!(
+                            queue.dispatch(
+                                PersistenceSnapshot::empty()
+                                    .with_presets(b.presets.clone())
+                                    .with_classic(b.dock_states.clone(), b.detached.clone())
+                                    .with_layout(b.layout.clone())
+                                    .with_charts(b.chart_specs.clone())
+                                    .after_switch(true)
+                            )
+                        );
+                        let ack = queue.finish_pending().expect("failed live write");
+                        assert!(ack.failed().presets);
+                        assert!(journal().groups[GROUP].pending_manual_apply);
+                        b.preset_switch_pending = false;
+                        crate::startup::apply_persistence_ack(b, ack);
+                        assert!(b.preset_switch_pending, "retry must include charts");
+                        fs::remove_dir(&path).expect("unblock live file");
+                        fs::rename(&original, &path).expect("restore original");
+                    }
+                    assert!(
+                        queue.dispatch(
+                            PersistenceSnapshot::empty()
+                                .with_presets(b.presets.clone())
+                                .with_classic(b.dock_states.clone(), b.detached.clone())
+                                .with_layout(b.layout.clone())
+                                .with_charts(b.chart_specs.clone())
+                        )
+                    );
+                    assert_eq!(
+                        queue.finish_pending().expect("retry").failed(),
+                        Default::default()
+                    );
+                    assert!(!journal().groups[GROUP].pending_manual_apply);
+                });
+                profile.finish();
+            })
+        },
+    );
+}
+
 /// Catch changes to the old Auto rail and dock that a Manual-only restore would miss.
 #[test]
 fn profile_mode_switch() {

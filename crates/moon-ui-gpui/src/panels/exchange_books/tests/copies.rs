@@ -6,6 +6,18 @@ use gpui::{App, AppContext, Context, VisualTestContext, px, size};
 use moon_core::config::{Placement, UiThemeMode};
 
 impl ExchangeBooksPanel {
+    /// Read the best bid from the rendered grid without polling or waking a covered book.
+    pub(crate) fn bid_ticks(&self, core: u64) -> Option<i64> {
+        self.model
+            .visible()
+            .find(|c| c.selected.core == core)?
+            .rows
+            .iter()
+            .filter(|row| row.bid_value > 0.)
+            .map(|row| row.price_ticks)
+            .max()
+    }
+
     /// Resolve builds a new chooser while the old nonempty vector is still owned by the model.
     pub(crate) fn poll_chooser(&mut self, cx: &mut Context<Self>) -> usize {
         self.poll(cx);

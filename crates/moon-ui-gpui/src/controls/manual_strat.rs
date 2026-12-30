@@ -335,6 +335,7 @@ pub fn manual_strategy_controls(
 
     let toggle_backend = backend.clone();
     let mut row = h_flex()
+        .debug_selector(|| "manual-strategies".into())
         .min_w_0()
         .gap(design::ui_px(cx, 8.0))
         .items_center()

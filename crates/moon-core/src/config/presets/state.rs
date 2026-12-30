@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::drafts::{Drafts, JOURNAL_FORMAT};
 use super::sections::blocks::{AUTO_BLOCKS, BLOCKS, BlocksSection};
 use super::sections::{auto_dock::AUTO_DOCK, manual_dock::MANUAL_DOCK};
 use super::{CODECS, DockEngine, SectionCodec, format_of};
@@ -182,6 +183,9 @@ pub enum LoadResult {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PresetState {
+    /// Drafts never participate in resolving a live workspace.
+    #[serde(skip_serializing_if = "Drafts::is_empty")]
+    pub drafts: Drafts,
     #[serde(skip_serializing_if = "LiveWorkspace::is_empty")]
     pub live_auto: LiveWorkspace,
     pub format: u32,
@@ -222,6 +226,7 @@ impl Default for PresetState {
     fn default() -> Self {
         Self {
             format: 1,
+            drafts: Drafts::default(),
             live_auto: LiveWorkspace::default(),
             groups: HashMap::new(),
             users: Vec::new(),
@@ -253,18 +258,40 @@ impl PresetState {
 
     /// Distinguish an absent profile from an unreadable or unsupported one.
     pub fn load() -> LoadResult {
-        Self::load_from(&paths::presets_state_path())
+        let path = paths::presets_state_path();
+        if toml_io::is_sealed(&path) {
+            return LoadResult::Unreadable;
+        }
+        Self::load_from(&path)
+    }
+
+    /// Only a document carrying editor state can opt into the journal-only format.
+    pub fn supported(&self) -> bool {
+        (1..=PRESET_FORMAT_VERSION).contains(&self.format)
+            || (self.format == JOURNAL_FORMAT && self.drafts.has_records())
     }
 
     /// Keep a failed read or decode protected against subsequent writes.
     pub(super) fn load_from(path: &std::path::Path) -> LoadResult {
+        Self::load_supported(path, JOURNAL_FORMAT)
+    }
+
+    /// An older reader must seal the original file instead of saving its partial projection.
+    pub(super) fn load_supported(path: &std::path::Path, supported: u32) -> LoadResult {
         let text = match toml_io::read_config_text(path, "presets.json") {
             Ok(Some(text)) => text,
             Ok(None) => return LoadResult::Absent,
             Err(_) => return LoadResult::Unreadable,
         };
         match serde_json::from_str::<Self>(&text) {
-            Ok(state) if (1..=PRESET_FORMAT_VERSION).contains(&state.format) => {
+            Ok(state)
+                if state.format <= supported
+                    && (state.supported()
+                        || (state.format == JOURNAL_FORMAT
+                            && serde_json::from_str::<serde_json::Value>(&text).is_ok_and(
+                                |v| v.get("drafts").is_some_and(serde_json::Value::is_object),
+                            ))) =>
+            {
                 return LoadResult::Loaded(Box::new(state));
             }
             Ok(state) => log::warn!("unsupported presets.json format {}", state.format),
@@ -277,6 +304,9 @@ impl PresetState {
     /// An older reader repairs missing user selections. Protect the journal whenever
     /// any referenced definition, memory or live workspace needs a newer reader.
     pub(super) fn wire_format(&self) -> u32 {
+        if self.drafts.has_records() {
+            return JOURNAL_FORMAT;
+        }
         let mut version = if self.live_auto.is_empty() { 1 } else { 2 };
         let mut referenced = HashSet::from([&self.active_auto]);
         for group in self.groups.values() {
@@ -308,14 +338,19 @@ impl PresetState {
         version
     }
 
-    /// Atomically persist the snapshot and report failures for deferred retry.
-    pub fn save(&self) -> bool {
+    /// A staged write must hash the same exact bytes as the ordinary persistence worker.
+    pub fn journal_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
         let mut snapshot = std::borrow::Cow::Borrowed(self);
         let format = self.wire_format();
         if format != self.format {
             snapshot.to_mut().format = format;
         }
-        let bytes = match serde_json::to_vec_pretty(snapshot.as_ref()) {
+        serde_json::to_vec_pretty(snapshot.as_ref())
+    }
+
+    /// Atomically persist the snapshot and report failures for deferred retry.
+    pub fn save(&self) -> bool {
+        let bytes = match self.journal_bytes() {
             Ok(bytes) => bytes,
             Err(error) => {
                 log::warn!("could not serialize presets.json: {error}");
@@ -349,7 +384,7 @@ impl PresetState {
     }
 
     /// Resolve legacy display defaults without modifying the original migration snapshot.
-    fn defaults(
+    pub fn defaults(
         &self,
         group: &str,
         id: &PresetId,
@@ -537,6 +572,41 @@ impl PresetState {
             adjust(key, value);
         }
         let remembered = self.remembered(group, id, &defaults);
+        self.differs(id, &defaults, &remembered)
+    }
+
+    /// Compare just one projected capture without cloning unrelated groups or mutating memory.
+    pub fn edited_after_capture(
+        &self,
+        group: &str,
+        id: &PresetId,
+        factory: impl Fn(&PresetId) -> Sections,
+        captured: Sections,
+        adjust: impl Fn(&str, &mut serde_json::Value),
+    ) -> bool {
+        let mut defaults = self.defaults(group, id, factory);
+        let mut remembered = self.remembered(group, id, &defaults);
+        for (key, value) in captured {
+            if codec(&key).is_none()
+                || (key == MANUAL_DOCK.key()
+                    && self.groups.get(group).is_some_and(|entry| {
+                        entry.active_manual == *id && entry.skip_manual_capture
+                    }))
+                || (key == AUTO_DOCK.key() && self.active_auto == *id && self.skip_auto_capture)
+            {
+                continue;
+            }
+            remembered.insert(key, value);
+        }
+        resolve_book_style(&mut remembered, &defaults);
+        for (key, value) in defaults.iter_mut().chain(&mut remembered) {
+            adjust(key, value);
+        }
+        self.differs(id, &defaults, &remembered)
+    }
+
+    /// The picker and the editor compare identical effective values for the same definition.
+    fn differs(&self, id: &PresetId, defaults: &Sections, remembered: &Sections) -> bool {
         let shared = remembered
             .get(AUTO_BLOCKS.key())
             .or_else(|| defaults.get(AUTO_BLOCKS.key()));
@@ -545,6 +615,13 @@ impl PresetState {
             .any(|(key, value)| match defaults.get(key) {
                 Some(base) if key == BLOCKS.key() => {
                     !BlocksSection::equivalent_over(base, value, shared)
+                }
+                Some(base) if key == MANUAL_DOCK.key() || key == AUTO_DOCK.key() => {
+                    base != value
+                        && !super::PresetTopology::deserialize(base)
+                            .ok()
+                            .zip(super::PresetTopology::deserialize(value).ok())
+                            .is_some_and(|(base, live)| base.same_layout(live))
                 }
                 Some(base) => codec(key).is_some_and(|c| !c.equivalent(base, value)),
                 // Reset cannot change a section omitted by a partial definition.

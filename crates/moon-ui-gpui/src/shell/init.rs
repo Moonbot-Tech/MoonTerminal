@@ -46,6 +46,33 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::shell::editor::gate::on_window_begin(
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, cx| {
+                // Discard pending edits before the usual blur callbacks can publish them.
+                this.size_edit = None;
+                this.sell_edit = None;
+                this.pending_preset_selection = None;
+                this.open_metric_popup = None;
+                this.close_core_settings_popup();
+                this.set_strat_slots_open(false);
+                this.header_core_selector_open = false;
+                this.header_workspace_mode_open = false;
+                this.header_market_open = false;
+                this.close_ticker_popup(cx);
+                this.ticker_popup_hovered = false;
+                this.lite_settings_open = false;
+                this.picker.close_editor();
+                this.rail_settings_open = false;
+                this.quiet_settings_open = false;
+                this.editor.press = None;
+                this.rail_split = crate::controls::held_split::HeldSplit::new(cx);
+                this.dock_dragging.set(false);
+                this.modifier_watch.interrupt();
+            },
+        );
         crate::problem_report::front::track(&backend, cx);
         let window_handle = window.window_handle();
         let updater = backend.read(cx).updater.clone();
@@ -299,7 +326,11 @@ impl Shell {
             window,
             |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
-                    if this.backend.read(cx).presets.live_auto.engine.is_some() {
+                    if super::presets::marked(
+                        &this.backend.read(cx).presets,
+                        &this.group,
+                        moon_core::config::presets::PresetMode::Auto,
+                    ) {
                         this.sync_editor_auto(event.0.clone(), None, true, window, cx);
                         this.backend
                             .update(cx, |b, _| b.set_auto_dock_shares(Vec::new()));
@@ -327,6 +358,7 @@ impl Shell {
             &dock,
             window,
             |this, dock, event: &DockEvent, window, cx| {
+                this.picker.notices.dock_changed();
                 let _stall = matches!(event, DockEvent::LayoutChanged).then(|| {
                     crate::diag::stall::span(crate::diag::stall::StallKind::Resize, "dock:layout")
                 });
@@ -444,6 +476,7 @@ impl Shell {
         // window must not reset inactivity; gaining focus records activity so charts are not closed
         // immediately after the user returns.
         cx.observe_window_activation(window, |this, window, cx| {
+            crate::shell::editor::gate::activation(&this.backend, window, cx);
             this.window_active = window.is_window_active();
             if !this.window_active {
                 // A window without focus is not told about key-ups, and the platform re-announces
@@ -485,6 +518,9 @@ impl Shell {
         // Enter only closes the editor. Rewriting a rounded label would change the size.
         let size_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(&size_input, |this, inp, ev: &MoonInputEvent, cx| {
+            if crate::shell::editor::gate::is_edited(this.backend.read(cx), this.window_handle) {
+                return;
+            }
             if matches!(ev, MoonInputEvent::Change) {
                 this.reconcile_presets(cx);
                 let Some((owner, ix)) = this.size_edit else {
@@ -515,6 +551,9 @@ impl Shell {
         // ignored.
         let sell_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(&sell_input, |this, inp, ev: &MoonInputEvent, cx| {
+            if crate::shell::editor::gate::is_edited(this.backend.read(cx), this.window_handle) {
+                return;
+            }
             if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
                 return;
             }
@@ -576,7 +615,12 @@ impl Shell {
         let quiet_charts_input = cx.new(|cx| MoonInputState::new(window, cx));
         for input in [&quiet_from_input, &quiet_to_input, &quiet_charts_input] {
             cx.subscribe(input, |this, _inp, ev: &MoonInputEvent, cx| {
-                if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
+                if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. })
+                    && !crate::shell::editor::gate::is_edited(
+                        this.backend.read(cx),
+                        this.window_handle,
+                    )
+                {
                     this.commit_quiet_editors(cx);
                 }
             })
@@ -631,6 +675,7 @@ impl Shell {
             auto_fit: Default::default(),
             dock_dragging: Default::default(),
             editor: Default::default(),
+            editing: None,
             applying_auto_topology: false,
             auto_topology_guard_generation: 0,
             rail_split: crate::controls::held_split::HeldSplit::new(cx),

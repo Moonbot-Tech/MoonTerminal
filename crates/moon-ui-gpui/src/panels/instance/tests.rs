@@ -5,6 +5,24 @@ use moon_ui::MoonDockPanel;
 
 use super::*;
 
+thread_local! {
+    static OBSERVERS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Count real feed subscriptions on this test's GPUI thread, including silent sources.
+pub(crate) fn subscriptions() -> usize {
+    OBSERVERS.get()
+}
+
+/// Join the probe to the subscription, so only dropping its actual handle counts as cleanup.
+pub(super) fn track(subscription: gpui::Subscription) -> gpui::Subscription {
+    OBSERVERS.set(subscriptions() + 1);
+    gpui::Subscription::join(
+        subscription,
+        gpui::Subscription::new(|| OBSERVERS.set(subscriptions() - 1)),
+    )
+}
+
 /// A legacy panel keeps both its exact dump bytes and its context keys.
 #[test]
 fn legacy_panel_passes_through_and_copies_are_distinct() {
@@ -23,6 +41,7 @@ fn legacy_panel_passes_through_and_copies_are_distinct() {
             serde_json::to_vec(&bare.dump(cx)).expect("bare")
         );
         let block = BlockCx {
+            preview: None,
             name: "Orders~copy".into(),
             group: "A".into(),
         };

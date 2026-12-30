@@ -293,7 +293,7 @@ impl ChartPanel {
                 // Select a new figure immediately so its handles appear and it can be moved or
                 // deleted.
                 self.backend.update(cx, |b, bcx| {
-                    b.fig_selected = Some((core, market.clone(), id));
+                    b.select_figure(Some((core, market.clone(), id)), self.input_host);
                     bcx.notify();
                 });
             }
@@ -512,7 +512,7 @@ impl ChartPanel {
             // Clear selection on a miss without consuming the click, allowing pane input to run.
             if self.backend.read(cx).fig_selected.is_some() {
                 self.backend.update(cx, |b, bcx| {
-                    b.fig_selected = None;
+                    b.select_figure(None, None);
                     bcx.notify();
                 });
                 self.sync_fig_visual(cx);
@@ -521,7 +521,7 @@ impl ChartPanel {
         };
         drop(store);
         self.backend.update(cx, |b, bcx| {
-            b.fig_selected = Some((core, market.clone(), id));
+            b.select_figure(Some((core, market.clone(), id)), self.input_host);
             bcx.notify();
         });
         self.fig_drag = Some(FigDrag {
@@ -804,15 +804,21 @@ impl ChartPanel {
         };
         let hit = self.fig_hit_key_at(pos, cx);
         let next = {
-            let selected = self.backend.read(cx).fig_selected.as_ref();
+            let b = self.backend.read(cx);
+            let selected = b.fig_selected.as_ref();
             let selected_here = selected.is_some_and(|(c, m, _)| *c == core && *m == market);
-            crate::hotkeys::fig_target::plain_click_selection(hit, selected, selected_here)
+            if hit.is_some() && hit.as_ref() == selected && b.fig_selected_host != self.input_host {
+                // A second view of this market can select the same drawing.
+                Some(hit)
+            } else {
+                crate::hotkeys::fig_target::plain_click_selection(hit, selected, selected_here)
+            }
         };
         let Some(next) = next else {
             return;
         };
         self.backend.update(cx, |b, bcx| {
-            b.fig_selected = next;
+            b.select_figure(next, self.input_host);
             bcx.notify();
         });
         self.sync_fig_visual(cx);
@@ -862,7 +868,7 @@ impl ChartPanel {
         };
         // Select the right-clicked figure so its handles are visible.
         self.backend.update(cx, |b, bcx| {
-            b.fig_selected = Some((core, market.clone(), id));
+            b.select_figure(Some((core, market.clone(), id)), self.input_host);
             bcx.notify();
         });
         self.sync_fig_visual(cx);

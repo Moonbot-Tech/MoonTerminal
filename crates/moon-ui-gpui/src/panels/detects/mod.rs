@@ -36,6 +36,7 @@ pub(crate) use moon_app::detects::{FEED_SEATS, feed_admits, newest_per_market};
 mod tests;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use moon_core::config::presets::ids::BlockKind;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -240,6 +241,8 @@ pub struct DetectsPanel {
     crowd_cursor: u64,
     last_sig: (u64, bool),
     prune_timer_armed: bool,
+    /// Dropping or covering a preview cancels its pending countdown immediately.
+    preview_timer: Option<gpui::Task<()>>,
     focus: FocusHandle,
     /// The popup always edits the active card size.
     popup_open: bool,
@@ -288,7 +291,13 @@ impl DetectsPanel {
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(backend, group, window, false, cx)
+        Self::for_block(
+            backend,
+            BlockCx::first(BlockKind::Detects, &group),
+            window,
+            false,
+            cx,
+        )
     }
 
     /// The one-line strip of the same feed («DetectsStrip»); see [`strip`].
@@ -298,18 +307,32 @@ impl DetectsPanel {
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(backend, group, window, true, cx)
+        Self::for_block(
+            backend,
+            BlockCx::first(BlockKind::DetectsStrip, &group),
+            window,
+            true,
+            cx,
+        )
     }
 
-    fn build(
+    /// Use the block's card settings before the first feed read, including a one-line strip.
+    pub(crate) fn for_block(
         backend: Entity<Backend>,
-        group: String,
+        block: BlockCx,
         window: AnyWindowHandle,
         strip: bool,
         cx: &mut Context<Self>,
     ) -> Self {
+        let group = block.group.clone();
+        crate::shell::editor::gate::on_begin(&block, &backend, window, cx, |this, _| {
+            this.popup_open = false;
+        });
         let initial_sig = detects_sig(backend.read(cx), &group);
         cx.observe(&backend, |this, backend, cx| {
+            if this.block.is_preview() && this.strip_gate.defer_if_inactive() {
+                return;
+            }
             let _stall =
                 crate::diag::stall::span(crate::diag::stall::StallKind::Observe, "detects:feed");
             let now = now_unix_ms();
@@ -327,12 +350,15 @@ impl DetectsPanel {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         // The crowd's rule wakes ONLY this: its own channel, notified when a coin crosses, which
         // on an ordinary market is a few times an hour. Nothing about it goes through the backend,
         // whose notification would repaint seventeen views for a card in one panel.
         let crowd_detects = backend.read(cx).crowd().read(cx).detect_revision();
         cx.observe(&crowd_detects, |this, _revision, cx| {
+            if this.block.is_preview() && this.strip_gate.defer_if_inactive() {
+                return;
+            }
             let now = now_unix_ms();
             let mut changed = this.ingest_crowd(now, cx);
             changed |= this.prune(now);
@@ -342,14 +368,14 @@ impl DetectsPanel {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |_this, _revision, cx| {
             // Detection cursors and retained cards remain group-wide. A scope change only alters
             // presentation, so repaint without ingesting or discarding anything.
             cx.notify();
         })
-        .detach();
+        .until_release(cx);
         let initial_backend = backend.clone();
         let mk_slider = |cx: &mut Context<Self>, min: f32, max: f32, step: f32| {
             cx.new(|_| MoonSliderState::new().max(max).min(min).step(step))
@@ -380,14 +406,7 @@ impl DetectsPanel {
             .detach();
         }
         let mut this = Self {
-            block: BlockCx::first(
-                if strip {
-                    BlockKind::DetectsStrip
-                } else {
-                    BlockKind::Detects
-                },
-                &group,
-            ),
+            block,
             last_view: backend.read(cx).detects_view.group(&group),
             backend,
             group,
@@ -400,6 +419,7 @@ impl DetectsPanel {
             crowd_cursor: 0,
             last_sig: initial_sig,
             prune_timer_armed: false,
+            preview_timer: None,
             focus: cx.focus_handle(),
             popup_open: false,
             window,
@@ -430,8 +450,9 @@ impl DetectsPanel {
                 |this| &mut this.lite,
             );
         })
-        .detach();
+        .until_release(cx);
         let now = now_unix_ms();
+        this.last_view = this.view_cfg(cx);
         this.ingest(initial_backend.read(cx), now);
         this.ingest_crowd(now, cx);
         this.prune(now);
@@ -448,6 +469,9 @@ impl DetectsPanel {
     /// Apply a changed display preference immediately and mark it for the shared deferred writer.
     /// An unchanged mutation emits neither a write request nor a notification.
     fn write_view(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut DetectViewCfg)) {
+        if self.block.is_preview() {
+            return;
+        }
         let group = self.group.clone();
         let changed = self.backend.update(cx, |b, bcx| {
             let mut cfg = self.block_view(b);
@@ -601,15 +625,18 @@ impl DetectsPanel {
     /// and rearms itself. Pruning to zero stops the timer but still issues its FINAL
     /// notification: that render is the one that replaces the last card with the empty state.
     fn arm_prune_timer(&mut self, cx: &mut Context<Self>) {
+        if self.block.is_preview() && self.strip_gate.defer_if_inactive() {
+            return;
+        }
         if self.prune_timer_armed || self.items.is_empty() {
             return;
         }
         self.prune_timer_armed = true;
-        cx.spawn(async move |this, cx| {
+        let timer = cx.spawn(async move |this, cx| {
             let executor = cx.update(|cx| cx.background_executor().clone());
             executor.timer(Duration::from_millis(1000)).await;
-            let alive = cx.update(|cx| {
-                this.update(cx, |this, cx| {
+            cx.update(|cx| {
+                let _ = this.update(cx, |this, cx| {
                     let _stall = crate::diag::stall::span(
                         crate::diag::stall::StallKind::Observe,
                         "detects:prune",
@@ -628,12 +655,11 @@ impl DetectsPanel {
                         cx.notify();
                     }
                     this.arm_prune_timer(cx);
-                })
-                .is_ok()
+                });
             });
-            if !alive {}
-        })
-        .detach();
+        });
+        self.preview_timer =
+            crate::panels::instance::keep_preview_task(self.block.is_preview(), timer);
     }
 
     /// Select a cross-core Auto target through the rail's setter before requesting its chart.
@@ -666,6 +692,9 @@ impl DetectsPanel {
     /// Returns:
     ///     Nothing; a stale callback leaves both the card and chart request unchanged.
     fn open(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
+        if self.block.is_preview() {
+            return;
+        }
         let group = self.group.clone();
         let authorized = self.backend.update(cx, |b, bcx| {
             let authorized = Self::prepare_card_navigation(b, &group, core, bcx)
@@ -698,6 +727,9 @@ impl DetectsPanel {
     /// Returns:
     ///     Nothing; a stale callback leaves both the card and comparison request unchanged.
     fn open_compare(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
+        if self.block.is_preview() {
+            return;
+        }
         let group = self.group.clone();
         let authorized = self.backend.update(cx, |b, bcx| {
             let authorized = Self::prepare_card_navigation(b, &group, core, bcx)
@@ -750,6 +782,9 @@ impl DetectsPanel {
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
         self.block = block;
         self.last_view = self.view_cfg(cx);
+        if self.block.is_preview() && self.strip_gate.defer_if_inactive() {
+            return;
+        }
         let backend = self.backend.clone();
         if self.ingest(backend.read(cx), now_unix_ms()) {
             self.start_snapshots(cx);
@@ -758,13 +793,22 @@ impl DetectsPanel {
         cx.notify();
     }
 
-    /// Resolve appearance and routed-card visibility from the same layer.
-    fn block_view(&self, b: &Backend) -> DetectViewCfg {
+    /// The card feed and Main must agree about the view selected by a block.
+    pub(crate) fn view_override(
+        entry: Option<&moon_core::config::presets::sections::blocks::BlockEntry>,
+    ) -> Option<&DetectViewCfg> {
         use moon_core::config::presets::sections::blocks::BlockSettings;
-        match self.block.entry(b).and_then(|e| e.settings.as_ref()) {
-            Some(BlockSettings::Detects(cards)) => *cards.view,
-            _ => b.detects_view.group(&self.group),
+        match entry.and_then(|e| e.settings.as_ref()) {
+            Some(BlockSettings::Detects(cards)) => Some(&cards.view),
+            _ => None,
         }
+    }
+
+    /// A preview resolves its own entry without consulting the live block of the same name.
+    fn block_view(&self, b: &Backend) -> DetectViewCfg {
+        Self::view_override(self.block.entry(b))
+            .copied()
+            .unwrap_or_else(|| b.detects_view.group(&self.group))
     }
 
     /// The active card configuration, including a preset override.
@@ -780,6 +824,16 @@ impl Focusable for DetectsPanel {
     }
 }
 impl Panel for DetectsPanel {
+    /// Keep a weak view for the scene without changing the dock's ownership.
+    fn on_added_to(
+        &mut self,
+        dock: gpui::WeakEntity<moon_ui::DockArea>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock, cx);
+    }
+
     fn panel_name(&self) -> &'static str {
         if self.strip {
             "DetectsStrip"
@@ -787,10 +841,9 @@ impl Panel for DetectsPanel {
             "Detects"
         }
     }
-    /// Identify standalone cards with the same header MoonUI supplies in a tab
-    /// group. The one-line strip has its own caption and no space for another row.
-    fn show_dock_header(&self, _: &App) -> bool {
-        !self.strip
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
 
     /// Visible tab caption. `panel_name` is the stable persistence key and stays untouched.
@@ -803,9 +856,34 @@ impl Panel for DetectsPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group(self.panel_name(), &self.group)
     }
-    /// The strip honours visibility: hidden, its clock repaints wait for one catch-up.
+    /// A preview has no background delivery obligations. Catch up from the rings on reveal.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.strip && self.strip_gate.set_active(active) {
+        crate::panels::instance::live::set_active(active, cx);
+        if self.block.is_preview() {
+            self.strip_gate.set_active(active);
+            if !active {
+                self.preview_timer = None;
+                self.prune_timer_armed = false;
+                for item in &mut self.items {
+                    if item
+                        .snapshot_task
+                        .take()
+                        .is_some_and(|task| !task.is_ready())
+                    {
+                        item.snapshot_pending = true;
+                    }
+                }
+                return;
+            }
+            let now = now_unix_ms();
+            let backend = self.backend.clone();
+            self.ingest(backend.read(cx), now);
+            self.ingest_crowd(now, cx);
+            self.prune(now);
+            self.start_snapshots(cx);
+            self.arm_prune_timer(cx);
+            cx.notify();
+        } else if self.strip && self.strip_gate.set_active(active) {
             cx.notify();
         }
     }

@@ -20,7 +20,14 @@ use crate::persistence::panel_meta;
 /// A panel can be asked for its title while its DockArea is leased. Keep just the strip
 /// membership alongside a weak handle to the settings, without retaining any panel views.
 #[derive(Default)]
-struct Strips(HashMap<String, (WeakEntity<Backend>, Vec<Vec<String>>)>);
+struct Strips(HashMap<String, Group>);
+
+struct Group {
+    backend: WeakEntity<Backend>,
+    strips: Vec<Vec<String>>,
+    /// Members of real tab strips. A panel alone in its slot is not one of them.
+    tabbed: Vec<String>,
+}
 impl Global for Strips {}
 
 /// Replace the group's membership after a topology change, including moves between strips.
@@ -31,7 +38,8 @@ pub(crate) fn sync(
     app: &mut App,
 ) {
     /// Keep the bare panel even in a different split so reports can number the whole window.
-    fn collect(node: &DockTopologyNode, strips: &mut Vec<Vec<String>>) {
+    /// A book with a hidden title needs to know that it stands in a shared strip.
+    fn collect(node: &DockTopologyNode, strips: &mut Vec<Vec<String>>, tabbed: &mut Vec<String>) {
         match node {
             DockTopologyNode::Empty => {}
             DockTopologyNode::Panel { name } => strips.push(vec![name.clone()]),
@@ -39,42 +47,69 @@ pub(crate) fn sync(
                 strips.extend(names.iter().map(|name| vec![name.clone()]));
             }
             DockTopologyNode::Tabs { names } => {
+                tabbed.extend(names.iter().cloned());
                 strips.push(names.clone());
             }
             DockTopologyNode::Split { items, .. } => {
                 for item in items {
-                    collect(item, strips);
+                    collect(item, strips, tabbed);
                 }
             }
         }
     }
     let mut strips = Vec::new();
-    collect(&dock.center, &mut strips);
+    let mut tabbed = Vec::new();
+    collect(&dock.center, &mut strips, &mut tabbed);
     for side in [&dock.left, &dock.right, &dock.bottom]
         .into_iter()
         .flatten()
     {
-        collect(&side.item, &mut strips);
+        collect(&side.item, &mut strips, &mut tabbed);
     }
+    let editor = backend.read(app).editor_chart_layout(group);
     let groups = &mut app.default_global::<Strips>().0;
-    if !strips.iter().flatten().any(|name| is_copy(name)) {
+    let books = editor && tabbed.iter().any(|n| kind_of(n) == Some(BlockKind::Books));
+    if !books && !strips.iter().flatten().any(|name| is_copy(name)) {
         groups.remove(group);
     } else {
-        groups.insert(group.into(), (backend.downgrade(), strips));
+        groups.insert(
+            group.into(),
+            Group {
+                backend: backend.downgrade(),
+                strips,
+                tabbed,
+            },
+        );
     }
+}
+
+/// The panel cannot read the dock topology while MoonUI is rendering that same panel.
+pub(crate) fn book_in_strip(group: &str, name: &str, app: &App) -> bool {
+    app.try_global::<Strips>()
+        .and_then(|strips| strips.0.get(group))
+        .is_some_and(|entry| entry.tabbed.iter().any(|n| n == name))
 }
 
 /// Number peers in dock traversal order without exposing their persistence keys.
 pub(crate) fn copy_number(group: &str, name: &str, app: &App) -> Option<usize> {
-    let (_, strips) = app.try_global::<Strips>()?.0.get(group)?;
+    let strips = &app.try_global::<Strips>()?.0.get(group)?.strips;
+    ordinal(name, strips.iter().flatten())
+}
+
+/// Number copies against the actual layout being photographed, live or still a draft.
+pub(crate) fn ordinal<'a>(
+    name: &str,
+    panels: impl Iterator<Item = &'a String> + Clone,
+) -> Option<usize> {
     let kind = kind_of(name)?;
-    let mut peers = strips.iter().flatten().filter(|n| kind_of(n) == Some(kind));
+    let mut peers = panels.filter(|n| kind_of(n) == Some(kind));
     peers.clone().nth(1)?;
     peers.position(|n| n == name).map(|i| i + 1)
 }
 
 /// MoonUI paints the tab and overflow strings itself. Substitute the public ordinal
 /// before either string can enter an armed frame, even for an inactive tab.
+/// A missing suffix keeps the inner panel's usual title, including custom chrome.
 pub(crate) fn title(group: &str, name: &str, app: &App) -> Option<SharedString> {
     if crate::problem_report::covers::active() {
         let title = panel_meta::panel_title(name);
@@ -83,7 +118,9 @@ pub(crate) fn title(group: &str, name: &str, app: &App) -> Option<SharedString> 
             None => title,
         });
     }
-    let (backend, strips) = app.try_global::<Strips>()?.0.get(group)?;
+    let Group {
+        backend, strips, ..
+    } = app.try_global::<Strips>()?.0.get(group)?;
     let names = strips
         .iter()
         .find(|strip| strip.iter().any(|n| n == name))?;
@@ -219,7 +256,7 @@ impl Choices {
 
 /// Return a distinguishing suffix for one tab. A bare instance always draws its own
 /// title, even when it comes after a copy. Identical suffixes are numbered in strip order.
-fn distinguish<'a>(
+pub(crate) fn distinguish<'a>(
     name: &str,
     names: &[String],
     entry: impl Fn(&str) -> Option<&'a BlockEntry>,

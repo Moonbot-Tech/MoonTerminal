@@ -46,6 +46,15 @@ pub(super) fn gear_trigger() -> MoonButton {
         .tooltip(t!("core_settings.title").to_string())
 }
 
+/// The picker can display a different identity from the installed preset during editing.
+#[derive(Clone, PartialEq)]
+pub(crate) struct HeaderPreset {
+    pub name: String,
+    pub highlight: bool,
+    /// A draft knows its own provenance. The installed picker resolves it only for captures.
+    pub draft_private: Option<bool>,
+}
+
 /// Compose the terminal header for one group from the current backend and shell state.
 ///
 /// `chrome_width` is the window width and controls priority-based ticker collapse on narrow windows.
@@ -59,6 +68,7 @@ pub(super) fn gear_trigger() -> MoonButton {
 ///     updater: Process-wide stable update state.
 ///     shell: Shell owning controlled header popovers and window actions.
 ///     ticker_sel: Optional core and market selected for the ticker readout.
+///     preset: Label and ownership of the preset shown in this window.
 ///     core_selector_open: Whether the active-core selector is open.
 ///     market_open: Whether the market badge's picker (currency or deployer) is open.
 ///     core_settings_content: Lazily built content for the open core-settings popover.
@@ -81,6 +91,7 @@ pub fn header(
     updater: Entity<crate::update::UpdateController>,
     shell: Entity<Shell>,
     ticker_sel: Option<(moon_core::session::CoreId, String)>,
+    preset: HeaderPreset,
     workspace_mode_open: bool,
     core_selector_open: bool,
     market_open: bool,
@@ -165,7 +176,6 @@ pub fn header(
         // The native frame controls must retain one full row even in stacked mode.
         .h(design::header_height_px(cx))
         .flex_none();
-    let preset = crate::shell::lite_popup::active_name(backend.read(cx), group);
     let selectors = design::chrome_section(cx)
         .child(lite.mark(
             LiteControl::WorkspaceMode,
@@ -183,10 +193,11 @@ pub fn header(
             crate::problem_report::covers::preset(
                 &backend,
                 group,
+                preset.draft_private,
                 crate::chrome::lite::header_preset_picker(
                     shell.clone(),
-                    preset.clone(),
-                    backend.read(cx).presets.highlight_picker,
+                    preset.name.clone(),
+                    preset.highlight,
                     lite_settings_content,
                     chrome_width,
                     cx,
@@ -211,7 +222,7 @@ pub fn header(
         WorkspaceMode::Classic => t!("workspace.mode.classic"),
     };
     let fixed = fixed_faces(
-        (mode_label.to_string(), preset),
+        (mode_label.to_string(), preset.name),
         core_face,
         trade_emu,
         &updater.read(cx).state(),
@@ -233,6 +244,7 @@ pub fn header(
     let manual = manual
         .filter(|_| fit.manual)
         .map(|(ms, _)| lite.mark(LiteControl::ManualStrategy, ms, cx));
+    let edit_frame = crate::shell::editor::gate::frame(backend.read(cx), window);
     let brand = header_brand(
         MoonWindowFrame::main("terminal-header-brand-drag", 0.0).drag_handle(),
         fit.wordmark,
@@ -351,12 +363,15 @@ pub fn header(
         // after it (ticker, clock, window buttons) to the right edge, AND the region that
         // drags the window by the empty part of the header. Swapping it for a plain
         // `div().flex_1()` looks like a harmless simplification but silently removes dragging.
-        MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
-            .drag_handle()
-            .h_full()
-            .flex_1()
-            .min_w_0()
-            .flex(),
+        crate::shell::editor::gate::mark(
+            MoonWindowFrame::main("terminal-header-spacer-drag", 0.0)
+                .drag_handle()
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .flex(),
+            &edit_frame,
+        ),
         move |room, window, cx| {
             if room_shell.update(cx, |shell, _| shell.set_header_strat_room(room)) {
                 let shell = room_shell.clone();
@@ -379,7 +394,12 @@ pub fn header(
         cx,
     );
     let row = HeaderRow {
-        brand: brand.into_any_element(),
+        brand: crate::shell::editor::gate::mark(
+            brand.debug_selector(|| "edit-title".into()),
+            &edit_frame,
+        )
+        .into_any_element(),
+        edit_frame,
         selectors,
         trading,
         room,

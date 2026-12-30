@@ -18,7 +18,7 @@
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use gpui::{AnyView, App, AppContext, Entity, Window};
+use gpui::{AnyView, App, AppContext, Context, Entity, Window};
 use moon_ui::{MoonDataTableState, PanelInfo, PanelView};
 
 use crate::Backend;
@@ -108,18 +108,40 @@ impl DockPanelKind {
 pub(crate) struct CopyPanel {
     pub(crate) panel: Rc<dyn PanelView>,
     pub(crate) content: DetachedContent,
+    reload: Option<Reload>,
 }
 
+/// Only a scene copy needs a typed route back into the existing entity.
+type Reload = Box<dyn Fn(BlockCx, &mut App)>;
+
 impl CopyPanel {
-    /// Erase the type only after any detached table has switched its width context.
-    fn new<T: gpui::Render + 'static>(
+    /// Settings changes do not replace the view, scroll offsets or pending data readers.
+    pub(crate) fn rebind(&self, block: BlockCx, cx: &mut App) {
+        if let Some(reload) = &self.reload {
+            reload(block, cx);
+        }
+    }
+}
+
+impl BlockCx {
+    /// Retain the concrete settings setter only for the lifetime of a scene copy.
+    fn mount<T: gpui::Render + 'static>(
+        &self,
         panel: Entity<T>,
         widths_reset: Option<(&'static str, Entity<MoonDataTableState>)>,
-    ) -> Self
+        apply: fn(&mut T, BlockCx, &mut Context<T>),
+    ) -> CopyPanel
     where
         Entity<T>: PanelView,
     {
-        Self {
+        let reload = self.is_preview().then(|| {
+            let entity = panel.clone();
+            Box::new(move |block: BlockCx, cx: &mut App| {
+                entity.update(cx, |panel, cx| apply(panel, block, cx));
+            }) as Reload
+        });
+        CopyPanel {
+            reload,
             panel: Rc::new(panel.clone()),
             content: DetachedContent {
                 view: panel.into(),
@@ -129,7 +151,52 @@ impl CopyPanel {
     }
 }
 
-/// Restore a named copy with the same block identity on either side of a detach.
+/// Build a draft view without attaching it to a dock, even for the three dock-only kinds.
+pub(crate) fn build_preview(
+    kind: BlockKind,
+    backend: &Entity<Backend>,
+    block: &BlockCx,
+    window: &mut Window,
+    cx: &mut App,
+) -> CopyPanel {
+    use crate::{chart_tabs::ChartTabs, panels::DetectsPanel, persistence::dock_persist};
+    match kind {
+        BlockKind::Chart => {
+            let b = backend.read(cx);
+            let (epoch, theme) = (b.epoch, b.config.chart_theme().clone());
+            let panel = cx.new(|cx| {
+                ChartTabs::for_block(
+                    backend.clone(),
+                    block.clone(),
+                    None,
+                    epoch,
+                    theme,
+                    window,
+                    cx,
+                )
+            });
+            block.mount(panel, None, ChartTabs::set_preview)
+        }
+        BlockKind::Detects | BlockKind::DetectsStrip => {
+            let panel = cx.new(|cx| {
+                DetectsPanel::for_block(
+                    backend.clone(),
+                    block.clone(),
+                    window.window_handle(),
+                    kind == BlockKind::DetectsStrip,
+                    cx,
+                )
+            });
+            block.mount(panel, None, DetectsPanel::set_block)
+        }
+        _ => {
+            let info = dock_persist::panel_state_with_group(&block.name, &block.group).info;
+            build_copy(kind, backend, block, &info, false, window, cx)
+        }
+    }
+}
+
+/// Restore a named copy in its final read scope before any observer can publish.
 pub(crate) fn build_copy(
     kind: BlockKind,
     backend: &Entity<Backend>,
@@ -148,7 +215,7 @@ pub(crate) fn build_copy(
                 p.update(cx, |p, cx| p.mark_table_detached(cx));
                 ("orders-reset-widths-win", p.read(cx).table_state())
             });
-            CopyPanel::new(p, reset)
+            block.mount(p, reset, OrdersPanel::set_block)
         }
         BlockKind::CoreStatus => {
             let p = cx.new(|cx| {
@@ -156,7 +223,7 @@ pub(crate) fn build_copy(
             });
             let reset =
                 detached.then(|| ("core-status-reset-widths-win", p.read(cx).table_state()));
-            CopyPanel::new(p, reset)
+            block.mount(p, reset, CoreStatusView::set_block)
         }
         BlockKind::Figures => {
             let p = cx.new(|cx| {
@@ -166,10 +233,20 @@ pub(crate) fn build_copy(
                 p.update(cx, |p, cx| p.mark_table_detached(cx));
                 ("alerts-reset-widths-win", p.read(cx).table_state())
             });
-            CopyPanel::new(p, reset)
+            block.mount(p, reset, AlertsPanel::set_block)
         }
         BlockKind::Report => {
             let p = cx.new(|cx| {
+                if block.is_preview() {
+                    return ReportPanel::new_with_scope(
+                        backend.clone(),
+                        group,
+                        None,
+                        Some(block.clone()),
+                        window,
+                        cx,
+                    );
+                }
                 let mut p = ReportPanel::new(backend.clone(), group, window, cx);
                 p.set_block(block.clone(), cx);
                 p
@@ -178,10 +255,13 @@ pub(crate) fn build_copy(
                 p.update(cx, |p, cx| p.mark_table_detached(cx));
                 ("report-reset-widths-win", p.read(cx).table_state())
             });
-            CopyPanel::new(p, reset)
+            block.mount(p, reset, ReportPanel::set_block)
         }
-        BlockKind::Assets => CopyPanel::new(
+        BlockKind::Assets => block.mount(
             cx.new(|cx| {
+                if block.is_preview() {
+                    return AssetsView::preview(backend.clone(), block.clone(), window, cx);
+                }
                 let mut p = if detached {
                     AssetsView::detached_group(backend.clone(), group, window, cx)
                 } else {
@@ -191,36 +271,33 @@ pub(crate) fn build_copy(
                 p
             }),
             None,
+            AssetsView::set_block,
         ),
-        BlockKind::Coins => CopyPanel::new(
-            cx.new(|cx| {
-                let mut p = CoinsPanel::new(backend.clone(), group, detached, cx);
-                p.set_block(block.clone(), cx);
-                p
-            }),
+        BlockKind::Coins => block.mount(
+            cx.new(|cx| CoinsPanel::for_block(backend.clone(), block.clone(), detached, cx)),
             None,
+            CoinsPanel::set_block,
         ),
-        BlockKind::News => CopyPanel::new(
+        BlockKind::News => block.mount(
             cx.new(|cx| NewsView::for_block(backend.clone(), block.clone(), window, cx)),
             None,
+            NewsView::set_block,
         ),
-        BlockKind::Log => CopyPanel::new(
+        BlockKind::Log => block.mount(
             cx.new(|cx| {
                 let mut p = LogPanel::new(backend.clone(), group, window, cx);
                 p.set_block(block.clone(), cx);
                 p
             }),
             None,
+            LogPanel::set_block,
         ),
-        BlockKind::BtcMini => CopyPanel::new(
-            cx.new(|cx| {
-                let mut p = BtcMiniPanel::new(backend.clone(), group, window, cx);
-                p.set_block(block.clone(), cx);
-                p
-            }),
+        BlockKind::BtcMini => block.mount(
+            cx.new(|cx| BtcMiniPanel::for_block(backend.clone(), block.clone(), cx)),
             None,
+            BtcMiniPanel::set_block,
         ),
-        BlockKind::Books => CopyPanel::new(
+        BlockKind::Books => block.mount(
             cx.new(|cx| {
                 ExchangeBooksPanel::for_block(
                     backend.clone(),
@@ -231,6 +308,7 @@ pub(crate) fn build_copy(
                 )
             }),
             None,
+            ExchangeBooksPanel::set_block,
         ),
         BlockKind::Chart | BlockKind::Detects | BlockKind::DetectsStrip => {
             unreachable!("dock-only factory")

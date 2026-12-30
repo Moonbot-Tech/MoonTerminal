@@ -278,6 +278,7 @@ moon-ui-gpui/src/shell/core_settings_popup.rs | "{} · {}",group_core_name(b,gro
 moon-ui-gpui/src/shell/docks.rs | "classic dock reset: {name} missing from dock, rebuilding" | Built-in panel type identifier.
 moon-ui-gpui/src/shell/docks.rs | "{group}:{panel_name}" | Dock placement key. Diagnostics format the group separately.
 moon-ui-gpui/src/shell/docks.rs | "{}:{panel_name}",this.group | Dock placement key. Diagnostics format the group separately.
+moon-ui-gpui/src/shell/editor/session/capture.rs | "{}:{name}",shell.group | Dock placement key for a detached panel in the draft.
 moon-ui-gpui/src/shell/presets/slots.rs | "{group}:{name}" | Preset slot key.
 moon-ui-gpui/src/shell/workspace.rs | "workspace-rail-{}",self.group | Workspace element id.
 moon-ui-gpui/src/shell/workspace.rs | "workspace-resizable-{}",self.group | Workspace element id.

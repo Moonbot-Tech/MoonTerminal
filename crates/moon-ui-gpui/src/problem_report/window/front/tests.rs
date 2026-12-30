@@ -3,6 +3,17 @@ use super::{ReportWindow, choose, panel_key};
 use gpui::Keystroke;
 use std::time::Duration;
 
+/// Let shortcut sweeps focus an existing report. They have no worker or native window service.
+pub(crate) fn keep_report_open(cx: &mut gpui::TestAppContext) {
+    let report = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|app| {
+        app.set_global(super::Slot {
+            handle: Some(report.into()),
+            ..Default::default()
+        });
+    });
+}
+
 /// A floating panel must not inherit any live trading action, even on a collision.
 #[test]
 fn detached_panel_only_handles_the_report() {
@@ -17,6 +28,61 @@ fn detached_panel_only_handles_the_report() {
     z.key_char = Some("z".into());
     assert!(panel_key(ReportWindow::Panel, &z, &keys, false));
     assert!(!panel_key(ReportWindow::Panel, &z, &keys, true));
+}
+
+/// GPUI runs every interceptor even after an earlier one spends the key. A locked
+/// detached panel must not open a report until the panel accepts input again.
+#[test]
+fn report_shortcut_respects_the_detached_editor_lock() {
+    use crate::{shell::editor::gate, test_support::fixtures};
+    use gpui::{AppContext as _, VisualTestContext, px, size};
+    use moon_core::session::take_sent_core_commands;
+    use std::{cell::Cell, rc::Rc};
+
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::report_shortcut_respects_the_detached_editor_lock"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                let calls = Rc::new(Cell::new(0));
+                app.update(|cx| {
+                    crate::startup::boot::install_key_interceptor(&backend, cx);
+                    let count = calls.clone();
+                    super::intercept(
+                        &backend,
+                        move |_, _, _| {
+                            count.set(count.get() + 1);
+                            true
+                        },
+                        cx,
+                    );
+                });
+                let panel = app.open_window(size(px(800.), px(480.)), |window, cx| {
+                    let content = cx.new(|_| gpui::Empty);
+                    moon_ui::Root::new(content, window, cx)
+                });
+                backend.update(&mut app, |b, _| {
+                    b.detached_panel_windows
+                        .insert(("UNIT_01".into(), "Orders".into()), panel);
+                });
+                let mut view = VisualTestContext::from_window(panel.into(), &app);
+                take_sent_core_commands();
+                view.update(|w, cx| gate::begin(&backend, w, cx, None));
+                view.simulate_keystrokes("ctrl-shift-f9");
+                assert_eq!(calls.get(), 0, "locked panel accepted the report key");
+                view.update(|w, cx| gate::end(&backend, w, cx));
+                view.executor().advance_clock(Duration::from_millis(50));
+                view.simulate_keystrokes("ctrl-shift-f9");
+                assert_eq!(calls.get(), 1);
+                assert!(take_sent_core_commands().is_empty());
+            })
+        },
+    );
 }
 
 /// A stale activation must not attach an unrelated trade.

@@ -1,6 +1,7 @@
 //! Chart panel construct operations.
 
 use super::*;
+use crate::panels::instance::PanelSubscription as _;
 
 impl ChartPanel {
     pub(super) fn sync_orders_from_backend_notify(&mut self, cx: &mut Context<Self>) -> bool {
@@ -210,7 +211,7 @@ impl ChartPanel {
         )
     }
 
-    /// All charts observe the same inputs, including a tile kept off screen.
+    /// All live charts observe the same inputs, including a tile kept off screen.
     fn from_chart(
         backend: Entity<Backend>,
         workspace_group: Option<String>,
@@ -221,6 +222,12 @@ impl ChartPanel {
         num: Option<u32>,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::shell::editor::gate::on_begin_in(
+            &backend,
+            cx,
+            |chart| chart.input_host,
+            Self::cancel_input_for_edit,
+        );
         let display_time_revision = backend.read(cx).display_time_revision.clone();
         cx.observe(&display_time_revision, |this, _revision, cx| {
             this.chart.invalidate_display_time();
@@ -324,12 +331,80 @@ impl ChartPanel {
             this.release_all_market_refs(cx);
         })
         .detach();
+        Self::display(
+            backend,
+            workspace_group,
+            chart,
+            kind,
+            settings_sig,
+            focus_open,
+            num,
+            cx,
+        )
+    }
+
+    /// Give a scene its own engine, without registering a consumer, requesting history or
+    /// acquiring market interest. The engine pulls prices directly from the shared feed.
+    pub(crate) fn preview(
+        backend: Entity<Backend>,
+        group: &str,
+        target: &(CoreId, String),
+        num: Option<u32>,
+        kind: moon_core::config::ChartTabKind,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let b = backend.read(cx);
+        let mut chart = ChartEngine::new(b.epoch, b.config.chart_theme().clone());
+        chart.set_market_source(Some(b.session.market_source()));
+        chart.set_figures_store(b.figures.clone());
+        chart.set_default_x_ppm(b.layout.chart_x_ppm_by_group.get(group).copied());
+        chart.open(target.0, &target.1);
+        let sig = chart_settings_sig(b, None, None, None, kind);
+        let mut panel = Self::display(
+            backend.clone(),
+            Some(group.into()),
+            chart,
+            kind,
+            sig,
+            None,
+            num,
+            cx,
+        );
+        panel.preview = true;
+        panel.market = Some(target.1.clone());
+        cx.observe(&backend, |this, backend, cx| {
+            if this.scene_visible
+                && this
+                    .chart
+                    .sync_orders_if_visible(&backend.read(cx).session, false)
+            {
+                cx.notify();
+            }
+        })
+        .until_release(cx);
+        panel
+    }
+
+    /// Shared visual state. Only the live constructor passes references it already acquired.
+    fn display(
+        backend: Entity<Backend>,
+        workspace_group: Option<String>,
+        chart: ChartEngine,
+        kind: moon_core::config::ChartTabKind,
+        settings_sig: ChartSettingsSig,
+        focus_open: Option<(CoreId, String)>,
+        num: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // The book starts enabled, so the initial market holds both references.
         let registered_markets = focus_open.iter().cloned().collect();
         let registered_orderbook = focus_open.iter().cloned().collect();
         Self {
             backend,
+            preview: false,
             default_kind: kind,
+            input_host: None,
+            resume_hover: false,
             workspace_group,
             chart,
             input: input::ChartInput::default(),
@@ -355,6 +430,9 @@ impl ChartPanel {
             settings_sig,
             applied_report_axis_rev: None,
             scene_visible: false,
+            stack_visibility: false,
+            #[cfg(test)]
+            forced_overlay_syncs: 0,
             main_stack_scroll: false,
             last_axis_notify_data_sig: u64::MAX,
             compare_eligible: false,

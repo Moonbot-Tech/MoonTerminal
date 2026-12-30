@@ -210,7 +210,8 @@ impl LevelView {
         .detach();
         let coins_input = coins_input(prefs.most_volatile, window, cx);
         let untouched = prefs.volumes.untouched();
-        let volumes = cx.new(|cx| VolumePopup::new(backend.clone(), Home::Levels, untouched, cx));
+        let volumes =
+            cx.new(|cx| VolumePopup::new(backend.clone(), Home::Levels, untouched, window, cx));
         let focus = cx.focus_handle();
         let mut this = Self {
             backend,

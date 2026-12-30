@@ -392,6 +392,8 @@ mod session_reset;
 mod state;
 mod strategy;
 mod undo;
+#[cfg(test)]
+pub(crate) use undo::tests::pending_undo;
 
 /// The "where is this coin blacklisted" row.
 ///

@@ -15,6 +15,9 @@
 //! cut short what is already on screen, and lengthening it does not extend it. Otherwise a card
 //! would state one countdown and obey another.
 
+#[cfg(test)]
+mod tests;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

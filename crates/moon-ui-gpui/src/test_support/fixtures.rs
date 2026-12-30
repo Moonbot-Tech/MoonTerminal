@@ -75,6 +75,35 @@ pub(crate) fn core_store(
     store
 }
 
+/// A complete client snapshot for controls that also depend on the trading switches.
+pub(crate) fn client_settings(enabled: bool, text: &str) -> moon_core::feed::ClientSettings {
+    use moon_core::{config::TakeProfitMode, feed::ClientSettings};
+    ClientSettings {
+        take_profit_pct: 0.0,
+        take_profit_main_pct: 0.0,
+        take_profit_extended: false,
+        take_profit_mode: TakeProfitMode::Normal,
+        fixed_sell_mode: false,
+        stop_loss_pct: 0.0,
+        trailing_drop_pct: 0.0,
+        use_global_take_profit: false,
+        global_take_profit_pct: 0.0,
+        panic_if_price_drop: false,
+        emu_mode: false,
+        buy_iceberg: false,
+        sell_iceberg: false,
+        sign_orders: false,
+        use_stop_market: false,
+        vol_drop_level: 0,
+        use_blacklist: enabled,
+        blacklist_text: text.to_string(),
+        fixed_sell_pcts: [0.0; 6],
+        fixed_sell_slot: 1,
+        use_manual_strategy: false,
+        manual_strategy_id: 0,
+    }
+}
+
 /// Give the Strategies tree folder entries with stable ids.
 pub(crate) fn strategy_row(index: usize) -> StrategyRow {
     StrategyRow {
@@ -401,10 +430,17 @@ impl PanelFixture {
 ///     test: Full path of the calling test: `concat!(module_path!(), "::", "its_name")`.
 ///     body: The test itself.
 pub(crate) fn in_own_data_dir(test: &str, body: impl FnOnce()) {
+    in_own_data_dir_with(test, |root| {
+        assert!(moon_core::config::paths::set_data_dir_override(root));
+        body();
+    });
+}
+
+/// Run the child hook before selecting a root so a generated fixture can install its own.
+pub(crate) fn in_own_data_dir_with(test: &str, child: impl FnOnce(std::path::PathBuf)) {
     const ROOT: &str = "MOON_TEST_DATA_ROOT";
     if let Some(root) = std::env::var_os(ROOT) {
-        assert!(moon_core::config::paths::set_data_dir_override(root.into()));
-        return body();
+        return child(root.into());
     }
     let test = test.split_once("::").expect("a path inside the crate").1;
     let root = std::env::temp_dir().join(format!(
@@ -421,7 +457,7 @@ pub(crate) fn in_own_data_dir(test: &str, body: impl FnOnce()) {
     let _ = std::fs::remove_dir_all(&root);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success() && stdout.contains("1 passed"),
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -535,6 +571,48 @@ pub(crate) fn visual_app() -> gpui::TestAppContext {
         );
     });
     cx
+}
+
+/// Put a real popup owner through the same edit signal and delayed focus
+/// delivery as the terminal. Check the draft after any scheduled write was due.
+pub(crate) fn edit_popup<T: 'static>(
+    test: &str,
+    open: fn(&gpui::Entity<crate::Backend>, &mut gpui::Window, &mut gpui::App) -> T,
+    check: fn(T, &mut gpui::Window, &mut gpui::App),
+) {
+    use crate::shell::editor::gate;
+    in_own_data_dir(test, || {
+        on_visual_stack(move || {
+            let mut app = visual_app();
+            app.update(moon_ui::init);
+            let backend = app.update(|cx| backend_with_cores(1, cx));
+            let handle = app.open_window(gpui::size(gpui::px(920.), gpui::px(680.)), |_, _| {
+                gpui::Empty
+            });
+            let owner = gpui::AnyWindowHandle::from(handle);
+            let popup = owner
+                .update(&mut app, |_, w, cx| open(&backend, w, cx))
+                .unwrap();
+            let layout = backend.read_with(&app, |b, _| serde_json::to_value(&b.layout).unwrap());
+            owner
+                .update(&mut app, |_, w, cx| gate::begin(&backend, w, cx, None))
+                .unwrap();
+            app.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            app.run_until_parked();
+            owner
+                .update(&mut app, |_, w, cx| {
+                    check(popup, w, cx);
+                    gate::end(&backend, w, cx);
+                })
+                .unwrap();
+            app.run_until_parked();
+            assert_eq!(
+                layout,
+                backend.read_with(&app, |b, _| serde_json::to_value(&b.layout).unwrap())
+            );
+        })
+    });
 }
 
 /// A directory per warning test keeps the SQLite file and any WAL or SHM sidecars

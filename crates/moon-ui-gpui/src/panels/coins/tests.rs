@@ -12,6 +12,128 @@ use moon_core::market::ScreenerRow;
 use moon_ui::MoonTheme;
 use rust_i18n::t;
 
+impl super::CoinsPanel {
+    /// Publish one scan result without relying on the background market catalogue.
+    pub(crate) fn publish_lock_coin(&mut self, core: u64, cx: &mut Context<Self>) {
+        self.publish_coins(core, ["XBETA".to_string()], cx);
+    }
+
+    /// Hold a refresh in flight while layout changes notify the panel. This fixture has
+    /// no catalogue, so a real rescan would replace the measured rows with an empty list.
+    pub(in crate::panels) fn publish_viewport_coins(
+        &mut self,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let core = self.current.expect("viewport core").core;
+        self.publish_coins(core, (0..count).map(|i| format!("XA{i}")), cx);
+        self.scan = Some(gpui::Task::ready(()));
+    }
+
+    /// Publish a known scan result before a click or a resize.
+    fn publish_coins(
+        &mut self,
+        core: u64,
+        coins: impl IntoIterator<Item = String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.scan = None;
+        self.rescan_pending = false;
+        self.loaded_for = Some(core);
+        self.rows = std::rc::Rc::new(
+            coins
+                .into_iter()
+                .map(|coin| {
+                    let market = ScreenerRow {
+                        core,
+                        provider: core,
+                        market: format!("{coin}USDT"),
+                        identity: coin.clone(),
+                        coin,
+                        ..ScreenerRow::default()
+                    };
+                    table::Entry::single(
+                        market.into(),
+                        "CORE_A".into(),
+                        table::EntryVenue::default(),
+                    )
+                })
+                .collect(),
+        );
+        self.order = std::rc::Rc::new((0..self.rows.len()).collect());
+        cx.notify();
+    }
+}
+
+/// A rail selection rebinds both retained scans immediately, before the next market tick.
+#[test]
+fn rail_drives_coin_scans_and_clicks() {
+    use crate::panels::common::tests::with_panel;
+    use crate::test_support::fixtures;
+    const GROUP: &str = "UNIT_01";
+    with_panel(
+        concat!(module_path!(), "::rail_drives_coin_scans_and_clicks"),
+        |t| {
+            t.backend.update(&mut t.app, |b, c| {
+                *b.session.store_mut() = fixtures::core_store(3, 0, 0, 0, 0);
+                b.initialize_main_chart_target(GROUP, Some((1, "XALPHAUSDT".into())));
+                assert!(b.set_workspace_mode(GROUP, WorkspaceMode::AutoTrading, c));
+                assert!(b.select_auto_workspace_core(GROUP, Some(2), c));
+            });
+            let panels = ["Coins", "Coins~copy"].map(|name| t.detached::<super::CoinsPanel>(name));
+            for (mode, rail, expected) in [
+                (WorkspaceMode::AutoTrading, Some(2), 2),
+                (WorkspaceMode::AutoTrading, None, 1),
+                (WorkspaceMode::AutoTrading, Some(2), 2),
+                (WorkspaceMode::Classic, None, 1),
+            ] {
+                t.backend.update(&mut t.app, |b, c| {
+                    b.set_workspace_mode(GROUP, mode, c);
+                    if mode == WorkspaceMode::AutoTrading {
+                        b.select_auto_workspace_core(GROUP, rail, c);
+                    }
+                    assert_eq!(b.main_chart_target_ref(GROUP), Some((1, "XALPHAUSDT")));
+                });
+                t.app.run_until_parked();
+                for panel in &panels {
+                    panel.update(&mut t.app, |p, c| {
+                        let core = p.current.expect("live scan").core;
+                        assert_eq!(core, expected, "{mode:?} {rail:?}");
+                        // Finish the scan with distinguishable data from its actual source.
+                        let coin = if core == 1 { "XGAMMA" } else { "XBETA" };
+                        p.publish_coins(core, [coin.into()], c);
+                    });
+                    let mut visual = t.draw_panel(panel.clone());
+                    let x = visual
+                        .debug_bounds("coins-table:header-title:coin")
+                        .unwrap()
+                        .center()
+                        .x;
+                    let y = visual
+                        .debug_bounds("moon-table-cell-0-0")
+                        .unwrap()
+                        .center()
+                        .y;
+                    visual.simulate_click(gpui::point(x, y), gpui::Modifiers::none());
+                    let coin = if expected == 2 {
+                        "XBETAUSDT"
+                    } else {
+                        "XGAMMAUSDT"
+                    };
+                    t.backend.update(&mut t.app, |b, c| {
+                        let target = (expected, coin.to_owned());
+                        assert_eq!(b.pending_open_main_request_for_group(GROUP), Some(&target));
+                        assert!(
+                            b.take_open_main_request_if_matches(GROUP, &target, c)
+                                .is_some()
+                        );
+                    });
+                }
+            }
+        },
+    );
+}
+
 /// Distinct core and provider catch chart routing through a shared feed.
 fn row(coin: &str, range: f64, volume: f64) -> table::Entry {
     let market = ScreenerRow {

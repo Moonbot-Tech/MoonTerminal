@@ -43,7 +43,7 @@ fn requested_number(tab: &ChartTab) -> Option<u32> {
 
 /// Reserve explicit addresses before allocating ordinals. Only the first claimant
 /// keeps a duplicated number, so later tabs cannot write through its saved record.
-fn numbered(block: &ChartBlock) -> impl Iterator<Item = (&ChartTab, u32)> {
+pub(crate) fn numbered(block: &ChartBlock) -> impl Iterator<Item = (&ChartTab, u32)> {
     let (mut adds, mut sets) = (0, 0);
     let mut assigned = Vec::new();
     block.tabs.iter().map(move |tab| {
@@ -72,6 +72,67 @@ fn numbered(block: &ChartBlock) -> impl Iterator<Item = (&ChartTab, u32)> {
         assigned.push(num);
         (tab, num)
     })
+}
+
+/// Freeze implicit Add addresses before a membership edit changes their ordinals.
+pub(crate) fn pin_add_numbers(block: &mut ChartBlock) {
+    let numbers: Vec<_> = numbered(block).map(|(_, n)| n).collect();
+    for (tab, number) in block.tabs.iter_mut().zip(numbers) {
+        if tab.kind == TabKind::Add {
+            tab.set = Some(number);
+        }
+    }
+}
+
+/// A new editor tab must not take over a stack absent from the draft. A loan reserves
+/// its number both where it is displayed and where it will return.
+pub(crate) fn free_add(
+    b: &Backend,
+    group: &str,
+    host: &str,
+    block: &ChartBlock,
+    cx: &App,
+) -> Option<u32> {
+    let mut taken: std::collections::BTreeSet<_> = numbered(block)
+        .filter_map(|(tab, n)| (tab.kind == TabKind::Add).then_some(n))
+        .collect();
+    taken.extend(
+        b.chart_specs
+            .iter()
+            .filter(|s| s.group == group && s.host == host && s.detached.is_some())
+            .map(|s| s.num),
+    );
+    if let Some(hosts) = b.preset_charts.get(group) {
+        // The other workspace mode may still own this strip and its coins. It
+        // stays outside live() until the dock restores it under the same name.
+        let parked = hosts
+            .parked
+            .iter()
+            .filter(|name| *name == host)
+            .filter_map(|name| Some((name.as_str(), hosts.by_name.get(name)?)));
+        for (name, state) in hosts.live().chain(parked) {
+            let Some(view) = state.view.as_ref().and_then(gpui::WeakEntity::upgrade) else {
+                continue;
+            };
+            let strip = view.read(cx);
+            for (n, _, stack) in strip.add.iter().chain(&strip.detached) {
+                if name == host || stack.read(cx).origin_host == host {
+                    taken.insert(*n);
+                }
+            }
+        }
+        for (n, _, stack) in hosts.loans.iter().chain(
+            hosts
+                .waiting
+                .iter()
+                .flat_map(|t| t.add.iter().chain(&t.detached)),
+        ) {
+            if stack.read(cx).origin_host == host {
+                taken.insert(*n);
+            }
+        }
+    }
+    (1..CUSTOM_NUM_BASE).find(|n| !taken.contains(n))
 }
 
 /// Main needs a free address when the numbered tab cannot accept this detect.
@@ -110,12 +171,16 @@ pub(super) fn detect_bucket(
     rejected.map_or(DetectRoute::Ordinary, DetectRoute::Fallback)
 }
 
-/// A missing set is still a reserved group address, including on an absent block.
-pub(super) fn declared_sets<'a>(b: &'a Backend, group: &str) -> impl Iterator<Item = u32> + 'a {
-    let local = b.presets.groups.get(group);
-    local
-        .into_iter()
-        .flat_map(|g| {
+/// Live declarations reserve numbers even when their host has no stack on this machine.
+pub(super) fn declared_sets<'a>(
+    b: &'a Backend,
+    group: Option<&'a str>,
+) -> impl Iterator<Item = u32> + 'a {
+    b.presets
+        .groups
+        .iter()
+        .filter(move |(g, _)| group.is_none_or(|owner| owner == g.as_str()))
+        .flat_map(|(_, g)| {
             g.live_manual
                 .blocks
                 .entries
@@ -132,11 +197,108 @@ pub(super) fn declared_sets<'a>(b: &'a Backend, group: &str) -> impl Iterator<It
 }
 
 /// A bound Add uses its declared core even when global chart splitting is off.
-fn bucket_for(tab: &ChartTab) -> ChartBucket {
+pub(crate) fn bucket_for(tab: &ChartTab) -> ChartBucket {
     match tab.core {
         CoreRef::Uid(id) if tab.kind == TabKind::Add => ChartBucket::Core(id),
         _ => ChartBucket::Shared,
     }
+}
+
+/// Resolve one symbolic tab without moving a chart, claiming a target or observing future opens.
+pub(super) fn symbolic_market(
+    b: &Backend,
+    group: &str,
+    reference: &CoinRef,
+    source_core: &CoreRef,
+) -> Option<(CoreId, String)> {
+    let (source, coin) = match reference {
+        CoinRef::Stack => return None,
+        CoinRef::Fixed(coin) => (None, coin.clone()),
+        CoinRef::Shared => {
+            let (core, coin) = b
+                .preset_charts
+                .get(group)
+                .and_then(|h| {
+                    h.active()
+                        .filter(|p| h.by_name.get(&p.host).is_some_and(|s| !s.following))
+                        .map(|p| p.market.clone())
+                })
+                .or_else(|| b.main_chart_target(group))?;
+            (Some(core), coin)
+        }
+    };
+    let core = match source_core {
+        CoreRef::Uid(core) => Some(*core),
+        CoreRef::Active => b.active_trade_core(group).or(source),
+        CoreRef::All => source.or_else(|| b.active_trade_core(group)),
+    }?;
+    (!coin.is_empty() && b.core_belongs_to_group(group, core)).then_some((core, coin))
+}
+
+/// A custom set only follows comparison defaults while an anchor lock is present.
+fn profile_kind(
+    specs: &[crate::persistence::chart_persist::ChartTabSpec],
+    group: Option<&str>,
+    host: &str,
+    num: u32,
+    bucket: &ChartBucket,
+) -> ChartTabKind {
+    group
+        .and_then(|g| specs.iter().find(|s| s.matches(g, host, num, bucket)))
+        .map_or(ChartTabKind::Main, super::apply_all::spec_kind)
+}
+
+/// The inspector and the stack must observe the same record, including legacy addresses.
+pub(crate) fn view_spec<'a>(
+    b: &'a Backend,
+    group: &str,
+    host: &str,
+    num: u32,
+    bucket: &ChartBucket,
+) -> Option<&'a crate::persistence::chart_persist::ChartTabSpec> {
+    b.chart_specs
+        .iter()
+        .find(|s| s.matches(group, host, num, bucket))
+}
+
+/// A pending comparison has no record on the new strip. Its set number belongs to
+/// the group, so the preview and inspector must both look up the original owner.
+pub(crate) fn comparison_spec<'a>(
+    b: &'a Backend,
+    group: &str,
+    num: u32,
+    bucket: &ChartBucket,
+) -> Option<&'a crate::persistence::chart_persist::ChartTabSpec> {
+    b.chart_specs.iter().find(|s| {
+        s.group == group && s.num == num && s.bucket() == *bucket && s.custom_coins.is_some()
+    })
+}
+
+/// Resolve a matching tab's stored presentation over the current defaults of its live stack.
+pub(crate) fn inherited_view(
+    b: &Backend,
+    group: &str,
+    host: &str,
+    num: u32,
+    bucket: &ChartBucket,
+    stack: Option<ChartTabKind>,
+) -> (
+    moon_core::config::presets::sections::chart_view::KindView,
+    Option<bool>,
+) {
+    let spec = view_spec(b, group, host, num, bucket);
+    let kind =
+        stack.unwrap_or_else(|| spec.map_or(ChartTabKind::Main, super::apply_all::spec_kind));
+    let view = super::presets::kind_view(
+        &b.layout,
+        kind,
+        spec.and_then(|s| s.candle_view),
+        spec.and_then(|s| s.chart_graphics),
+        spec.and_then(|s| s.chart_labels.clone()),
+        spec.and_then(|s| s.orderbook_enabled),
+        spec.and_then(|s| s.show_zone),
+    );
+    (view, spec.and_then(|s| s.main_detects))
 }
 
 /// A symbolic display must not overwrite the saved set it temporarily covers.
@@ -177,14 +339,7 @@ pub(super) fn clear_views(
                     let Some(view) = &mut tab.view else {
                         continue;
                     };
-                    // Detached and comparison state belongs to a window, never to the shared layer.
-                    let kind = group
-                        .and_then(|g| {
-                            b.chart_specs
-                                .iter()
-                                .find(|s| s.matches(g, name, num, &bucket))
-                        })
-                        .map_or(ChartTabKind::Main, super::apply_all::spec_kind);
+                    let kind = profile_kind(&b.chart_specs, group, name, num, &bucket);
                     if !targets.has(kind) {
                         continue;
                     }
@@ -353,6 +508,17 @@ impl ChartTabs {
             .unwrap_or(Tab::Main);
     }
 
+    /// Retire the unsaved slot on every close path, including expiry and Escape.
+    pub(super) fn retire_empty_main(&mut self, cx: &mut Context<Self>) {
+        if self.runtime_main && self.main.read(cx).chart_panels().next().is_none() {
+            self.runtime_main = false;
+            self.select_available();
+            self.sync_inactive_chart_visibility(cx);
+            self.sync_main_chart_target(cx);
+            cx.notify();
+        }
+    }
+
     /// Materialize a Main tab on the first opening request when no host declared one.
     pub(super) fn ensure_main(&mut self, cx: &mut Context<Self>) {
         if self.includes_tab(&Tab::Main) {
@@ -398,13 +564,16 @@ impl ChartTabs {
         }
     }
 
-    /// Close removes a tab by identity, not every tab of its kind.
+    /// Remove only the closed tab and preserve each surviving Add's detect address.
     pub(super) fn forget_tab(&mut self, key: &Tab, cx: &mut Context<Self>) {
         let Some(tab) = self.definition(key) else {
             return;
         };
         let id = tab.id.clone();
         if let Some(block) = &mut self.block {
+            if matches!(key, Tab::Add(..)) {
+                pin_add_numbers(block);
+            }
             block.tabs.retain(|t| t.id != id);
             if block.shown.as_ref() == Some(&id) {
                 block.shown = None
@@ -483,7 +652,31 @@ impl ChartTabs {
         });
     }
 
-    /// Apply a new definition once, preserving the identities of existing live stacks.
+    /// The first explicit block replaces the older strip's implicit Adds. Later edits
+    /// retire only prior bindings. A followed display is not a user-opened market.
+    fn retire_removed_adds(&mut self, old: Option<&[(String, Tab)]>, cx: &App) {
+        self.add.retain(|(n, bucket, stack)| {
+            let key = Tab::Add(*n, bucket.clone());
+            if old.is_some_and(|prior| !prior.iter().any(|(_, tab)| *tab == key))
+                || self.bindings.iter().any(|(_, tab)| *tab == key)
+            {
+                return true;
+            }
+            let stack = stack.read(cx);
+            let followed = self
+                .followed
+                .iter()
+                .find(|(tab, _)| tab == &key)
+                .map(|(_, market)| market);
+            stack.origin_host != self.host
+                || stack
+                    .coins(cx)
+                    .iter()
+                    .any(|market| Some(market) != followed)
+        });
+    }
+
+    /// Preserve ordinary and populated stacks while following a changed selected binding.
     pub(super) fn sync_block(&mut self, cx: &mut Context<Self>) {
         let b = self.backend.read(cx);
         let current = chart(b, &self.group, &self.host);
@@ -495,14 +688,26 @@ impl ChartTabs {
         }
         let previous = self.block.take();
         self.block = current.cloned();
-        self.runtime_main &=
-            self.block.is_some() && self.main.read(cx).chart_panels().next().is_some();
+        self.runtime_main = self.block.as_ref().is_some_and(|block| {
+            (self.runtime_main || block.tabs.len() >= MAX_TABS)
+                && !block.tabs.iter().any(|tab| tab.kind == TabKind::Main)
+                && self
+                    .main
+                    .read(cx)
+                    .chart_panels()
+                    .filter_map(|p| p.read(cx).active_target())
+                    .any(|market| {
+                        !self
+                            .followed
+                            .iter()
+                            .any(|(key, display)| *key == Tab::Main && *display == market)
+                    })
+        });
         self.resume_sets(cx);
-        if self.block.is_none() {
-            self.followed.clear();
-        }
-        self.bindings.clear();
+        let prior = std::mem::take(&mut self.bindings);
         let Some(block) = self.block.clone() else {
+            self.reoffer_loans(cx);
+            self.followed.clear();
             cx.notify();
             return;
         };
@@ -513,9 +718,15 @@ impl ChartTabs {
             }
             self.bindings.push((tab.id.clone(), key));
         }
+        self.retire_removed_adds(previous.as_ref().map(|_| prior.as_slice()), cx);
+        self.reoffer_loans(cx);
         let keep = previous
             .as_ref()
             .is_some_and(|old| old.shown == block.shown)
+            && block.shown.as_ref().is_none_or(|id| {
+                prior.iter().find(|(name, _)| name == id)
+                    == self.bindings.iter().find(|(name, _)| name == id)
+            })
             && self.includes_tab(&self.active)
             && (self.active == Tab::Main || self.active_stack().is_some());
         if !keep
@@ -546,6 +757,14 @@ impl ChartTabs {
         }
         let bucket = bucket_for(tab);
         let custom = tab.kind == TabKind::Custom;
+        if !custom
+            && let Some(i) = self.add.iter().position(|(n, b, s)| {
+                *n == num && *b == bucket && s.read(cx).origin_host != self.host
+            })
+        {
+            let loan = self.add.remove(i);
+            self.park_loan(loan, cx);
+        }
         if self.add_stack(num, &bucket).is_none()
             && !(custom
                 && self
@@ -579,8 +798,19 @@ impl ChartTabs {
         }
     }
 
+    /// A loan can arrive after binding, when neither the view nor the selection could apply.
+    pub(super) fn restore_binding(&mut self, key: Tab, cx: &mut Context<Self>) {
+        let Some(tab) = self.definition(&key) else {
+            return;
+        };
+        self.apply_definition(&key, tab, cx);
+        if self.block.as_ref().and_then(|b| b.shown.as_ref()) == Some(&tab.id) {
+            self.active = key;
+        }
+    }
+
     /// Load only the fields the definition owns, without manufacturing an override on disk.
-    fn apply_definition(&self, key: &Tab, tab: &ChartTab, cx: &mut Context<Self>) {
+    pub(super) fn apply_definition(&self, key: &Tab, tab: &ChartTab, cx: &mut Context<Self>) {
         let mut values = tab
             .view
             .as_ref()
@@ -614,15 +844,9 @@ impl ChartTabs {
     ) -> Option<gpui::Entity<super::AddChartStack>> {
         self.add
             .iter()
-            .find(|(num, b, _)| *num == n && b == bucket)
-            .or_else(|| {
-                self.custom
-                    .iter()
-                    .chain(&self.detached)
-                    .find(|(num, b, s)| {
-                        *num == n && b == bucket && s.read(cx).origin_host == self.host
-                    })
-            })
+            .chain(&self.custom)
+            .chain(&self.detached)
+            .find(|(num, b, s)| *num == n && b == bucket && s.read(cx).origin_host == self.host)
             .map(|s| s.2.clone())
     }
 
@@ -679,35 +903,9 @@ impl ChartTabs {
             .retain(|(key, _)| symbolic.iter().any(|(k, _, _)| k == key));
         for (key, reference, source_core) in symbolic {
             let b = self.backend.read(cx);
-            let active = b.preset_charts.get(&self.group).and_then(|h| {
-                h.active()
-                    .filter(|p| h.by_name.get(&p.host).is_some_and(|s| !s.following))
-            });
-            let (source, coin) = match &reference {
-                CoinRef::Stack => continue,
-                CoinRef::Fixed(coin) => (None, coin.clone()),
-                CoinRef::Shared => {
-                    let Some((core, coin)) = active
-                        .map(|p| p.market.clone())
-                        .or_else(|| b.main_chart_target(&self.group))
-                    else {
-                        continue;
-                    };
-                    (Some(core), coin)
-                }
-            };
-            let core = match source_core {
-                CoreRef::Uid(core) => Some(core),
-                CoreRef::Active => b.active_trade_core(&self.group).or(source),
-                CoreRef::All => source.or_else(|| b.active_trade_core(&self.group)),
-            };
-            let Some(core) = core.filter(|id| b.core_belongs_to_group(&self.group, *id)) else {
+            let Some(target) = symbolic_market(b, &self.group, &reference, &source_core) else {
                 continue;
             };
-            if coin.is_empty() {
-                continue;
-            }
-            let target = (core, coin);
             if !self.preserve_displaced(&key, &target, cx) {
                 continue;
             }

@@ -1,5 +1,7 @@
 _version: 1
 
+presets.cores_widened: "Теперь по всем ядрам в таблицах %{names}"
+
 presets.skipped: "Пропущено: %{names} — нет в этой версии"
 
 presets.name.style_moonbot: "Классика"
@@ -13,6 +15,16 @@ presets.description.full_auto: "Сводка по всем ядрам, сдел�
 presets.name.mine: "Мой"
 
 presets.title: "Пресет окна"
+presets.edit: "Редактировать"
+presets.new: "Новый пресет"
+presets.from_window: "Из текущего окна"
+presets.blank: "Пустой"
+presets.taken: "Имя занято"
+presets.suggested: "Подставлено свободное."
+presets.unfinished: "Правка «%{name}» не закончена"
+presets.resume: "Продолжить правку"
+presets.cancelled: "Правки отменены"
+presets.restore: "Вернуть"
 presets.builtins: "Готовые"
 presets.personal: "Мои"
 presets.migrated: "Ваше окно из прошлой версии. Удалить нельзя."

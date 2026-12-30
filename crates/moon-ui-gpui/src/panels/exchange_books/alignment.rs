@@ -78,7 +78,7 @@ impl ExchangeBooksPanel {
     /// Read the prepared axis once after layout. A changed band triggers another render,
     /// while an idle plot must never request the next frame from its own callback.
     pub(super) fn track_plot(&mut self, window: &Window, cx: &Context<Self>) {
-        if self.tracking || self.dock.is_none() {
+        if self.tracking || (self.dock.is_none() && self.preview.is_none()) {
             return;
         }
         self.tracking = true;
@@ -103,6 +103,11 @@ impl ExchangeBooksPanel {
         source: &super::source::Source,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A scene may read the painted axis of a borrowed chart, never move its plot.
+        if self.preview.is_some() {
+            let band = self.current_band(source);
+            return std::mem::replace(&mut self.band, band) != band;
+        }
         if self.dock.is_none() {
             return false;
         }

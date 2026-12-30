@@ -79,6 +79,7 @@ fn row_and_bar_choose_independent_table_counts() {
                         let block = BlockCx {
                             group: GROUP.into(),
                             name: name.into(),
+                            preview: None,
                         };
                         let info = PanelInfo::panel(serde_json::json!({"kind":kind}));
                         cx.new(|cx| {

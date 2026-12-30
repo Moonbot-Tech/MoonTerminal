@@ -88,6 +88,8 @@ impl Spot {
 /// Everything the panel draws outside its core picker.
 #[derive(Clone, Default)]
 pub(super) struct Areas {
+    /// Keep a fixed row's refusal even if the preset changed before the next paint.
+    pub(super) fixed: bool,
     pub(super) body: Spot,
     /// The dock slot or the panel's own window, header or title included.
     pub(super) slot: Spot,
@@ -146,12 +148,57 @@ fn pointer_in(window: &Window) -> bool {
 }
 
 #[cfg(test)]
-thread_local! {
-    pub(super) static HOVERED: std::cell::Cell<Option<WindowId>> =
-        const { std::cell::Cell::new(None) };
-}
+pub(super) use crate::test_support::HOVERED;
 
 impl ExchangeBooksPanel {
+    /// Following books retain the window's usual chart-key routing.
+    pub(super) fn is_fixed(&self, b: &Backend) -> bool {
+        use moon_core::config::presets::sections::blocks::CoinRef;
+        matches!(self.settings(b).map(|s| &s.coin), Some(CoinRef::Fixed(_)))
+    }
+
+    /// Check the painted panel before offering Split to an old chart hover.
+    pub(crate) fn over_fixed_book(
+        backend: &Entity<Backend>,
+        window: &Window,
+        cx: &mut App,
+    ) -> bool {
+        fixed_aim(backend, window, cx).is_some()
+    }
+
+    /// A fixed panel owns market keys on its entire surface. Only a current row
+    /// on a core authorised by the panel and the keyboard group has an address.
+    pub(crate) fn fixed_market(
+        backend: &Entity<Backend>,
+        group: &str,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<Result<(moon_core::session::CoreId, String), String>> {
+        let (panel, aim) = fixed_aim(backend, window, cx)?;
+        Some(panel.update(cx, |panel, cx| {
+            let binding = match aim {
+                Aim::Nowhere(reason) => return Err(reason),
+                Aim::Row(binding, _) => binding,
+            };
+            let b = backend.read(cx);
+            let target = &binding.target;
+            if !panel.installed(b) || !panel.areas.fixed || !panel.is_fixed(b) {
+                return Err(t!("exchange_books.price_moved").to_string());
+            }
+            if !b.core_belongs_to_group(group, target.core)
+                || !b.workspace_action_allows_core(Some(&panel.group), target.core)
+            {
+                return Err(t!("errors.order_scope", market = &target.market).to_string());
+            }
+            let source = panel.source(cx);
+            let current = panel.live_target(b, &source, panel.current_band(&source), &binding);
+            if binding.stale_target(current.as_ref()) {
+                return Err(t!("exchange_books.price_moved").to_string());
+            }
+            Ok((target.core, target.market.clone()))
+        }))
+    }
+
     /// A consumed key turns a pending modifier tap into a chord even before capture.
     pub(crate) fn interrupt_modifier(&mut self) {
         self.modifier_watch.interrupt();
@@ -230,6 +277,14 @@ impl ExchangeBooksPanel {
                 let Ok(mut state) = watch.read_with(cx, |this, _| this.modifier_watch) else {
                     return;
                 };
+                if backend.upgrade().is_some_and(|b| {
+                    crate::shell::editor::gate::is_edited(b.read(cx), window.window_handle())
+                }) {
+                    state.prime(event.modifiers, event.capslock);
+                    let _ = watch.update(cx, |this, _| this.modifier_watch = state);
+                    cx.stop_propagation();
+                    return;
+                }
                 let resolve = |hk: &HotkeysConfig| {
                     crate::hotkeys::resolve_modifiers(&mut state, event, hk, typing)
                 };
@@ -280,7 +335,8 @@ fn own_window_press(
         Some(action @ HotkeyAction::NewShort) => (action, true),
         _ => return,
     };
-    if crate::hotkeys::pre_dispatch(action, is_held, &backend, cx)
+    if crate::shell::editor::gate::blocked(&backend, window, cx)
+        || crate::hotkeys::pre_dispatch(action, is_held, &backend, window, cx)
         || place_in_hovered_book(&backend, short, window, cx)
     {
         cx.stop_propagation();
@@ -298,6 +354,34 @@ pub(crate) fn place_in_hovered_book(
     window: &Window,
     cx: &mut App,
 ) -> bool {
+    if crate::shell::editor::gate::blocked(backend, window, cx) {
+        return true;
+    }
+    let Some((panel, aim)) = hovered_book(backend, window, cx) else {
+        return false;
+    };
+    panel.update(cx, |panel, cx| panel.press_key(short, aim, cx));
+    true
+}
+
+/// Ownership belongs to the painted frame until a fresh one replaces it.
+fn fixed_aim(
+    backend: &Entity<Backend>,
+    window: &Window,
+    cx: &mut App,
+) -> Option<(Entity<ExchangeBooksPanel>, Aim)> {
+    hovered_book(backend, window, cx).filter(|(panel, _)| {
+        let panel = panel.read(cx);
+        panel.areas.fixed || panel.is_fixed(backend.read(cx))
+    })
+}
+
+/// Resolve the same hitboxes for entry and exit, even with focus in another window.
+fn hovered_book(
+    backend: &Entity<Backend>,
+    window: &Window,
+    cx: &mut App,
+) -> Option<(Entity<ExchangeBooksPanel>, Aim)> {
     let panels = backend.read(cx).book_panels.clone();
     for panel in panels.iter().filter_map(WeakEntity::upgrade) {
         let Some(owner) = panel.read(cx).areas.body.window() else {
@@ -312,9 +396,8 @@ pub(crate) fn place_in_hovered_book(
                 .flatten()
         };
         if let Some(aim) = aim {
-            panel.update(cx, |panel, cx| panel.press_key(short, aim, cx));
-            return true;
+            return Some((panel, aim));
         }
     }
-    false
+    None
 }

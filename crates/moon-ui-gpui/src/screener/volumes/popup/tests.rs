@@ -6,6 +6,42 @@ use moon_core::venue::CoreVenue;
 use super::super::{Volumes, edit};
 use super::{rows_of, spread_of};
 
+/// Entering the editor cancels the last number and its pending timer on both tabs.
+#[test]
+fn lock_discards_pending_volume_edits() {
+    use super::{Home, MoonInputEvent, VolumePopup};
+    use gpui::AppContext as _;
+    crate::test_support::fixtures::edit_popup(
+        concat!(module_path!(), "::lock_discards_pending_volume_edits"),
+        |b, w, cx| {
+            b.update(cx, |b, _| {
+                b.session
+                    .seed_venue(1, CoreVenue::identify(2, "", None), "USDT")
+            });
+            [Home::Coins, Home::Levels].map(|home| {
+                let popup = cx.new(|cx| VolumePopup::new(b.clone(), home, 0., w, cx));
+                popup.update(cx, |p, cx| {
+                    p.show(true, cx);
+                    p.fit_editors(w, cx);
+                    let exchange = p.rows.first().unwrap().exchange.clone();
+                    p.editors[&exchange]
+                        .field
+                        .update(cx, |f, cx| f.set_value("42000", w, cx));
+                    p.on_field(&exchange, &MoonInputEvent::Change, w, cx);
+                    assert!(p.typed.is_some());
+                });
+                popup
+            })
+        },
+        |popups, _, cx| {
+            for popup in popups {
+                let p = popup.read(cx);
+                assert!(!p.open && p.typed.is_none() && p.editors.is_empty());
+            }
+        },
+    );
+}
+
 /// Two cores of one exchange are one line, and the cores of the exchanges nobody can name share one,
 /// the last.
 ///

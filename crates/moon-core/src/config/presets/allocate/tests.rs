@@ -339,6 +339,56 @@ fn random_splits_grow_monotonically() {
     }
 }
 
+/// A fixed edge changes the denominator for every share, even across a stationary divider.
+#[test]
+fn fixed_edge_reopens_with_the_undragged_neighbour_at_its_original_length() {
+    use crate::config::presets::{DockEngine, PresetTopology};
+    for (last, extent, shares, expected) in [
+        ("Log", 1312., [0.5, 0.5], [350., 450., 500.]),
+        ("ChartTabs", 1600., [0.4, 0.6], [350., 590., 648.]),
+    ] {
+        let mut fixed = panel("Orders");
+        if let PresetNode::Panel { fixed_px, .. } = &mut fixed {
+            *fixed_px = Some(300.);
+        }
+        let mut row = vec![
+            (fixed, Some(0.)),
+            (panel("Assets"), Some(shares[0])),
+            (panel(last), Some(shares[1])),
+        ];
+        let mut current = lengths(&row, 0, extent, 6., false).0;
+        resize_split(
+            &mut row,
+            Axis::Horizontal,
+            extent,
+            6.,
+            0,
+            350.,
+            &mut current,
+        );
+        for (length, px) in current.iter().zip(expected) {
+            assert!((length - px).abs() < 0.01, "{current:?}");
+        }
+        let tree = PresetTopology {
+            engine: Some(DockEngine::Editor),
+            center: split(Axis::Horizontal, row),
+            ..Default::default()
+        };
+        let saved = serde_json::to_string(&tree).unwrap();
+        let reopened: PresetTopology = serde_json::from_str(&saved).unwrap();
+        assert_eq!(reopened.engine, Some(DockEngine::Editor));
+        for (slot, px) in allocate(&reopened.center, [extent, 600.], 6.)[1..]
+            .iter()
+            .zip(expected)
+        {
+            assert!(
+                (slot.rect[2] - px).abs() < 0.01,
+                "{last}: {slot:?} expected {px}"
+            );
+        }
+    }
+}
+
 /// Charging the gaps and strip to ordinary rows would distort the requested ratio.
 #[test]
 fn full_rows_share_only_remaining_height() {

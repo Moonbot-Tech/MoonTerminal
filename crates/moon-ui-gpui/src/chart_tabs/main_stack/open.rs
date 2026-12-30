@@ -7,7 +7,7 @@ impl MainChartStack {
     ///
     /// Args:
     ///     backend: Shared application state used by chart panels and market publication.
-    ///     group: Main window group that owns this stack.
+    ///     block: The owning strip's group, name and permission to use live services.
     ///     focus_open: Optional core and market to focus during construction.
     ///     epoch: Chart time origin passed to child panels.
     ///     theme: Runtime chart rendering theme.
@@ -17,8 +17,7 @@ impl MainChartStack {
     ///     An initialized Main stack.
     pub(in crate::chart_tabs) fn new(
         backend: Entity<Backend>,
-        group: String,
-        host: String,
+        block: &crate::panels::instance::BlockCx,
         focus_open: Option<(CoreId, String)>,
         epoch: f64,
         theme: ChartTheme,
@@ -26,8 +25,9 @@ impl MainChartStack {
     ) -> Self {
         let mut this = Self {
             backend,
-            group,
-            host,
+            group: block.group.clone(),
+            host: block.name.clone(),
+            preview: block.is_preview(),
             epoch,
             theme,
             charts: Vec::new(),
@@ -135,6 +135,12 @@ impl MainChartStack {
             }
         })
         .detach();
+        self.configure_chart(&panel, cx);
+        panel
+    }
+
+    /// Apply identical axis, caption and display preferences to live and scene-only panes.
+    fn configure_chart(&self, panel: &Entity<ChartPanel>, cx: &mut Context<Self>) {
         if self.scale.is_some() {
             panel.update(cx, |panel, pcx| panel.set_scale(self.scale, pcx));
         }
@@ -172,7 +178,24 @@ impl MainChartStack {
         panel.update(cx, |panel, pcx| {
             panel.set_cursor_labels(self.cursor_labels.unwrap_or(true), pcx)
         });
-        panel
+    }
+
+    /// Scene panes have no durable history, target observer or idle-close timer.
+    pub(in crate::chart_tabs) fn show_preview(
+        &mut self,
+        panes: Vec<ChartStackEntry>,
+        selected: Option<(CoreId, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        for pane in &panes {
+            self.configure_chart(&pane.panel, cx);
+        }
+        self.charts = panes;
+        self.active = selected
+            .and_then(|m| self.charts.iter().position(|e| e.is(&m)))
+            .or_else(|| (!self.charts.is_empty()).then_some(0));
+        self.sync_visibility(cx);
+        cx.notify();
     }
 
     /// Which kind's defaults the main chart follows: never a window, but it can be locked.

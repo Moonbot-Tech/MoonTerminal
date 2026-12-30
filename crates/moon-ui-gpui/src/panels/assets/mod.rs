@@ -47,6 +47,7 @@ mod window;
 mod block;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use collect::{AssetEntry, WalletColumnSnapshot, money};
 use columns::AssetCol;
 use moon_core::config::presets::ids::BlockKind;
@@ -88,6 +89,23 @@ pub(super) enum AssetsScope {
     Group(String),
     /// Global window containing all connected cores.
     All,
+}
+
+/// Choose the data scope and storage identity together, before the first balance query.
+pub(super) struct AssetsBinding {
+    scope: AssetsScope,
+    block: BlockCx,
+}
+
+impl From<AssetsScope> for AssetsBinding {
+    /// A live dock and the global window retain their original preference keys.
+    fn from(scope: AssetsScope) -> Self {
+        let block = match &scope {
+            AssetsScope::Group(group) => BlockCx::first(BlockKind::Assets, group),
+            AssetsScope::All => BlockCx::standalone(),
+        };
+        Self { scope, block }
+    }
 }
 
 /// Assets dock panel or standalone window content.
@@ -245,15 +263,44 @@ impl crate::controls::CoreComboHost for AssetsView {
 }
 
 impl AssetsView {
-    /// Build an Assets view for a core scope and the requested window surfaces.
+    /// Borrow the Classic picker without broadcasting or changing its selection.
+    pub(crate) fn editor_selection(&self) -> &std::collections::HashSet<u64> {
+        &self.sel_cores
+    }
+
+    /// Bind the draft before building the first balance cache, which can otherwise request transfers.
+    pub(crate) fn preview(
+        backend: Entity<Backend>,
+        block: BlockCx,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let binding = AssetsBinding {
+            scope: AssetsScope::Group(block.group.clone()),
+            block,
+        };
+        Self::new(backend, binding, false, false, window, cx)
+    }
+
+    /// Build live and preview views through the same asynchronous logo and table setup.
     pub(super) fn new(
         backend: Entity<Backend>,
-        scope: AssetsScope,
+        binding: impl Into<AssetsBinding>,
         windowed: bool,
         show_wallets: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let AssetsBinding { scope, block } = binding.into();
+        crate::shell::editor::gate::on_begin(
+            &block,
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, _| {
+                this.wallet_settings_open = false;
+            },
+        );
         // Refresh sale markers independently between full rebuilds and periodic transfer retries.
         cx.observe(&backend, |this, backend, cx| {
             let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Observe, "assets");
@@ -288,19 +335,19 @@ impl AssetsView {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
             let backend = this.backend.clone();
             this.rebuild_cache(backend.read(cx));
             cx.notify();
         })
-        .detach();
+        .until_release(cx);
         let core_filter_revision = backend.read(cx).core_filter_revision();
         cx.observe(&core_filter_revision, |this, _revision, cx| {
             this.adopt_broadcast_core_filter(cx)
         })
-        .detach();
+        .until_release(cx);
 
         // Only the global standalone window owns persisted geometry; a dock panel uses its group window.
         if windowed {
@@ -319,15 +366,13 @@ impl AssetsView {
 
         // Standalone and detached views with wallet containers use the `:win` width context; dock
         // tabs use `:dock`, retaining separate widths for each mode.
-        let block = match &scope {
-            AssetsScope::Group(group) => BlockCx::first(BlockKind::Assets, group),
-            AssetsScope::All => BlockCx::standalone(),
-        };
         let widths_id = block.table_id("assets-table", show_wallets);
         // The one-shot column migration runs before anything reads the saved sets: the column
         // order is seeded into the table state just below, and a migration after it would leave
         // the new column past the action buttons for this whole session.
-        columns::migrate_ctx_columns(&backend, &widths_id, cx);
+        if !block.is_preview() {
+            columns::migrate_ctx_columns(&backend, &widths_id, cx);
+        }
         let saved_widths = crate::persistence::table_persist::saved(backend.read(cx), &widths_id);
         let asset_keys: Vec<&str> = columns::AssetCol::ALL
             .iter()
@@ -348,26 +393,32 @@ impl AssetsView {
         // Column resizing and dragging mutate the state. Order is stored beside widths, under the
         // same context id; the roster width bag below is not a column order. The cache skips a
         // resize or a click so another open table on this id keeps the drag it just saved.
-        cx.observe(&table_state, |this, state, cx| {
-            crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            if this.block.save_order(
-                &this.backend,
-                Some(&this.sel_cores),
-                &state,
-                &mut this.col_order_cache,
-                cx,
-            ) {
-                return;
-            }
-            crate::persistence::table_persist::persist_order(
-                &this.backend,
-                &this.widths_id,
-                &state,
-                &mut this.col_order_cache,
-                cx,
-            );
-        })
-        .detach();
+        crate::persistence::table_persist::TableBinding::observe_writes(&block, || {
+            cx.observe(&table_state, |this, state, cx| {
+                crate::persistence::table_persist::persist(
+                    &this.backend,
+                    &this.widths_id,
+                    &state,
+                    cx,
+                );
+                if this.block.save_order(
+                    &this.backend,
+                    Some(&this.sel_cores),
+                    &state,
+                    &mut this.col_order_cache,
+                    cx,
+                ) {
+                    return;
+                }
+                crate::persistence::table_persist::persist_order(
+                    &this.backend,
+                    &this.widths_id,
+                    &state,
+                    &mut this.col_order_cache,
+                    cx,
+                );
+            })
+        });
 
         // Roster column's own width bag, mirroring `table_state` above but for the single-entry
         // roster geometry (`roster_width::WIDTH_KEY`) instead of a `MoonDataTable`'s columns.
@@ -379,18 +430,19 @@ impl AssetsView {
             s.column_widths = saved_roster;
             s
         });
-        cx.observe(&roster_widths, |this, state, cx| {
-            crate::persistence::table_persist::persist(
-                &this.backend,
-                &this.roster_widths_id,
-                &state,
-                cx,
-            );
-            // Mandatory: nothing else observes this bag -- `bottom()` reads it during THIS view's
-            // render, so without the notify a drag or a reset paints on some unrelated repaint.
-            cx.notify();
-        })
-        .detach();
+        crate::persistence::table_persist::TableBinding::observe_writes(&block, || {
+            cx.observe(&roster_widths, |this, state, cx| {
+                crate::persistence::table_persist::persist(
+                    &this.backend,
+                    &this.roster_widths_id,
+                    &state,
+                    cx,
+                );
+                // Mandatory: nothing else observes this bag -- `bottom()` reads it during THIS view's
+                // render, so without the notify a drag or a reset paints on some unrelated repaint.
+                cx.notify();
+            })
+        });
 
         // Restore the shared "hide below N USD" threshold from `layout.toml`; default to 1 USD.
         let min_value_usd = backend

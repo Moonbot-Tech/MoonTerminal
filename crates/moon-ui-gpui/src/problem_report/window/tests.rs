@@ -5,6 +5,161 @@ use crate::problem_report::model::{self, Preview, Update, Work};
 use gpui::{Bounds, TestAppContext, point, px, size};
 use std::sync::mpsc;
 
+/// Use the actual report and its focus path. The headless platform has no native DWM handle.
+fn show_report(automatic: bool, window: &mut gpui::Window, cx: &mut gpui::App) {
+    use gpui::AppContext as _;
+    super::show(
+        automatic,
+        None,
+        window,
+        cx,
+        |_| {},
+        |session, bounds, owner, display, cx| {
+            let mut options = crate::window::windowing::tool_window_options(
+                rust_i18n::t!("problem_report.title").to_string(),
+                gpui::WindowBounds::Windowed(bounds),
+                None,
+                Some(owner),
+            );
+            options.display_id = display;
+            cx.open_window(options, move |w, cx| {
+                let report = cx.new(|cx| super::Report::new(session, w, cx));
+                cx.new(|cx| crate::window::windowing::frame(moon_ui::Root::new(report, w, cx)))
+            })
+            .ok()
+            .map(Into::into)
+        },
+    );
+}
+
+/// A report is an independent tool. The edit lock stays on its owner, including the status
+/// button, and a crash at startup does not consume an unfinished preset.
+#[test]
+fn report_accepts_input_beside_an_active_or_kept_preset() {
+    use crate::{
+        shell::{
+            Shell,
+            editor::{gate, session},
+        },
+        test_support::fixtures,
+    };
+    use gpui::{AppContext, Modifiers, VisualTestContext};
+    use moon_core::{config::WorkspaceMode, session::take_sent_core_commands};
+    use std::{cell::RefCell, rc::Rc};
+
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::report_accepts_input_beside_an_active_or_kept_preset"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _en = crate::test_locale::force("en");
+                let group = "UNIT_01";
+                for automatic in [false, true] {
+                    let mut app = fixtures::visual_app();
+                    app.update(moon_ui::init);
+                    let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                    app.update(|cx| crate::startup::boot::install_key_interceptor(&backend, cx));
+                    backend.update(&mut app, |b, _| {
+                        b.layout
+                            .workspace_mode_by_group
+                            .insert(group.into(), WorkspaceMode::Classic);
+                        b.presets.group_mut(group);
+                        b.presets
+                            .drafts
+                            .put(crate::problem_report::work::tests::pending_preset(
+                                group,
+                                Default::default(),
+                            ));
+                        b.presets_writable = true;
+                    });
+                    let mut shell = None;
+                    let owner = app.open_window(size(px(1500.), px(900.)), |window, cx| {
+                        let view = cx.new(|cx| {
+                            Shell::new(
+                                backend.clone(),
+                                group.into(),
+                                None,
+                                0.,
+                                Default::default(),
+                                window,
+                                cx,
+                            )
+                        });
+                        shell = Some(view.clone());
+                        crate::window::windowing::frame(moon_ui::Root::new(view, window, cx))
+                    });
+                    backend.update(&mut app, |b, _| {
+                        b.group_windows.insert(group.into(), owner);
+                    });
+                    let (commands, _requests) = mpsc::channel();
+                    let (_worker, updates) = model::updates();
+                    let draft = Draft::new(1, None, automatic, Work { commands, updates });
+                    let state = Rc::new(RefCell::new(super::State::new(draft)));
+                    app.update(|cx| {
+                        cx.set_global(Slot {
+                            session: Some(state.clone()),
+                            ..Default::default()
+                        })
+                    });
+                    take_sent_core_commands();
+                    if automatic {
+                        app.update(|cx| {
+                            crate::problem_report::startup::tests::ready_crash(
+                                cx,
+                                owner.into(),
+                                |press, w, cx| {
+                                    assert!(matches!(press.origin, Origin::Crash { at: 5 }));
+                                    show_report(true, w, cx);
+                                },
+                            )
+                        });
+                    } else {
+                        let mut group_view = VisualTestContext::from_window(owner.into(), &app);
+                        group_view.update(|w, cx| {
+                            backend.update(cx, |b, _| b.persist_allowed = true);
+                            shell.unwrap().update(cx, |s, cx| {
+                                session::open(s, session::Entry::Resume, w, cx)
+                            });
+                            backend.update(cx, |b, _| b.persist_allowed = false);
+                            assert!(gate::is_edited(backend.read(cx), owner.into()));
+                        });
+                        group_view.simulate_frame();
+                        let button = group_view
+                            .debug_bounds("status-report")
+                            .expect("status button");
+                        group_view.simulate_click(button.center(), Modifiers::none());
+                        group_view.simulate_keystrokes("ctrl-shift-f9");
+                        assert!(!app.update(|cx| front::is_open(cx)));
+                        group_view.update(|w, cx| show_report(false, w, cx));
+                    }
+                    app.run_until_parked();
+                    let handle = app.update(|cx| {
+                        let slot = cx.global::<Slot>();
+                        assert_eq!(slot.owner, Some(owner.into()));
+                        slot.handle.expect("opened report")
+                    });
+                    let mut report = VisualTestContext::from_window(handle, &app);
+                    report.simulate_frame();
+                    report.simulate_frame();
+                    assert!(report.debug_bounds("report-header").is_some());
+                    report.simulate_input("sample");
+                    assert_eq!(state.borrow().words, "sample");
+                    backend.read_with(&app, |b, _| {
+                        assert_eq!(gate::is_edited(b, owner.into()), !automatic);
+                        assert!(!gate::is_edited(b, handle));
+                        assert_eq!(b.presets.drafts.iter().next().unwrap().name, "DRAFT_A");
+                    });
+                    assert!(take_sent_core_commands().is_empty());
+                    report.update(|w, _| w.remove_window());
+                    app.quit();
+                }
+            });
+        },
+    );
+}
+
 /// Only the native window factory and the two ends of the worker are synthetic.
 /// Warm the dictionary before the real opening layout measures translated text.
 fn automatic_window(

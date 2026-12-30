@@ -6,6 +6,7 @@ mod assets;
 mod core_status;
 mod detached;
 mod dock;
+mod editor;
 mod layers;
 mod log;
 mod news;

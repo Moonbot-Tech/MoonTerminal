@@ -299,9 +299,16 @@ fn forget_arrangement(layout: &mut WindowLayout) {
 }
 
 impl MainChartStack {
-    /// How this profile has arranged the empty screen.
+    /// Only a live stack can request the profile's network-backed layers.
     pub(super) fn empty_arrangement(&self, cx: &App) -> EmptyScreen {
-        EmptyScreen::restore(&self.backend.read(cx).layout)
+        if self.preview {
+            EmptyScreen {
+                logo: true,
+                ..Default::default()
+            }
+        } else {
+            EmptyScreen::restore(&self.backend.read(cx).layout)
+        }
     }
 
     /// Bring the statistics view into line with the switches and with the stack.
@@ -487,6 +494,14 @@ impl MainChartStack {
         }
         cx.notify();
         cx.refresh_windows();
+    }
+
+    /// A window edit cancels the draft, including a delayed blur on the old text field.
+    pub(in crate::chart_tabs) fn discard_empty_settings(&mut self, cx: &mut Context<Self>) {
+        self.empty_settings_open = false;
+        self.empty_detect = None;
+        self.empty_places = None;
+        cx.notify();
     }
 
     /// Close the popup, guarding the double report a popover makes when its own trigger is clicked.

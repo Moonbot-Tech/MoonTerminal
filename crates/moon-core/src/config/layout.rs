@@ -179,6 +179,13 @@ pub struct WindowLayout {
     /// preferences cannot reject the surrounding layout or produce an unusable rail.
     #[serde(default, deserialize_with = "de_auto_workspace_rail_width")]
     pub auto_workspace_rail_width: Option<f32>,
+    /// Last width chosen for the preset library, independent of any workspace or draft.
+    #[serde(
+        default,
+        deserialize_with = "de_lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub editor_pane_width: Option<f32>,
     /// Group headings of the Auto rail whose cores are folded away, shared by every group window
     /// exactly like [`Self::auto_workspace_rail_width`].
     ///

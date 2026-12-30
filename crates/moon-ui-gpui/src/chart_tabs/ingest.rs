@@ -12,9 +12,26 @@
 
 use gpui::*;
 
-use super::{AddChartStack, ChartTabs, blocks::DetectRoute};
+use super::{AddChartStack, ChartTabs};
 use moon_core::config::ChartBucket;
 use moon_core::session::CoreId;
+use std::collections::HashSet;
+
+/// A marked layout can have independent feeds. One visible card suffices even if a
+/// different copy hides routed alerts. Legacy and feedless layouts keep the group rule.
+fn shows_routed_alerts(b: &crate::Backend, group: &str) -> bool {
+    let legacy = b.detects_view.shows_add_to_chart(group);
+    if !crate::shell::presets::marked(&b.presets, group, b.workspace_mode(group).into()) {
+        return legacy;
+    }
+    let Some(hosts) = b.preset_charts.get(group).filter(|h| !h.detects.is_empty()) else {
+        return legacy;
+    };
+    hosts.detects.iter().any(|name| {
+        crate::panels::DetectsPanel::view_override(b.block(group, name))
+            .map_or(legacy, |cfg| cfg.show_add_to_chart)
+    })
+}
 
 /// How long a detect's chart lives on Main.
 ///
@@ -34,6 +51,109 @@ fn main_detect_ttl_ms(det: &moon_core::feed::DetectRow, card_ttl_ms: f64) -> f64
         card_ttl_ms
     } else {
         det.keep_in_chart_ttl_ms()
+    }
+}
+
+/// Resolve the core's ordinary Add address even when there is no docked chart.
+fn core_bucket(b: &crate::Backend, id: CoreId) -> ChartBucket {
+    b.config
+        .servers
+        .iter()
+        .find(|sv| sv.id == id)
+        .map(|sv| sv.chart_bucket(b.config.charts_split_by_core))
+        .unwrap_or(ChartBucket::Core(id))
+}
+
+/// A held Add keeps the address it had when detached, even across a split change.
+pub(super) fn accepts(bucket: &ChartBucket, core: CoreId, ordinary: &ChartBucket) -> bool {
+    match bucket {
+        ChartBucket::Shared => true,
+        ChartBucket::Core(id) => *id == core,
+        ChartBucket::Bundle(_) => bucket == ordinary,
+    }
+}
+
+/// Scanning a row while chartless does not make it read. Remember only actual
+/// deliveries, bounded by the core's ring, until every strip has caught up.
+#[derive(Default)]
+pub(super) struct WindowCursor {
+    revision: u64,
+    scanned: u64,
+    delivered: HashSet<u64>,
+}
+
+/// With no strip, leave the shared watermark alone so a returning strip can
+/// still consume every row that had no matching window.
+pub(super) fn feed_windows(
+    backend: &Entity<crate::Backend>,
+    group: &str,
+    windows: &[(u32, ChartBucket, Entity<AddChartStack>)],
+    cx: &mut App,
+) {
+    let b = backend.read(cx);
+    let Some(hosts) = b.preset_charts.get(group) else {
+        return;
+    };
+    let mut fresh = Vec::new();
+    let mut updates = Vec::new();
+    for session in b.session.sessions().iter().filter(|s| s.group == group) {
+        let id = session.id;
+        let Some(data) = b.session.store().core(id) else {
+            continue;
+        };
+        let cursor = hosts.windows.get(&id);
+        if cursor.is_some_and(|c| c.revision == data.detects_rev)
+            || !b.core_displayed_in_group(group, id)
+        {
+            continue;
+        }
+        let last = hosts
+            .cursors
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+            .max(cursor.map_or(0, |c| c.scanned));
+        let bucket = core_bucket(b, id);
+        let mut delivered = Vec::new();
+        let start = fresh.len();
+        for det in data.detects.iter().rev().take_while(|d| d.seq > last) {
+            let n = det.add_to_chart;
+            if n == 0 || n >= super::CUSTOM_NUM_BASE {
+                continue;
+            }
+            if let Some((_, _, panel)) = windows
+                .iter()
+                .find(|(num, key, _)| *num == n && accepts(key, id, &bucket))
+            {
+                delivered.push(det.seq);
+                fresh.push((
+                    panel.clone(),
+                    id,
+                    det.market.clone(),
+                    det.keep_in_chart_ttl_ms(),
+                ));
+            }
+        }
+        fresh[start..].reverse();
+        let scanned = data.detects.back().map_or(last, |d| d.seq);
+        let floor = data.detects.front().map_or(u64::MAX, |d| d.seq);
+        updates.push((id, data.detects_rev, scanned, floor, delivered));
+    }
+    if !updates.is_empty() {
+        backend.update(cx, |b, _| {
+            if let Some(hosts) = b.preset_charts.get_mut(group) {
+                for (id, revision, scanned, floor, delivered) in updates {
+                    let cursor = hosts.windows.entry(id).or_default();
+                    cursor.revision = revision;
+                    cursor.scanned = scanned;
+                    cursor.delivered.retain(|seq| *seq >= floor);
+                    cursor.delivered.extend(delivered);
+                }
+            }
+        });
+    }
+    for (panel, core, market, ttl) in fresh {
+        panel.update(cx, |s, c| s.add_detect_coin(core, &market, ttl, c));
     }
 }
 
@@ -73,7 +193,7 @@ impl ChartTabs {
             // when the switch is on: an off switch must cost this path nothing.
             let feed = main_on.then(|| {
                 (
-                    b.detects_view.shows_add_to_chart(&self.group),
+                    shows_routed_alerts(b, &self.group),
                     b.alert_duration_s(),
                     moon_chart::paint::now_unix_ms(),
                 )
@@ -89,17 +209,14 @@ impl ChartTabs {
                 let Some(d) = b.session.store().core(id) else {
                     continue;
                 };
-                // Resolve the core bucket from its configured bundle and global split setting.
-                // A core without config gets its own tab.
-                let bucket = b
-                    .config
-                    .servers
-                    .iter()
-                    .find(|sv| sv.id == id)
-                    .map(|sv| sv.chart_bucket(split))
-                    .unwrap_or(ChartBucket::Core(id));
+                let bucket = core_bucket(b, id);
                 let last = self.add_seq.get(&id).copied().unwrap_or(0);
                 let mut mx = last;
+                let windows = b
+                    .preset_charts
+                    .get(&self.group)
+                    .and_then(|h| h.windows.get(&id));
+                let delivered = |seq| windows.is_some_and(|c| c.delivered.contains(&seq));
                 if let Some((show_add_to_chart, figure_duration_s, now_ms)) = feed {
                     // The feed's own cut first, then its gates: only the newest row of a market
                     // is judged. Walked back to arrival order, so the stalest lands first.
@@ -108,7 +225,7 @@ impl ChartTabs {
                         last,
                     );
                     for det in newest.into_iter().rev() {
-                        if det.add_to_chart > 0 && self.multiple_hosts(cx) {
+                        if delivered(det.seq) || (det.add_to_chart > 0 && self.multiple_hosts(cx)) {
                             continue;
                         }
                         if let Some(card_ttl) = crate::panels::detect_feed_admits(
@@ -130,20 +247,11 @@ impl ChartTabs {
                         continue;
                     }
                     mx = mx.max(det.seq);
-                    if det.add_to_chart > 0 && self.owns_detect(det.add_to_chart, id, cx) {
-                        // `KeepInChart = 0` means Moonbot holds the chart INDEFINITELY, so the
-                        // TTL is infinite: `prune_ttl` never takes that pane and no close timer
-                        // is armed for it.
-                        let destination = match super::blocks::detect_bucket(
-                            b,
-                            &self.group,
-                            &self.host,
-                            det.add_to_chart,
-                            id,
-                        ) {
-                            DetectRoute::Declared(key) | DetectRoute::Fallback(key) => key,
-                            DetectRoute::Ordinary => bucket.clone(),
-                        };
+                    if det.add_to_chart > 0
+                        && !delivered(det.seq)
+                        && let Some(destination) =
+                            self.detect_destination(det.add_to_chart, id, &bucket, cx)
+                    {
                         let ttl = det.keep_in_chart_ttl_ms();
                         fresh.push((det.add_to_chart, id, destination, det.market.clone(), ttl));
                     }
@@ -188,31 +296,34 @@ impl ChartTabs {
             self.add.len()
         ));
         for (n, core, bucket, market, ttl) in fresh {
-            // Detects carry no host. Prefer our own slot, then the only window
-            // still displaying this address on behalf of an absent strip.
-            let detached = self.detached_slot(&self.host, n, &bucket, cx).or_else(|| {
-                let mut held = self
-                    .detached
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (num, key, _))| *num == n && *key == bucket);
-                let (index, _) = held.next()?;
-                held.next().is_none().then_some(index)
-            });
-            if let Some((_, _, tab)) = self
+            let loan = self.saved_loan(n, core, &bucket, cx);
+            let bucket = loan.as_ref().map_or(bucket, |(_, b)| b.clone());
+            // Moving our tab to a window may uncover a loan with the same address.
+            // Our own stacks take precedence on either surface.
+            let window = self.detached_slot(&self.host, n, &bucket, cx);
+            let docked = self
                 .add
                 .iter()
                 .find(|(num, c, _)| *num == n && *c == bucket)
-                .or_else(|| detached.and_then(|i| self.detached.get(i)))
-            {
-                if detached.is_some() {
+                .filter(|(_, _, stack)| {
+                    window.is_none() || stack.read(cx).origin_host == self.host
+                });
+            if let Some((_, _, tab)) = docked.or_else(|| {
+                window.and_then(|i| self.detached.get(i)).or_else(|| {
+                    self.detached
+                        .iter()
+                        .find(|(num, key, _)| *num == n && *key == bucket)
+                })
+            }) {
+                if docked.is_none() {
                     moon_core::detect_diag::line(&format!(
                         "[ingest] +coin n={n} bucket={bucket:?} market={market} → DETACHED-окно"
                     ));
                 }
                 tab.update(cx, |p, pcx| p.add_detect_coin(core, &market, ttl, pcx));
             } else {
-                let panel = self.restored_add_stack(n, bucket.clone(), cx);
+                let owner = loan.as_ref().map_or(self.host.as_str(), |(name, _)| name);
+                let panel = self.restore_owned_add(owner, n, &bucket, cx);
                 panel.update(cx, |p, pcx| p.add_detect_coin(core, &market, ttl, pcx));
                 self.watch_regular_stack_target(&panel, cx);
                 self.add.push((n, bucket.clone(), panel));
@@ -228,6 +339,46 @@ impl ChartTabs {
         self.sync_seen_for_active(cx);
     }
 
+    /// An editor dock can recover a unique missing lender for the incoming core.
+    /// Keep its actual bucket so future edits and returns use the original record.
+    fn saved_loan(
+        &self,
+        n: u32,
+        core: CoreId,
+        bucket: &ChartBucket,
+        cx: &App,
+    ) -> Option<(String, ChartBucket)> {
+        let b = self.backend.read(cx);
+        if n >= super::CUSTOM_NUM_BASE
+            || !b.editor_chart_layout(&self.group)
+            || self.add_stack(n, bucket).is_some()
+            || self
+                .detached
+                .iter()
+                .any(|(num, key, _)| *num == n && key == bucket)
+            || super::blocks::tab_id(b, &self.group, &self.host, n).is_some()
+            || b.chart_specs
+                .iter()
+                .any(|s| s.matches(&self.group, &self.host, n, bucket))
+        {
+            return None;
+        }
+        let hosts = b.preset_charts.get(&self.group)?;
+        let mut absent = b.chart_specs.iter().filter(|s| {
+            s.group == self.group
+                && s.num == n
+                && s.custom_coins.is_none()
+                && s.detached.is_none()
+                && !hosts.owns_strip(&s.host)
+                && accepts(&s.bucket(), core, bucket)
+        });
+        let only = absent.next()?;
+        absent
+            .next()
+            .is_none()
+            .then(|| (only.host.clone(), only.bucket()))
+    }
+
     /// A generic preset may reopen a local Add stack without fabricating a detect or market.
     pub(super) fn restored_add_stack(
         &self,
@@ -235,14 +386,27 @@ impl ChartTabs {
         bucket: ChartBucket,
         cx: &mut Context<Self>,
     ) -> Entity<AddChartStack> {
+        self.restore_owned_add(&self.host, n, &bucket, cx)
+    }
+
+    /// Apply settings only from the chosen address. A declared tab always owns its address.
+    fn restore_owned_add(
+        &self,
+        owner: &str,
+        n: u32,
+        bucket: &ChartBucket,
+        cx: &mut Context<Self>,
+    ) -> Entity<AddChartStack> {
         let panel = cx.new(|_| {
-            AddChartStack::new(
+            let mut stack = AddChartStack::new(
                 self.backend.clone(),
                 self.group.clone(),
                 n,
                 self.epoch,
                 self.theme.clone(),
-            )
+            );
+            stack.origin_host = owner.to_owned();
+            stack
         });
         // Restore this tab's saved per-tab display settings from charts.json. Not a comparison: its
         // charts come from detects, so there is no anchor chart to restore one around.
@@ -265,10 +429,11 @@ impl ChartTabs {
             saved_chart_graphics,
             saved_chart_labels,
         ) = {
-            let specs = &self.backend.read(cx).chart_specs;
-            let spec = specs
+            let b = self.backend.read(cx);
+            let spec = b
+                .chart_specs
                 .iter()
-                .find(|s| s.matches(&self.group, &self.host, n, &bucket));
+                .find(|s| s.matches(&self.group, owner, n, bucket));
             (
                 spec.and_then(|s| s.scale),
                 spec.map_or((None, None, None), |s| {
@@ -293,6 +458,7 @@ impl ChartTabs {
                 spec.and_then(|s| s.chart_labels.clone()),
             )
         };
+
         if saved_scale.is_some() {
             panel.update(cx, |p, pcx| p.set_scale(saved_scale, pcx));
         }

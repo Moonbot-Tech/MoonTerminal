@@ -1,0 +1,35 @@
+# In-window preset editor and block settings.
+_version: 1
+
+editor.close_tab: "关闭标签页"
+editor.last_column: "至少保留一列"
+
+editor.available: "“%{name}”可用。"
+
+editor.set_taken: "%{name} · 已占用"
+
+editor.blocks: "区块"
+editor.search: "查找区块或按钮"
+editor.not_found: "无结果"
+editor.charts: "图表"
+editor.trading: "交易"
+editor.tables: "表格"
+editor.market: "市场"
+editor.empty: "将区块拖到此处"
+editor.back: "所有区块"
+editor.duplicate: "复制"
+editor.remove: "移除"
+editor.header: "标题"
+editor.filters: "筛选栏"
+editor.tab: "标签页"
+editor.main: "Main"
+editor.add: "Add"
+editor.undo: "撤销"
+editor.redo: "重做"
+editor.saving: "正在保存…"
+editor.retry: "重试"
+editor.not_applied: "预设未应用"
+editor.taken: "名称已被占用，已填入可用名称。"
+editor.no_room: "空间不足 · 需要 %{need}，可用 %{have}"
+editor.minimum: "已达最小尺寸"
+editor.limit: "已达上限"

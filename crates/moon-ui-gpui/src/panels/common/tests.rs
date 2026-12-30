@@ -437,6 +437,7 @@ impl PanelTest {
 /// A second dock tab sharing the group's stores until the first edit.
 pub(in crate::panels) fn instance(name: &str) -> crate::panels::instance::BlockCx {
     crate::panels::instance::BlockCx {
+        preview: None,
         group: "UNIT_01".into(),
         name: name.into(),
     }

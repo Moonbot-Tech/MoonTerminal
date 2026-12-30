@@ -285,6 +285,7 @@ pub(crate) fn register_instances(
             use moon_core::config::presets::ids::BlockKind as K;
             let group = group_of(info);
             let block = BlockCx {
+                preview: None,
                 name: state.panel_name.clone(),
                 group: group.clone(),
             };

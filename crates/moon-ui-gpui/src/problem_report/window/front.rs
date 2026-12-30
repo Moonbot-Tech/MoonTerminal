@@ -80,7 +80,8 @@ pub(crate) fn track(backend: &Entity<Backend>, cx: &mut App) {
     .detach();
 }
 
-/// Interrupt a consumed chord before opening the window, including repeated presses.
+/// GPUI notifies every interceptor. Respect an editor's lock even after its
+/// interceptor stopped ordinary dispatch, including while a field has focus.
 pub(crate) fn intercept(
     backend: &Entity<Backend>,
     open: impl Fn(&Entity<Backend>, &mut Window, &mut App) -> bool + 'static,
@@ -94,6 +95,9 @@ pub(crate) fn intercept(
             return;
         };
         let b = backend.read(cx);
+        if crate::shell::editor::gate::is_edited(b, window.window_handle()) {
+            return;
+        }
         let bindings = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
         let kind = kind_of(b, window.window_handle());
         let typing = window.is_text_input_active();
@@ -295,4 +299,4 @@ pub(super) fn attach_deal(press: &mut Press, window: &Window, cx: &App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

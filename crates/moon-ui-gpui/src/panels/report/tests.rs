@@ -14,6 +14,51 @@ use moon_core::db::{OffsetSegment, ReportAxis, ReportFilter, RowScope, report_re
 use rusqlite::Connection;
 use std::path::PathBuf;
 
+impl super::ReportPanel {
+    /// Simulate a live archived selection before the editor attempts to store it.
+    pub(crate) fn pick_archive_for_editor(&mut self, count: usize) {
+        self.sel_cores = (1..=count as u64).collect();
+    }
+
+    /// Read the visibility set even when the fixture has no report rows.
+    pub(crate) fn painted_keys(&self) -> Vec<&str> {
+        self.visible.iter().map(String::as_str).collect()
+    }
+
+    /// Change two live controls without setting any block overrides.
+    pub(crate) fn pick_for_editor(&mut self) {
+        self.sel_cores = [2].into();
+        self.show_comment = false;
+    }
+}
+
+thread_local! {
+    /// Count actual timer completions, including a detached timer firing after its owner died.
+    static TIMER_WAKES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Observe the executor wake before it tries to upgrade its weak panel handle.
+pub(super) fn record_timer_wake() {
+    TIMER_WAKES.set(TIMER_WAKES.get() + 1);
+}
+
+impl super::ReportPanel {
+    /// Inspect publication and timer ownership without starting a query or touching the database.
+    pub(crate) fn preview_publication(&self) -> (usize, bool) {
+        let data = match &self.data {
+            super::LoadState::Ready(data) => data,
+            super::LoadState::Failed(e) => panic!("report read failed: {e}"),
+            _ => panic!("report did not finish its read"),
+        };
+        (data.rows.len(), self.preview_timer.is_some())
+    }
+
+    /// The count remains readable after the last strong view is dropped.
+    pub(crate) fn timer_wakes() -> usize {
+        TIMER_WAKES.get()
+    }
+}
+
 /// Exercise the same transitions that publish a new selection, a first visit and a reset.
 #[test]
 fn live5_autopilot_keeps_the_open_positions_choice_until_reset() {
@@ -2226,6 +2271,61 @@ fn an_open_report_keeps_configured_names_and_language() {
     );
 }
 
+/// An empty filter reads the full archive only for a starting Report. A copy
+/// with an unavailable core must never broaden its query to the same archive.
+#[test]
+fn starting_report_and_unmatched_copy_have_distinct_queries() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px, size};
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::starting_report_and_unmatched_copy_have_distinct_queries"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                crate::test_locale::warm();
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                let group = "UNIT_01";
+                backend.update(&mut app, |b, _| {
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(group.into(), WorkspaceMode::Classic);
+                    let entry = serde_json::from_value(serde_json::json!({"settings":{
+                        "kind":"report", "table":{"cores":{"uids":[77]}}
+                    }}))
+                    .unwrap();
+                    b.presets
+                        .group_mut(group)
+                        .live_manual
+                        .blocks
+                        .entries
+                        .insert("Report~ab12".into(), entry);
+                });
+                app.open_window(size(px(1000.), px(480.)), |window, cx| {
+                    let first = cx
+                        .new(|c| super::ReportPanel::new(backend.clone(), group.into(), window, c));
+                    let copy = cx.new(|c| {
+                        let mut panel =
+                            super::ReportPanel::new(backend.clone(), group.into(), window, c);
+                        panel.set_block(crate::panels::common::tests::instance("Report~ab12"), c);
+                        panel
+                    });
+                    let b = backend.read(cx);
+                    assert!(first.read(cx).query_core_uids(b).is_empty());
+                    assert_eq!(
+                        copy.read(cx).query_core_uids(b),
+                        [moon_core::config::NO_MATCH_CORE_UID]
+                    );
+                    moon_ui::Root::new(first, window, cx)
+                });
+            });
+        },
+    );
+}
+
 /// A ready AUTO preset may update the shared switch without rewriting either entry.
 #[test]
 fn auto_reports_keep_opposite_open_position_choices() {
@@ -2267,6 +2367,7 @@ fn auto_reports_keep_opposite_open_position_choices() {
                             super::ReportPanel::new(backend.clone(), "A".into(), window, cx);
                         view.set_block(
                             super::BlockCx {
+                                preview: None,
                                 group: "A".into(),
                                 name: "Report~ab12".into(),
                             },
@@ -2297,12 +2398,116 @@ fn auto_reports_keep_opposite_open_position_choices() {
     );
 }
 
+/// A startup Report without a configured universe reads history unfiltered. A copy with
+/// an empty intersection must never broaden its query, even before any core connects.
+#[test]
+fn starting_report_and_unmatched_copy_have_different_queries() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use crate::test_support::fixtures;
+    use gpui::AppContext as _;
+    use moon_core::config::NO_MATCH_CORE_UID;
+    with_panel(
+        concat!(
+            module_path!(),
+            "::starting_report_and_unmatched_copy_have_different_queries"
+        ),
+        |t| {
+            let empty = t.app.update(|cx| fixtures::backend_with_cores(0, cx));
+            let first = t.step(|_, w, cx| {
+                cx.new(|cx| super::ReportPanel::new(empty.clone(), "UNIT_01".into(), w, cx))
+            });
+            first.read_with(&t.app, |panel, cx| {
+                let b = panel.backend.read(cx);
+                assert!(b.config.servers.is_empty());
+                assert!(panel.filter(cx).core_uids.is_empty());
+            });
+            let missing =
+                serde_json::json!({"settings":{"kind":"report","table":{"cores":{"uids":[97]}}}});
+            empty.update(&mut t.app, |b, c| {
+                b.presets_writable = true;
+                b.edit_block(
+                    "UNIT_01",
+                    "Report~copy",
+                    |entry| *entry = serde_json::from_value(missing.clone()).unwrap(),
+                    c,
+                );
+            });
+            let startup_copy = t.step(|_, w, cx| {
+                cx.new(|cx| super::ReportPanel::new(empty.clone(), "UNIT_01".into(), w, cx))
+            });
+            startup_copy.update(&mut t.app, |p, c| {
+                p.set_block(instance("Report~copy"), c);
+                assert_eq!(
+                    p.report_scope(p.backend.read(c))
+                        .unwrap()
+                        .membership_total(),
+                    0
+                );
+                assert_eq!(p.filter(c).core_uids, [NO_MATCH_CORE_UID]);
+            });
+            let copy = retained_report(t);
+            copy.update(&mut t.app, |p, c| p.set_block(instance("Report~copy"), c));
+            t.publish("Report~copy", missing);
+            copy.read_with(&t.app, |panel, cx| {
+                assert_eq!(panel.filter(cx).core_uids, [NO_MATCH_CORE_UID]);
+                assert!(panel.effective_core_ids(panel.backend.read(cx)).is_empty());
+            });
+            t.publish(
+                "Report~copy",
+                serde_json::json!({"settings":{"kind":"report","table":{"cores":{"uids":[2,97]}}}}),
+            );
+            copy.read_with(&t.app, |panel, cx| {
+                assert_eq!(panel.filter(cx).core_uids, [2])
+            });
+        },
+    );
+}
+
 /// Make a retained Report without drawing a frame that could consume an extra query.
 fn retained_report(
     t: &mut crate::panels::common::tests::PanelTest,
 ) -> gpui::Entity<super::ReportPanel> {
     use gpui::AppContext as _;
     t.step(|b, w, cx| cx.new(|cx| super::ReportPanel::new(b.clone(), "UNIT_01".into(), w, cx)))
+}
+
+impl super::ReportPanel {
+    /// A wide published result forces the horizontal track in the real report viewport.
+    pub(in crate::panels) fn publish_wide_rows(
+        &mut self,
+        count: usize,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use rusqlite::types::Value;
+        self.cols = std::rc::Rc::new(vec!["coin".into(), "buydate".into()]);
+        self.visible = self.cols.iter().cloned().collect();
+        self.table_state
+            .update(cx, |s, _| s.set_column_width("coin", 960.));
+        self.data.apply(Ok(super::ReportData {
+            filter: std::sync::Arc::new(self.filter(cx)),
+            rows: (0..count)
+                .map(|ix| vec![Value::Text(format!("XALPHA{ix}")), Value::Null])
+                .collect(),
+            core_uids: vec![1; count],
+            epochs: Default::default(),
+            row_keys: vec![None; count],
+            totals: moon_core::db::QuoteBreakdown::default(),
+            open: Default::default(),
+            valuation: moon_core::db::valuation::ValuationMode::Historical,
+            full_summary: false,
+            enabled_filter_bypassed: false,
+        }));
+        self.needs_query = false;
+        cx.notify();
+    }
+
+    /// Supply the same published query to each of two mounted report tables.
+    pub(crate) fn publish_lock_report(&mut self, cx: &mut gpui::Context<Self>) {
+        self.cols = std::rc::Rc::new(vec!["coin".into()]);
+        self.visible = self.cols.iter().cloned().collect();
+        publish_row(self, cx);
+        cx.notify();
+    }
 }
 
 /// Publish an identifiable row so a lost query result cannot pass as a valid empty result.

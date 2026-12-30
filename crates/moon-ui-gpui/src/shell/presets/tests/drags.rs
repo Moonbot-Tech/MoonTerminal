@@ -338,8 +338,8 @@ fn random_strip_releases_save_the_paying_table() {
     }
 }
 
-/// Assign spare space once without moving distant columns on subsequent releases.
-/// Check each boundary repeatedly, including a detached fifth slot and a fixed strip.
+/// A fixed strip changes the budget for every marked share. Reopen each such
+/// release in this window and independently project its new proportions to a peer.
 #[test]
 fn random_fractional_releases_preserve_budgets() {
     let mut seed = 1559_u32;
@@ -409,12 +409,24 @@ fn random_fractional_releases_preserve_budgets() {
             let saved = release(&mut local, i, delta, extent);
             let values = shares(&saved);
             let actual = drawn(&local.layout.center, extent);
+            if fixed_drag {
+                let reopened = drawn(&bridge::project(&saved, host).center, extent);
+                for k in 0..4 {
+                    assert!(
+                        (reopened[k] - expected[k]).abs() < 0.01,
+                        "{reopened:?} vs {expected:?}"
+                    );
+                }
+            }
             for k in 0..4 {
                 assert!(
                     (actual[k] - expected[k]).abs() < 0.01,
                     "{actual:?} vs {expected:?}"
                 );
-                if fixed_drag || (k != i && k != j) {
+                if fixed_drag && k != i {
+                    let share = expected[k] / (room - delta);
+                    assert!((values[k].expect("new share") - share).abs() < 1e-6);
+                } else if fixed_drag || (k != i && k != j) {
                     assert_eq!(values[k], old[k]);
                 } else if let Some(f) = old[k] {
                     let change = if k == i { delta } else { -delta };
@@ -451,7 +463,7 @@ fn random_fractional_releases_preserve_budgets() {
                 for k in 0..4 {
                     if k != i && k != j {
                         let target = if fixed_drag {
-                            before[k] - delta * old[k].expect("sized")
+                            (length - 18. - expected[3]) * expected[k] / (room - delta)
                         } else {
                             before[k]
                         };

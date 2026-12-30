@@ -68,6 +68,7 @@ fn pair(app: &mut gpui::TestAppContext, backend: Entity<Backend>) -> Stand {
             ChartTabs::for_block(
                 backend.clone(),
                 BlockCx {
+                    preview: None,
                     group: GROUP.into(),
                     name: COPY.into(),
                 },
@@ -417,6 +418,7 @@ fn closing_one_copy_does_not_move_its_twin() {
                     ChartTabs::for_block(
                         backend.clone(),
                         BlockCx {
+                            preview: None,
                             group: GROUP.into(),
                             name: "ChartTabs~more".into(),
                         },

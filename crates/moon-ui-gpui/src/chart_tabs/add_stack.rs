@@ -712,7 +712,6 @@ impl AddChartStack {
         let num = self.num;
         let epoch = self.epoch;
         let theme = self.theme.clone();
-        let scale = self.scale;
         let kind = self.default_kind();
         let panel = cx
             .new(|cx| ChartPanel::new_addto(backend, workspace_group, num, epoch, theme, kind, cx));
@@ -729,6 +728,22 @@ impl AddChartStack {
             cx.notify();
         })
         .detach();
+        self.configure_chart(&panel, cx);
+        Self::show_market_with_history(&panel, core, market, ttl_ms, cx);
+        self.charts
+            .push(ChartStackEntry::new(core, market.to_string(), panel, owner));
+        self.touch_count_change(); // A new chart appeared; reset the debounce interval.
+        self.arm_compact_timer(cx); // Start the compaction timer if it is not already armed.
+        self.flash_arrival(self.charts.len() - 1, cx); // Flash the border on the new slot.
+        // In comparison mode, a new ticker immediately receives eligibility and the anchor's
+        // shared Y window.
+        self.sync_compare(cx);
+        cx.notify();
+    }
+
+    /// Share all display defaults without coupling a scene pane to live history and expiry.
+    fn configure_chart(&self, panel: &Entity<ChartPanel>, cx: &mut Context<Self>) {
+        let scale = self.scale;
         if scale.is_some() {
             panel.update(cx, |panel, pcx| panel.set_scale(scale, pcx));
         }
@@ -772,15 +787,15 @@ impl AddChartStack {
             let ppm = self.x_ppm;
             panel.update(cx, |panel, _| panel.set_default_x_ppm(ppm));
         }
-        Self::show_market_with_history(&panel, core, market, ttl_ms, cx);
-        self.charts
-            .push(ChartStackEntry::new(core, market.to_string(), panel, owner));
-        self.touch_count_change(); // A new chart appeared; reset the debounce interval.
-        self.arm_compact_timer(cx); // Start the compaction timer if it is not already armed.
-        self.flash_arrival(self.charts.len() - 1, cx); // Flash the border on the new slot.
-        // In comparison mode, a new ticker immediately receives eligibility and the anchor's
-        // shared Y window.
-        self.sync_compare(cx);
+    }
+
+    /// Scene stacks have no arrivals, leases, compaction timers or persistence observers.
+    pub(super) fn show_preview(&mut self, panes: Vec<ChartStackEntry>, cx: &mut Context<Self>) {
+        for pane in &panes {
+            self.configure_chart(&pane.panel, cx);
+        }
+        self.charts = panes;
+        self.apply_viewport_visibility(cx);
         cx.notify();
     }
 
@@ -1199,8 +1214,7 @@ impl AddChartStack {
 
     /// Remember every nonvacated child as viewport membership, without pushing visibility.
     ///
-    /// FIT, COMPRESS, and horizontal scroll mount each of those children and do not report a
-    /// range. Vertical scroll must not call this: its painted subset arrives from
+    /// FIT and COMPRESS show all children. Both scroll orientations report their subset via
     /// [`Self::sync_stack_visible_ordered`].
     fn remember_mounted_children(&mut self) {
         self.viewport_visible.clear();
@@ -1223,7 +1237,7 @@ impl AddChartStack {
             }
             entry
                 .panel
-                .update(cx, |panel, pcx| panel.set_scene_visible(visible, pcx));
+                .update(cx, |panel, pcx| panel.set_stack_visible(visible, pcx));
         }
         if self.applied_visible != applied {
             self.applied_visible = applied;
@@ -1279,8 +1293,8 @@ impl Render for AddChartStack {
     /// These stacks have no fullscreen mode, so their shared card helper always retains the
     /// separator and never needs the Main stack's position note. Paint stores `host_visible`
     /// because a rendered stack is on screen, including a detached window that never receives
-    /// the dock hook. It does not call `set_scene_visible`: vertical scroll keeps the last
-    /// reported range, and every mounted route records that mounted set for a later reveal.
+    /// the dock hook. Both scroll orientations keep the last reported range.
+    /// FIT and COMPRESS record the mounted set for a later reveal.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Paint means this host is on screen, detached window included. Store the flag only:
         // `set_scene_visible` would mark every remembered child visible from inside render.
@@ -1336,10 +1350,9 @@ impl Render for AddChartStack {
             .layout_orientation
             .unwrap_or(StackOrientation::Vertical)
             .is_horizontal();
-        // `render_chart_stack` builds a `MoonVirtualList` only for vertical scroll outside
-        // COMPRESS. Horizontal scroll and FIT/COMPRESS mount every nonvacated child and never
-        // report a range, so those routes are the geometry the next reveal is allowed to restore.
-        if !(scroll && !compress && !horizontal) {
+        // Scroll layouts have a single visibility writer at prepaint, even when
+        // horizontal scrolling keeps every child mounted.
+        if !scroll || compress {
             self.remember_mounted_children();
             self.apply_viewport_visibility(cx);
         }

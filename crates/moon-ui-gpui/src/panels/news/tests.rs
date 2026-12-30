@@ -1,5 +1,119 @@
 //! Regression tests for News workspace scoping.
 
+/// A later headline on the first core cannot consume an unread headline on another tab.
+#[test]
+fn reading_one_scope_preserves_the_unread_count_of_another_copy() {
+    use super::{BlockCx, NewsView};
+    use crate::test_support::fixtures;
+    use gpui::{AppContext as _, px, size};
+    use moon_core::{
+        config::{
+            WorkspaceMode,
+            presets::sections::blocks::{BlockEntry, BlockSettings, TableBlock, TableCores},
+        },
+        feed::{FeedMsg, NewsItem, NewsSnapshot},
+    };
+
+    const GROUP: &str = "UNIT_01";
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::reading_one_scope_preserves_the_unread_count_of_another_copy"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _en = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                backend.update(&mut app, |b, _| {
+                    // This fixture opens just the panels, so register their window's display scope.
+                    b.opening_group_windows.insert(GROUP.into());
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(GROUP.into(), WorkspaceMode::Classic);
+                    for (id, name, time_ms) in [(1, "News", 3000), (2, "News~copy", 2000)] {
+                        b.tab_badges.mark_read(name, GROUP, 1000);
+                        b.presets
+                            .group_mut(GROUP)
+                            .live_manual
+                            .blocks
+                            .entries
+                            .insert(
+                                name.into(),
+                                BlockEntry {
+                                    settings: Some(BlockSettings::Table(TableBlock {
+                                        cores: TableCores::Uids(vec![id]),
+                                        real: None,
+                                        filter_row: None,
+                                        columns: None,
+                                    })),
+                                    ..Default::default()
+                                },
+                            );
+                        b.session
+                            .store_mut()
+                            .core_mut(id)
+                            .unwrap()
+                            .apply(FeedMsg::News(NewsSnapshot {
+                                items: vec![NewsItem {
+                                    id: name.into(),
+                                    time_ms,
+                                    en: "Update".into(),
+                                    ..Default::default()
+                                }],
+                                catalog: Vec::new(),
+                            }));
+                    }
+                });
+                let _window = app.open_window(size(px(800.), px(600.)), |w, cx| {
+                    let [shown, hidden] = ["News", "News~copy"].map(|name| {
+                        let block = BlockCx {
+                            name: name.into(),
+                            group: GROUP.into(),
+                            preview: None,
+                        };
+                        cx.new(|cx| NewsView::for_block(backend.clone(), block, w, cx))
+                    });
+                    assert_eq!(shown.read(cx).unread_total, 1);
+                    assert_eq!(hidden.read(cx).unread_total, 1);
+                    shown.update(cx, |panel, c| panel.mark_read(c));
+                    assert_eq!(backend.read(cx).tab_badges.watermark("News", GROUP), 3000);
+                    hidden.update(cx, |panel, c| {
+                        panel.recount(backend.read(c));
+                        assert_eq!(panel.unread_total, 1);
+                        panel.mark_read(c);
+                        assert_eq!(panel.unread_total, 0);
+                    });
+                    assert_eq!(
+                        backend.read(cx).tab_badges.watermark("News~copy", GROUP),
+                        2000
+                    );
+                    assert_eq!(backend.read(cx).tab_badges.watermark("News", GROUP), 3000);
+                    gpui::Empty
+                });
+            })
+        },
+    );
+}
+
+/// The tags selector must not reappear after leaving a workspace edit.
+#[test]
+fn lock_dismisses_news_tags() {
+    use gpui::AppContext as _;
+    crate::test_support::fixtures::edit_popup(
+        concat!(module_path!(), "::lock_dismisses_news_tags"),
+        |b, w, cx| {
+            cx.new(|cx| {
+                let mut view = super::NewsView::new(b.clone(), "UNIT_01".into(), w, cx);
+                view.tags_open = true;
+                view
+            })
+        },
+        |view, _, cx| assert!(!view.read(cx).tags_open),
+    );
+}
+
 /// Production wiring must treat WorkspaceRevision as authoritative rather than trusting the
 /// collision-prone folded news signature, and scope navigation must not mark history fresh.
 #[test]
@@ -62,13 +176,13 @@ fn a_feed_has_no_exportable_column_names() {
     assert!(!value.to_string().contains("private"));
 }
 
-/// A copy must advance the bare News watermark for both badges, including a sibling kept in the background.
+/// A copy keeps its own read mark even when the background sibling has the same feed.
 #[test]
-fn reading_one_copy_clears_both_badges() {
+fn reading_a_copy_keeps_its_siblings_badge() {
     use crate::test_support::fixtures;
     use gpui::{AppContext, px, size};
     fixtures::in_own_data_dir(
-        concat!(module_path!(), "::reading_one_copy_clears_both_badges"),
+        concat!(module_path!(), "::reading_a_copy_keeps_its_siblings_badge"),
         || {
             fixtures::on_visual_stack(|| {
                 let _locale = crate::test_locale::force("en");
@@ -83,6 +197,7 @@ fn reading_one_copy_clears_both_badges() {
                                 super::NewsView::new(backend.clone(), "A".into(), window, cx);
                             view.set_block(
                                 super::BlockCx {
+                                    preview: None,
                                     group: "A".into(),
                                     name: name.into(),
                                 },
@@ -102,11 +217,15 @@ fn reading_one_copy_clears_both_badges() {
                     b.update(cx, |panel, cx| panel.mark_read(cx));
                     assert_eq!(b.read(cx).unread_total, 0);
                     first = Some(a);
-                    assert_eq!(backend.read(cx).tab_badges.watermark("News", "A"), 1234);
+                    assert_eq!(
+                        backend.read(cx).tab_badges.watermark("News~ab12", "A"),
+                        1234
+                    );
+                    assert_eq!(backend.read(cx).tab_badges.watermark("News", "A"), 0);
                     moon_ui::Root::new(b, window, cx)
                 });
                 let first = first.expect("the first copy");
-                app.update(|cx| assert_eq!(first.read(cx).unread_total, 0));
+                app.update(|cx| assert_eq!(first.read(cx).unread_total, 1));
             });
         },
     );

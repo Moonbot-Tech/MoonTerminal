@@ -663,6 +663,10 @@ struct Backend {
     /// Application-wide selected figure as `(core, market, id)`, used for chart highlighting and
     /// handles as well as Shell deletion and alert hotkeys.
     fig_selected: Option<(CoreId, String, u64)>,
+    /// Keyboard actions must respect the window that made a global selection.
+    fig_selected_host: Option<gpui::AnyWindowHandle>,
+    /// Input ownership is local to an OS window, independent of the live workspace.
+    edit_gate: shell::editor::gate::EditGate,
     /// Application-wide chart panel under the cursor, set and cleared by infrequent `on_hover`
     /// enter and leave events. Cursor-dependent hotkeys such as `new_long` and `new_short` use it
     /// to place an order at the pointer price regardless of focus. The weak handle may expire.

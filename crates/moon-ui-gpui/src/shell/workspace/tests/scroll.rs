@@ -141,6 +141,29 @@ fn check_regions() {
         wheel(&mut v, at, 0);
     }
     assert_eq!(wheel(&mut v, at, 0), [false; 3]);
+    // Saving a new name can leave both the selected identity and the controls unchanged.
+    backend.update(&mut app, |b, _| {
+        use moon_core::config::presets::{PresetMode, user};
+        let preset = user::snapshot("LAYOUT_A", PresetMode::Auto, Default::default()).unwrap();
+        b.presets.active_auto = preset.id.clone();
+        b.presets.users.push(preset);
+    });
+    assert_eq!(wheel(&mut v, at, 0), [true, false, false]);
+    wheel(&mut v, at, 0);
+    assert_eq!(wheel(&mut v, at, 0), [false; 3]);
+    backend.update(&mut app, |b, _| {
+        b.presets.users.last_mut().unwrap().name =
+            moon_core::config::presets::PresetName::Text("LAYOUT_B".into());
+    });
+    assert_eq!(wheel(&mut v, at, 0), [true, false, false]);
+    wheel(&mut v, at, 0);
+    assert_eq!(wheel(&mut v, at, 0), [false; 3]);
+    backend.update(&mut app, |b, _| {
+        b.presets.highlight_picker = !b.presets.highlight_picker
+    });
+    assert_eq!(wheel(&mut v, at, 0), [true, false, false]);
+    wheel(&mut v, at, 0);
+    assert_eq!(wheel(&mut v, at, 0), [false; 3]);
     // No backend notify. The wheel is the only reason for this frame.
     // A rename changes the roster without bumping the run controls' revision.
     backend.update(&mut app, |b, _| {

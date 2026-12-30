@@ -6,6 +6,19 @@ use moon_core::session::SessionManager;
 
 use super::{UndoRecord, UndoStep, run_undo_once};
 
+/// A real notification callback with an observable single-use inverse in the synthetic session.
+pub(crate) fn pending_undo(
+    backend: gpui::Entity<crate::Backend>,
+    group: &str,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) + use<> {
+    let step = UndoStep::inserted_many(1, vec!["XALPHA".into()], |session| {
+        session.cancel_market_buys(1, "XALPHAUSDT".into())?;
+        Ok(true)
+    });
+    let record = UndoRecord::new(vec![step], |_| String::new()).unwrap();
+    super::undo_action(record, backend, Some(group.into()))
+}
+
 /// Build a recorded successful insertion without a connection.
 fn added(_: &SessionManager) -> anyhow::Result<bool> {
     Ok(true)

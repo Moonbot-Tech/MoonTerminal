@@ -9,6 +9,55 @@ use moon_core::{
 };
 
 impl super::ChartPanel {
+    /// Draw an alert-capable line exactly under the simulated cursor so a plain
+    /// chart press, including the production hit test, owns the selection.
+    pub(crate) fn add_line_at_cursor(&self, cx: &gpui::App) -> u64 {
+        use moon_core::figures::{DrawStyle, Figure, FigureKind, Proj as _, tools::HLine};
+        let pos = self.input.cursor.expect("chart cursor");
+        let pane = self.chart_gesture_pane_at(pos).expect("chart space");
+        let (core, market) = self.fig_pane_key(pane).unwrap();
+        let price = self
+            .pane_map(pane)
+            .expect("published chart")
+            .node_at(pos)
+            .price;
+        self.backend.read(cx).figures.borrow_mut().add(
+            core,
+            &market,
+            Figure::new(
+                FigureKind::HLine(HLine { price }),
+                DrawStyle::default(),
+                crate::test_support::fixtures::EPOCH_MS as f64,
+            ),
+        )
+    }
+
+    /// Drive the same CPU preparation that a presentable GPU surface requests.
+    pub(crate) fn frame_price(&mut self) -> Option<f64> {
+        let _ = self.chart.prepare_frame_for_tests(gpui::GpuFrameInfo {
+            now: std::time::Instant::now(),
+            bounds: gpui::Bounds {
+                origin: gpui::point(gpui::px(0.), gpui::px(0.)),
+                size: gpui::size(gpui::px(860.), gpui::px(500.)),
+            },
+            scale_factor: 1.,
+            content_zoom: 1.,
+            presentable: true,
+        });
+        self.chart.last_price()
+    }
+
+    /// Observe the panel-local toggle independently of the session command recorder.
+    pub(crate) fn eye_for(&self, core: u64, market: &str, cx: &gpui::App) -> bool {
+        self.auto_figures_shown(
+            self.backend
+                .read(cx)
+                .layout
+                .auto_figures_for(self.default_kind),
+            &(core, market.into()),
+        )
+    }
+
     /// Render the live history badges without needing a GPU chart or a locked database.
     pub(crate) fn history_badges(failed: bool) -> gpui::AnyElement {
         use super::report_trades::ReportTradesStatus as Status;

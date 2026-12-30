@@ -153,7 +153,7 @@ impl LogPanel {
     /// Live-only panels cannot open a pulled day.
     fn server_core(&self, b: &Backend) -> Option<ServerCore> {
         let (source, _, workspace_owned) = self.effective_selection(b);
-        if workspace_owned || self.live_only(b) {
+        if self.block.is_preview() || workspace_owned || self.live_only(b) {
             return None;
         }
         let LogSource::Core(id) = source else {

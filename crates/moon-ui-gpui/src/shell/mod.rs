@@ -37,12 +37,14 @@ pub(crate) use core_settings::{
 };
 pub(crate) mod core_settings_popup;
 pub(crate) mod docks;
+pub(crate) mod editor;
 mod fleet_model;
 mod header;
 mod init;
 mod lite;
 pub(crate) mod lite_popup;
 mod metrics;
+mod notices;
 pub(crate) mod presets;
 mod quiet;
 pub(crate) mod quiet_popup;
@@ -89,6 +91,8 @@ pub(crate) struct Shell {
     dock_dragging: Rc<std::cell::Cell<bool>>,
     /// Per-window editor projection and deferred changes during native drags.
     editor: workspace::EditorState,
+    /// A draft replaces only the painted workspace. The live dock remains registered.
+    editing: Option<Entity<editor::Editor>>,
     /// Full local Classic layout retained while Auto applies the shared name-only topology.
     classic_dock_layout: Option<DockNamedLayout>,
     /// Exact docked Classic panel identities suspended because Auto intentionally excludes them.

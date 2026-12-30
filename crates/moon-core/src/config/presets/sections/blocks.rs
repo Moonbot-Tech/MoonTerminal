@@ -362,6 +362,103 @@ pub struct BlocksCodec(SectionScope);
 pub static BLOCKS: BlocksCodec = BlocksCodec(SectionScope::Group);
 pub static AUTO_BLOCKS: BlocksCodec = BlocksCodec(SectionScope::Profile);
 
+impl BlocksCodec {
+    /// Only tables can lose a local core selection, including the nested table of a report.
+    fn table_scope(entry: &Value) -> Option<&Value> {
+        let settings = entry.get("settings")?;
+        match settings.get("kind")?.as_str()? {
+            "table" => settings.get("cores"),
+            "report" => settings.get("table")?.get("cores"),
+            _ => None,
+        }
+    }
+
+    /// The portable flag carries no identity and is absent on tables that already covered all cores.
+    pub(in crate::config::presets) fn mark_export(source: &Value, portable: &mut Value) {
+        let Some(entries) = portable.get_mut("entries").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let Some(original) = source.get("entries") else {
+            return;
+        };
+        for (name, entry) in entries {
+            let Some(fields) = entry.as_object_mut() else {
+                continue;
+            };
+            if original
+                .get(name)
+                .and_then(Self::table_scope)
+                .and_then(|v| v.get("uids"))
+                .is_some()
+            {
+                fields.insert("cores_widened".into(), Value::Bool(true));
+            }
+        }
+    }
+
+    /// Consume transfer metadata before strict validation so it can never enter local settings.
+    pub(in crate::config::presets) fn take_widened(
+        value: &mut Value,
+        names: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let Some(entries) = value.get_mut("entries").and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        for (name, entry) in entries {
+            let flag = entry
+                .as_object_mut()
+                .and_then(|fields| fields.remove("cores_widened"));
+            let scope = Self::table_scope(entry);
+            match flag {
+                Some(Value::Bool(widened)) if scope.and_then(Value::as_str) == Some("all") => {
+                    if widened {
+                        names.push(name.clone());
+                    }
+                }
+                None => {
+                    // A local file may still carry the selection that import will remove.
+                    if scope.and_then(|v| v.get("uids")).is_some() {
+                        names.push(name.clone());
+                    }
+                }
+                Some(_) => return Err("invalid table scope marker".into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// A draft may open an ambiguous strip for repair. A new preset file must
+    /// only contain strips the editor can author with its single Main stack.
+    pub(in crate::config::presets) fn validate_section(
+        &self,
+        v: &Value,
+        mode: PresetMode,
+        preset_file: bool,
+    ) -> Result<(), String> {
+        let section: BlocksSection = super::decode(self, v, mode)?;
+        if section.entries.len() > 64
+            || section.shown.len() > 64
+            || section.shown.iter().any(|name| kind_of(name).is_none())
+        {
+            return Err("invalid block count or selection".into());
+        }
+        if let Some(entries) = v.get("entries").and_then(Value::as_object) {
+            for (name, raw) in entries {
+                let entry = BlockEntry::decode_checked(name, raw)?;
+                if preset_file
+                    && matches!(
+                        entry.settings, Some(BlockSettings::Chart(chart))
+                        if chart.tabs.iter().filter(|tab| tab.kind == TabKind::Main).count() > 1
+                    )
+                {
+                    return Err("multiple Main tabs in one chart block".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl SectionCodec for BlocksCodec {
     /// Stable wire keys for independent memories.
     fn key(&self) -> &'static str {
@@ -404,19 +501,7 @@ impl SectionCodec for BlocksCodec {
 
     /// Reject mismatched payloads before any panel receives them.
     fn validate(&self, v: &Value, mode: PresetMode) -> Result<(), String> {
-        let section: BlocksSection = super::decode(self, v, mode)?;
-        if section.entries.len() > 64
-            || section.shown.len() > 64
-            || section.shown.iter().any(|name| kind_of(name).is_none())
-        {
-            return Err("invalid block count or selection".into());
-        }
-        if let Some(entries) = v.get("entries").and_then(Value::as_object) {
-            for (name, raw) in entries {
-                BlockEntry::decode_checked(name, raw)?;
-            }
-        }
-        Ok(())
+        self.validate_section(v, mode, false)
     }
 
     /// Changing the shown tab at either level is navigation.

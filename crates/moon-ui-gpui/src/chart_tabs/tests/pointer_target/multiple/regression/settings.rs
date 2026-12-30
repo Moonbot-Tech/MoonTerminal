@@ -81,6 +81,139 @@ fn shared_follows_main_while_rested() {
     });
 }
 
+/// Removing an editor Add discards only an empty owned slot, never live markets.
+#[test]
+fn removing_add_retires_only_the_empty_bound_stack() {
+    run("removing_add_retires_only_the_empty_bound_stack", |s| {
+        for populated in [false, true] {
+            define(s, BARE, TabKind::Add, Some(7), CoinRef::Stack, CoreRef::All);
+            s.tabs(|t, c| {
+                let stack = t.add_stack(7, &ChartBucket::Shared).unwrap();
+                if populated {
+                    stack.update(c, |a, c| fill(a, &[THIRD], c));
+                }
+            });
+            define(
+                s,
+                BARE,
+                TabKind::Main,
+                None,
+                CoinRef::Stack,
+                CoreRef::Active,
+            );
+            s.tabs(|t, c| {
+                let slot = t.add_stack(7, &ChartBucket::Shared);
+                assert_eq!(slot.is_some(), populated);
+                if let Some(stack) = slot {
+                    assert_eq!(stack.read(c).coins(c), [key(THIRD)]);
+                }
+            });
+        }
+    });
+}
+
+/// A v1 strip has no bindings until the first edit. Its empty Add can be removed then.
+#[test]
+fn first_block_retires_only_empty_legacy_adds() {
+    run("first_block_retires_only_empty_legacy_adds", |s| {
+        s.tabs(|t, c| {
+            assert!(t.block.is_none() && t.bindings.is_empty());
+            for n in [7, 8] {
+                let stack = t.restored_add_stack(n, ChartBucket::Shared, c);
+                if n == 8 {
+                    stack.update(c, |a, c| fill(a, &[THIRD], c));
+                }
+                t.add.push((n, ChartBucket::Shared, stack));
+            }
+        });
+        define(
+            s,
+            BARE,
+            TabKind::Main,
+            None,
+            CoinRef::Stack,
+            CoreRef::Active,
+        );
+        s.tabs(|t, c| {
+            assert!(t.add_stack(7, &ChartBucket::Shared).is_none());
+            let kept = t.add_stack(8, &ChartBucket::Shared).unwrap();
+            assert_eq!(kept.read(c).coins(c), [key(THIRD)]);
+        });
+    });
+}
+
+/// A symbolic target alone does not make an Add an independent live tab.
+#[test]
+fn removing_an_add_does_not_keep_its_followed_display() {
+    run("removing_an_add_does_not_keep_its_followed_display", |s| {
+        define(
+            s,
+            BARE,
+            TabKind::Add,
+            Some(7),
+            CoinRef::Fixed(FIRST.1.into()),
+            CoreRef::Uid(FIRST.0),
+        );
+        let bucket = ChartBucket::Core(FIRST.0);
+        s.tabs(|t, c| {
+            let displayed = t.add_stack(7, &bucket).unwrap();
+            assert_eq!(displayed.read(c).coins(c), [key(FIRST)]);
+            assert!(
+                t.followed
+                    .contains(&(Tab::Add(7, bucket.clone()), key(FIRST)))
+            );
+        });
+        define(
+            s,
+            BARE,
+            TabKind::Main,
+            None,
+            CoinRef::Stack,
+            CoreRef::Active,
+        );
+        s.tabs(|t, _| assert!(t.add_stack(7, &bucket).is_none()));
+    });
+}
+
+/// Rebinding the shown tab must select the new set without disposing of the old one.
+#[test]
+fn rebinding_the_same_shown_tab_selects_its_new_set() {
+    run("rebinding_the_same_shown_tab_selects_its_new_set", |s| {
+        define(
+            s,
+            BARE,
+            TabKind::Custom,
+            Some(SET),
+            CoinRef::Stack,
+            CoreRef::All,
+        );
+        s.tabs(|t, c| {
+            assert_eq!(t.active, Tab::Custom(SET, ChartBucket::Shared));
+            t.active_stack()
+                .unwrap()
+                .update(c, |a, c| fill(a, &[THIRD], c));
+        });
+        define(
+            s,
+            BARE,
+            TabKind::Custom,
+            Some(SET + 1),
+            CoinRef::Stack,
+            CoreRef::All,
+        );
+        s.tabs(|t, c| {
+            assert_eq!(t.active, Tab::Custom(SET + 1, ChartBucket::Shared));
+            assert_eq!(
+                t.add_stack(SET, &ChartBucket::Shared)
+                    .unwrap()
+                    .read(c)
+                    .coins(c),
+                [key(THIRD)]
+            );
+        });
+    });
+}
+
 /// An unrelated entry change must not select the default over an undeclared open tab.
 #[test]
 fn editing_does_not_eject_ordinary_tab() {
@@ -492,6 +625,63 @@ fn detaching_the_only_add_leaves_a_shortcut() {
             w.update(cx, |_, w, _| w.remove_window()).unwrap();
         });
         s.visual.run_until_parked();
+    });
+}
+
+/// A live close followed by a rebuild must leave detects for Add 2 on the surviving stack.
+#[test]
+fn closing_first_implicit_add_keeps_the_second_address() {
+    run("closing_first_implicit_add_keeps_the_second_address", |s| {
+        event(s, |b, c| {
+            let BlockSettings::Chart(mut chart) = entry(TabKind::Main, None, CoinRef::Stack) else {
+                unreachable!()
+            };
+            for id in ["first", "second"] {
+                chart.tabs.push(ChartTab {
+                    id: id.into(),
+                    kind: TabKind::Add,
+                    core: CoreRef::All,
+                    ..chart.tabs[0].clone()
+                });
+            }
+            b.edit_block(
+                GROUP,
+                BARE,
+                |e| e.settings = Some(BlockSettings::Chart(chart)),
+                c,
+            );
+        });
+        let second = Tab::Add(2, ChartBucket::Shared);
+        let stack = s.tabs(|t, c| {
+            assert_eq!(t.definition(&second).unwrap().id, "second");
+            let stack = t.add_stack(2, &ChartBucket::Shared).unwrap();
+            t.close_tab(&Tab::Add(1, ChartBucket::Shared), c);
+            stack
+        });
+        event(s, |b, c| {
+            b.edit_block(
+                GROUP,
+                BARE,
+                |e| {
+                    let Some(BlockSettings::Chart(chart)) = &mut e.settings else {
+                        unreachable!()
+                    };
+                    chart.strip = Some(true);
+                },
+                c,
+            );
+        });
+        s.tabs(|t, _| {
+            assert_eq!(
+                t.definition(&second).map(|tab| tab.id.as_str()),
+                Some("second")
+            );
+            assert_eq!(t.add_stack(2, &ChartBucket::Shared), Some(stack.clone()));
+            assert!(t.add_stack(1, &ChartBucket::Shared).is_none());
+        });
+        detect(s, 3, 2);
+        s.visual
+            .read(|c| assert_eq!(stack.read(c).coins(c), [(3, THIRD.1.into())]));
     });
 }
 

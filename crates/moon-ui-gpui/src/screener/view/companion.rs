@@ -115,6 +115,13 @@ impl Companion {
         }
     }
 
+    /// The old splitter listens for a release even after GPUI drops the drag.
+    /// Draw both dividers from their last committed sizes on the next frame.
+    pub(super) fn cancel_resize(&mut self, cx: &mut App) {
+        self.side = HeldSplit::new(cx);
+        self.under = HeldSplit::new(cx);
+    }
+
     /// The preview's header may draw the exchange logos.
     pub(super) fn logos_ready(&self, cx: &mut App) {
         self.preview
@@ -456,13 +463,19 @@ impl ScreenerView {
         content.child(
             moon_h_resizable("screener-preview-split")
                 .with_state(side)
-                .on_resize(move |state, _, cx| {
+                .on_resize(move |state, window, cx| {
                     let scale = design::ui_value(cx, 1.0);
                     let Some(width) = state.read(cx).sizes().get(1).map(|w| w.as_f32() / scale)
                     else {
                         return;
                     };
                     let _ = view.update(cx, |this, cx| {
+                        if crate::shell::editor::gate::is_edited(
+                            this.backend.read(cx),
+                            window.window_handle(),
+                        ) {
+                            return;
+                        }
                         this.store_coins(cx, |coins| coins.preview_width = Some(width));
                         // The splitter follows the pointer until the next draw.
                         cx.notify();
@@ -526,12 +539,18 @@ impl ScreenerView {
         let view = cx.entity().downgrade();
         moon_v_resizable("screener-news-split")
             .with_state(under)
-            .on_resize(move |state, _, cx| {
+            .on_resize(move |state, window, cx| {
                 let scale = design::ui_value(cx, 1.0);
                 let Some(height) = state.read(cx).sizes().get(1).map(|h| h.as_f32() / scale) else {
                     return;
                 };
                 let _ = view.update(cx, |this, cx| {
+                    if crate::shell::editor::gate::is_edited(
+                        this.backend.read(cx),
+                        window.window_handle(),
+                    ) {
+                        return;
+                    }
                     this.store_coins(cx, |coins| coins.news_height = Some(height));
                     cx.notify();
                 });

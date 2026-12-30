@@ -6,6 +6,35 @@ use moon_ui::DockTopologyByName;
 
 use super::*;
 
+impl PersistenceCoordinator {
+    /// Keep a draft ahead of recovery until the caller returns. The timeout only breaks a deadlock.
+    pub(in crate::persistence) fn check_busy_catalogue(&self) {
+        let slot: DraftSlot = Arc::default();
+        let (held, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let blocked = slot.clone();
+        let holder = thread::spawn(move || {
+            let _guard = blocked.lock().unwrap();
+            held.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(3))
+        });
+        started.recv().unwrap();
+        let commands = self.commands.as_ref().unwrap();
+        commands
+            .send(WorkerCommand::Draft(slot, self.draft_failed.clone()))
+            .unwrap();
+        let ready = self.catalogue_ready();
+        let pending = super::super::preset_commit::unresolved();
+        let _ = release.send(());
+        holder.join().unwrap().expect("UI waited for the writer");
+        assert!(!ready, "catalogue mutation admitted during rollback");
+        assert!(pending, "UI performed the recovery itself");
+        let (done, drain) = mpsc::channel();
+        commands.send(WorkerCommand::Drain(done)).unwrap();
+        drain.recv().unwrap();
+    }
+}
+
 /// Complete synthetic settings authority identified by the edited card width.
 fn detects_file(width: u16) -> moon_core::config::DetectViewFile {
     let mut file = moon_core::config::DetectViewFile::default();

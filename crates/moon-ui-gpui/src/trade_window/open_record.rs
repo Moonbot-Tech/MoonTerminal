@@ -49,6 +49,14 @@ impl RecordOpenGeneration {
     }
 }
 
+/// A report needs only the dock address. Editor previews contain UI-thread state
+/// that cannot travel in the background reader's trade result.
+#[derive(Clone)]
+pub(crate) struct ReportSource {
+    pub(crate) group: String,
+    pub(crate) name: String,
+}
+
 /// Everything the opener needs from the clicked row, resolved on the UI thread.
 ///
 /// RESOLVED EAGERLY and then carried, never re-resolved from a row index later. A Report refresh
@@ -58,7 +66,7 @@ impl RecordOpenGeneration {
 #[derive(Clone)]
 pub(crate) struct RecordTarget {
     /// Private dock identity stays on the UI side of the replica read.
-    pub(crate) report_source: Option<crate::panels::instance::BlockCx>,
+    pub(crate) report_source: Option<ReportSource>,
     /// Stable uid of the core that produced the row.
     pub(crate) core: u64,
     /// The coin as the replica spells it.

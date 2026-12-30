@@ -53,6 +53,9 @@ pub(crate) fn confirm_core_restart(
     window: &mut Window,
     app: &mut App,
 ) {
+    if crate::shell::editor::gate::is_edited(backend.read(app), window.window_handle()) {
+        return;
+    }
     let Some(first) = names.first() else {
         return;
     };
@@ -100,6 +103,9 @@ fn send_restarts(
     window: &mut Window,
     app: &mut App,
 ) {
+    if crate::shell::editor::gate::is_edited(backend.read(app), window.window_handle()) {
+        return;
+    }
     let asked_from = window.window_handle();
     let (local, remote): (Vec<_>, Vec<_>) = cores
         .iter()

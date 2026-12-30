@@ -1,5 +1,6 @@
 //! File-backed user definitions. No external identifier ever becomes a relative path.
 
+use super::drafts::KeptDraft;
 use super::{
     MAX_PRESET_BYTES, Preset, PresetError, PresetId, PresetMode, PresetName, PresetState, Sections,
     mode_default, parse_preset, to_export_json, to_json,
@@ -27,29 +28,34 @@ fn valid_name(name: &str) -> Result<&str, PresetError> {
 
 /// Read at most one byte past the wire limit, even if a selected file grows during the read.
 pub fn read(path: &Path) -> Result<Preset, PresetError> {
-    let (mut preset, _) = read_local(path)?;
+    read_import(path).map(|(preset, _)| preset)
+}
+
+/// Return the affected instance names separately so the transfer flags expire at import.
+pub fn read_import(path: &Path) -> Result<(Preset, Vec<String>), PresetError> {
+    let (mut preset, _, widened) = read_local(path)?;
     super::format::sanitize_blocks(&mut preset);
-    Ok(preset)
+    Ok((preset, widened))
 }
 
 /// Preserve local references when restoring or comparing the profile's own files.
-fn read_local(path: &Path) -> Result<(Preset, u32), PresetError> {
+fn read_local(path: &Path) -> Result<(Preset, u32, Vec<String>), PresetError> {
     let mut text = String::new();
     fs::File::open(path)
         .map_err(invalid)?
         .take(MAX_PRESET_BYTES as u64 + 1)
         .read_to_string(&mut text)
         .map_err(invalid)?;
-    let (preset, version) = super::format::parse_user_file(&text)?;
+    let (preset, version, widened) = super::format::parse_user_file(&text)?;
     let PresetName::Text(name) = &preset.name else {
         return Err(invalid("expected a plain name"));
     };
     valid_name(name)?;
-    Ok((preset, version))
+    Ok((preset, version, widened))
 }
 
 /// Local files are addressed only by canonical, application-generated IDs.
-fn file(root: &Path, id: &PresetId) -> Result<PathBuf, PresetError> {
+pub fn file(root: &Path, id: &PresetId) -> Result<PathBuf, PresetError> {
     let uuid =
         id.0.strip_prefix("user.")
             .and_then(|s| uuid::Uuid::parse_str(s).ok())
@@ -90,11 +96,31 @@ pub fn export(path: &Path, preset: &Preset) -> Result<(), PresetError> {
 #[derive(Clone, Debug)]
 pub struct Removed {
     pub preset: Preset,
+    draft: Option<KeptDraft>,
+    widened: bool,
+    /// Once the identity can be remapped, a second click must not manufacture a duplicate.
+    restored: std::sync::Arc<std::sync::OnceLock<()>>,
     imported: bool,
     local: Vec<(String, Sections)>,
     shared: Option<Sections>,
     auto: Option<Sections>,
     other_windows: Vec<String>,
+}
+
+/// Interactive saves need consent to use a suffix. Import and undo can take it immediately.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NameCheck {
+    Available(String),
+    Taken { free: String },
+}
+
+impl NameCheck {
+    /// Suggest a free name for a new field or a non-interactive operation.
+    pub fn suggested(self) -> String {
+        match self {
+            Self::Available(name) | Self::Taken { free: name } => name,
+        }
+    }
 }
 
 impl PresetState {
@@ -117,7 +143,7 @@ impl PresetState {
                 if !e.file_type().ok()?.is_file() || e.path().extension()? != "json" {
                     return None;
                 }
-                let (preset, number) = read_local(&e.path()).ok()?;
+                let (preset, number, _) = read_local(&e.path()).ok()?;
                 if file(root, &preset.id).ok()? != e.path() {
                     return None;
                 }
@@ -131,7 +157,34 @@ impl PresetState {
         let missing = |id: &PresetId, mode| {
             id.0.starts_with("user.") && !self.users.iter().any(|p| p.mode == mode && p.id == *id)
         };
-        let mut repaired = false;
+        // A directory entry can disappear from this pass because of a read or decode error.
+        // Only a missing canonical path proves deletion. A readable replacement is checked by hash.
+        let still_present = |id: &PresetId| {
+            let Ok(path) = file(root, id) else {
+                return false;
+            };
+            match fs::symlink_metadata(&path) {
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+                // A readable file with a different identity was skipped by the catalogue.
+                Ok(meta) if meta.is_file() => !read_local(&path).is_ok_and(|(p, _, _)| p.id != *id),
+                Ok(_) => true,
+            }
+        };
+        let mut repaired = self.drafts.retain(|d| {
+            let id = &d.preset().id;
+            if !id.0.starts_with("user.") {
+                return true;
+            }
+            match self.users.iter().find(|p| &p.id == id) {
+                Some(p) => d.applies_to(Some(p)),
+                None => d.previous.is_some() || still_present(id),
+            }
+        });
+        let before = self.drafts.widened.len();
+        self.drafts
+            .widened
+            .retain(|id| self.users.iter().any(|p| &p.id == id) || still_present(id));
+        repaired |= before != self.drafts.widened.len();
         for g in self.groups.values_mut() {
             if missing(&g.active_manual, PresetMode::Manual) {
                 g.active_manual = mode_default(PresetMode::Manual);
@@ -169,7 +222,7 @@ impl PresetState {
                 file(root, &preset.id)?
             }
         };
-        self.write_new(&path, &preset)?;
+        let preset = self.write_new(&path, &preset)?;
         let id = preset.id.clone();
         if imported {
             self.imported.insert(id.clone());
@@ -179,16 +232,33 @@ impl PresetState {
         Ok(id)
     }
 
-    /// Reuse the same suffix and character limit on add, import and undo.
+    /// Import and undo are non-interactive. Both use the same suggestion as the name field.
     fn resolve_name(&self, preset: &mut Preset, reserved: &[String]) -> Result<(), PresetError> {
         let PresetName::Text(name) = &preset.name else {
             return Err(invalid("expected a plain name"));
         };
+        preset.name = PresetName::Text(
+            self.check_name(name, preset.mode, reserved, None)?
+                .suggested(),
+        );
+        Ok(())
+    }
+
+    /// Renaming can keep the original spelling, but a copy must exclude no existing name.
+    pub fn check_name(
+        &self,
+        name: &str,
+        mode: PresetMode,
+        reserved: &[String],
+        rename: Option<&PresetId>,
+    ) -> Result<NameCheck, PresetError> {
         let base = valid_name(name)?;
         let used = |candidate: &str| {
             reserved.iter().any(|s| s == candidate)
                 || self.users.iter().any(|p| {
-                    p.mode == preset.mode && matches!(&p.name,PresetName::Text(s) if s==candidate)
+                    p.mode == mode
+                        && Some(&p.id) != rename
+                        && matches!(&p.name,PresetName::Text(s) if s.trim()==candidate)
                 })
         };
         let mut candidate = base.to_owned();
@@ -198,18 +268,22 @@ impl PresetState {
             candidate = base.chars().take(64 - tail.len()).collect::<String>() + &tail;
             suffix += 1;
         }
-        preset.name = PresetName::Text(candidate);
-        Ok(())
+        Ok(if candidate == base {
+            NameCheck::Available(candidate)
+        } else {
+            NameCheck::Taken { free: candidate }
+        })
     }
 
-    /// Validate before touching disk. Never overwrite an existing definition on undo.
-    fn write_new(&self, path: &Path, preset: &Preset) -> Result<(), PresetError> {
+    /// Publish the same numeric representation a later file read will hash.
+    fn write_new(&self, path: &Path, preset: &Preset) -> Result<Preset, PresetError> {
         if path.try_exists().map_err(invalid)? || self.users.iter().any(|p| p.id == preset.id) {
             return Err(invalid("preset already exists"));
         }
         let text = to_json(preset);
-        parse_preset(&text)?;
-        toml_io::write_atomic(path, text.as_bytes(), "user preset").map_err(invalid)
+        let (stored, _, _) = super::format::parse_user_file(&text)?;
+        toml_io::write_atomic(path, text.as_bytes(), "user preset").map_err(invalid)?;
+        Ok(stored)
     }
 
     /// Only commit the catalogue change once the file is absent. Never remove a foreign edit.
@@ -220,6 +294,9 @@ impl PresetState {
             .position(|p| &p.id == id)
             .ok_or_else(|| invalid("not a user preset"))?;
         let path = file(root, id)?;
+        if toml_io::is_sealed(&path) {
+            return Err(invalid("protected preset definition"));
+        }
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(invalid(e)),
@@ -257,6 +334,9 @@ impl PresetState {
             self.undo = None;
         }
         Ok(Removed {
+            draft: self.drafts.take(id, preset.mode),
+            widened: self.drafts.widened.remove(id),
+            restored: Default::default(),
             preset,
             imported: self.imported.remove(id),
             local,
@@ -272,11 +352,39 @@ impl PresetState {
         root: &Path,
         removed: &Removed,
     ) -> Result<PresetName, PresetError> {
+        self.restore_user_with_names(root, removed, &[])
+            .map(|(_, name)| name)
+    }
+
+    /// Undo without displacing a later import, local edits, or a new selection.
+    pub fn restore_user_with_names(
+        &mut self,
+        root: &Path,
+        removed: &Removed,
+        reserved: &[String],
+    ) -> Result<(PresetId, PresetName), PresetError> {
+        if removed.restored.get().is_some() {
+            return Err(invalid("preset already restored"));
+        }
         let mut preset = removed.preset.clone();
-        self.resolve_name(&mut preset, &[])?;
-        self.write_new(&file(root, &preset.id)?, &preset)?;
+        self.resolve_name(&mut preset, reserved)?;
+        if self.users.iter().any(|p| p.id == preset.id)
+            || file(root, &preset.id)?.try_exists().map_err(invalid)?
+        {
+            preset.id = new_id()?;
+        }
+        let preset = self.write_new(&file(root, &preset.id)?, &preset)?;
+        let _ = removed.restored.set(());
         let name = preset.name.clone();
-        let id = &removed.preset.id;
+        let new_id = preset.id.clone();
+        let id = &new_id;
+        if let Some(mut item) = removed.draft.clone() {
+            item.restore(&preset);
+            self.drafts.put(item);
+        }
+        if removed.widened {
+            self.drafts.widened.insert(id.clone());
+        }
         self.users.push(preset);
         self.invalidate_rows();
         if removed.imported {
@@ -298,7 +406,7 @@ impl PresetState {
             if g.active_manual != mode_default(PresetMode::Manual)
                 || g.deleted_manual
                     .as_ref()
-                    .is_none_or(|(previous, _)| previous != id)
+                    .is_none_or(|(previous, _)| previous != &removed.preset.id)
             {
                 continue;
             }
@@ -309,7 +417,7 @@ impl PresetState {
                 self.remember(group, id, fields);
             }
         }
-        Ok(name)
+        Ok((new_id, name))
     }
 }
 

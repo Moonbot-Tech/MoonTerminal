@@ -349,8 +349,8 @@ pub fn resize_split(
     save_lengths(children, d, extent, gap, &before, after, index);
 }
 
-/// Claim spare space before sharing the moving slots' budget. A chart that gives
-/// up comfort must explicitly retain the space it used to pay for fixed edges.
+/// Save the whole split when a fixed edge changes the space behind explicit shares.
+/// Otherwise preserve the unmoved slots' wishes.
 fn save_lengths(
     children: &mut [(PresetNode, Option<f32>)],
     d: usize,
@@ -433,6 +433,12 @@ fn save_lengths(
         }
         return;
     }
+    // At this point no child takes the remainder. Even a stationary slot needs
+    // a new fraction if its room or the charge on the paying chart changed.
+    if fixed_changed {
+        set_lengths(children, d, extent, gap, after);
+        return;
+    }
     if moving.len() == 1 {
         return;
     }
@@ -463,6 +469,34 @@ fn save_lengths(
     }
 }
 
+/// Encode an entire newly divided run in the same units that allocation consumes.
+/// A flexible slot absorbs rounding and gaps unless it would reclaim chart comfort.
+pub(super) fn set_lengths(
+    children: &mut [(PresetNode, Option<f32>)],
+    d: usize,
+    extent: f32,
+    gap: f32,
+    sizes: &[f32],
+) {
+    let rest = children.iter().zip(sizes).position(|((n, f), px)| {
+        f.is_none() && wish(n, None, d, extent).is_none() && *px >= required(n, gap)[d]
+    });
+    for (i, (n, f)) in children.iter_mut().enumerate() {
+        if wish(n, None, d, extent).is_none() {
+            *f = (Some(i) != rest).then_some(0.);
+        }
+    }
+    let budget = SplitBudget::new(children, d, extent, gap);
+    for (i, ((n, f), px)) in children.iter_mut().zip(sizes).enumerate() {
+        if f.is_some() && wish(n, None, d, extent).is_none() {
+            *f = Some(((*px - budget.pixels(i, 0.)) / budget.room.max(f32::EPSILON)).clamp(0., 1.));
+        }
+    }
+}
+
+/// Window-local lengths keyed by the visible split path, never a portable preference.
+pub(super) type Held = std::collections::BTreeMap<Vec<u16>, Vec<f32>>;
+
 /// Project the last edge directly onto the parent to avoid accumulated rounding drift.
 fn place(
     node: &PresetNode,
@@ -471,6 +505,7 @@ fn place(
     path: &mut Vec<u16>,
     out: &mut Vec<Slot>,
     outer: usize,
+    held: &Held,
 ) {
     out.push(Slot {
         path: path.clone(),
@@ -483,7 +518,19 @@ fn place(
         return;
     }
     let d = usize::from(*axis == Axis::Vertical);
-    let (sizes, spacing) = lengths(children, d, rect[d + 2], gap, outer > 0);
+    let (mut sizes, spacing) = lengths(children, d, rect[d + 2], gap, outer > 0);
+    if let Some(local) = held.get(path).filter(|local| {
+        local.len() == sizes.len()
+            && local.iter().all(|n| n.is_finite() && *n >= 0.)
+            && (rect[d + 2] < minimum(node, gap)[d]
+                || local
+                    .iter()
+                    .zip(children)
+                    .all(|(px, (child, _))| *px + 0.001 >= minimum(child, gap)[d]))
+            && (local.iter().sum::<f32>() - sizes.iter().sum::<f32>()).abs() < 0.5
+    }) {
+        sizes.clone_from(local);
+    }
     let end = rect[d] + rect[d + 2];
     let mut cursor = rect[d];
     for (i, ((child, _), size)) in children.iter().zip(sizes).enumerate() {
@@ -503,6 +550,7 @@ fn place(
             path,
             out,
             if i == 0 { outer.saturating_sub(1) } else { 0 },
+            held,
         );
         path.pop();
         cursor = (edge + spacing).min(end);
@@ -511,16 +559,22 @@ fn place(
 
 /// Produce preorder slots, including the root and every intermediate split.
 pub fn allocate(node: &PresetNode, area: [f32; 2], gap: f32) -> Vec<Slot> {
-    project(node, area, gap, 0)
+    project(node, area, gap, 0, &Held::new())
 }
 
 /// The native dock has two synthetic splits: the bottom edge and the row above it.
 pub fn allocate_dock(node: &PresetNode, area: [f32; 2], gap: f32) -> Vec<Slot> {
-    project(node, area, gap, 2)
+    project(node, area, gap, 2, &Held::new())
 }
 
 /// Use the same tiling rules inside the dock and in an isolated subtree.
-fn project(node: &PresetNode, area: [f32; 2], gap: f32, outer: usize) -> Vec<Slot> {
+pub(super) fn project(
+    node: &PresetNode,
+    area: [f32; 2],
+    gap: f32,
+    outer: usize,
+    held: &Held,
+) -> Vec<Slot> {
     let mut slots = Vec::new();
     place(
         node,
@@ -529,6 +583,7 @@ fn project(node: &PresetNode, area: [f32; 2], gap: f32, outer: usize) -> Vec<Slo
         &mut Vec::new(),
         &mut slots,
         outer,
+        held,
     );
     slots
 }

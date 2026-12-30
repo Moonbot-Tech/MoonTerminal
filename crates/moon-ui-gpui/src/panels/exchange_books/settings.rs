@@ -29,14 +29,20 @@ impl ExchangeBooksPanel {
         )
     }
 
-    /// Even a label-only entry opts in to block-local edits.
+    /// Even a label-only entry or empty preview masks shared preference writes.
     pub(super) fn owns_settings(&self, b: &Backend) -> bool {
-        self.name != Self::NAME || b.block(&self.group, &self.name).is_some()
+        self.preview.is_some()
+            || self.name != Self::NAME
+            || b.block(&self.group, &self.name).is_some()
     }
 
     /// The local AUTO entry shadows the shared entry as a whole.
-    pub(super) fn settings<'a>(&self, b: &'a Backend) -> Option<&'a BooksBlock> {
-        match b.block(&self.group, &self.name)?.settings.as_ref()? {
+    pub(super) fn settings<'a>(&'a self, b: &'a Backend) -> Option<&'a BooksBlock> {
+        let entry = match &self.preview {
+            Some(block) => block.settings_source(b),
+            None => b.block(&self.group, &self.name),
+        };
+        match entry?.settings.as_ref()? {
             BlockSettings::Books(books) => Some(books),
             _ => None,
         }
@@ -82,6 +88,9 @@ impl ExchangeBooksPanel {
         cx: &mut Context<Backend>,
         edit: impl FnOnce(&mut BooksBlock),
     ) {
+        if self.preview.is_some() {
+            return;
+        }
         b.edit_block(
             &self.group,
             &self.name,

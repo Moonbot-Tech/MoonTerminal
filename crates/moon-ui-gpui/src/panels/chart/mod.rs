@@ -81,6 +81,13 @@ use settings_sig::{
 /// Dockable chart state that defers hidden settings work until its next visible frame.
 pub struct ChartPanel {
     backend: Entity<Backend>,
+    /// A scene pane samples existing market data without owning any live requests or inputs.
+    preview: bool,
+    /// Only rendering this slot changes its input owner. Another window can read the
+    /// panel for a toolbar without becoming the host of its gestures.
+    input_host: Option<gpui::AnyWindowHandle>,
+    /// GPUI's hover edge may not fire again after a covered but mounted chart reappears.
+    resume_hover: bool,
     /// Which kind's defaults this panel follows when it has no override of its own.
     ///
     /// Owned by the STACK, which is the thing that knows whether it sits in a window and whether
@@ -179,6 +186,11 @@ pub struct ChartPanel {
     /// Whether the panel is present in this window's GPUI scene. Hidden tabs skip CPU data prepare
     /// because their `gpu_canvas` will not be queried or drawn.
     scene_visible: bool,
+    /// Once the containing stack reports its range, mounting alone cannot reveal this tile.
+    stack_visibility: bool,
+    /// Counts actual forced render and reveal passes for mounted visibility tests.
+    #[cfg(test)]
+    pub(crate) forced_overlay_syncs: usize,
     /// Whether the panel is a Main-stack tile. The outer ScrollBox owns wheel events in this mode;
     /// fullscreen and numbered AddToChart or Custom panels retain normal chart zoom.
     main_stack_scroll: bool,

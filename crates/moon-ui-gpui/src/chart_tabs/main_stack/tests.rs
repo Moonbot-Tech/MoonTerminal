@@ -3,6 +3,54 @@
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
 use super::{chart_shown, remap_active_index, stack_toggle_target, take_active_close_index};
 
+impl super::super::ChartTabs {
+    /// Observe the numbered destination separately from the aggregate of Main charts.
+    pub(crate) fn add_has_market(
+        &self,
+        number: u32,
+        market: (moon_core::session::CoreId, String),
+        cx: &gpui::App,
+    ) -> bool {
+        self.add
+            .iter()
+            .any(|(n, _, stack)| *n == number && stack.read(cx).coins(cx).contains(&market))
+    }
+
+    /// An admitted detect can open behind the selected market. Ignore the ordinary Add stacks.
+    pub(crate) fn main_has_market(
+        &self,
+        market: (moon_core::session::CoreId, String),
+        cx: &gpui::App,
+    ) -> bool {
+        self.main
+            .read(cx)
+            .chart_panels()
+            .any(|p| p.read(cx).active_target().as_ref() == Some(&market))
+    }
+
+    /// Inspect the actual first chart without activating the host or changing the selection.
+    pub(crate) fn first_main_chart(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<gpui::Entity<crate::panels::ChartPanel>> {
+        self.main.read(cx).chart_panels().next().cloned()
+    }
+
+    /// A preview must not lease the public statistics stream even in an opted-in profile.
+    pub(crate) fn empty_cover(
+        &self,
+        cx: &gpui::App,
+    ) -> (Vec<moon_core::config::layout::EmptyBlock>, bool) {
+        let m = self.main.read(cx);
+        (m.empty_arrangement(cx).blocks_on(), m.crowd.is_some())
+    }
+
+    /// Both the strip and its stack stay parked when the scene looks behind a live tab.
+    pub(crate) fn main_visible(&self, cx: &gpui::App) -> bool {
+        self.host_visible || self.main.read(cx).host_visible
+    }
+}
+
 impl super::MainChartStack {
     /// Expand the first tile and expose the same list handle used by the mounted stack.
     pub(in crate::chart_tabs) fn expand_for_scroll(

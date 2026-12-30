@@ -24,6 +24,21 @@ pub(super) fn columns() -> impl Iterator<Item = &'static ColDef> + Clone {
         )
 }
 
+impl super::CoinsPanel {
+    /// Keep the compact captions and the complete Screener tail in the preset inspector.
+    pub(crate) fn editor_columns() -> Vec<(&'static str, String, bool)> {
+        columns()
+            .map(|col| {
+                (
+                    col.0,
+                    super::column_def(col).title.to_string(),
+                    DEFAULT_COLUMNS.contains(&col.0),
+                )
+            })
+            .collect()
+    }
+}
+
 /// Ignore removed keys without letting an old layout produce a table with no headers.
 pub(super) fn visible_columns(saved: Option<Vec<String>>) -> HashSet<String> {
     let visible: HashSet<_> = saved

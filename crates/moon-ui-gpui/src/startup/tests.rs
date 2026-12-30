@@ -527,6 +527,7 @@ fn a_sealed_layout_shows_the_failure_without_retrying() {
         |backend, cx| {
             backend.update(cx, |b, _| {
                 let fail = PersistenceAck {
+                    retry_install: false,
                     classes: PersistenceClasses {
                         layout: true,
                         classic: true,

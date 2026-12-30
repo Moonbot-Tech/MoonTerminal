@@ -110,17 +110,20 @@ pub(super) fn orders_table(
         empty,
         scope_marker::scope_empty_text(Some(&marker), t!("orders.empty").to_string()),
         p,
-        &panel.block,
+        (&panel.backend, &panel.block),
         Some(panel.row_scroll.clone()),
         MoonDataTable::new("orders-table", row_count, move |ix, _window, _app| {
-            order_table_row(
+            let row = order_table_row(
                 &table_rows[ix],
                 &view,
                 p,
                 &row_cols,
                 &highlight,
                 &stop_overlay,
-            )
+            );
+            #[cfg(test)]
+            let row = crate::panels::common::whole_rows::observe(ix, row);
+            row
         })
         .columns(visible.iter().map(|c| column_def(*c)).collect::<Vec<_>>())
         .state(state)
@@ -485,6 +488,15 @@ fn flag_toggle_cell(
 }
 
 impl OrdersPanel {
+    /// Keep the preset inspector in the same order and language as the live field chooser.
+    pub(crate) fn editor_columns() -> Vec<(&'static str, String, bool)> {
+        let defaults = super::view::OrdersViewState::default();
+        OrdCol::ALL
+            .into_iter()
+            .map(|col| (col.key(), col_title(col), defaults.shows(col)))
+            .collect()
+    }
+
     /// Remove one optimistic stop value at its deadline and refresh a matching active sort.
     ///
     /// Args:

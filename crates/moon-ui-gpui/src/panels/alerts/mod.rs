@@ -57,6 +57,7 @@ fn alerts_should_rebuild(
 mod block;
 
 use crate::panels::instance::BlockCx;
+use crate::panels::instance::PanelSubscription as _;
 use model::{AlCol, AlertsViewState, ArmFilter, FigRow, KindFilter, sort_rows};
 use moon_core::config::presets::ids::BlockKind;
 
@@ -164,6 +165,11 @@ impl crate::controls::CoreComboHost for AlertsPanel {
 }
 
 impl AlertsPanel {
+    /// Borrow the Classic picker without broadcasting or changing its selection.
+    pub(crate) fn editor_selection(&self) -> &std::collections::HashSet<u64> {
+        &self.sel_cores
+    }
+
     /// Builds a panel with a fresh, default view.
     pub fn new(
         backend: Entity<Backend>,
@@ -209,6 +215,15 @@ impl AlertsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::shell::editor::gate::on_begin(
+            &block,
+            &backend,
+            window.window_handle(),
+            cx,
+            |this, _| {
+                this.settings_for = None;
+            },
+        );
         let coin_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(
             &coin_input,
@@ -242,18 +257,18 @@ impl AlertsPanel {
                 cx.notify();
             }
         })
-        .detach();
+        .until_release(cx);
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| this.refresh(cx))
-            .detach();
+            .until_release(cx);
         let core_filter_revision = backend.read(cx).core_filter_revision();
         cx.observe(&core_filter_revision, |this, _revision, cx| {
             this.adopt_broadcast_core_filter(cx)
         })
-        .detach();
+        .until_release(cx);
         let display_time_revision = backend.read(cx).display_time_revision.clone();
         cx.observe(&display_time_revision, |_this, _revision, cx| cx.notify())
-            .detach();
+            .until_release(cx);
         let group = block.group.clone();
         let widths_id = block.table_id(TABLE_ID, false);
         let saved_widths = floored_widths(crate::persistence::table_persist::saved(
@@ -265,35 +280,41 @@ impl AlertsPanel {
             s.column_widths = saved_widths;
             s
         });
-        cx.observe(&table_state, |this, state, cx| {
-            crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
-            // Compared against the borrow; the clone happens only when it really moved, and this
-            // fires on every frame of a width drag.
-            if this.block.save_order(
-                &this.backend,
-                Some(&this.sel_cores),
-                &state,
-                &mut this.col_order_cache,
-                cx,
-            ) {
-                return;
-            }
-            if this.widths_id.ends_with(":win") {
-                crate::persistence::table_persist::persist_order(
+        crate::persistence::table_persist::TableBinding::observe_writes(&block, || {
+            cx.observe(&table_state, |this, state, cx| {
+                crate::persistence::table_persist::persist(
                     &this.backend,
                     &this.widths_id,
                     &state,
-                    &mut this.col_order_cache,
                     cx,
                 );
-            } else if state.read(cx).column_order != this.col_order_cache {
-                this.col_order_cache = state.read(cx).column_order.clone();
-                this.dock_order.clone_from(&this.col_order_cache);
-                let view = cx.entity();
-                cx.defer(move |app| Self::persist(&view, app));
-            }
-        })
-        .detach();
+                // Compared against the borrow; the clone happens only when it really moved, and this
+                // fires on every frame of a width drag.
+                if this.block.save_order(
+                    &this.backend,
+                    Some(&this.sel_cores),
+                    &state,
+                    &mut this.col_order_cache,
+                    cx,
+                ) {
+                    return;
+                }
+                if this.widths_id.ends_with(":win") {
+                    crate::persistence::table_persist::persist_order(
+                        &this.backend,
+                        &this.widths_id,
+                        &state,
+                        &mut this.col_order_cache,
+                        cx,
+                    );
+                } else if state.read(cx).column_order != this.col_order_cache {
+                    this.col_order_cache = state.read(cx).column_order.clone();
+                    this.dock_order.clone_from(&this.col_order_cache);
+                    let view = cx.entity();
+                    cx.defer(move |app| Self::persist(&view, app));
+                }
+            })
+        });
         let mut this = Self {
             block: crate::persistence::table_persist::TableBinding::new(block, backend.read(cx)),
             backend,
@@ -891,6 +912,7 @@ impl Focusable for AlertsPanel {
 impl Panel for AlertsPanel {
     /// Coalesces hidden-tab work into one rebuild when the panel becomes visible.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::instance::live::set_active(active, cx);
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Activate, "alerts")
             .with_window(|| _window.window_handle().window_id().as_u64());
         if self.gate.set_active(active) {
@@ -902,8 +924,9 @@ impl Panel for AlertsPanel {
     fn closable(&self, _cx: &App) -> bool {
         true
     }
-    fn show_dock_header(&self, _cx: &App) -> bool {
-        true
+    /// Respect the title choice of this instance when it stands alone.
+    fn show_dock_header(&self, cx: &App) -> bool {
+        self.block.dock_header(self.backend.read(cx))
     }
     fn panel_name(&self) -> &'static str {
         "Alerts"
@@ -948,12 +971,14 @@ impl Panel for AlertsPanel {
             })),
         }
     }
+    /// Keep a weak view for the scene without changing the dock's ownership.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        crate::panels::instance::live::attached(&self.block.name, &dock_area, cx);
         self.dock = Some(dock_area);
     }
     fn toolbar_buttons(

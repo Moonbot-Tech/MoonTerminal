@@ -162,15 +162,16 @@ pub(super) fn ordered_log_state(
         }
         table
     });
-    cx.observe(&state, move |this, state, cx| {
-        crate::persistence::table_persist::persist_order(
-            &this.backend,
-            &id,
-            &state,
-            this.order_seen.entry(id.clone()).or_default(),
-            cx,
-        );
-    })
-    .detach();
+    crate::persistence::table_persist::TableBinding::observe_writes(block, || {
+        cx.observe(&state, move |this, state, cx| {
+            crate::persistence::table_persist::persist_order(
+                &this.backend,
+                &id,
+                &state,
+                this.order_seen.entry(id.clone()).or_default(),
+                cx,
+            );
+        })
+    });
     state
 }
