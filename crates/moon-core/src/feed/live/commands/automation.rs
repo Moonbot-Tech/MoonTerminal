@@ -45,7 +45,7 @@ pub(super) fn execute(
                 snap.strats().strategy_schema(),
                 &request.action,
                 &request.expected,
-                crate::util::now_unix_ms_i64() as u64,
+                &super::edit_time(client),
                 strategy_proof
                     .schema
                     .is_some_and(|origin| origin.matches(client, &snap)),
@@ -87,7 +87,7 @@ pub(super) fn execute(
                 }
             );
             let mut outcome = Err(anyhow::anyhow!("strategy snapshot unavailable"));
-            let now = super::now_ms() as u64;
+            let at = super::edit_time(client);
             let sync = rebuild_sync(client, placements, None, apply_orders, |full, schema| {
                 outcome = check_saved_base().and_then(|()| {
                     crate::automation::apply_strategy(
@@ -95,7 +95,7 @@ pub(super) fn execute(
                         schema,
                         &request.action,
                         &request.expected,
-                        now,
+                        &at,
                         strategy_proof
                             .schema
                             .is_some_and(|origin| origin.current(client)),

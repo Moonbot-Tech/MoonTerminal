@@ -1,6 +1,7 @@
 //! Exact strategy reads and schema-validated edits; formatting never participates in a write.
 
 use anyhow::{Context, Result, bail, ensure};
+use moon_strategy_ops::stamp::{EditTime, date_edit};
 use moon_strategy_ops::view::StrategyView;
 use moonproto::{
     FieldValue, MoonClient, StrategyEditor, StrategyFieldType, StrategyKind, StrategySchema,
@@ -512,7 +513,7 @@ pub(crate) fn apply(
     schema: Option<&StrategySchema>,
     action: &Action,
     expected: &Value,
-    now: u64,
+    at: &EditTime,
     schema_current: bool,
 ) -> Result<(Value, Vec<SentRevision>)> {
     let schema = schema.context("strategy schema unavailable")?;
@@ -522,7 +523,7 @@ pub(crate) fn apply(
         &mut next,
         schema,
         action,
-        Some((now, expected)),
+        Some((at, expected)),
         schema_current,
     )?;
     let sent_ids: Vec<u64> = match action {
@@ -714,10 +715,10 @@ fn transform(
     full: &mut Vec<StrategySnapshot>,
     schema: &StrategySchema,
     action: &Action,
-    apply: Option<(u64, &Value)>,
+    apply: Option<(&EditTime, &Value)>,
     schema_current: bool,
 ) -> Result<Value> {
-    let now = apply.map(|(now, _)| now);
+    let now = apply.map(|(at, _)| at.ms);
     let (before, changed, offer) = match action {
         Action::StrategyEdit {
             edits,
@@ -729,7 +730,7 @@ fn transform(
                 // Any entry failing fails the batch; the id says which, and nothing is sent.
                 // The cause goes into the one message: callers pass errors on with `to_string`,
                 // which would drop it if it sat in an anyhow context chain.
-                let (before, changed, offer) = edit_one(full, schema, edit, schema_current)
+                let (before, mut changed, offer) = edit_one(full, schema, edit, schema_current)
                     .map_err(|cause| {
                         anyhow::anyhow!(
                             "strategy {}: {cause:#}; edit refused, nothing was sent",
@@ -739,6 +740,13 @@ fn transform(
                 let after = row(&changed);
                 let unchanged = same_content(&before, &after);
                 if !unchanged {
+                    // After the preview rows are built: both passes must describe the same edit,
+                    // and only the submission has a time.
+                    if let (Some((at, _)), Some(old)) =
+                        (apply, full.iter().find(|s| s.strategy_id == edit.id))
+                    {
+                        date_edit(Some(schema), &old.fields, &mut changed, &at.minute);
+                    }
                     // Into the set now, so a later entry's rename sees this one's name.
                     replace(full, changed, now);
                 }

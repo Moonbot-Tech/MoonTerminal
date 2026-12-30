@@ -1,6 +1,7 @@
 //! Machine-facing values must not inherit the UI's six-decimal formatting loss.
 
 use super::*;
+use moon_strategy_ops::recording::golden::edit_time;
 
 /// UI precision and JavaScript number limits must not change model-visible strategy values.
 #[test]
@@ -56,7 +57,7 @@ fn delete_rechecks_the_confirmed_row_after_timeout() {
             Some(&schema),
             &action,
             &preview,
-            100,
+            &edit_time(100),
             true,
         )?;
         Ok(())
@@ -145,6 +146,7 @@ fn drops_schema() -> StrategySchema {
         ("StrategyName", 5, None),
         ("SignalType", 5, Some(kind)),
         ("EmulatorMode", 1, None),
+        ("LastEditDate", 5, None),
         ("TriggerKey", 2, None),
     ];
     bytes.extend_from_slice(&(fields.len() as u16).to_le_bytes());
@@ -256,9 +258,54 @@ fn trigger_key_edit_preserves_saved_value_and_refuses_new_invalid_value_atomical
         error.contains("strategy 2") && error.contains("between 0 and 202"),
         "{error}"
     );
-    let error = apply(&mut full, Some(&schema), &invalid, &json!({}), 1, true).unwrap_err();
+    let error = apply(
+        &mut full,
+        Some(&schema),
+        &invalid,
+        &json!({}),
+        &edit_time(1),
+        true,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("nothing was sent"), "{error}");
     assert_eq!(full, before);
+}
+
+/// #1934: an AI edit dates the strategy as a hand edit does; the preview still matches at apply,
+/// and neither a checkbox nor a restated default is an edit of its parameters.
+#[cfg(feature = "moonproto-diagnostics")]
+#[test]
+fn only_a_field_edit_moves_the_shown_edit_date() {
+    let schema = drops_schema();
+    let mut one = named(1, StrategyKind::DROPS, "One");
+    let old = FieldValue::String("2026-09-16 13:43".into());
+    one.fields.insert("LastEditDate", old.clone());
+    let mut two = one.clone();
+    two.strategy_id = 2;
+    two.fields
+        .insert("StrategyName", FieldValue::String("Two".into()));
+    let mut three = two.clone();
+    three.strategy_id = 3;
+    three
+        .fields
+        .insert("StrategyName", FieldValue::String("Three".into()));
+    let mut full = vec![one, two, three];
+    let mut checkbox = part(2, &[]);
+    checkbox.checked = Some(true);
+    let action = edit(vec![
+        part(1, &[("EmulatorMode", json!(true))]),
+        checkbox,
+        // The core omitted this field because it already holds the default.
+        part(3, &[("EmulatorMode", json!(false))]),
+    ]);
+    let preview = transform(&mut full.clone(), &schema, &action, None, true).unwrap();
+    let at = edit_time(100);
+    let (_, sent) = apply(&mut full, Some(&schema), &action, &preview, &at, true).unwrap();
+    assert_eq!(sent.len(), 3);
+    let date = |row: &StrategySnapshot| row.fields.get("LastEditDate").cloned();
+    assert_eq!(date(&full[0]), Some(FieldValue::String(at.minute.into())));
+    assert_eq!(date(&full[1]), Some(old.clone()));
+    assert_eq!(date(&full[2]), Some(old));
 }
 
 /// Renaming through an edit of `StrategyName` is the second way to the same duplicate.
@@ -287,7 +334,7 @@ fn a_refused_entry_names_its_strategy_and_sends_nothing() {
         Some(&empty_schema()),
         &action,
         &json!({}),
-        1,
+        &edit_time(1),
         true,
     ) {
         Ok(_) => panic!("expected a refusal"),

@@ -6,14 +6,14 @@ use crate::feed::{EngineActionKind, FeedMsg};
 /// The feed handler consumes one missing-ID refusal and queues no edit.
 #[test]
 fn missing_edit_id_is_handled_without_sending() {
-    use moon_strategy_ops::recording::golden::{core, fields, row};
+    use moon_strategy_ops::recording::golden::{core, edit_time, fields, row};
 
     let wire = core(vec![row(10, "UNIT_01", "")]);
     let handled = super::handle_edit_fields(
         &wire,
         1,
         &mut super::PlacementGuard::new(),
-        100,
+        &edit_time(100),
         &[(20, fields(&[("StrategyName", "UNIT_02")]))],
         false,
         &mut super::LocalStratEdits::new(),
@@ -83,7 +83,7 @@ fn edit_refresh_flag_reaches_the_single_flagged_sync() {
     let code: String = wrapper.split_whitespace().collect();
     assert!(
         code.replace(",)", ")")
-            .contains("ops::edit::edit_fields(wire,strategy_placements,now,edits,apply_to_orders)")
+            .contains("ops::edit::edit_fields(wire,strategy_placements,at,edits,apply_to_orders)")
     );
 }
 

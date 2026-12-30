@@ -133,32 +133,6 @@ pub fn resolve_clipboard(
     items.filter(|items| items.iter().all(|item| !clip_item_is_hidden(item)))
 }
 
-/// Field name of the read-only «Дата последней правки» string, `yyyy-mm-dd hh:nn`.
-pub const LAST_EDIT_DATE_FIELD: &str = "LastEditDate";
-
-/// The `LastEditDate` a strategy created right now carries on a core.
-///
-/// A create that copies another strategy's fields would otherwise keep the source's date: a
-/// copied `LastEditDate` survives the create, and leaving the field out does not help either,
-/// because the core then stores its empty default (#1256). So the creator writes the current
-/// minute itself, on the core's own wall clock — the clock that core writes every other date of
-/// its strategies on, so the «Изменена» column compares like with like. With no measured offset
-/// for the core yet, this PC's zone is the remaining guess.
-///
-/// Args:
-///     now_ms: Current UTC Unix time in milliseconds.
-///     core_offset_secs: The core's measured offset east of UTC, if one was ever adopted.
-///
-/// Returns:
-///     The minute as `yyyy-mm-dd hh:nn`, the form MoonBot stores; empty for an unrepresentable time.
-pub fn edit_date_now(now_ms: i64, core_offset_secs: Option<i32>) -> String {
-    let offset_ms = core_offset_secs.map_or_else(moon_core::util::time::local_utc_offset_ms, |s| {
-        i64::from(s) * 1000
-    });
-    let wall_secs = now_ms.saturating_add(offset_ms).div_euclid(1000);
-    moon_core::util::display_time::format_minute(wall_secs, &jiff::tz::TimeZone::UTC)
-}
-
 /// Returns whether any strategy row is at or below a path prefix without allocating a row list.
 pub fn has_row_under(rows: &[StrategyRow], prefix: &[String]) -> bool {
     rows.iter()

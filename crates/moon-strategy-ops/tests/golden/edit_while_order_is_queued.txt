@@ -125,12 +125,19 @@
                 fields: StrategyFields {
                     names: [
                         "StrategyName",
+                        "LastEditDate",
                     ],
                     entries: [
                         (
                             0,
                             String(
                                 "epsilon",
+                            ),
+                        ),
+                        (
+                            1,
+                            String(
+                                "2026-12-30 11:00",
                             ),
                         ),
                     ],

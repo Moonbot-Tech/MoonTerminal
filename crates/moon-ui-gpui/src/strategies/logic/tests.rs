@@ -1129,7 +1129,7 @@ fn edit_date_uses_snapshot_header_only_when_text_is_empty() {
     let mut strategy = row(17, "", 1, false, false);
     strategy.last_edit_ms = 1_700_000_000_000;
     let mut field = edit_field("String");
-    field.name = super::super::tree::ops::LAST_EDIT_DATE_FIELD.into();
+    field.name = moon_strategy_ops::stamp::LAST_EDIT_DATE_FIELD.into();
     assert_eq!(
         super::field_value(&strategy, &field),
         "2023-11-14 22:13 UTC"

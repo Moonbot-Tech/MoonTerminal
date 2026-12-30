@@ -8,7 +8,7 @@ use crate::{
     placement::PlacementGuard,
     recording::{
         RecordingCore,
-        golden::{core, fields, golden, row, spec},
+        golden::{core, edit_time, fields, golden, row, spec},
     },
     view::{OpenEdit, StrategyState},
 };
@@ -33,8 +33,14 @@ fn edit_two_rows() {
         ),
         (20, fields(&[("StrategyName", "delta")])),
     ];
-    let edited =
-        edit::edit_fields(&core, &mut PlacementGuard::new(), NOW, &edits, false).edited_ids;
+    let edited = edit::edit_fields(
+        &core,
+        &mut PlacementGuard::new(),
+        &edit_time(NOW),
+        &edits,
+        false,
+    )
+    .edited_ids;
     assert_eq!(edited, [10, 20]);
     golden("edit_two_rows", core);
 }
@@ -48,7 +54,14 @@ fn moonshot_buy_refresh() {
     let core = core(vec![alpha]);
     let edits = [(10, fields(&[("OrderSize", "15.5")]))];
     assert_eq!(
-        edit::edit_fields(&core, &mut PlacementGuard::new(), NOW, &edits, true).edited_ids,
+        edit::edit_fields(
+            &core,
+            &mut PlacementGuard::new(),
+            &edit_time(NOW),
+            &edits,
+            true
+        )
+        .edited_ids,
         [10]
     );
     golden("moonshot_buy_refresh", core);
@@ -193,7 +206,7 @@ fn edit_while_order_is_queued() {
     let _ = reorder::reorder(&core, &mut guard, &[20, 10]);
     let edits = [(10, fields(&[("StrategyName", "epsilon")]))];
     assert_eq!(
-        edit::edit_fields(&core, &mut guard, NOW, &edits, false).edited_ids,
+        edit::edit_fields(&core, &mut guard, &edit_time(NOW), &edits, false).edited_ids,
         [10]
     );
     golden("edit_while_order_is_queued", core);
@@ -313,7 +326,7 @@ fn rejected_edit() {
     let edited = edit::edit_fields(
         &core,
         &mut PlacementGuard::new(),
-        NOW,
+        &edit_time(NOW),
         &[(10, fields(&[("StrategyName", "beta")]))],
         false,
     )
@@ -367,9 +380,15 @@ fn schema_edit() {
     });
     let changes = [(10, fields(&[("SignalType", "MoonShot"), ("Amount", "7")]))];
     assert!(
-        edit::edit_fields(&core, &mut PlacementGuard::new(), NOW, &changes, false)
-            .edited_ids
-            .is_empty()
+        edit::edit_fields(
+            &core,
+            &mut PlacementGuard::new(),
+            &edit_time(NOW),
+            &changes,
+            false
+        )
+        .edited_ids
+        .is_empty()
     );
     golden("schema_edit", core);
 }

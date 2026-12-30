@@ -17,7 +17,7 @@ use crate::feed::{
     CoreCmd, FeedMsg, FeedTx, LatestMarketRole, MarketRoleAssignment, NewStrategySpec,
     StrategyDisable, UpdateTarget, order_edit, trade,
 };
-use crate::util::now_unix_ms as now_ms;
+use crate::util::{display_time::edit_date_now, now_unix_ms as now_ms};
 use moon_core_settings::CoreConfigEditEvent;
 use moon_strategy_ops::fields::{FieldOmission, OmittedField};
 use moon_strategy_ops::ops::{
@@ -28,6 +28,7 @@ use moon_strategy_ops::ops::{
     edit::{EditRefusal, StrategyFieldEdits},
     folders::FolderOutcome,
 };
+use moon_strategy_ops::stamp::EditTime;
 use moon_strategy_ops::wire::StrategyWire;
 
 mod automation;
@@ -452,17 +453,29 @@ fn disable_running_strategy(
     Ok(StrategyDisable::Submitted { unchecked: checked })
 }
 
+/// This moment as an edit made on the client's core, on that core's own clock.
+fn edit_time(client: &MoonClient) -> EditTime {
+    let now = crate::util::now_unix_ms_i64();
+    let offset_secs = client
+        .server_utc_offset_minutes()
+        .and_then(|minutes| i32::try_from(minutes * 60).ok());
+    EditTime {
+        ms: now as u64,
+        minute: edit_date_now(now, offset_secs),
+    }
+}
+
 /// Report field refusals, mark accepted edits, and return the number of missing IDs handled.
 fn handle_edit_fields(
     wire: &impl StrategyWire,
     server_id: u64,
     strategy_placements: &mut PlacementGuard,
-    now: u64,
+    at: &EditTime,
     edits: &StrategyFieldEdits,
     apply_to_orders: bool,
     local_strat_edits: &mut LocalStratEdits,
 ) -> usize {
-    let outcome = ops::edit::edit_fields(wire, strategy_placements, now, edits, apply_to_orders);
+    let outcome = ops::edit::edit_fields(wire, strategy_placements, at, edits, apply_to_orders);
     let mut missing = 0;
     for refusal in outcome.refusals {
         let label = crate::feed::core_label(server_id);
@@ -749,7 +762,7 @@ pub(super) fn drain_commands(
                     client,
                     server.id,
                     strategy_placements,
-                    now_ms() as u64,
+                    &edit_time(client),
                     &edits,
                     apply_to_orders,
                     local_strat_edits,

@@ -12,6 +12,7 @@
                     names: [
                         "StrategyName",
                         "OrderSize",
+                        "LastEditDate",
                     ],
                     entries: [
                         (
@@ -24,6 +25,12 @@
                             1,
                             Double(
                                 15.5,
+                            ),
+                        ),
+                        (
+                            2,
+                            String(
+                                "2026-12-30 11:00",
                             ),
                         ),
                     ],

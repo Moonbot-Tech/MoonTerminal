@@ -12,6 +12,7 @@
                     names: [
                         "StrategyName",
                         "SignalType",
+                        "LastEditDate",
                     ],
                     entries: [
                         (
@@ -24,6 +25,12 @@
                             1,
                             String(
                                 "MoonShot",
+                            ),
+                        ),
+                        (
+                            2,
+                            String(
+                                "2026-12-30 11:00",
                             ),
                         ),
                     ],
@@ -40,12 +47,19 @@
                 fields: StrategyFields {
                     names: [
                         "StrategyName",
+                        "LastEditDate",
                     ],
                     entries: [
                         (
                             0,
                             String(
                                 "delta",
+                            ),
+                        ),
+                        (
+                            1,
+                            String(
+                                "2026-12-30 11:00",
                             ),
                         ),
                     ],
