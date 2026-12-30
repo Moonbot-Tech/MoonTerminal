@@ -33,6 +33,11 @@ impl Values {
         bucket(&mut self.0, value).push(uid);
     }
 
+    /// Separate windows can have identical captions when only the event count is shown.
+    pub(super) fn separate(&mut self, cores: Vec<u64>, value: String) {
+        self.0.push((value, cores));
+    }
+
     /// Keep a single observation in its original column. Different values stay next to their ids.
     pub(super) fn subject(&self) -> (String, String) {
         if let [(value, cores)] = self.0.as_slice() {
@@ -50,6 +55,83 @@ impl Values {
             format!("Ядра {}", groups.collect::<Vec<_>>().join(", ")),
         )
     }
+}
+
+/// Sort before cutting windows so inventory order cannot turn a chain into one outage.
+/// A second event on the same core is another occurrence, even within ten seconds.
+pub(super) fn outages<T>(
+    mut rows: Vec<T>,
+    start: impl Fn(&T) -> i64,
+    uid: impl Fn(&T) -> u64,
+) -> Vec<Vec<T>> {
+    rows.sort_by_key(&start);
+    let mut groups: Vec<Vec<T>> = Vec::new();
+    let mut first = None;
+    let mut base = 0;
+    let mut occurrences = std::collections::HashMap::<u64, usize>::new();
+    for row in rows {
+        let at = start(&row);
+        if first.is_none_or(|anchor| at.saturating_sub(anchor) > 10_000) {
+            first = Some(at);
+            base = groups.len();
+            occurrences.clear();
+        }
+        let count = occurrences.entry(uid(&row)).or_default();
+        let index = base + *count;
+        *count += 1;
+        if index == groups.len() {
+            groups.push(Vec::new());
+        }
+        groups[index].push(row);
+    }
+    for group in &mut groups {
+        group.sort_by_key(&uid);
+    }
+    groups
+}
+
+/// Take endpoints from actual observations, never from the width of the grouping window.
+pub(super) fn limits<T, V: Ord + Copy>(rows: &[T], value: impl Fn(&T) -> V) -> (V, V) {
+    let first = value(&rows[0]);
+    rows[1..]
+        .iter()
+        .map(value)
+        .fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)))
+}
+
+/// Retain day boundaries and the precision of the single-event clock.
+pub(super) fn clock((lo, hi): (i64, i64), click: i64) -> String {
+    let start = super::moment(lo, click);
+    let end = super::moment(hi, click);
+    if start == end {
+        start
+    } else {
+        format!("{start} .. {end}")
+    }
+}
+
+/// Compare the displayed endpoints so measurement jitter cannot produce a range of one value.
+pub(super) fn elapsed((lo, hi): (i64, i64)) -> String {
+    if lo < 0 {
+        return super::UNKNOWN.into();
+    }
+    let endpoint = |ms: i64| match ms {
+        ..60_000 => super::duration(ms),
+        _ if ms / 1000 % 60 == 0 => format!("{} мин", ms / 60_000),
+        _ => format!("{} мин {} с", ms / 60_000, ms / 1000 % 60),
+    };
+    let a = endpoint(lo);
+    let b = endpoint(hi);
+    if a == b {
+        return a;
+    }
+    if hi < 60_000 {
+        return format!("{}–{b}", a.trim_end_matches(" с"));
+    }
+    if a.ends_with(" мин") && b.ends_with(" мин") {
+        return format!("{}–{b}", a.trim_end_matches(" мин"));
+    }
+    format!("{a}–{b}")
 }
 
 /// A filter can hide a different number on each core. The report never totals those amounts.

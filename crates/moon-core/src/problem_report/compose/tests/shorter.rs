@@ -72,7 +72,7 @@ fn later_gaps_and_unconnected_cores_remain() {
         from_ms: CLICK - 3000,
         to_ms: CLICK - 1000,
     }];
-    for (index, ago) in [(2, 4000), (3, 4000), (4, 5000)] {
+    for (index, ago) in [(2, 3000), (3, 3000), (4, 14_000)] {
         let d = &mut i.cores[index].drops;
         d.count = 1;
         d.drops.push(LinkDrop {
@@ -240,10 +240,10 @@ fn queued_and_incomplete_orders_fit_a_large_inventory() {
     i.table = Some(table);
     let text = findings(&i);
     assert!(text.lines().count() <= 30, "{text}");
-    assert_eq!(text.matches("терминал знает").count(), 2);
+    assert_eq!(text.matches("терминал знает").count(), 1);
     assert_eq!(text.matches("терминал знал").count(), 1);
     let active = text
-        .find("!!  Ядра 4, 24, 26: с 11:22:11 терминал знает")
+        .find("!!  Ядра 4, 24, 26, 28: с 11:22:11 .. 11:22:12 терминал знает")
         .unwrap();
     let closed = text
         .find("!   Ядра 2, 20, 22: с 11:22:05 до 11:22:07 терминал знал")
@@ -264,11 +264,8 @@ fn queued_and_incomplete_orders_fit_a_large_inventory() {
             .text
             .contains("при нажатии ждут рынок: 1   XALPHA (7018)")
     );
-    assert!(
-        report
-            .text
-            .contains("ОРДЕРА, Ядра 20, 22, 24, 26, 28, история")
-    );
+    assert!(report.text.contains("ОРДЕРА, Ядра 20, 22 (история"));
+    assert!(report.text.contains("24, 26, 28 (история"));
     assert!(
         report
             .text

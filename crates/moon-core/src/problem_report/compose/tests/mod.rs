@@ -2,6 +2,7 @@
 
 mod evidence;
 mod fixtures;
+mod outage;
 mod shorter;
 
 use super::*;

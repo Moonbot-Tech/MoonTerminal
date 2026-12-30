@@ -97,6 +97,52 @@ pub(super) fn waiting_names(waiting: &Waiting, cleaner: &mut Cleaner) -> String 
     names.join(", ")
 }
 
+/// Corresponding blind and grace intervals may start at slightly different times.
+/// Keep the two endpoint ranges separate so neither claims a common continuous gap.
+fn interval_range(
+    rows: &[&CoreFacts],
+    click: i64,
+    select: impl Fn(&CoreFacts) -> (i64, i64),
+) -> String {
+    let a = group::limits(rows, |c| select(c).0);
+    let b = group::limits(rows, |c| select(c).1);
+    let from = group::clock(a, click);
+    let until = group::clock(b, click);
+    if a.0 == a.1 && b.0 == b.1 {
+        format!("{from} .. {until}")
+    } else {
+        format!("(начало {from}, конец {until})")
+    }
+}
+
+/// A history without order events can still contain measured gaps or a grace period.
+fn heading(rows: &[&CoreFacts], click: i64) -> String {
+    let measured = group::limits(rows, |c| c.history.covered_ms(click));
+    let span = match measured {
+        (Some(lo), Some(hi)) if lo != hi => format!("за {}", group::elapsed((lo, hi))),
+        (ms, _) => coverage(ms, &[], click),
+    };
+    let mut text = format!("история {span}");
+    let h = &rows[0].history;
+    for i in 0..h.unwatched.len() {
+        let when = interval_range(rows, click, |c| {
+            let g = c.history.unwatched[i];
+            (g.from_ms, g.to_ms)
+        });
+        text.push_str(&format!(", без потока {when}"));
+    }
+    for i in 0..h.grace_intervals.len() {
+        let when = interval_range(rows, click, |c| {
+            let g = c.history.grace_intervals[i];
+            (g.from_ms, g.to_ms)
+        });
+        text.push_str(&format!(
+            ", после подключения задержку ордеров не измеряли {when}"
+        ));
+    }
+    text
+}
+
 /// Keep the latest events, naming any earlier detail left out of the report.
 pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> {
     let mut sections = Vec::new();
@@ -113,30 +159,26 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
         {
             continue;
         }
-        let measured = h.covered_ms(input.pressed_at);
-        let mut suffix = intervals(&h.unwatched, input.pressed_at);
-        for grace in &h.grace_intervals {
-            suffix.push_str(&format!(
-                ", после подключения задержку ордеров не измеряли {} .. {}",
-                moment(grace.from_ms, input.pressed_at),
-                moment(grace.to_ms, input.pressed_at)
-            ));
-        }
         if no_events {
             let groups = if h.order_gaps.is_empty() {
                 &mut quiet
             } else {
-                suffix.push_str(&format!(
-                    ", предупреждений о возможных пропусках в ордерах: {}",
-                    h.order_gaps.len()
-                ));
                 &mut gap_only
             };
-            group::bucket(groups, (measured.is_some(), suffix)).push((c.uid, measured));
+            let shape = (
+                h.complete_from_ms.is_some(),
+                h.unwatched.len(),
+                h.grace_intervals.len(),
+                h.order_gaps.len(),
+                h.order_gaps
+                    .last()
+                    .is_some_and(|gap| gap.until_ms.is_none()),
+            );
+            group::bucket(groups, shape).push(c);
             continue;
         }
-        let span = coverage(measured, &[], input.pressed_at) + &suffix;
-        let mut lines = vec![format!("ОРДЕРА, Ядро {}, история {span}", c.uid)];
+        let title = heading(&[c], input.pressed_at);
+        let mut lines = vec![format!("ОРДЕРА, Ядро {}, {title}", c.uid)];
         if let Some(queue) = waiting.filter(|_| h.events.is_empty()) {
             lines.push(format!(
                 "  при нажатии ждут рынок: {}   {}",
@@ -186,16 +228,46 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
             continue;
         }
         let mut values = group::Values::default();
-        for ((_, suffix), cores) in groups {
-            let times = cores.iter().filter_map(|(_, ms)| *ms);
-            let span = match (times.clone().min(), times.max()) {
-                (Some(a), Some(b)) if a / 1000 != b / 1000 => {
-                    format!("за {}–{} с", a / 1000, b / 1000)
+        for ((_, blind, grace, gaps, active), cores) in groups {
+            // Split each corresponding interval against its own earliest start.
+            let mut batches = vec![cores];
+            for index in 0..blind + grace + usize::from(gaps != 0) {
+                let start = |c: &&CoreFacts| {
+                    let h = &c.history;
+                    if index < blind {
+                        h.unwatched[index].from_ms
+                    } else if index < blind + grace {
+                        h.grace_intervals[index - blind].from_ms
+                    } else {
+                        h.order_gaps[gaps - 1].since_ms
+                    }
+                };
+                batches = batches
+                    .into_iter()
+                    .flat_map(|rows| group::outages(rows, start, |c| c.uid))
+                    .collect();
+            }
+            for batch in batches {
+                let mut title = heading(&batch, input.pressed_at);
+                if gaps > 0 {
+                    title.push_str(&format!(
+                        ", предупреждений о возможных пропусках в ордерах: {gaps}"
+                    ));
+                    if batch.len() > 1 {
+                        let times =
+                            group::limits(&batch, |c| c.history.order_gaps[gaps - 1].since_ms);
+                        let state = if active {
+                            "действует с"
+                        } else {
+                            "началось в"
+                        };
+                        title.push_str(&format!(
+                            ", последнее {state} {}",
+                            group::clock(times, input.pressed_at)
+                        ));
+                    }
                 }
-                (ms, _) => coverage(ms, &[], input.pressed_at),
-            };
-            for (uid, _) in cores {
-                values.add(uid, format!("история {span}{suffix}"));
+                values.separate(batch.iter().map(|c| c.uid).collect(), title);
             }
         }
         let (subject, detail) = values.subject();

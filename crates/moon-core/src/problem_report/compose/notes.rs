@@ -1,5 +1,7 @@
 //! Highest-impact observations first. Never attribute a current table to a previous run.
 
+mod outage;
+
 use super::*;
 use crate::problem_report::history::EventKind;
 use group::{Filters, Place, Values, bucket};
@@ -77,21 +79,20 @@ fn cause(at: i64, click: i64, attached: Option<&Crash<'_>>) -> String {
 fn connections(out: &mut Notes, input: &ReportInput) {
     let mut groups: Vec<(_, Values)> = Vec::new();
     let mut feeds = Values::default();
+    let mut silent = Vec::new();
     for c in &input.cores {
         if c.feed_on == Some(false) {
             feeds.add(c.uid, "поток ордеров выключен".into());
         }
         let Some(link) = &c.link else { continue };
         let message = match link {
-            Link::Silent => c.since_ms.map_or_else(
-                || "нет ответа".into(),
-                |at| {
-                    format!(
-                        "нет ответа {}",
-                        duration(input.pressed_at.saturating_sub(at))
-                    )
-                },
-            ),
+            Link::Silent => {
+                if let Some(at) = c.since_ms {
+                    silent.push((c.uid, at));
+                    continue;
+                }
+                "нет ответа".into()
+            }
             Link::Connecting => "идёт подключение".into(),
             Link::Offline => "нет связи".into(),
             Link::Disabled => "подключение выключено".into(),
@@ -102,10 +103,11 @@ fn connections(out: &mut Notes, input: &ReportInput) {
     for (_, values) in groups {
         out.values("!!", &values, None);
     }
+    outage::silent(out, input, silent);
     if input.cores.iter().any(|c| c.feed_on == Some(false)) {
         out.values("!!", &feeds, None);
     }
-    drops(out, input);
+    outage::drops(out, input);
 }
 
 /// A warning can be separated from its table by the severity sort.
@@ -230,44 +232,6 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
     }
 }
 
-/// The end of a warning does not certify that the order set is complete.
-fn order_gaps(out: &mut Notes, input: &ReportInput, click: i64) {
-    let mut groups: Vec<(_, Values)> = Vec::new();
-    let mut older: Vec<(_, Values)> = Vec::new();
-    for core in &input.cores {
-        let gaps = &core.history.order_gaps;
-        let omitted = gaps.len().saturating_sub(HISTORY_PER_CORE);
-        for gap in &gaps[omitted..] {
-            let since = moment(gap.since_ms, click);
-            let when = match gap.until_ms {
-                None => format!("с {since} терминал знает"),
-                Some(end) => format!("с {since} до {} терминал знал", moment(end, click)),
-            };
-            bucket(&mut groups, *gap).add(
-                core.uid,
-                format!("{when}, что часть ордеров могла не дойти или устареть"),
-            );
-        }
-        if omitted != 0 {
-            let noun = plural(
-                omitted as u64,
-                ["предупреждение", "предупреждения", "предупреждений"],
-            );
-            bucket(&mut older, omitted).add(core.uid, format!("ещё {omitted} {noun} об ордерах"));
-        }
-    }
-    for (gap, values) in groups {
-        out.values(
-            if gap.until_ms.is_none() { "!!" } else { "!" },
-            &values,
-            None,
-        );
-    }
-    for (_, values) in older {
-        out.values("…", &values, None);
-    }
-}
-
 /// A later release remains useful even when there is no queue at the click.
 fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cleaner) {
     let mut waiting = HashMap::new();
@@ -311,105 +275,6 @@ fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cl
     }
 }
 
-/// A drop still in progress has no measured recovery time.
-fn drops(out: &mut Notes, input: &ReportInput) {
-    let mut groups: Vec<(_, Values)> = Vec::new();
-    for c in &input.cores {
-        let d = &c.drops;
-        // Link coverage begins at the first Ready. A later blind interval is evidence.
-        if d.count == 0
-            && (d.unwatched.is_empty()
-                || matches!(d.unwatched.as_slice(), [gap] if d.complete_from_ms == Some(gap.to_ms) || d.complete_from_ms.is_none() && gap.to_ms == input.pressed_at))
-        {
-            continue;
-        }
-        let message = {
-            let span = history::coverage(
-                d.covered_ms(input.pressed_at),
-                &d.unwatched,
-                input.pressed_at,
-            );
-            if d.count == 0 {
-                bucket(&mut groups, None).add(c.uid, format!("наблюдение {span}"));
-                continue;
-            }
-            let mut s = format!(
-                "связь рвалась {} {} {span}",
-                d.count,
-                plural(d.count, ["раз", "раза", "раз"])
-            );
-            if let Some(last) = d.drops.last() {
-                let elapsed = match (last.back_ms, last.ended_ms) {
-                    (Some(at), _) => format!(" на {}", duration(at.saturating_sub(last.lost_ms))),
-                    (None, Some(at)) => format!(
-                        ", наблюдение остановлено в {}",
-                        moment(at, input.pressed_at)
-                    ),
-                    (None, None) => ", ещё не восстановлена".into(),
-                };
-                s.push_str(&format!(
-                    ", последний раз в {}{elapsed}",
-                    moment(last.lost_ms, input.pressed_at)
-                ));
-            }
-            s
-        };
-        bucket(
-            &mut groups,
-            d.drops.last().map(|d| (d.lost_ms, d.back_ms, d.ended_ms)),
-        )
-        .add(c.uid, message);
-    }
-    for (_, values) in groups {
-        out.values("!", &values, None);
-    }
-}
-
-/// The saved page records individual outages, without continuous coverage or a total.
-fn previous_links(out: &mut Notes, run: &runs::RunRecord, click: i64) {
-    let mut groups: Vec<(_, Values)> = Vec::new();
-    for fact in &run.facts.entries {
-        if let runs::Fact::LinkDrop {
-            uid,
-            from,
-            to,
-            observation_ended,
-        } = fact
-        {
-            let message = match (*observation_ended, *to) {
-                (Some(true), end) => format!(
-                    "связь прервалась в {}, наблюдение остановлено в {}",
-                    moment(*from, click),
-                    end.map_or_else(|| UNKNOWN.into(), |at| moment(at, click))
-                ),
-                (_, None) => format!(
-                    "связь прервалась в {}, восстановление не записано",
-                    moment(*from, click)
-                ),
-                (_, Some(end)) => format!(
-                    "связь прервалась в {} на {}",
-                    moment(*from, click),
-                    duration(end.saturating_sub(*from))
-                ),
-            };
-            bucket(&mut groups, (*from, *to, *observation_ended)).add(*uid, message);
-        }
-    }
-    for ((_, end, stopped), values) in groups {
-        let mark = if end.is_none() && stopped != Some(true) {
-            "!!"
-        } else {
-            "!"
-        };
-        out.values(mark, &values, None);
-    }
-    if run.facts.omitted {
-        out.push("!", "Терминал", || {
-            "часть наблюдений запуска со сбоем утрачена".into()
-        });
-    }
-}
-
 /// Present only observations belonging to the selected run.
 pub(super) fn render(
     input: &ReportInput,
@@ -438,7 +303,7 @@ pub(super) fn render(
             );
         }
         connections(&mut out, input);
-        order_gaps(&mut out, input, click);
+        outage::order_gaps(&mut out, input);
         missing_rows(&mut out, input);
         network(&mut out, input);
     }
@@ -488,7 +353,7 @@ pub(super) fn render(
             history_notes(&mut out, c, click, cleaner);
         }
     } else if let Some(run) = previous {
-        previous_links(&mut out, run, click);
+        outage::previous_links(&mut out, input, run);
     }
     if let Some((a, b)) = input
         .memory
