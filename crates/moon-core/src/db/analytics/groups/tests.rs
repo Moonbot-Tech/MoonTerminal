@@ -967,3 +967,57 @@ fn mixed_quote_group_suppresses_raw_money_fields() {
     assert!(matches!(single.quote, QuoteScope::Single(_)));
     assert!(single.raw_profit.is_finite());
 }
+
+/// A strategy the archive never held is named by its trades and still counts as deleted.
+///
+/// `strategy_meta.rs:read_metadata` must put the name into BOTH maps: groups are labelled from
+/// `groups`, top trades from `heads`. Leaving either out shows a bare id there; giving the entry a
+/// live status keeps a strategy no core has under "Enabled only".
+#[test]
+fn a_strategy_without_a_head_is_named_by_its_trades_and_stays_deleted() {
+    let c = fixture();
+    c.execute_batch(
+        "ALTER TABLE orders_rep ADD COLUMN channelname TEXT;
+         INSERT INTO orders_rep (core_uid, core_name, coin, isshort, buydate, closedate,
+             profitbtc, strategyid, emulator, spentbtc, basecurrency, channelname)
+         VALUES (1, 'alpha', 'DOGE', 0, 1940, 2000, 1.0, 20, 0, 100.0, 1,
+                 'MoonShot: (strategy <Gone>)');",
+    )
+    .expect("trade of an unarchived strategy");
+    let q = q();
+    let src = unified_from(&c, &q).expect("source").expect("replica");
+    let out = groups(&c, &src, None, &q, true, true).expect("groups");
+    let gone = out.iter().find(|g| g.key == "20@1").expect("strategy 20");
+
+    assert_eq!((gone.name.as_str(), gone.name_is_id), ("Gone", false));
+    assert_eq!((gone.alive, gone.kind.as_str()), (Some(0), ""));
+
+    let metadata =
+        super::super::strategy_meta::read_metadata(&c, &[(20, 1)].into()).expect("metadata");
+    assert_eq!(
+        metadata.heads[&(20, 1)].display_name().as_deref(),
+        Some("Gone")
+    );
+}
+
+/// A deleted strategy shows the type its last version had.
+///
+/// Its deletion closed that version, so reading only `valid_to IS NULL` leaves the type of every
+/// deleted strategy empty; taking the first version instead shows a type it no longer had.
+#[test]
+fn a_deleted_strategy_keeps_the_type_of_its_last_version() {
+    let c = fixture();
+    c.execute_batch(
+        r#"UPDATE strat.strategy_versions SET valid_to = 5 WHERE strategy_id = 8;
+           INSERT INTO strat.strategy_versions VALUES
+               (1, 8, 5, 9, '{"SignalType":"MoonShot","CoinsBlackList":"AAA"}');"#,
+    )
+    .expect("close the versions of strategy 8");
+    let q = q();
+    let src = unified_from(&c, &q).expect("source").expect("replica");
+    let out = groups(&c, &src, None, &q, true, true).expect("groups");
+    let eight = out.iter().find(|g| g.key == "8@1").expect("strategy 8");
+
+    assert_eq!((eight.kind.as_str(), eight.alive), ("MoonShot", Some(0)));
+    assert_eq!(eight.bl, 0, "a deleted strategy still counts no list");
+}

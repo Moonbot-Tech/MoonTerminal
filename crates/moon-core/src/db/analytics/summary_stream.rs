@@ -852,7 +852,7 @@ fn finish_groups(
             let strategy_id = display_key
                 .rsplit_once('@')
                 .map_or_else(String::new, |(strategy_id, _)| strategy_id.to_string());
-            // A blank head name degrades to the bare id exactly like an absent head: the gate is
+            // A blank head name degrades to the bare id exactly like no name at all: the gate is
             // `StrategyMetadata::display_name`, so this caller and `groups::enrich` cannot drift
             // on it. `name` is therefore never empty, and the fallback is REPORTED rather than
             // left for a consumer to infer by comparing it back to the id.
@@ -933,7 +933,7 @@ fn finish_top(
         Ok(TopTrade {
             closedate: axis.to_utc(row.closedate, core_uid as u64),
             coin: row.coin.clone(),
-            // A blank head name degrades to the bare id like an absent head, per
+            // A blank head name degrades to the bare id like no name at all, per
             // `StrategyMetadata::display_name`; the fallback is REPORTED in `strategy_is_id`
             // so the UI never has to sniff the text to recognize it.
             strategy_is_id: resolved.is_none(),
