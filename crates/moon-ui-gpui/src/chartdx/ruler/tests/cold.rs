@@ -65,6 +65,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::work::tests::retake_preserves_closed_and_included_windows",
     #[cfg(any(windows, target_os = "macos"))]
     "problem_report::work::tests::joined::editor_and_worker_share_revisions_and_recover",
+    #[cfg(any(windows, target_os = "macos"))]
+    "problem_report::work::shots::tests::last_guard_restores_other_cached_clients",
     "problem_report::view::tests::log_folding_and_severity",
     "problem_report::work::tests::unnamed_window_requires_an_owner",
     "problem_report::view::tests::footer_and_picture_fit",

@@ -217,6 +217,22 @@ fn arm(
     })
 }
 
+/// Layout decisions in cached table and chart children can run without a Window argument.
+/// A client refreshed after its own shot may have redrawn under the next client's guard.
+#[cfg(any(windows, target_os = "macos"))]
+struct RestoreLayouts<'a>(&'a Ui);
+
+#[cfg(any(windows, target_os = "macos"))]
+impl Drop for RestoreLayouts<'_> {
+    /// Queue behind all outstanding arm requests, including a request that missed its deadline.
+    fn drop(&mut self) {
+        self.0.post(|local, cx| {
+            drop(local.armed.take());
+            cx.refresh_windows();
+        });
+    }
+}
+
 /// Hand raw results back one by one. Encoding must not consume another window's budget.
 #[cfg(any(windows, target_os = "macos"))]
 fn read(
@@ -230,11 +246,13 @@ fn read(
         .iter()
         .filter(|w| w.refusal.is_none())
         .collect::<Vec<_>>();
+    let mut restore = None;
     let requests = eligible.into_iter().map(|w| {
         let handle = w.handle;
         let armed = if pressed.elapsed() >= capture::BUDGET {
             Err(NoPicture::OutOfTime)
         } else {
+            restore.get_or_insert_with(|| RestoreLayouts(ui));
             arm(ui, handle, pressed)
         };
         (handle, w.identity.clone(), armed)
@@ -265,6 +283,7 @@ fn read(
             }));
         },
     );
+    drop(restore);
     results
         .into_iter()
         .map(|result| {
@@ -274,3 +293,6 @@ fn read(
         })
         .collect()
 }
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod tests;
