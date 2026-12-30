@@ -2,6 +2,45 @@
 
 use super::*;
 
+/// A pending wire id must not consume the number of a strategy with the same spelling.
+#[test]
+fn core_worker_ids_keep_only_technical_values() {
+    let line = "NewOrder worker created: Market=FIGHT CorrelationTag=<0> WorkerTag=<123> OrderID=<not assigned>";
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    assert_eq!(twice(&mut cleaner, line, Some(Source::Core)), line);
+
+    let mut names = values();
+    names.strategies = vec![(1, 7, "not assigned".into()), (1, 8, "UNIT_01".into())];
+    let mut cleaner = Cleaner::new(names).unwrap();
+    let source = Some(Source::CoreUid(1));
+    assert_eq!(twice(&mut cleaner, line, source), line);
+    for field in ["OrderID", "CorrelationTag", "WorkerTag"] {
+        for value in ["not assigned", "123"] {
+            let input = format!("{field}=<{value}>");
+            assert_eq!(twice(&mut cleaner, &input, source), input);
+        }
+        for value in ["Night Fox", " Night Fox", "not assigned extra", "SOL"] {
+            let input = format!("{field}=<{value}>");
+            assert_eq!(
+                twice(&mut cleaner, &input, source),
+                format!("{field}=<стратегия ?>")
+            );
+        }
+    }
+    assert_eq!(
+        twice(&mut cleaner, "OrderID=<UNIT_01>", source),
+        "OrderID=<Стратегия 1>"
+    );
+    assert_eq!(
+        twice(&mut cleaner, "(strategy <not assigned>)", source),
+        "(strategy <Стратегия 2>)"
+    );
+    assert_eq!(
+        twice(&mut cleaner, "OtherOrderID=<not assigned>", source),
+        "OtherOrderID=<Стратегия 2>"
+    );
+}
+
 /// Deleted strategies no longer appear in the inventory when a report reads yesterday's file.
 #[test]
 fn strategy_angles() {

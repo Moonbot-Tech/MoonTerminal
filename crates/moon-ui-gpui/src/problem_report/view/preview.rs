@@ -285,7 +285,7 @@ impl Report {
             )
     }
 
-    /// A live outline jumps to the actual section, including while later logs are pending.
+    /// Show the outgoing pictures and a live outline while later logs are pending.
     pub(super) fn preview(&mut self, d: &Draft, width: f32, cx: &Context<Self>) -> AnyElement {
         let p = MoonPalette::active(cx);
         let wide = width >= 820.;
@@ -318,6 +318,9 @@ impl Report {
                     .id(("report-png", i))
                     .tab_index(0)
                     .cursor_pointer()
+                    // Block layout raises an image's height to match its intrinsic ratio
+                    // before Contain runs. Flex gives it the exact row bounds, as in the editor.
+                    .flex()
                     .h(px(if wide { 164. } else { 104. }))
                     .mb(px(6.))
                     .child(image)
@@ -385,6 +388,8 @@ impl Report {
                     cx.notify();
                 })),
         );
+        #[cfg(test)]
+        let stack = stack.on_children_prepainted(super::tests::thumbnails::record_boxes);
         if wide {
             files = files.child(stack);
         } else {

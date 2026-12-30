@@ -26,6 +26,7 @@ use std::{
 
 #[cfg(windows)]
 mod snapshot;
+pub(super) mod thumbnails;
 
 /// A UTC-only title disagrees with the header in both winter and summer.
 #[test]
