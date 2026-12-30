@@ -49,6 +49,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::design::window_look::bind(&backend, &group, window, cx);
+        let ground = crate::window::windowing::configure_shell_clear_color(window, cx);
         crate::shell::editor::gate::on_window_begin(
             &backend,
             window.window_handle(),
@@ -467,11 +469,22 @@ impl Shell {
         )
         .detach();
 
-        cx.observe_window_bounds(window, |this, window, cx| {
+        let mut last_zoom = window.content_zoom();
+        cx.observe_window_bounds(window, move |this, window, cx| {
+            // Monitor changes can cap either axis, even at an unchanged preset scale.
+            let look = this.backend.read(cx).workspace_look(&this.group);
+            if look.owns_scale() {
+                crate::window::group_window::sync_minimum(look, window, cx);
+            }
             if this.picker.invalidate() {
                 cx.notify();
             }
-            this.persist_group_geometry(window, cx);
+            // GPUI sends the same event for a content zoom as for a native resize.
+            // A preview or its cancellation must not create a saved window position.
+            let zoom = window.content_zoom();
+            if std::mem::replace(&mut last_zoom, zoom) == zoom {
+                this.persist_group_geometry(window, cx);
+            }
         })
         .detach();
 
@@ -715,6 +728,7 @@ impl Shell {
             dock_control_tooltips_locale,
             window_handle,
             size_input,
+            size_first: Default::default(),
             size_edit: None,
             sell_input,
             sell_edit: None,
@@ -763,9 +777,8 @@ impl Shell {
             ticker_expanded: std::collections::HashSet::new(),
             ticker_popup_hovered: false,
             ticker_input,
-            // The opener cleared this window with the palette's `shell` just before building
-            // the Shell (`windowing::configure_shell_clear_color`).
-            ground: crate::design::FacetGround::new(moon_ui::MoonPalette::active(cx).shell),
+            // The shell installed its own ground before constructing the dock.
+            ground,
         };
         // Every Shell is constructed from its saved/default Classic dock first. Persisted Auto then
         // captures that local named layout and applies the process-wide topology before first frame.

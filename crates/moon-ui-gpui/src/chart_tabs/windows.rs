@@ -214,7 +214,7 @@ impl ChartTabs {
             cx,
         );
         // A first-open size is design pixels; the window API takes the platform's.
-        let zoom = moon_ui::MoonTheme::content_zoom(cx);
+        let zoom = self.backend.read(cx).workspace_look(&self.group).zoom(cx);
         let fallback = crate::window::windowing::detached_fallback_bounds(
             owner,
             display_id,
@@ -269,7 +269,7 @@ impl ChartTabs {
         );
         // Clear with the themed chart background. The transparent window body must not cover the
         // own-pass `UnderScene`, so clear color supplies the background beneath and between charts.
-        let bg = self.theme.bg;
+        let bg = self.backend.read(cx).workspace_chart_theme(&self.group).bg;
         opts.window_clear_color = Some(gpui::rgb(
             ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | bg[2] as u32,
         ));
@@ -279,7 +279,6 @@ impl ChartTabs {
         let open_span =
             crate::diag::stall::span(crate::diag::stall::StallKind::Open, "chart:detach");
         let opened = cx.open_window(opts, move |window, cx| {
-            crate::window::windowing::configure_chart_clear_color(window, cx);
             let host = cx.new(|cx| {
                 DetachedChartHost::new(panel, backend, group, n, host_bucket, window, cx)
             });

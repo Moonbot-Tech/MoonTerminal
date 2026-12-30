@@ -7,6 +7,7 @@ pub mod chart_view;
 pub mod columns;
 pub mod detects;
 pub mod lite;
+pub mod look;
 pub mod manual_dock;
 pub mod mode;
 

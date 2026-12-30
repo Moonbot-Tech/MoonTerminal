@@ -5,6 +5,13 @@ use super::{DetachedSpec, load_all, save_all_to_path, should_reopen};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+impl super::DetachedWindow {
+    /// Expose the clear colour handed to the native panel surface to headless tests.
+    pub(crate) fn retained_ground(&self) -> crate::design::FacetGround {
+        self.ground
+    }
+}
+
 /// Sequence making every unwritable test path unique inside one process.
 static NEXT_TEMP_PATH: AtomicU64 = AtomicU64::new(1);
 

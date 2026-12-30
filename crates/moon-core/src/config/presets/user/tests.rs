@@ -3,6 +3,60 @@
 use super::*;
 use serde_json::json;
 
+/// Format six carries the workspace look across a transfer while the warning about a
+/// widened table belongs only to that import. Later formats must be rejected before use.
+#[test]
+fn look_and_widened_tables_survive_the_same_transfer() {
+    let dir = tempfile::tempdir().expect("private profile");
+    let path = dir.path().join("transfer.json");
+    for (mode, blocks, look) in [
+        (PresetMode::Manual, "blocks", "look"),
+        (PresetMode::Auto, "auto_blocks", "auto_look"),
+    ] {
+        let fields = Sections::from([
+            (look.into(), json!({"theme":"obsidian","scale":125})),
+            (
+                blocks.into(),
+                json!({"entries": {
+                    "Report": {"settings":{"kind":"report","table":{"cores":{"uids":[41]}}}},
+                    "Orders": {"settings":{"kind":"table","cores":"all"}}
+                }}),
+            ),
+        ]);
+        let preset = snapshot("Layout", mode, fields).expect("definition");
+        export(&path, &preset).expect("export");
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(wire["format"], 6);
+        let (imported, affected) = read_import(&path).expect("import");
+        assert_eq!(affected, ["Report"]);
+        assert_eq!(
+            imported.sections[look],
+            json!({"theme":"obsidian","scale":125})
+        );
+        assert_eq!(
+            imported.sections[blocks]["entries"]["Report"]["settings"]["table"]["cores"],
+            "all"
+        );
+        export(&path, &imported).expect("forward");
+        let (again, affected) = read_import(&path).expect("re-import");
+        assert!(affected.is_empty());
+        assert_eq!(again, imported);
+        wire["sections"][look]["scale"] = json!(205);
+        fs::write(&path, wire.to_string()).unwrap();
+        let (repaired, affected) = read_import(&path).expect("partial look");
+        assert_eq!(affected, ["Report"]);
+        assert_eq!(repaired.sections[look], json!({"theme":"obsidian"}));
+        let future = super::super::PRESET_FORMAT_VERSION + 1;
+        wire["format"] = json!(future);
+        fs::write(&path, wire.to_string()).unwrap();
+        assert_eq!(
+            read_import(&path),
+            Err(PresetError::UnsupportedFormat(future))
+        );
+    }
+}
+
 /// A file rejected before registration cannot update the journal, controls or chart settings.
 #[test]
 fn failed_import_keeps_the_entire_profile_untouched() {

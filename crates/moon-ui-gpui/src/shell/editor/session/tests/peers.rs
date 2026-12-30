@@ -593,6 +593,58 @@ fn personal_windows_resume_both_histories_after_startup() {
     );
 }
 
+/// Both personal editors have the same preset id. An owner-free draft lookup would
+/// silently return neither appearance as soon as the second history is present.
+#[test]
+fn preset_look_personal_drafts_are_resolved_by_window() {
+    run(
+        concat!(
+            module_path!(),
+            "::preset_look_personal_drafts_are_resolved_by_window"
+        ),
+        |t| {
+            use moon_core::config::{
+                UiThemeMode,
+                presets::{Sections, sections::look::LookSection, state::DockBasis},
+            };
+            t.open_peer(PEER, SIZE);
+            let other = t.peer.as_ref().unwrap().1;
+            t.backend.update(&mut t.cx, |b, _| {
+                for (group, panel) in [(GROUP, "Orders"), (PEER, "Assets")] {
+                    b.presets.baselines.entry(group.into()).or_default().insert(
+                        MINE_MANUAL.into(),
+                        Sections::from([("manual_dock".into(), json!(copies::row(&[panel])))]),
+                    );
+                    let local = b.presets.group_mut(group);
+                    local.active_manual = MINE_MANUAL.into();
+                    local.manual_basis = DockBasis::Host;
+                }
+            });
+            act(t, |s, w, c| open(s, Entry::Current, w, c));
+            edit(
+                t,
+                EditOp::Look(LookSection::new(Some(UiThemeMode::Graphite), Some(90))),
+            );
+            peer(t, |s, w, c| {
+                open(s, Entry::Current, w, c);
+                s.editing.as_ref().unwrap().update(c, |e, cx| {
+                    e.apply(
+                        EditOp::Look(LookSection::new(Some(UiThemeMode::Obsidian), Some(125))),
+                        cx,
+                    )
+                    .unwrap();
+                });
+            });
+            super::look::visible(t, t.window, UiThemeMode::Graphite, 0.9);
+            super::look::visible(t, other, UiThemeMode::Obsidian, 1.25);
+            peer(t, cancel);
+            super::look::visible(t, t.window, UiThemeMode::Graphite, 0.9);
+            super::look::visible(t, other, UiThemeMode::Light, 1.);
+            act(t, cancel);
+        },
+    );
+}
+
 /// A named definition has one writer. Its kept edit can continue in another MANUAL group.
 #[test]
 fn named_history_moves_with_its_writer() {
@@ -782,6 +834,91 @@ fn manual_sibling_with_a_local_edit_keeps_its_own_layout_after_rewrite() {
                 assert!(!s.preset_pixels(c).0.panel_names().contains(&"Log".into()))
             });
         },
+    );
+}
+
+/// Exercise both the staged peer snapshot and a follower that changes during the write.
+fn independent_look(t: &mut Terminal, late: bool) {
+    use moon_core::config::{UiThemeMode, presets::sections::look::LookSection};
+    let mode = PresetMode::Manual;
+    let id = copies::choose(
+        t,
+        mode,
+        &copies::row(&["ChartTabs", "Orders"]),
+        BlocksSection::default(),
+    );
+    t.open_peer(PEER, SIZE);
+    peer(t, |s, w, c| assert!(s.switch_preset(mode, &id, w, c)));
+    let change = |b: &mut Backend| {
+        b.presets.group_mut(PEER).live_manual.blocks.entries.insert(
+            "Orders".into(),
+            BlockEntry {
+                header: Some(false),
+                ..Default::default()
+            },
+        );
+    };
+    if !late {
+        t.backend.update(&mut t.cx, |b, c| {
+            change(b);
+            c.notify();
+        });
+    }
+    act(t, |s, w, c| open(s, Entry::Current, w, c));
+    let saved = LookSection::new(Some(UiThemeMode::Obsidian), Some(125));
+    edit(t, EditOp::Look(saved));
+    t.with_shell(|s, w, c| {
+        save(s, w, c);
+        if late {
+            s.backend.update(c, |b, _| {
+                assert!(b.persistence.borrow().committing());
+                change(b);
+            });
+        }
+    });
+    let mut state = load(t);
+    assert_eq!(
+        LookSection::from_sections(mode, &state.resolved(GROUP, &id, |_| Default::default())),
+        saved
+    );
+    let local = state.resolved(PEER, &id, |_| Default::default());
+    assert_eq!(
+        LookSection::from_sections(mode, &local),
+        LookSection::default(),
+        "late={late}"
+    );
+    assert!(state.is_edited(PEER, &id, |_| Default::default()));
+    let other = PresetId::builtin("scalping");
+    peer(t, |s, w, c| assert!(s.switch_preset(mode, &other, w, c)));
+    peer(t, |s, w, c| assert!(s.switch_preset(mode, &id, w, c)));
+    look::visible(t, t.peer.as_ref().unwrap().1, UiThemeMode::Light, 1.);
+    assert_eq!(
+        LookSection::from_sections(mode, &state.reset(PEER, &id, |_| Default::default())),
+        saved
+    );
+}
+
+/// A sibling with block edits must keep the common look through restart and reselection.
+#[test]
+fn independent_manual_look_survives_definition_rewrite_and_restart() {
+    run(
+        concat!(
+            module_path!(),
+            "::independent_manual_look_survives_definition_rewrite_and_restart"
+        ),
+        |t| independent_look(t, false),
+    );
+}
+
+/// A follower that stops following during the write must retain its old appearance too.
+#[test]
+fn late_manual_look_survives_definition_rewrite_and_restart() {
+    run(
+        concat!(
+            module_path!(),
+            "::late_manual_look_survives_definition_rewrite_and_restart"
+        ),
+        |t| independent_look(t, true),
     );
 }
 

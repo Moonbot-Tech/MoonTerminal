@@ -12,6 +12,44 @@ use crate::shell::Shell;
 use crate::test_support::fixtures;
 use crate::window::detached;
 
+/// Read what the shell actually composed before a deferred observer can correct the next frame.
+pub(in crate::shell) struct FirstFrame {
+    pub palette: moon_ui::MoonPalette,
+    pub zoom: f32,
+    pub panels: Vec<String>,
+}
+
+type FrameProbe = std::rc::Rc<std::cell::OnceCell<FirstFrame>>;
+
+thread_local! {
+    /// A peer may render first. Consume the request only in the specified group.
+    static NEXT: std::cell::RefCell<Option<(&'static str, FrameProbe)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Arm before a selection or before constructing a new application.
+pub(in crate::shell) fn first_frame(group: &'static str) -> FrameProbe {
+    let result = FrameProbe::default();
+    NEXT.replace(Some((group, result.clone())));
+    result
+}
+
+/// Capture the palette and zoom from the drawing context, and the actual installed dock.
+pub(in crate::shell) fn record_frame(shell: &Shell, window: &gpui::Window, cx: &gpui::App) {
+    NEXT.with_borrow_mut(|pending| {
+        if pending
+            .as_ref()
+            .is_some_and(|(group, _)| shell.group == *group)
+            && let Some((_, probe)) = pending.take()
+        {
+            let _ = probe.set(FirstFrame {
+                palette: moon_ui::MoonPalette::active(cx),
+                zoom: window.content_zoom(),
+                panels: shell.preset_pixels(cx).0.panel_names(),
+            });
+        }
+    });
+}
+
 /// The normal isolation launcher drops ignored tests and captures benchmark output.
 pub(super) fn ignored(test: &str, body: fn()) {
     const ROOT: &str = "MOON_TEST_DATA_ROOT";

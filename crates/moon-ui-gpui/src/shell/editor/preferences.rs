@@ -41,6 +41,14 @@ impl<T> Section<T> {
     }
 }
 
+/// Resolve the same visibility choices for the live preview and a save between renders.
+pub(super) fn draft_lite(group: &str, raw: Option<&Value>) -> Option<LiteView> {
+    let settings: LiteSectionPayload = decode(raw)?;
+    let mut local = WindowLayout::default();
+    local.lite_by_group.insert(group.to_owned(), settings.cfg);
+    Some(LiteView::for_group(&local, group))
+}
+
 /// An absent section follows the group's live card settings in both editor surfaces.
 pub(super) fn detects(b: &Backend, group: &str, stored: Option<DetectViewCfg>) -> DetectViewCfg {
     stored.unwrap_or_else(|| b.detects_view.group(group))
@@ -105,14 +113,8 @@ impl Preferences {
     pub fn refresh(&mut self, editor: &Editor) {
         *self.displayed.get_mut() = None;
         let draft = &editor.record.draft;
-        self.lite.refresh(draft, "lite", |raw| {
-            let settings: LiteSectionPayload = decode(raw)?;
-            let mut local = WindowLayout::default();
-            local
-                .lite_by_group
-                .insert(editor.group.clone(), settings.cfg);
-            Some(LiteView::for_group(&local, &editor.group))
-        });
+        self.lite
+            .refresh(draft, "lite", |raw| draft_lite(&editor.group, raw));
         self.columns
             .refresh(draft, "columns", |raw| decode(raw).unwrap_or_default());
         self.charts.refresh(draft, "chart_view", |raw| {

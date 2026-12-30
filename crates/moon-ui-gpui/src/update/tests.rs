@@ -11,6 +11,17 @@ use super::{
     record_helper_failure, reusable_installer_image, same_installed_target,
 };
 
+impl super::UpdateController {
+    /// Exercise both update faces without polling a service or supplying an installer.
+    pub(crate) fn offer_for_layout(&mut self) {
+        self.state = UpdateState::Available(ReleaseVersion {
+            major: 12,
+            minor: 34,
+            patch: 56,
+        });
+    }
+}
+
 /// Removing the five-minute startup gap would issue a duplicate request when an immediate scan
 /// lands just before this process's UTC phase; delaying by more than one window would exceed the
 /// promised 20-minute startup-edge discovery bound. The same phase is a lower bound after a

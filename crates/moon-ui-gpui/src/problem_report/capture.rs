@@ -160,6 +160,8 @@ pub(crate) struct RawShot {
     pixels: Surface,
     scale: f32,
     number: u32,
+    /// The accepted stamp, not the most recently scheduled repaint, supplies the palette.
+    pub(super) theme: moon_core::config::UiThemeMode,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -167,10 +169,11 @@ impl RawShot {
     /// Check just the stamp here. The union is consumed immediately after this read.
     fn new(pixels: Surface, scale: f32, frames: &FrameNumbers) -> Option<Self> {
         let number = frame::read(scale, |x, y| pixels.pixel(x, y))?;
-        frames.contains(number).then_some(Self {
+        Some(Self {
             pixels,
             scale,
             number,
+            theme: frames.theme(number)?,
         })
     }
 

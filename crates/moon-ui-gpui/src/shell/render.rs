@@ -133,6 +133,8 @@ impl Render for Shell {
     ///     The complete window element tree for the current frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diag::bump(&crate::diag::SHELL_RENDER);
+        #[cfg(test)]
+        super::presets::tests::terminal::record_frame(self, window, cx);
         let _render_us = crate::diag::scope(&crate::diag::SHELL_RENDER_US);
         let prelude_us = crate::diag::timer();
         crate::hotkeys::restore_root_focus(&self.focus, window, cx);
@@ -507,6 +509,9 @@ impl Render for Shell {
             .children(editing.as_ref().map(|screen| screen.strip(window, cx)))
             .child(header)
             .child({
+                if let Some(screen) = &editing {
+                    screen.fit_scale(self, &lite, window, cx);
+                }
                 let toolbar = if chrome_stubbed() {
                     div()
                         .w_full()
@@ -518,6 +523,11 @@ impl Render for Shell {
                         controls::toolbar::ToolbarInputs::read(&self.backend, &self.group, cx);
                     let size_edit = self.size_edit.map(|(_, ix)| ix);
                     let sell_edit = self.sell_edit.as_ref().map(|(_, ix, _)| *ix);
+                    let own_scale = self
+                        .backend
+                        .read(cx)
+                        .scene_look(&self.group, window)
+                        .owns_scale();
                     let key = steady
                         .filter(|_| {
                             metric_popup.is_none() && size_edit.is_none() && sell_edit.is_none()
@@ -525,6 +535,8 @@ impl Render for Shell {
                         .map(|shown| {
                             (
                                 shown,
+                                // An explicit zoom also reserves the fixed stop controls.
+                                own_scale,
                                 inputs.clone(),
                                 toolbar_max_order,
                                 toolbar_quote.clone(),
@@ -534,6 +546,7 @@ impl Render for Shell {
                     let backend = self.backend.clone();
                     let group = self.group.clone();
                     let size_input = self.size_input.clone();
+                    let size_first = self.size_first.clone();
                     let sell_input = self.sell_input.clone();
                     let shell = cx.entity();
                     super::regions::region("trade-toolbar", key, window, cx).show(
@@ -547,6 +560,7 @@ impl Render for Shell {
                                 inputs,
                                 &backend,
                                 &group,
+                                &size_first,
                                 size_edit,
                                 &size_input,
                                 sell_edit,
@@ -556,6 +570,7 @@ impl Render for Shell {
                                 toolbar_max_order,
                                 &toolbar_quote,
                                 chrome_width,
+                                own_scale,
                                 &lite,
                                 cx,
                             )

@@ -6,6 +6,17 @@ use gpui::{App, AppContext, Context, VisualTestContext, px, size};
 use moon_core::config::{Placement, UiThemeMode};
 
 impl ExchangeBooksPanel {
+    /// Keep probes in the same clock bucket, with the repaint floor already elapsed.
+    /// A pending grid change must reach the warm-up poll, never the colour-only one.
+    /// A covered book would turn the no-notification assertion into a false positive.
+    pub(crate) fn poll_depth_color(&mut self, cx: &mut Context<Self>) -> [u8; 3] {
+        assert!(self.gate.is_active());
+        self.started = std::time::Instant::now();
+        crate::panels::common::tests::elapse_floor(&mut self.gate);
+        self.poll(cx);
+        self.model.depth_theme.as_ref().expect("visible bars").bg
+    }
+
     /// Read the best bid from the rendered grid without polling or waking a covered book.
     pub(crate) fn bid_ticks(&self, core: u64) -> Option<i64> {
         self.model

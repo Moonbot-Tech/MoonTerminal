@@ -11,6 +11,7 @@ use gpui::{App, AppContext as _, Context, Entity, Window};
 use moon_core::config::presets::{
     EditOp, MINE_AUTO, MINE_MANUAL, PresetId, PresetMode, PresetName, PresetState, Refusal,
     drafts::{Drafts, KeptDraft},
+    sections::look::LookSection,
 };
 use rust_i18n::t;
 use std::sync::Arc;
@@ -92,6 +93,12 @@ pub(crate) fn can_reset(editor: &Editor, backend: &Backend) -> bool {
             .is_err()
         {
             return false;
+        }
+        // A missing look after Reset explicitly replaces the remembered choice with common.
+        // Keep this override in the comparison only, out of the draft and the saved file.
+        let key = LookSection::key(editor.mode);
+        if editor.record.draft.start().contains_key(key) && !sections.contains_key(key) {
+            sections.insert(key.into(), serde_json::json!(LookSection::default()));
         }
         local.edited_after_capture(
             &editor.group,
@@ -230,6 +237,7 @@ pub(crate) fn open(shell: &mut Shell, entry: Entry, window: &mut Window, cx: &mu
         area,
         selected: None,
         issue: None,
+        scale: Default::default(),
         saving: false,
         name: item.name.clone(),
     });
@@ -295,6 +303,9 @@ pub(crate) fn remember(editor: &Editor, cx: &mut App) {
         let Some(mut item) = b.presets.drafts.take_in(id, editor.mode, &editor.group) else {
             return;
         };
+        if item.record.draft.look() != editor.record.draft.look() {
+            c.notify();
+        }
         item.record = Arc::new(editor.record.clone());
         item.name.clone_from(&editor.name);
         b.presets.drafts.put(item);
@@ -405,6 +416,8 @@ pub(crate) fn reset(shell: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) 
             .get_in(&p.id, editor.mode, &editor.group)
             .is_some_and(|r| r.previous.is_none())
         {
+            // Unlike other partial settings an absent appearance means follow the application.
+            sections.remove(LookSection::key(editor.mode));
             sections.extend(state.defaults(&editor.group, &p.id, |id| {
                 crate::shell::presets::factory(editor.mode, id)
             }));

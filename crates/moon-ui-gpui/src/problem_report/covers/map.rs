@@ -2,6 +2,7 @@
 
 use super::{Kind, element};
 use gpui::{AnyElement, Bounds, Pixels, Size, Window, WindowId};
+use moon_core::config::UiThemeMode;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -49,10 +50,10 @@ pub struct CoverMap {
     pub plates: Vec<Plate>,
 }
 
-/// Read-only membership predicate for the background capture. No UI handles cross threads.
+/// Publish a stamp and its painted palette together. No UI handles cross threads.
 #[derive(Clone, Default)]
 pub struct FrameNumbers {
-    frames: Arc<Mutex<Vec<u32>>>,
+    frames: Arc<Mutex<Vec<(u32, UiThemeMode)>>>,
     failure: Arc<OnceLock<Refusal>>,
 }
 
@@ -72,13 +73,17 @@ impl FrameNumbers {
         self.frames.lock().is_ok_and(|frames| frames.is_empty())
     }
 
-    /// Reject a stale stamp even when it came from the same window.
-    pub fn contains(&self, number: u32) -> bool {
-        self.refusal().is_none()
-            && self
-                .frames
-                .lock()
-                .is_ok_and(|frames| frames.contains(&number))
+    /// Reject a stale stamp even when it came from the same window. Several frames
+    /// can share a cover union while showing different themes.
+    pub fn theme(&self, number: u32) -> Option<UiThemeMode> {
+        if self.refusal().is_some() {
+            return None;
+        }
+        self.frames
+            .lock()
+            .ok()?
+            .iter()
+            .find_map(|&(id, mode)| (id == number).then_some(mode))
     }
 }
 
@@ -256,7 +261,7 @@ pub(super) fn stamp(window: &Window, refusal: Option<Refusal>) -> Option<AnyElem
             number,
             began: false,
         });
-        Some(element::stamp(number))
+        Some(element::stamp(number, map.map.scale))
     })
 }
 
@@ -278,7 +283,7 @@ pub(super) fn begin(window: &Window, number: u32) {
 }
 
 /// Admit a candidate stamp. Deferred children may still extend or invalidate this map.
-pub(super) fn painted(window: &Window, number: u32) {
+pub(super) fn painted(window: &Window, number: u32, cx: &gpui::App) {
     if matches_window(window) {
         MAP.with_borrow_mut(|state| {
             if let Some(map) = state {
@@ -290,7 +295,8 @@ pub(super) fn painted(window: &Window, number: u32) {
                     && let Ok(mut numbers) = map.numbers.frames.lock()
                 {
                     map.map.frames.push(number);
-                    numbers.push(number);
+                    let palette = moon_ui::MoonPalette::active(cx);
+                    numbers.push((number, crate::design::window_look::palette_mode(palette)));
                 } else {
                     map.numbers.refuse(Refusal::MissingFrame);
                 }

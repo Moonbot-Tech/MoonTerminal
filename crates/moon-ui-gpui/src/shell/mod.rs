@@ -152,6 +152,9 @@ pub(crate) struct Shell {
     /// Input for inline order-size editing after a toolbar button is double-clicked.
     /// One input per Shell is reused for every F button.
     size_input: Entity<MoonInputState>,
+    /// The trading toolbar is this window's single size placement. Keep its
+    /// visible address across region replay without persisting it in the layout.
+    size_first: Rc<std::cell::Cell<usize>>,
     /// Toolbar order-size editor target as `(optional own core, F1-F6 index)`, or `None` when idle.
     size_edit: Option<(Option<moon_core::session::CoreId>, usize)>,
     /// Input for inline fixed-sell percentage editing after an S button is double-clicked, plus

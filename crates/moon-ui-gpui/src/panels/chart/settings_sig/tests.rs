@@ -3,9 +3,15 @@
 use super::ChartSettingsSig;
 use moon_core::config::{ChartTheme, OrdersStyleSet};
 
+thread_local! {
+    /// Count full settings clones, including those that would compare equal.
+    pub(in crate::panels::chart) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Construct independent input settings without a GPUI entity or running backend.
 fn signature() -> ChartSettingsSig {
     ChartSettingsSig {
+        presentation: Default::default(),
         theme: ChartTheme::default(),
         orders: OrdersStyleSet::default(),
         follow: false,

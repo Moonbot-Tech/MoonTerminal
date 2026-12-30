@@ -161,6 +161,9 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
         move |_, (), window, cx| {
             let owner = window.window_handle();
             let b = backend.read(cx);
+            // Reuse the gate's existing listeners. A press that starts at the common
+            // zoom still has to delay the first private zoom until its real release.
+            let hold = b.window_looks.get(&*group).map(|look| look.hold.clone());
             b.edit_gate.pointer.host(owner, group);
             let pending = b.chart_pointer_guard.waiting(owner);
             if let Some(frame) = frame(b, window) {
@@ -168,8 +171,12 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
                 frame.band.set(resize_band(window));
             }
             let downs = backend.clone();
+            let pressed = hold.clone();
             window.on_mouse_event::<MouseDownEvent>(move |event, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
+                    if let Some(hold) = &pressed {
+                        hold.press(owner.window_id(), event.button);
+                    }
                     if event.button == MouseButton::Left {
                         downs.read(cx).edit_gate.pointer.pressed(owner);
                     }
@@ -177,8 +184,14 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
                 }
             });
             let moves = backend.clone();
+            let moved = hold.clone();
             window.on_mouse_event::<MouseMoveEvent>(move |event, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
+                    if event.pressed_button.is_none()
+                        && let Some(hold) = &moved
+                    {
+                        hold.release(owner.window_id(), None, &moves, cx);
+                    }
                     let pointer = &moves.read(cx).edit_gate.pointer;
                     if event.pressed_button.is_none() && pointer.owns_press(window) {
                         pointer.released();
@@ -187,8 +200,13 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
                 }
             });
             let exit = backend.clone();
-            window.on_mouse_event::<MouseExitEvent>(move |_, phase, _, cx| {
+            window.on_mouse_event::<MouseExitEvent>(move |event, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
+                    if event.pressed_button.is_none()
+                        && let Some(hold) = &hold
+                    {
+                        hold.release(owner.window_id(), None, &exit, cx);
+                    }
                     exit.read(cx).edit_gate.pointer.exited(owner.window_id());
                 }
             });
@@ -203,12 +221,30 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
     .size_0()
 }
 
+/// Only the host of the original press may release a deferred appearance change.
+pub(crate) fn release_look(
+    backend: &Entity<Backend>,
+    window: &Window,
+    button: Option<MouseButton>,
+    cx: &mut App,
+) {
+    let b = backend.read(cx);
+    let owner = window.window_handle();
+    if let Some(group) = b.edit_gate.pointer.group(owner)
+        && let Some(look) = b.window_looks.get(&*group)
+    {
+        let hold = look.hold.clone();
+        hold.release(owner.window_id(), button, backend, cx);
+    }
+}
+
 /// GPUI clears the previous frame's pending press during mouse-up capture and
 /// activates it during bubble. Run after the cleanup and before any activation.
 pub(crate) fn finish_release(backend: &Entity<Backend>) -> impl IntoElement {
     let backend = backend.clone();
     crate::window::input_hook::window_mouse_hook(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture {
+            release_look(&backend, window, Some(event.button), cx);
             let b = backend.read(cx);
             let pointer = &b.edit_gate.pointer;
             if event.button == MouseButton::Left {

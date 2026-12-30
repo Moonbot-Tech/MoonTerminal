@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, rc::Rc};
 
-use gpui::{App, Context, InteractiveElement, ParentElement, Styled, div, px};
+use gpui::{App, Context, InteractiveElement, ParentElement, Styled, div};
 use moon_core::config::presets::sections::blocks::CoinRef;
 use moon_ui::{MoonButton, MoonInput};
 use rust_i18n::t;
@@ -91,7 +91,7 @@ pub(super) fn field(
     form.add(
         div()
             .w_full()
-            .h(px(32.))
+            .h(design::ui_px(form.cx, 32.))
             .flex_none()
             .debug_selector(|| "editor-market-input".into())
             .child(crate::problem_report::covers::covered_input(

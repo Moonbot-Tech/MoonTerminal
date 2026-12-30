@@ -8,6 +8,8 @@ use super::{ChartPanel, TradeMouseButton, hover_probe_due, placement_intent};
 use Modifiers as M;
 use moon_core::config::Placement;
 
+mod window_look;
+
 /// A market click selects its side even in the spread. No price is passed to the resolver.
 #[test]
 fn factory_market_clicks_preserve_limits_and_scale_sync() {

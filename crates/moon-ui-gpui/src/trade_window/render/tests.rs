@@ -12,6 +12,27 @@ use moon_ui::{MoonButtonSegment, MoonDropdown, MoonPalette, MoonSize};
 
 use super::{focus_button, trade_header};
 
+/// The axis always occupies 16 monitor-logical pixels. The six-pixel gap belongs to the
+/// interface, so only that gap should grow when the window content is magnified.
+#[gpui::test]
+fn workspace_look_trade_caption_clears_the_axis_at_every_zoom(cx: &mut gpui::TestAppContext) {
+    cx.update(moon_ui::init);
+    let view = cx.add_empty_window();
+    for zoom in [0.75, 1., 2.] {
+        view.update(|window, cx| {
+            window.set_content_zoom(zoom, cx);
+            assert_eq!(window.content_zoom(), zoom);
+            let sf = window.scale_factor();
+            let bottom = f32::from(super::caption_bottom(window, cx));
+            let clearance = bottom * sf - 16. * (sf / zoom);
+            assert!(
+                (clearance - 6. * sf).abs() < 0.001,
+                "zoom {zoom}, bottom {bottom}"
+            );
+        });
+    }
+}
+
 /// The report glyph must resolve through the same asset source as MoonButton's other icons.
 #[test]
 fn report_action_resolves_its_own_symbol() {

@@ -144,7 +144,11 @@ pub(super) fn reset_dock(
 /// A mode flip already exchanges the two retained dock layouts.
 fn included(key: &str, mode: PresetMode, with_dock: bool) -> bool {
     codec(key).is_some_and(|c| c.modes().contains(&mode))
-        && (with_dock || !matches!(key, "mode" | "manual_dock" | "auto_dock" | "auto_blocks"))
+        && (with_dock
+            || !matches!(
+                key,
+                "mode" | "manual_dock" | "auto_dock" | "auto_blocks" | "auto_look"
+            ))
 }
 
 impl PresetCx<'_, '_> {
@@ -231,8 +235,25 @@ impl PresetCx<'_, '_> {
         local
     }
 
-    /// Apply known sections in registry order and aggregate unavailable names.
+    /// Only the selection owner can clear an omitted look. A sibling receives just
+    /// its own local controls, never the shared AUTO appearance or dock.
     pub(super) fn apply(
+        &mut self,
+        mode: PresetMode,
+        id: &PresetId,
+        fields: &Sections,
+        with_dock: bool,
+    ) {
+        let key = moon_core::config::presets::sections::look::LookSection::key(mode);
+        if with_dock && !fields.contains_key(key) {
+            sections::look::install(self, mode, Default::default());
+        }
+        self.apply_sections(mode, id, fields, with_dock);
+    }
+
+    /// A dock reset or tab visit installs only the named sections. Leave all
+    /// omitted fields alone, including any previously selected appearance.
+    pub(super) fn apply_sections(
         &mut self,
         mode: PresetMode,
         id: &PresetId,
@@ -485,8 +506,10 @@ fn restored_sections(
 ) -> Sections {
     let id = state.active(group, mode);
     let mut sections = state.resolved(group, &id, |id| factory(mode, id));
-    sections
-        .retain(|key, _| included(key, mode, with_dock) && (key != "auto_dock" || auto_writable));
+    sections.retain(|key, _| {
+        included(key, mode, with_dock || key == "auto_look")
+            && (key != "auto_dock" || auto_writable)
+    });
     sections
 }
 
@@ -648,7 +671,7 @@ impl Shell {
             return DockReset::NoPreset;
         };
         let id = state.active(&ctx.group, mode);
-        ctx.apply(mode, &id, &sections, true);
+        ctx.apply_sections(mode, &id, &sections, true);
         ctx.publish(state);
         DockReset::Done
     }

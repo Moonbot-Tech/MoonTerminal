@@ -46,6 +46,8 @@ pub(crate) struct AddChartStack {
     pub(super) symbolic: bool,
     /// Group whose Auto rail authorizes actions in every chart owned by this stack.
     workspace_group: String,
+    /// Arrival events have no ambient window. Follow the last painted host across detachments.
+    arrival_host: Option<AnyWindowHandle>,
     num: u32,
     epoch: f64,
     theme: ChartTheme,
@@ -101,6 +103,10 @@ pub(crate) struct AddChartStack {
     /// Whether the arrival border stays on as a steady stroke after its pulses (per window).
     /// `None` = it ends with them.
     arrival_hold: Option<bool>,
+    /// The latest unheld arrival bounds the time a palette change can affect a pulse.
+    latest_pulse: Option<Instant>,
+    /// Accent and chart ground used for all visible arrival borders.
+    frame_colors: Option<(u32, Option<[u8; 3]>)>,
     /// Cap on charts a DETECT may open here (per window). `None` = the built-in default cap;
     /// `Some(0)` = uncapped. Resolved through `detect_cap::resolved_max_charts`.
     max_charts: Option<u16>,
@@ -190,6 +196,7 @@ impl AddChartStack {
             strip_observer: None,
             symbolic: false,
             workspace_group,
+            arrival_host: None,
             num,
             epoch,
             theme,
@@ -214,6 +221,8 @@ impl AddChartStack {
             arrival_flash: None,
             arrival_core_color: None,
             arrival_hold: None,
+            latest_pulse: None,
+            frame_colors: None,
             max_charts: None,
             max_charts_evict: None,
             price_axis_pos: None,
@@ -243,6 +252,19 @@ impl AddChartStack {
         self.last_count_change = Instant::now();
     }
 
+    /// Arrival notifications can run outside the window. Only core colours need a contrast
+    /// check against the actual chart ground, including any applicable Settings preview.
+    fn arrival_colors(&self, cx: &App) -> (u32, Option<[u8; 3]>) {
+        let backend = self.backend.read(cx);
+        let effective = backend.appearance_at(Some(&self.workspace_group), self.arrival_host);
+        let accent = effective.look.palette(cx).accent;
+        let background = self
+            .arrival_core_color
+            .unwrap_or(false)
+            .then(|| effective.chart_theme().bg);
+        (accent, background)
+    }
+
     /// Hand the arrival stamp and the tab's chosen border look to slot `i`'s chart for its own-pass
     /// flash: the core's colour where readable when the tab asks for it, the accent otherwise.
     ///
@@ -269,20 +291,25 @@ impl AddChartStack {
             return;
         };
         let at = entry.arrived_at;
-        let palette = moon_ui::MoonPalette::active(cx);
-        let color = if self.arrival_core_color.unwrap_or(false) {
+        let (accent, background) = self.arrival_colors(cx);
+        // A hidden slot can receive a different look and return to the last visible one
+        // before a draw. The visible stamp then no longer describes the entire stack.
+        let hold = self.arrival_hold.unwrap_or(false);
+        self.frame_colors = if !hold && self.latest_pulse.is_none() {
+            Some((accent, background))
+        } else {
+            self.frame_colors.filter(|old| *old == (accent, background))
+        };
+        if !hold {
+            self.latest_pulse = self.latest_pulse.max(Some(at));
+        }
+        let color = if let Some(background) = background {
             let backend = self.backend.read(cx);
             let core_color = crate::core_color::core_color(&backend.config.servers, entry.core);
-            // Match the chart renderer: the same effective config (a Settings preview included)
-            // and the same mode-chosen chart table, so the shared dark/graphite set and
-            // Obsidian's own are each measured against the ground the chart really draws.
-            let effective = backend.preview.as_ref().unwrap_or(&backend.config);
-            let background = effective.chart_theme().bg;
-            arrival_color::arrival_color(core_color, background, palette.accent)
+            arrival_color::arrival_color(core_color, background, accent)
         } else {
-            palette.accent
+            accent
         };
-        let hold = self.arrival_hold.unwrap_or(false);
         entry
             .panel
             .clone()
@@ -304,6 +331,15 @@ impl AddChartStack {
         (self.arrival_core_color, self.arrival_hold)
     }
 
+    /// Reuse the original stamps so a colour change never restarts the pulse animation.
+    fn refresh_arrivals(&mut self, cx: &mut Context<Self>) {
+        for i in 0..self.charts.len() {
+            if !self.charts[i].vacated {
+                self.flash_arrival(i, cx);
+            }
+        }
+    }
+
     /// Set how the arrival border looks: in the core's colour, and staying on after the pulses.
     ///
     /// Re-applied to every chart already here, from each one's own arrival stamp: a held stroke the
@@ -322,11 +358,7 @@ impl AddChartStack {
         }
         self.arrival_core_color = core_color;
         self.arrival_hold = hold;
-        for i in 0..self.charts.len() {
-            if !self.charts[i].vacated {
-                self.flash_arrival(i, cx);
-            }
-        }
+        self.refresh_arrivals(cx);
         // Notifies for the reason `set_arrival_flash` does: a detached window's open ⚙ repaints
         // only when its stack says so.
         cx.notify();
@@ -344,6 +376,8 @@ impl AddChartStack {
         }
         self.arrival_flash = on;
         if !self.arrival_flash_on() {
+            self.latest_pulse = None;
+            self.frame_colors = None;
             let accent = moon_ui::MoonPalette::active(cx).accent;
             for entry in &self.charts {
                 entry
@@ -352,14 +386,10 @@ impl AddChartStack {
                     .update(cx, |p, _| p.set_arrival_pulse(None, accent, false));
             }
         } else if self.arrival_hold.unwrap_or(false) {
-            for i in 0..self.charts.len() {
-                if !self.charts[i].vacated {
-                    self.flash_arrival(i, cx);
-                }
-            }
+            self.refresh_arrivals(cx);
         }
-        // Notifies although `render` reads nothing of this: a ⧉ press from the tab strip writes
-        // into a DETACHED window's stack, and that window repaints only when its stack says so —
+        // A ⧉ press from the tab strip writes into a detached window's stack.
+        // That window repaints only when its stack says so —
         // without this its open ⚙ would keep showing the old tick. Once per user action, not per
         // frame.
         cx.notify();
@@ -1295,10 +1325,11 @@ impl Render for AddChartStack {
     /// because a rendered stack is on screen, including a detached window that never receives
     /// the dock hook. Both scroll orientations keep the last reported range.
     /// FIT and COMPRESS record the mounted set for a later reveal.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Paint means this host is on screen, detached window included. Store the flag only:
         // `set_scene_visible` would mark every remembered child visible from inside render.
         self.host_visible = true;
+        self.arrival_host = Some(window.window_handle());
         crate::diag::bump(&crate::diag::ADD_STACK_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::ADD_STACK_RENDER_US);
         let palette = moon_ui::MoonPalette::active(cx);
@@ -1326,6 +1357,20 @@ impl Render for AddChartStack {
                 1,
                 |_| 1,
             );
+        }
+
+        // Check the stack once while any pulse can still be visible. After the last one
+        // settles, only a held border needs the colour or contrast work.
+        self.latest_pulse = self
+            .latest_pulse
+            .filter(|at| crate::chartdx::arrival_alpha(Some(at.elapsed()), false).is_some());
+        if self.arrival_flash_on()
+            && (self.arrival_hold.unwrap_or(false) || self.latest_pulse.is_some())
+        {
+            let colors = self.arrival_colors(cx);
+            if self.frame_colors.replace(colors) != Some(colors) {
+                self.refresh_arrivals(cx);
+            }
         }
 
         // Stack layout comes from the tab (FIT/SCROLL/COMPRESS plus height), otherwise the global

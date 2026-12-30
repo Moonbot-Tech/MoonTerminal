@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::drafts::{Drafts, JOURNAL_FORMAT};
 use super::sections::blocks::{AUTO_BLOCKS, BLOCKS, BlocksSection};
+use super::sections::look::{LOOK_FORMAT, LookSection};
 use super::sections::{auto_dock::AUTO_DOCK, manual_dock::MANUAL_DOCK};
 use super::{CODECS, DockEngine, SectionCodec, format_of};
 use super::{
@@ -181,7 +182,7 @@ pub enum LoadResult {
 
 /// Per-window selections and edits, with independent migration snapshots.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, remote = "Self")]
 pub struct PresetState {
     /// Drafts never participate in resolving a live workspace.
     #[serde(skip_serializing_if = "Drafts::is_empty")]
@@ -219,6 +220,55 @@ pub struct PresetState {
     #[serde(skip)]
     pub undo: Option<UndoEntry>,
     pub pending_first_apply: HashSet<String>,
+}
+
+impl Serialize for PresetState {
+    /// Staged and ordinary journals must retain the same derived field order.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PresetState {
+    /// Defer draft validation until the outer format is known, including during staged recovery.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        /// A legacy section can occur in either history branch, independently of the live memory.
+        #[derive(Deserialize)]
+        struct Journal {
+            #[serde(default)]
+            drafts: serde_json::Map<String, serde_json::Value>,
+            #[serde(flatten, deserialize_with = "PresetState::deserialize")]
+            state: PresetState,
+        }
+        let Journal {
+            mut state,
+            mut drafts,
+        } = Journal::deserialize(d)?;
+        if state.format < LOOK_FORMAT {
+            for sections in state
+                .groups
+                .values_mut()
+                .flat_map(|group| group.memory.values_mut())
+                .chain(state.auto_memory.values_mut())
+                .chain(state.profile_memory.values_mut())
+                .chain(state.auto_baselines.values_mut())
+                .chain(
+                    state
+                        .baselines
+                        .values_mut()
+                        .flat_map(|items| items.values_mut()),
+                )
+            {
+                sections.retain(|key, _| !LookSection::is_key(key));
+            }
+            if let Some(serde_json::Value::Array(records)) = drafts.get_mut("records") {
+                super::drafts::discard_legacy_looks(records);
+            }
+        }
+        state.drafts = Drafts::deserialize(serde_json::Value::Object(drafts))
+            .map_err(serde::de::Error::custom)?;
+        Ok(state)
+    }
 }
 
 impl Default for PresetState {
@@ -267,13 +317,13 @@ impl PresetState {
 
     /// Only a document carrying editor state can opt into the journal-only format.
     pub fn supported(&self) -> bool {
-        (1..=PRESET_FORMAT_VERSION).contains(&self.format)
+        super::format::portable_version(self.format)
             || (self.format == JOURNAL_FORMAT && self.drafts.has_records())
     }
 
     /// Keep a failed read or decode protected against subsequent writes.
     pub(super) fn load_from(path: &std::path::Path) -> LoadResult {
-        Self::load_supported(path, JOURNAL_FORMAT)
+        Self::load_supported(path, PRESET_FORMAT_VERSION.max(JOURNAL_FORMAT))
     }
 
     /// An older reader must seal the original file instead of saving its partial projection.
@@ -304,10 +354,10 @@ impl PresetState {
     /// An older reader repairs missing user selections. Protect the journal whenever
     /// any referenced definition, memory or live workspace needs a newer reader.
     pub(super) fn wire_format(&self) -> u32 {
-        if self.drafts.has_records() {
-            return JOURNAL_FORMAT;
-        }
         let mut version = if self.live_auto.is_empty() { 1 } else { 2 };
+        for draft in self.drafts.iter() {
+            version = version.max(draft.record.draft.history_format());
+        }
         let mut referenced = HashSet::from([&self.active_auto]);
         for group in self.groups.values() {
             if !group.live_manual.is_empty() || !group.live_auto.is_empty() {
@@ -624,6 +674,10 @@ impl PresetState {
                             .is_some_and(|(base, live)| base.same_layout(live))
                 }
                 Some(base) => codec(key).is_some_and(|c| !c.equivalent(base, value)),
+                // Every selection resets omitted appearance fields to the application.
+                None if LookSection::is_key(key) => {
+                    LookSection::read(value) != LookSection::default()
+                }
                 // Reset cannot change a section omitted by a partial definition.
                 None => defaults.is_empty() && !self.users.iter().any(|p| &p.id == id),
             })

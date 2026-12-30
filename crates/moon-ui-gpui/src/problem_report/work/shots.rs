@@ -7,11 +7,18 @@ use super::{
 use super::{
     super::{
         model::{NoPicture, Offer, Shot},
-        picture::Body,
+        picture::{Body, Strip},
     },
     ui::{Candidate, Ui},
 };
 use std::time::Instant;
+
+/// Keep the accepted frame's palette next to the pixels until redaction is complete.
+struct ClientFrame {
+    image: image::RgbImage,
+    map: super::super::covers::CoverMap,
+    theme: moon_core::config::UiThemeMode,
+}
 
 /// The only retained pixels already have all their private regions replaced.
 pub(super) struct ShotBody {
@@ -127,21 +134,27 @@ pub(super) fn capture_all(
     #[cfg(not(any(windows, target_os = "macos")))]
     let mut results = {
         let _ = (ui, pressed);
-        Vec::<Result<(image::RgbImage, super::super::covers::CoverMap), NoPicture>>::new()
+        Vec::<Result<ClientFrame, NoPicture>>::new()
     };
     let mut images = results.drain(..);
     windows
         .into_iter()
-        .map(|mut w| {
-            w.strip.taken_ms = at;
+        .map(|w| {
             let result = if let Some(reason) = w.refusal {
                 Err(reason)
             } else {
                 images
                     .next()
                     .unwrap_or(Err(NoPicture::NotReadable))
-                    .and_then(|(image, map)| {
-                        Body::cover(image, map, w.strip).ok_or(NoPicture::NotReadable)
+                    .and_then(|frame| {
+                        let strip = Strip {
+                            core: w.strip.core,
+                            exchange: w.strip.exchange,
+                            labels: w.strip.labels,
+                            taken_ms: at,
+                            theme: frame.theme,
+                        };
+                        Body::cover(frame.image, frame.map, strip).ok_or(NoPicture::NotReadable)
                     })
             };
             let (body, picture) = match result {
@@ -235,11 +248,7 @@ impl Drop for RestoreLayouts<'_> {
 
 /// Hand raw results back one by one. Encoding must not consume another window's budget.
 #[cfg(any(windows, target_os = "macos"))]
-fn read(
-    ui: &Ui,
-    windows: &[Candidate],
-    pressed: Instant,
-) -> Vec<Result<(image::RgbImage, covers::CoverMap), NoPicture>> {
+fn read(ui: &Ui, windows: &[Candidate], pressed: Instant) -> Vec<Result<ClientFrame, NoPicture>> {
     let mut results = Vec::new();
     // Count only readable clients. The lazy map still arms one client at a time.
     let eligible = windows
@@ -288,8 +297,9 @@ fn read(
         .into_iter()
         .map(|result| {
             let (pixels, map) = result?;
+            let theme = pixels.theme;
             let image = pixels.finish().ok_or(NoPicture::NotReadable)?;
-            Ok((image, map))
+            Ok(ClientFrame { image, map, theme })
         })
         .collect()
 }

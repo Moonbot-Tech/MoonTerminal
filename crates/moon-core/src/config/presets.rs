@@ -31,7 +31,7 @@ pub use state::{GroupPresets, LiveWorkspace, LoadResult, PresetState, UndoEntry}
 pub use topology::{Axis, DockEngine, PresetNode, PresetTopology, frac_from_px, px_from_frac};
 
 /// Highest portable preset format. The local journal also supports unfinished edits.
-pub const PRESET_FORMAT_VERSION: u32 = 2;
+pub const PRESET_FORMAT_VERSION: u32 = sections::look::LOOK_FORMAT;
 
 /// Where edits to one preset section are remembered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -9,6 +9,7 @@ use moon_core::config::{AppConfig, layout};
 use moon_core::session::CoreId;
 
 use crate::chart_tabs::CHART_SLOT_SIZE;
+use crate::design::window_look::Look;
 use crate::persistence::panel_meta::min_extent;
 use crate::shell::Shell;
 use crate::window::windowing;
@@ -55,8 +56,38 @@ pub(crate) fn groups(cfg: &AppConfig) -> Vec<String> {
     out
 }
 
+/// Native sizes precede content zoom. Only a preset can raise the legacy floor, and
+/// neither a restored window nor a live resize may outgrow its monitor's work area.
+pub(crate) fn minimum(look: Look, work: Option<Size<Pixels>>, cx: &App) -> Size<Pixels> {
+    let factor = if look.owns_scale() {
+        look.zoom(cx).max(1.)
+    } else {
+        1.
+    };
+    let wanted = size(
+        px((GROUP_WINDOW_MIN_W * factor).ceil()),
+        px((GROUP_WINDOW_MIN_H * factor).ceil()),
+    );
+    match work {
+        Some(area) if area.width > px(0.) && area.height > px(0.) => {
+            size(wanted.width.min(area.width), wanted.height.min(area.height))
+        }
+        _ => wanted,
+    }
+}
+
+/// A change of preset or monitor can also change the minimum of an existing group.
+/// The platform defers growth of a maximized, minimized or fullscreen window.
+pub(crate) fn sync_minimum(look: Look, window: &mut Window, cx: &mut App) {
+    let work = window
+        .display(cx)
+        .or_else(|| cx.primary_display())
+        .map(|display| display.visible_bounds().size);
+    window.set_min_size(Some(minimum(look, work, cx)), cx);
+}
+
 /// Use the same work-area fraction and minimum for a first launch and a lost monitor.
-fn first_group_bounds(visible: Bounds<Pixels>) -> Bounds<Pixels> {
+fn first_group_bounds(visible: Bounds<Pixels>, minimum: Size<Pixels>) -> Bounds<Pixels> {
     let placed = layout::first_run_window_rect(
         layout::ScreenRect {
             x: f32::from(visible.origin.x),
@@ -64,8 +95,8 @@ fn first_group_bounds(visible: Bounds<Pixels>) -> Bounds<Pixels> {
             w: f32::from(visible.size.width),
             h: f32::from(visible.size.height),
         },
-        GROUP_WINDOW_MIN_W,
-        GROUP_WINDOW_MIN_H,
+        minimum.width.into(),
+        minimum.height.into(),
     );
     Bounds {
         origin: point(px(placed.x), px(placed.y)),
@@ -78,13 +109,14 @@ fn first_group_bounds(visible: Bounds<Pixels>) -> Bounds<Pixels> {
 pub(super) fn group_window_bounds(
     mut bounds: Bounds<Pixels>,
     display_id: Option<DisplayId>,
+    minimum: Size<Pixels>,
     cx: &App,
 ) -> Bounds<Pixels> {
-    bounds.size.width = bounds.size.width.max(px(GROUP_WINDOW_MIN_W));
-    bounds.size.height = bounds.size.height.max(px(GROUP_WINDOW_MIN_H));
+    bounds.size.width = bounds.size.width.max(minimum.width);
+    bounds.size.height = bounds.size.height.max(minimum.height);
     let fallback = display_id
         .and_then(|id| cx.find_display(id))
-        .map(|display| first_group_bounds(display.visible_bounds()));
+        .map(|display| first_group_bounds(display.visible_bounds(), minimum));
     windowing::reachable_window_bounds(bounds, display_id, fallback, cx)
 }
 
@@ -108,10 +140,12 @@ pub(crate) fn spawn_group_window(
     // Do not open a Main market automatically at startup. Main starts empty until the user selects
     // one; the former behavior used server.market with BTCUSDT as fallback.
     let focus: Option<(CoreId, String)> = None;
+    backend.update(cx, |b, _| b.ensure_window_look(&group));
     let b = backend.read(cx);
     let epoch = b.epoch;
     let icon_id = b.config.group(&group).icon;
-    let theme = b.config.chart_theme().clone();
+    let theme = b.workspace_chart_theme(&group).clone();
+    let look = b.workspace_look(&group);
     let layout = &b.layout;
     let saved = layout.groups.get(&group).cloned();
     // A brand-new profile gets its FIRST window placed deliberately rather than cascaded from a
@@ -144,27 +178,31 @@ pub(crate) fn spawn_group_window(
         None
     };
     let saved = saved.as_ref();
-    let win_bounds = match (saved, first_run_display.as_ref()) {
-        (Some(g), _) => Bounds {
-            origin: point(px(g.x as f32), px(g.y as f32)),
-            size: size(px(g.w as f32), px(g.h as f32)),
-        },
-        (None, Some(display)) => first_group_bounds(display.visible_bounds()),
-        (None, None) => Bounds {
-            origin: point(px(80.0 + offset), px(80.0 + offset)),
-            size: size(px(1280.0), px(720.0)),
-        },
-    };
-    let display_id = first_run_display.map(|d| d.id()).or_else(|| {
+    let restored = saved.map(|g| Bounds {
+        origin: point(px(g.x as f32), px(g.y as f32)),
+        size: size(px(g.w as f32), px(g.h as f32)),
+    });
+    let display_id = first_run_display.as_ref().map(|d| d.id()).or_else(|| {
         windowing::saved_or_owner_display_id(
             saved.and_then(|g| g.display_uuid.as_ref()?.parse().ok()),
-            saved.map(|_| win_bounds),
+            restored,
             None,
             None,
             cx,
         )
     });
-    let win_bounds = group_window_bounds(win_bounds, display_id, cx);
+    let work = display_id
+        .and_then(|id| cx.find_display(id))
+        .map(|d| d.visible_bounds().size);
+    let minimum = minimum(look, work, cx);
+    let win_bounds = restored.unwrap_or_else(|| match first_run_display {
+        Some(display) => first_group_bounds(display.visible_bounds(), minimum),
+        None => Bounds {
+            origin: point(px(80.0 + offset), px(80.0 + offset)),
+            size: size(px(1280.0), px(720.0)),
+        },
+    });
+    let win_bounds = group_window_bounds(win_bounds, display_id, minimum, cx);
     let window_bounds = windowing::window_bounds_for(
         saved.map(|g| g.maximized).unwrap_or(false)
             || (backend.read(cx).firetest.is_some() && crate::firetest::dense::selected()),
@@ -177,7 +215,7 @@ pub(crate) fn spawn_group_window(
         icon_id,
         window_bounds,
         display_id,
-        Some(size(px(GROUP_WINDOW_MIN_W), px(GROUP_WINDOW_MIN_H))),
+        Some(minimum),
     );
     opts.window_background = WindowBackgroundAppearance::Opaque;
     // Clear with the theme's chart background. Otherwise scene-uncovered pixels use the renderer's
@@ -197,7 +235,6 @@ pub(crate) fn spawn_group_window(
     let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "group-window");
     let opened = cx.open_window(opts, move |window, cx| {
         windowing::configure_dwm_window(window);
-        windowing::configure_shell_clear_color(window, cx);
         windowing::set_group_window_icon(window, icon_id);
         // Ask before this window's close quits the terminal, when the user turned that on (#1170).
         crate::window::quit_confirm::install(window, b.clone(), cx);

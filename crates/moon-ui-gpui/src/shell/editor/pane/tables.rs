@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, rc::Rc};
 
-use gpui::{Context, InteractiveElement, ParentElement, Styled, div, px};
+use gpui::{Context, InteractiveElement, ParentElement, Styled, div};
 use moon_core::config::{
     DETECT_SIZE_LARGE, DETECT_SIZE_MEDIUM, DETECT_SIZE_MINI, DetectChart, DetectViewCfg,
     layout::MiniCoin,
@@ -137,7 +137,7 @@ fn cores(form: &mut Form<'_>, current: TableCores) {
         form.add(
             div()
                 .w_full()
-                .h(px(28.))
+                .h(crate::design::ui_px(form.cx, 28.))
                 .flex_none()
                 .debug_selector(|| format!("editor-core-{i}"))
                 .child(form::covered(

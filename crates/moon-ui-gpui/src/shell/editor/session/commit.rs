@@ -99,7 +99,11 @@ pub(super) fn start(
             }
         }
     }
+    if !super::super::scale::before_save(shell, &editor, &name, as_copy, window, cx) {
+        return;
+    }
     let copy = if as_copy {
+        let id = &editor.read(cx).record.draft.preset().id;
         let retry = shell
             .picker
             .retry
@@ -316,7 +320,11 @@ fn apply(shell: &mut Shell, plan: &mut Plan, window: &mut Window, cx: &mut Conte
         state.group_mut(group).pending_manual_apply = false;
     }
     let mut ctx = shell.lease(mode, window, cx);
-    ctx.apply(mode, id, &destination, true);
+    if plan.effect == Effect::Navigate {
+        ctx.apply_sections(mode, id, &destination, true);
+    } else {
+        ctx.apply(mode, id, &destination, true);
+    }
     ctx.apply_auto_groups(&mut state, id, others);
     ctx.publish(state);
     if plan.effect == Effect::Navigate && mode == PresetMode::Auto {

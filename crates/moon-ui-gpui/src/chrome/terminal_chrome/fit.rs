@@ -2,6 +2,7 @@
 
 use super::header_row::COMPACT_PAD;
 use super::*;
+use moon_core::config::presets::edit::scale::ScaleRoom;
 
 /// One frame's visibility, shared with every popup whose anchor can disappear.
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,6 +44,15 @@ fn natural_width(
         .ceil()
 }
 
+/// The labeled faces are shared by both arrangements. The compact lower row
+/// reduces the gap between trading controls and the gap to the updater.
+pub(in crate::chrome) struct FixedFaces {
+    selectors: Div,
+    brand: Div,
+    trading: Div,
+    update: Option<Div>,
+}
+
 /// Non-popup copies of the rigid faces, under an independent element ID. Measure MoonUI's
 /// actual tags, pills and updater so a translation or theme change cannot stale the budget.
 pub(in crate::chrome) fn fixed_faces(
@@ -52,27 +62,112 @@ pub(in crate::chrome) fn fixed_faces(
     state: &crate::update::UpdateState,
     width: f32,
     cx: &App,
-) -> [Div; 2] {
+) -> FixedFaces {
     let p = MoonPalette::active(cx);
     let update = update_button::update_button_label(state).map(|label| {
         update_button::cluster(label, state, String::new(), p, cx, width, |_, _, _| {})
-            .ml(design::ui_px(cx, design::CHROME_GAP))
     });
     let selectors = design::chrome_section(cx)
         .child(workspace_pill("header-workspace-mode-pill", mode, p, cx))
         .child(crate::chrome::lite::preset_trigger(
             preset, false, false, width, cx,
         ));
-    let trading = h_flex()
-        .flex_none()
-        .child(header_brand(div(), false, p, cx))
-        .child(
-            design::chrome_section(cx)
-                .child(core)
-                .children(header_trade_mode_tag(trade_emu)),
-        )
-        .children(update);
-    [selectors, trading]
+    let trading = design::chrome_section(cx)
+        .child(core)
+        .children(header_trade_mode_tag(trade_emu));
+    FixedFaces {
+        selectors,
+        brand: header_brand(div(), false, p, cx),
+        trading,
+        update,
+    }
+}
+
+impl FixedFaces {
+    /// Apply the row's actual padding before measuring its passive controls.
+    fn widths(self, gap: f32, window: &mut Window, cx: &mut App) -> [f32; 2] {
+        let gap = design::ui_px(cx, gap);
+        let fixed = h_flex()
+            .flex_none()
+            .child(self.brand)
+            .child(self.trading.gap(gap))
+            .children(self.update.map(|button| button.ml(gap)));
+        [
+            natural_width("measure-selectors", self.selectors, window, cx),
+            natural_width("measure-fixed", fixed, window, cx),
+        ]
+    }
+}
+
+/// Only the gear is independent of both compact captions and the updater.
+fn gear_width(scoped: bool, window: &mut Window, cx: &mut App) -> f32 {
+    if scoped {
+        natural_width("measure-gear", gear_trigger().render(), window, cx)
+    } else {
+        0.
+    }
+}
+
+/// All inputs to a candidate layout. A click can check them outside a drawing pass,
+/// where GPUI cannot lay out another view. Store only the visible core, not its menu.
+#[derive(PartialEq)]
+pub(crate) struct ScaleProbe {
+    room: ScaleRoom,
+    mode: String,
+    preset: String,
+    core: CoreFace,
+    trade_emu: Option<bool>,
+    gear: bool,
+    update: crate::update::UpdateState,
+    locale: String,
+    fonts: [u64; 2],
+}
+
+impl ScaleProbe {
+    /// Resolve scope and captions again at Done. A resize, a new target or a translation
+    /// change can make the last measurement obsolete even at the same requested zoom.
+    pub(crate) fn new(
+        room: ScaleRoom,
+        b: &Backend,
+        group: &str,
+        name: &str,
+        update: crate::update::UpdateState,
+        lite: &LiteView,
+        cx: &App,
+    ) -> Self {
+        let (overview, scoped_core) = header_scope(b, group);
+        let (_, trade_emu) = scoped_readouts(b, scoped_core);
+        Self {
+            room,
+            mode: mode_label(b.workspace_mode(group)),
+            preset: name.to_owned(),
+            core: CoreSelector::read(b, group, MoonPalette::active(cx)).face,
+            trade_emu,
+            gear: !overview && lite.shows(LiteControl::CoreGear),
+            update,
+            locale: rust_i18n::locale().to_string(),
+            fonts: [false, true]
+                .map(|mono| design::text_metrics_key_zoomed(cx, design::BODY_TEXT, 500., mono)),
+        }
+    }
+
+    /// The current header cannot price the next scale. Names shorten and the updater
+    /// loses its caption as the content viewport contracts, even on a single drag.
+    pub(crate) fn measure(&self, window: &mut Window, cx: &mut App) -> Option<u16> {
+        let p = MoonPalette::active(cx);
+        let gear = gear_width(self.gear, window, cx);
+        self.room.largest_with_header(|width| {
+            let faces = fixed_faces(
+                (self.mode.clone(), self.preset.clone()),
+                self.core.render(width, p, cx),
+                self.trade_emu,
+                &self.update,
+                width,
+                cx,
+            );
+            HeaderNeeds::minimum_width(faces.widths(COMPACT_PAD, window, cx), gear, cx)
+        })
+    }
 }
 
 /// Widths of the rigid sections, including both faces of the readouts that shorten.
@@ -93,7 +188,7 @@ impl HeaderNeeds {
     /// Measure alternative faces separately so neither a clipped row nor the previous
     /// form can influence the next decision. Overview has no balance, even a placeholder.
     pub(in crate::chrome) fn measure(
-        [selectors, fixed]: [Div; 2],
+        faces: FixedFaces,
         market: Option<AnyElement>,
         balance: Option<Option<(BalanceState, f64, f64)>>,
         ticker: &Ticker,
@@ -103,11 +198,7 @@ impl HeaderNeeds {
     ) -> Self {
         let p = MoonPalette::active(cx);
         // A preview can replace a flash that was keeping the gear on screen.
-        let gear = if balance.is_some() {
-            natural_width("measure-gear", gear_trigger().render(), window, cx)
-        } else {
-            0.
-        };
+        let gear = gear_width(balance.is_some(), window, cx);
         let balance = balance.map_or([0.; 2], |value| {
             let free = natural_width(
                 "measure-free",
@@ -143,9 +234,10 @@ impl HeaderNeeds {
         } else {
             price
         };
+        let [selectors, fixed] = faces.widths(design::CHROME_GAP, window, cx);
         Self {
-            selectors: natural_width("measure-selectors", selectors, window, cx),
-            fixed: natural_width("measure-fixed", fixed, window, cx),
+            selectors,
+            fixed,
             manual: 0.,
             gear,
             market: market.map_or(0., |face| natural_width("measure-market", face, window, cx)),
@@ -155,11 +247,9 @@ impl HeaderNeeds {
         }
     }
 
-    /// Price only the controls requested by this view. The plane and frame buttons never yield.
-    pub(crate) fn fit(self, width: f32, lite: &LiteView, cx: &App) -> HeaderFit {
-        let gap = design::ui_value(cx, design::CHROME_GAP);
-        let join = 1. + 2. * gap;
-        let controls = if design::show_custom_window_controls() {
+    /// The frame is fixed on both the compact and single-row headers.
+    fn controls_width(cx: &App) -> f32 {
+        if design::show_custom_window_controls() {
             design::ui_value(
                 cx,
                 MoonWindowFrame::main("header-frame", 0.)
@@ -168,14 +258,35 @@ impl HeaderNeeds {
             )
         } else {
             0.
+        }
+    }
+
+    /// Charge the gear only when the addressed scope and this Lite policy draw it.
+    fn visible_gear(gear: f32, shown: bool, gap: f32) -> f32 {
+        if gear > 0. && shown { gear + gap } else { 0. }
+    }
+
+    /// Both compact rows must fit. Each has two gaps and two insets, except for the
+    /// native leading inset on the macOS title row. The manual strategy may collapse.
+    fn minimum_width([selectors, fixed]: [f32; 2], gear: f32, cx: &App) -> f32 {
+        let pad = design::ui_value(cx, COMPACT_PAD);
+        let leading = if cfg!(target_os = "macos") {
+            design::ui_value(cx, design::titlebar_leading_inset())
+        } else {
+            pad
         };
+        let top = selectors + Self::controls_width(cx) + leading + 3. * pad;
+        top.max(fixed + Self::visible_gear(gear, true, pad) + 4. * pad)
+    }
+
+    /// Price only the controls requested by this view. The plane and frame buttons never yield.
+    pub(crate) fn fit(self, width: f32, lite: &LiteView, cx: &App) -> HeaderFit {
+        let gap = design::ui_value(cx, design::CHROME_GAP);
+        let join = 1. + 2. * gap;
+        let controls = Self::controls_width(cx);
         // Brand (with rule), selectors, rule, trading, stretch, edge. An update carries its
         // own gap in fixed. Reserve the platform inset even without custom window buttons.
-        let gear = if self.gear > 0. && lite.shows(LiteControl::CoreGear) {
-            self.gear + gap
-        } else {
-            0.
-        };
+        let gear = Self::visible_gear(self.gear, lite.shows(LiteControl::CoreGear), gap);
         let manual = self.manual > 0. && lite.shows(LiteControl::ManualStrategy);
         let base = self.fixed
             + self.selectors

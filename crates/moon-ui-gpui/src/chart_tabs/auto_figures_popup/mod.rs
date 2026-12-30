@@ -137,15 +137,8 @@ pub(crate) trait FigureSetHost: Sized + 'static {
         stored_cfg(self.figure_backend(), self.figure_set(cx), cx)
     }
 
-    /// The theme the row samples are drawn in: the settings window's draft while one is open.
-    fn figure_theme(&self, cx: &App) -> ChartTheme {
-        let b = self.figure_backend().read(cx);
-        b.preview
-            .as_ref()
-            .unwrap_or(&b.config)
-            .chart_theme()
-            .clone()
-    }
+    /// Resolve samples at their owner. The Screener supplies its own cached theme.
+    fn figure_theme(&self, cx: &App) -> ChartTheme;
 
     /// Take the popup off screen while its row editor is up — a popover paints ABOVE the dialog's
     /// overlay — keeping an armed ⧉ row for the way back, as the captions popup does.
@@ -171,6 +164,14 @@ pub(crate) trait FigureSetHost: Sized + 'static {
 }
 
 impl<T: AutoFiguresPopupHost> FigureSetHost for T {
+    /// Both detached and attached charts carry their workspace in the popup target.
+    fn figure_theme(&self, cx: &App) -> ChartTheme {
+        self.backend()
+            .read(cx)
+            .workspace_chart_theme(self.spec_group())
+            .clone()
+    }
+
     fn figure_backend(&self) -> &Entity<Backend> {
         self.backend()
     }

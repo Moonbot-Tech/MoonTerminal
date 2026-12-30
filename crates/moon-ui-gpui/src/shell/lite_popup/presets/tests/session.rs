@@ -599,6 +599,69 @@ fn picker_reveals_the_active_row_then_the_new_import() {
     );
 }
 
+/// The reveal can scroll two containers. The actual platform press must still reach the
+/// active preset at its new position when the workspace has twice the application zoom.
+#[test]
+fn zoomed_picker_edits_the_revealed_personal_row() {
+    use gpui::{Modifiers, VisualTestContext, px};
+    use moon_ui::MoonPalette;
+
+    run(
+        concat!(
+            module_path!(),
+            "::zoomed_picker_edits_the_revealed_personal_row"
+        ),
+        |t| {
+            let mode = PresetMode::Manual;
+            t.act(|s, w, c| s.set_lite_settings_open(false, w, c));
+            let active = t.backend.update(&mut t.cx, |b, _| {
+                for i in 0..15 {
+                    let row =
+                        user::snapshot(&format!("Layout {i:02}"), mode, Sections::new()).unwrap();
+                    b.presets.users.push(row);
+                }
+                let own = user::snapshot(
+                    "Zoomed layout",
+                    mode,
+                    Sections::from([(
+                        "look".into(),
+                        serde_json::json!({"theme":"obsidian","scale":200}),
+                    )]),
+                )
+                .unwrap();
+                let id = own.id.clone();
+                b.presets.users.push(own);
+                id
+            });
+            t.choose(&active);
+            t.act(|s, w, c| s.set_lite_settings_open(true, w, c));
+            let mut v = VisualTestContext::from_window(t.window.into(), &t.cx);
+            let (zoom, viewport) = v.update(|w, cx| {
+                assert_eq!(MoonPalette::active(cx), MoonPalette::OBSIDIAN);
+                (w.content_zoom(), w.viewport_size())
+            });
+            assert_eq!(zoom, 2.);
+            let list = v
+                .debug_bounds("preset-personal-list")
+                .expect("personal catalogue");
+            let edit = v.debug_bounds("preset-edit").expect("revealed edit button");
+            assert!(edit.top() >= list.top() - px(1.) && edit.bottom() <= list.bottom() + px(1.));
+            assert!(edit.top() >= px(0.) && edit.bottom() <= viewport.height);
+            assert!(edit.left() >= px(0.) && edit.right() <= viewport.width);
+            let press = edit.center().map(|x| x * zoom);
+            v.simulate_mouse_move(press, None, Modifiers::none());
+            v.simulate_click(press, Modifiers::none());
+            t.settle();
+            t.with_shell(|s, _, cx| {
+                let editor = s.editing.as_ref().expect("entered the editor").read(cx);
+                assert_eq!(editor.record.draft.preset().id, active);
+                assert_eq!(editor.record.draft.look().scale(), Some(200));
+                assert!(!s.lite_settings_open);
+            });
+        },
+    );
+}
+
 /// A standing restriction blocks writes. Group and mode errors clear on a later valid gesture.
 #[test]
 fn picker_refusals_are_scoped_to_the_current_gesture() {

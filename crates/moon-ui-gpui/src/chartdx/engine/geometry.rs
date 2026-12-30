@@ -336,6 +336,11 @@ impl ChartEngine {
         true
     }
 
+    /// The header of a screenshot belongs to the last rendered chart, even during a settings edit.
+    pub(crate) fn theme(&self) -> &ChartTheme {
+        &self.theme
+    }
+
     /// Apply the active theme to the retained chart render state.
     pub fn set_theme(&mut self, theme: ChartTheme) -> bool {
         if self.theme != theme {

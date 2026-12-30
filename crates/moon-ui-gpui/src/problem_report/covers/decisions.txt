@@ -707,6 +707,7 @@ shell/editor/pane/columns.rs render .child(core covered-account
 shell/editor/pane/columns.rs render .child(name public-column
 shell/editor/pane/columns.rs render .child(title covered-wire-venue
 shell/editor/pane/form.rs view .child(title public-ordinal-during-capture
+shell/editor/pane/look/view.rs heading .child(label public-section
 shell/editor/strip.rs bar .child(name covered-editor-input
 shell/editor/strip.rs name input covered-editor-input
 shell/lite_popup/picker.rs entry_with_actions .child(name covered-picker-row

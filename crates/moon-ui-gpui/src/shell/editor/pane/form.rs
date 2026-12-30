@@ -80,15 +80,17 @@ impl Form<'_> {
 
     /// A field keeps the larger share of a narrow pane.
     fn label_width(&self) -> f32 {
-        (self.width * 0.4).min(124.).floor()
+        (self.width * 0.4)
+            .min(design::ui_value(self.cx, 124.))
+            .floor()
     }
 
     /// Constrain imported names as well as translations. The button exposes its full tooltip.
     pub fn button_text(&self, label: &str, field: bool) -> String {
         let available = if field {
-            self.width - self.label_width() - 10. - 34.
+            self.width - self.label_width() - design::ui_value(self.cx, 44.)
         } else {
-            self.width - 28.
+            self.width - design::ui_value(self.cx, 28.)
         };
         design::fit_text(label, available, |s| {
             design::ui_body_text_width(self.cx, s, 600.)
@@ -103,26 +105,26 @@ impl Form<'_> {
             .debug_selector(|| format!("editor-label-{id}"))
             .w(px(self.label_width()))
             .flex_none()
-            .max_h(px(32.))
+            .max_h(design::ui_px(self.cx, 32.))
             .overflow_hidden()
             .text_color(rgb(self.p.text_muted))
             .text_size(design::t_body_step_px(self.cx, -0.5))
-            .line_height(px(16.))
+            .line_height(design::ui_px(self.cx, 16.))
             .tooltip(text_tooltip(word.clone()))
             .child(word);
         self.add(
             h_flex()
                 .flex_none()
-                .h(px(36.))
+                .h(design::ui_px(self.cx, 36.))
                 .w_full()
-                .gap(px(10.))
+                .gap(design::ui_px(self.cx, 10.))
                 .items_center()
                 .child(caption)
                 .child(
                     h_flex()
                         .flex_1()
                         .min_w_0()
-                        .h(px(28.))
+                        .h(design::ui_px(self.cx, 28.))
                         .items_center()
                         .overflow_hidden()
                         .debug_selector(|| format!("editor-field-{id}"))
@@ -187,7 +189,7 @@ impl Form<'_> {
         cover: impl Fn(&T) -> Option<Kind>,
         change: impl Fn(&mut Editor, &str, T, &mut Context<Editor>) + 'static,
     ) {
-        let available = self.width - self.label_width() - 10.;
+        let available = self.width - self.label_width() - design::ui_value(self.cx, 10.);
         let selected = options.iter().position(|(key, _, _)| *key == current);
         #[cfg(test)]
         super::super::tests::CHOICES.with_borrow_mut(|values| {
@@ -219,7 +221,8 @@ impl Form<'_> {
                         .disabled(disabled)
                 })
                 .collect();
-            let needed = items.iter().map(|it| it.resolved_width()).sum::<f32>() + 8.;
+            let needed = items.iter().map(|it| it.resolved_width()).sum::<f32>()
+                + design::ui_value(self.cx, 8.);
             if needed <= available {
                 self.row(
                     id,
@@ -253,7 +256,7 @@ impl Form<'_> {
                     div()
                         .flex_none()
                         .w_full()
-                        .h(px(28.))
+                        .h(design::ui_px(self.cx, 28.))
                         .debug_selector(|| format!("editor-{id}-{i}"))
                         .child(covered(
                             cover(&value),
@@ -319,7 +322,10 @@ impl Form<'_> {
     /// Keep membership actions reachable when the toolbar cannot fit a single chart tab.
     pub fn chart_buttons(&mut self, close: Option<String>) {
         use moon_core::config::presets::sections::chart_tabs::TabKind;
-        let mut actions = h_flex().flex_none().gap(px(4.)).items_center();
+        let mut actions = h_flex()
+            .flex_none()
+            .gap(design::ui_px(self.cx, 4.))
+            .items_center();
         let button = |id: &'static str, text: String, action: chart::Action| {
             let editor = self.screen.read(self.cx).editor.clone();
             let name = self.name.to_owned();
@@ -404,7 +410,7 @@ pub(super) fn view(
     form.add(
         div()
             .flex_none()
-            .mb(px(6.))
+            .mb(design::ui_px(cx, 6.))
             .debug_selector(|| "editor-back".into())
             .child(
                 MoonButton::new("editor-back")
@@ -426,7 +432,7 @@ pub(super) fn view(
             .flex_none()
             .w_full()
             .truncate()
-            .mb(px(12.))
+            .mb(design::ui_px(cx, 12.))
             .text_size(design::t_body_step_px(cx, 1.))
             .font_weight(FontWeight::SEMIBOLD)
             .tooltip(text_tooltip(title.clone()))
@@ -472,16 +478,16 @@ pub(super) fn view(
     let delete = t!("editor.remove").to_string();
     let split = design::ui_body_text_width(cx, &copy, 600.)
         + design::ui_body_text_width(cx, &delete, 600.)
-        + 42.
+        + design::ui_value(cx, 42.)
         > width;
     form.add(
         (if split { v_flex() } else { h_flex() })
             .flex_none()
             .w_full()
             .items_start()
-            .gap(px(4.))
-            .mt(px(12.))
-            .pt(px(12.))
+            .gap(design::ui_px(cx, 4.))
+            .mt(design::ui_px(cx, 12.))
+            .pt(design::ui_px(cx, 12.))
             .border_t_1()
             .border_color(rgb(p.border_soft))
             .child(

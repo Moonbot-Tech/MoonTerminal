@@ -570,7 +570,7 @@ fn open_bound(
         }
         return;
     }
-    let zoom = moon_ui::MoonTheme::content_zoom(cx);
+    let zoom = crate::design::window_look::common_zoom(cx);
     let title = |_: &App| t!("core_expert.window_title").to_string();
     let opts = crate::window::windowing::ToolWindow::CoreExpert.tool_window_options(
         title(cx),

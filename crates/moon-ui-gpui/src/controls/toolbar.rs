@@ -40,6 +40,8 @@ use strip::*;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::SCALE_PROBES;
 
 /// Smallest gap inside a section, in design units, while the gaps between sections can still give:
 /// less puts a caption against its value.

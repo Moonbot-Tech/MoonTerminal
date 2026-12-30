@@ -3,6 +3,21 @@
 use moon_core::config::UiThemeMode;
 use moon_ui::MoonTheme;
 
+/// A 16-pixel caption must fit its measured segment in a window zoomed independently of the app.
+#[gpui::test]
+fn workspace_look_caption_uses_the_host_zoom(cx: &mut gpui::TestAppContext) {
+    let config = |zoom| crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, zoom);
+    cx.update(|cx| MoonTheme::install_config(config(1.), cx));
+    let visual = cx.add_empty_window();
+    visual.update(|window, cx| MoonTheme::set_window_config(window, Some(config(2.)), cx));
+    visual.simulate_frame();
+    visual.update(|window, cx| {
+        assert_eq!(crate::design::window_look::common_zoom(cx), 1.);
+        assert_eq!(window.content_zoom(), 2.);
+        assert_eq!(super::action_label_metrics(cx, 16.), (8., 10.));
+    });
+}
+
 /// The chart draws its captions at device density while the action segments are GPUI elements
 /// under the window content zoom, so a segment must be handed the caption size divided by that
 /// zoom to land on the same device pixels. Dividing by the token scale (always 1 now) or by

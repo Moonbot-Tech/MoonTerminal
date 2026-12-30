@@ -373,7 +373,7 @@ pub fn open_scoped(
         .and_then(|display_id| cx.find_display(display_id))
         .or_else(|| cx.primary_display());
     let visible = display.as_ref().map(|display| display.visible_bounds());
-    let zoom = moon_ui::MoonTheme::content_zoom(cx);
+    let zoom = crate::design::window_look::common_zoom(cx);
     let minimum = size(
         px(REPORT_WINDOW_MIN_W * zoom),
         px(REPORT_WINDOW_MIN_H * zoom),

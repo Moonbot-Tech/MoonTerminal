@@ -388,6 +388,7 @@ pub(crate) fn new_backend(
     let telegram_wake = feed_wake_tx.clone();
     telegram.set_work_waker(std::sync::Arc::new(move || telegram_wake.notify()));
     let tape_bar = std::rc::Rc::<crate::backend::tape_download::OnBar>::default();
+    let window_looks = crate::shell::presets::sections::look::initial(&presets, &cfg);
     let backend = cx.new(|cx| Backend {
         persistence: persistence.clone(),
         telegram,
@@ -546,6 +547,7 @@ pub(crate) fn new_backend(
         warn_persisted_rev: 0,
         reconnect_request: Vec::new(),
         group_windows: HashMap::new(),
+        window_looks,
         opening_group_windows: HashSet::new(),
         settings_window: None,
         strategies_window: None,
@@ -762,7 +764,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     cx.on_window_closed(move |app, closed_id| {
         // Return (detached windows to close, whether the app should quit).
         let (to_close, quit) = quit_backend.update(app, |b, bcx| {
-            crate::shell::editor::gate::closed(b, closed_id);
+            crate::shell::editor::gate::closed(b, closed_id, bcx);
             b.chart_pointer_guard.clear(closed_id);
             // A detached chart may be kept alive for repinning. It cannot remain the keyboard
             // target of the window it left while awaiting its first hit in the new host.

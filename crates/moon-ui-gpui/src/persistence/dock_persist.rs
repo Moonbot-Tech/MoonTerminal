@@ -216,7 +216,7 @@ pub fn register_panels(cx: &mut App, backend: Entity<Backend>, epoch: f64) {
         let backend = backend.clone();
         register_panel(cx, "ChartTabs", move |_state, info, window, cx| {
             let group = group_of(info);
-            let theme = backend.read(cx).config.chart_theme().clone();
+            let theme = backend.read(cx).workspace_chart_theme(&group).clone();
             let backend = backend.clone();
             // Main starts empty; unlike a fresh group window, restoration opens no market.
             let focus: Option<(CoreId, String)> = None;
@@ -307,7 +307,7 @@ pub(crate) fn register_instances(
                     panel
                 })),
                 K::Chart => {
-                    let theme = backend.read(cx).config.chart_theme().clone();
+                    let theme = backend.read(cx).workspace_chart_theme(&block.group).clone();
                     Rc::new(cx.new(|cx| {
                         ChartTabs::for_block(
                             backend.clone(),

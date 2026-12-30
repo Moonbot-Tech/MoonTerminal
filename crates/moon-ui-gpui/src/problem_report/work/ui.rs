@@ -115,6 +115,13 @@ pub(super) fn host(cx: &App) -> Option<(Entity<Backend>, Option<u32>)> {
     })
 }
 
+/// Public metadata known at enumeration. A theme belongs to a verified frame only.
+pub(super) struct StripAtPress {
+    pub core: Option<u64>,
+    pub exchange: Option<String>,
+    pub labels: super::super::picture::Labels,
+}
+
 /// Before a retake even the set of windows must be read afresh.
 pub(super) struct Candidate {
     pub handle: AnyWindowHandle,
@@ -124,7 +131,7 @@ pub(super) struct Candidate {
     pub title: String,
     /// Only the editor uses this name, never the strip or the report facts.
     pub group: Option<String>,
-    pub strip: super::super::picture::Strip,
+    pub strip: StripAtPress,
     pub chart: Option<ChartAtPress>,
     pub refusal: Option<NoPicture>,
 }
@@ -349,7 +356,6 @@ pub(super) fn inventory_with(
                         .map(|(group, _)| group.clone())
                 })
         };
-        let theme = b.preview.as_ref().unwrap_or(&b.config).ui_theme_mode;
         let labels = super::super::picture::Labels::new(&rust_i18n::locale());
         // List a named refusal without attributing a chart, a core or a monitor to its pixels.
         let Some((display, scale)) = geometry else {
@@ -360,12 +366,10 @@ pub(super) fn inventory_with(
                 shot: Shot(id.as_u64()),
                 title,
                 group,
-                strip: super::super::picture::Strip {
+                strip: StripAtPress {
                     core: None,
                     exchange: None,
-                    theme,
                     labels,
-                    taken_ms: 0,
                 },
                 chart: None,
                 refusal: Some(NoPicture::NotReadable),
@@ -440,12 +444,10 @@ pub(super) fn inventory_with(
             identity,
             title,
             group,
-            strip: super::super::picture::Strip {
+            strip: StripAtPress {
                 core: shown,
                 exchange: shown.and_then(|id| facts::exchange(b, id)),
-                theme,
                 labels,
-                taken_ms: 0,
             },
             shot: Shot(id.as_u64()),
             chart,

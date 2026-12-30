@@ -610,6 +610,20 @@ fn empty_text(coin: MiniCoin) -> String {
     t!("dock.btc_mini.empty", coin = label).to_string()
 }
 
+impl BtcMiniPanel {
+    /// The line follows the block's saved chart colours, independently of a Settings draft.
+    pub(crate) fn line_color(&self, backend: &Backend, up: bool, window: &Window) -> u32 {
+        let theme = backend
+            .scene_look(&self.block.group, window)
+            .saved_chart_theme(&backend.config);
+        design::rgb_to_u32(if up {
+            theme.candle_up
+        } else {
+            theme.candle_down
+        })
+    }
+}
+
 impl Render for BtcMiniPanel {
     /// Resolve labels on the same core as the trade tape without requesting another feed.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -630,13 +644,8 @@ impl Render for BtcMiniPanel {
         };
         let backend = self.backend.read(cx);
         let source = backend.session.market_source();
-        let theme = backend.config.chart_theme();
         let up = self.line.samples.last().map(|s| s.1) >= self.line.samples.first().map(|s| s.1);
-        let color = design::rgb_to_u32(if up {
-            theme.candle_up
-        } else {
-            theme.candle_down
-        });
+        let color = self.line_color(backend, up, window);
         body(
             source.market_label(core, &market).pair(),
             source.measured_ticker(core, &market),

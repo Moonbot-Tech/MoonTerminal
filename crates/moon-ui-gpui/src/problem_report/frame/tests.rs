@@ -3,6 +3,51 @@
 use super::*;
 use image::Rgb;
 
+/// Simulate the client bitmap independently of the stamp reader. Even at 50% on a
+/// one-to-one display the cell has an interior pixel and a complete erasure margin.
+#[test]
+fn all_workspace_zooms_certify_only_their_own_device_pixels() {
+    let background = Rgb([33, 45, 80]);
+    for dpi in [1.0_f32, 1.25, 1.5, 2.] {
+        for percent in (50..=200).step_by(5) {
+            let scale = percent as f32 * dpi / 100.;
+            let cell = (4. * scale).max(3.);
+            let left = 8. * scale;
+            let top = 2. * scale;
+            let mut bitmap = RgbImage::from_pixel(800, 50, background);
+            for i in 0..42 {
+                let bit = if matches!(i, 0 | 1 | 35 | 38 | 40) {
+                    255
+                } else {
+                    0
+                };
+                let begin = (left + i as f32 * cell).round() as u32;
+                let end = (left + (i + 1) as f32 * cell).round() as u32;
+                for x in begin..end {
+                    for y in top.round() as u32..(top + cell).round() as u32 {
+                        bitmap.put_pixel(x, y, Rgb([bit; 3]));
+                    }
+                }
+            }
+            let mut damaged = bitmap.clone();
+            damaged.put_pixel(
+                (left + 0.5 * cell) as u32,
+                (top + 0.5 * cell) as u32,
+                Rgb([110; 3]),
+            );
+            let original = damaged.clone();
+            assert_eq!(read_and_erase(&mut damaged, scale), None);
+            assert_eq!(damaged, original);
+            assert_eq!(
+                read_and_erase(&mut bitmap, scale),
+                Some(1),
+                "{percent}% at {dpi}"
+            );
+            assert!(bitmap.pixels().all(|p| *p == background));
+        }
+    }
+}
+
 /// Reject every single-cell error, including the anchors and check digit.
 #[test]
 fn no_single_damaged_cell_proves_a_different_frame() {

@@ -18,7 +18,7 @@ use super::schema::UiThemeMode;
 use crate::palette;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
+#[serde(default, remote = "Self")]
 /// Persisted sRGB chart appearance, including trade-tick colours.
 pub struct ChartTheme {
     // --- Chart: background and grid ---
@@ -141,6 +141,47 @@ pub struct ChartTheme {
     // --- Chart engine bootstrap ---
     /// Initial chart-engine palette seed (sRGB); the active `MoonPalette` replaces it before rendering.
     pub panel_bg: [u8; 3],
+}
+
+impl Serialize for ChartTheme {
+    /// Keep the same table shape for disk and clipboard.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChartTheme {
+    /// A non-finite value takes the absent field's default so a loaded palette equals itself.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut theme = Self::deserialize(d)?;
+        let defaults = Self::default();
+        macro_rules! repair {
+            ($($field:ident),+ $(,)?) => {
+                $(if !theme.$field.is_finite() {
+                    theme.$field = defaults.$field;
+                })+
+            };
+        }
+        repair!(
+            grid_alpha,
+            background_opacity,
+            label_font_delta,
+            cross_alpha,
+            cross_thickness,
+            candle_fill_alpha,
+            price_line_alpha,
+            mark_line_alpha,
+            price_line_px,
+            book_level_alpha,
+            book_level_width,
+            readout_bg_alpha,
+            readout_soft_bg_alpha,
+            line_label_bg_alpha,
+            readout_border_alpha,
+            readout_border_px,
+        );
+        Ok(theme)
+    }
 }
 
 impl Default for ChartTheme {

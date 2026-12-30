@@ -3,6 +3,17 @@
 use super::{GateStep, RenderGate};
 use std::time::{Duration, Instant};
 
+thread_local! {
+    /// Record the view's own render context after the hover delay, not the trigger's.
+    pub(super) static TOOLTIP_LOOK: std::cell::Cell<Option<(moon_ui::MoonPalette, f32)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Discard any earlier hover before arming another trigger in the same window.
+pub(crate) fn take_tooltip_look() -> Option<(moon_ui::MoonPalette, f32)> {
+    TOOLTIP_LOOK.take()
+}
+
 /// Lay out the default dock columns with a synthetic row at the requested width.
 ///
 /// Use full-width element cells like the production Core and Coin cells. The content box
@@ -32,7 +43,7 @@ pub(in crate::panels) fn dock_table(
 }
 
 /// Admit a subsequent sample without sleeping or weakening the production floor.
-fn elapse_floor(gate: &mut RenderGate) {
+pub(in crate::panels) fn elapse_floor(gate: &mut RenderGate) {
     gate.last_notify_at = Some(Instant::now() - Duration::from_millis(251));
 }
 
@@ -492,7 +503,7 @@ impl PanelTest {
         });
     }
 
-    /// Cover the longest translations by drawing all eight languages at both pixel scales.
+    /// Cover all eight languages at the common zoom and both ends of the preset slider.
     pub(in crate::panels) fn check_figures<P: gpui::Render>(
         &mut self,
         panel: gpui::Entity<P>,
@@ -505,8 +516,11 @@ impl PanelTest {
             .update(&mut visual, |host, _| host.panel = Some(panel.into()));
         for code in ["ru", "en", "es", "uk", "tr", "pt", "vi", "zh"] {
             let _locale = crate::test_locale::force(code);
-            for scale in [1., 2.] {
-                visual.update(|w, cx| w.set_content_zoom(scale / 2., cx));
+            for scale in [0.5, 1., 2.] {
+                // At 200% the widest 600px slot must still fit inside its parent window.
+                let factor = f32::max(scale, 1.);
+                visual.simulate_resize(gpui::size(px(920. * factor), px(480. * factor)));
+                visual.update(|w, cx| w.set_content_zoom(scale, cx));
                 for width in [220., 260., 320., 400., 480., 540., 600.] {
                     self.host.update(&mut visual, |host, cx| {
                         host.width = width;

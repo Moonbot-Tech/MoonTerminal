@@ -5,6 +5,7 @@ use gpui::{Bounds, IntoElement, Styled as _, canvas, fill, point, px, rgb, size}
 use image::RgbImage;
 
 const CELL: f32 = 4.;
+const MIN_DEVICE_CELL: f32 = 3.;
 const LEFT: f32 = 8.;
 // Keep both the mark and its one-pixel erasure margin above the title glyphs.
 const TOP: f32 = 2.;
@@ -27,15 +28,23 @@ fn decode(cells: [bool; CELLS]) -> Option<u32> {
     (encode(number) == cells).then_some(number)
 }
 
-/// Add as the last child of the full client root for each armed frame.
-pub fn stamp(number: u32) -> impl IntoElement {
+/// At ordinary zoom retain the original mark. Below 75% on a 1x display reserve
+/// three device pixels so that neither edge can contaminate the centre sample.
+fn device_cell(scale: f32) -> f32 {
+    (CELL * scale).max(MIN_DEVICE_CELL)
+}
+
+/// Convert back to content units only at the paint boundary. The reader and the
+/// eraser operate directly on the same physical cell pitch.
+pub fn stamp(number: u32, scale: f32) -> impl IntoElement {
+    let cell = device_cell(scale) / scale;
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             for (i, white) in encode(number).into_iter().enumerate() {
-                let origin = bounds.origin + point(px(i as f32 * CELL), px(0.));
+                let origin = bounds.origin + point(px(i as f32 * cell), px(0.));
                 window.paint_quad(fill(
-                    Bounds::new(origin, size(px(CELL), px(CELL))),
+                    Bounds::new(origin, size(px(cell), px(cell))),
                     rgb(if white { 0xffffff } else { 0 }),
                 ));
             }
@@ -44,13 +53,13 @@ pub fn stamp(number: u32) -> impl IntoElement {
     .absolute()
     .left(px(LEFT))
     .top(px(TOP))
-    .w(px(CELL * CELLS as f32))
-    .h(px(CELL))
+    .w(px(cell * CELLS as f32))
+    .h(px(cell))
 }
 
-/// Three device pixels leave a centre sample clear of both antialiased edges.
+/// The top erasure margin must still have a physical pixel of its own.
 pub(super) fn readable(scale: f32) -> bool {
-    scale.is_finite() && CELL * scale >= 3.
+    TOP * scale >= 1. && device_cell(scale).is_finite()
 }
 
 /// Sample just the cell centres, including on an unconverted native surface.
@@ -59,10 +68,11 @@ pub(super) fn read(scale: f32, pixel: impl Fn(u32, u32) -> Option<[u8; 3]>) -> O
     if !readable(scale) {
         return None;
     }
-    let at = |i: f32| ((LEFT + i * CELL) * scale) as u32;
+    let pitch = device_cell(scale);
+    let at = |i: f32| (LEFT * scale + i * pitch) as u32;
     let mut cells = [false; CELLS];
     for (i, cell) in cells.iter_mut().enumerate() {
-        *cell = match pixel(at(i as f32 + 0.5), ((TOP + CELL * 0.5) * scale) as u32)? {
+        *cell = match pixel(at(i as f32 + 0.5), (TOP * scale + pitch * 0.5) as u32)? {
             [0..=32, 0..=32, 0..=32] => false,
             [223..=255, 223..=255, 223..=255] => true,
             _ => return None,
@@ -77,12 +87,13 @@ pub fn read_and_erase(image: &mut RgbImage, scale: f32) -> Option<u32> {
     if !readable(scale) {
         return None;
     }
-    let at = |i: f32| (LEFT + i * CELL) * scale;
+    let pitch = device_cell(scale);
+    let at = |i: f32| LEFT * scale + i * pitch;
     let start = at(0.).floor() as u32;
     let margin = start.checked_sub(1)?;
     let end = (at(CELLS as f32).ceil() as u32).checked_add(1)?;
     let top = ((TOP * scale).floor() as u32).checked_sub(1)?;
-    let bottom = (((TOP + CELL) * scale).ceil() as u32).checked_add(1)?;
+    let bottom = ((TOP * scale + pitch).ceil() as u32).checked_add(1)?;
     if end > image.width() || bottom >= image.height() {
         return None;
     }

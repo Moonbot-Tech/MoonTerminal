@@ -139,6 +139,9 @@ pub struct ExchangeBooksPanel {
     click: ClickSeries,
     last_press: Option<RowBinding>,
     last_grid: Option<(Instrument, Grid)>,
+    /// Settings may repaint an idle book. Its last sample must be independent of
+    /// the editor's temporary palette, which lives only on the drawn model.
+    polled_depth_theme: Option<moon_core::config::ChartTheme>,
     model: BooksViewModel,
     started: Instant,
     catalog_dirty: bool,
@@ -419,6 +422,7 @@ impl ExchangeBooksPanel {
             click: ClickSeries::default(),
             last_press: None,
             last_grid: None,
+            polled_depth_theme: None,
             model: BooksViewModel::default(),
             started: Instant::now(),
             catalog_dirty: true,

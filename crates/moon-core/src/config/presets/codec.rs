@@ -10,6 +10,7 @@ use super::sections::{
     columns::COLUMNS,
     detects::DETECTS,
     lite::LITE,
+    look::{AUTO_LOOK, LOOK},
     manual_dock::MANUAL_DOCK,
     mode::MODE,
 };
@@ -67,6 +68,8 @@ pub trait SectionCodec: Sync {
 pub static CODECS: &[&dyn SectionCodec] = &[
     &LITE,
     &MODE,
+    &LOOK,
+    &AUTO_LOOK,
     &MANUAL_DOCK,
     &AUTO_DOCK,
     &BLOCKS,

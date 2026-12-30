@@ -12,6 +12,8 @@ use super::preview::{
 };
 use super::{row_position, row_title, switch_detector, used_like};
 
+mod window_look;
+
 /// A fixed Wednesday noon, UTC: well inside a day and a week, so "today" and "this week" both
 /// have closed bars.
 const NOON: f64 = 1_763_553_600_000.0;

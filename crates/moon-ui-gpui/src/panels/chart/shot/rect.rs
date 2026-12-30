@@ -5,6 +5,9 @@
 
 use gpui::{Bounds, Pixels};
 
+#[cfg(test)]
+mod tests;
+
 /// A capture rectangle in PHYSICAL pixels, relative to the window's client area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ShotRect {

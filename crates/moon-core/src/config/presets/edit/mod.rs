@@ -6,6 +6,7 @@ mod fold;
 mod history;
 mod ops;
 mod place;
+pub mod scale;
 mod view;
 
 pub use changes::Changes;

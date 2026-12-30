@@ -1,5 +1,7 @@
 //! Static action-authority regressions for group-owned chart panels.
 
+mod window_look;
+
 use std::rc::Rc;
 
 use super::settings_sig::ChartSettingsSig;
@@ -9,6 +11,16 @@ use moon_core::{
 };
 
 impl super::ChartPanel {
+    /// Inspect the unheld pulse fed to the engine by its numbered stack.
+    pub(crate) fn transient_arrival(&self) -> Option<(std::time::Instant, [f32; 4])> {
+        self.chart.transient_arrival()
+    }
+
+    /// Let the stack test verify the actual retained stroke after the tab has been drawn.
+    pub(crate) fn held_arrival(&self) -> Option<(std::time::Instant, [f32; 4])> {
+        self.chart.held_arrival()
+    }
+
     /// Draw an alert-capable line exactly under the simulated cursor so a plain
     /// chart press, including the production hit test, owns the selection.
     pub(crate) fn add_line_at_cursor(&self, cx: &gpui::App) -> u64 {
@@ -189,6 +201,7 @@ fn chart_stacks_pass_their_workspace_group_into_every_panel() {
 #[test]
 fn chart_settings_signature_changes_when_the_report_axis_changes() {
     let identity = ChartSettingsSig {
+        presentation: Default::default(),
         theme: ChartTheme::default(),
         orders: OrdersStyleSet::default(),
         follow: false,

@@ -207,17 +207,27 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
 /// quick-select buttons for an arbitrary core, where a left click can fire that core's strategy.
 #[test]
 fn overview_chrome_and_toolbar_do_not_read_an_arbitrary_trade_core() {
-    let header = code_only(braced_body(
-        &read_src("chrome/terminal_chrome.rs"),
-        "pub fn header(",
-    ));
+    let chrome = code_only(&read_src("chrome/terminal_chrome.rs"));
+    let header = braced_body(&chrome, "pub fn header(");
+    let scope = braced_body(&chrome, "fn header_scope(");
+    let fit = code_only(&read_src("chrome/terminal_chrome/fit.rs"));
+    let probe = braced_body(braced_body(&fit, "impl ScaleProbe"), "fn new(");
     assert!(
-        header.contains("let overview = b.is_auto_overview_scope(group);")
-            && header.contains(
-                "let scoped_core = if overview {\n            None\n        } else {\n            b.active_trade_core(group)\n        };"
-            ),
+        scope.contains("let overview = b.is_auto_overview_scope(group);")
+            && scope.contains(
+                "let scoped_core = if overview {\n        None\n    } else {\n        b.active_trade_core(group)\n    };"
+            )
+            && scope.contains("(overview, scoped_core)"),
         "header balance must use no core in Auto Overview before reading active_trade_core"
     );
+    for path in [header, probe] {
+        assert!(
+            path.contains("let (overview, scoped_core) = header_scope(b, group);")
+                && path.contains("scoped_readouts(b, scoped_core)")
+                && !path.contains("active_trade_core("),
+            "both displayed and measured readouts must use the Overview gate"
+        );
+    }
     assert!(
         header.contains(
             "let manual = (!overview)\n        .then(|| {\n            crate::controls::manual_strategy_controls("

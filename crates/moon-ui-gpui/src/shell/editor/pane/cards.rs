@@ -26,7 +26,7 @@ pub(super) fn library(screen: &Entity<Screen>, width: f32, p: MoonPalette, cx: &
     let mut list = v_flex().flex_none().child(
         div()
             .w_full()
-            .mb(px(12.))
+            .mb(design::ui_px(cx, 12.))
             .debug_selector(|| "editor-search".into())
             .child(crate::problem_report::covers::covered_input(
                 &state.pane.search,
@@ -38,7 +38,7 @@ pub(super) fn library(screen: &Entity<Screen>, width: f32, p: MoonPalette, cx: &
                     .prefix(
                         svg()
                             .path("icons/search.svg")
-                            .size(px(14.))
+                            .size(design::ui_px(cx, 14.))
                             .text_color(rgb(p.text_muted)),
                     )
                     .placeholder(t!("editor.search").to_string()),
@@ -78,14 +78,21 @@ pub(super) fn library(screen: &Entity<Screen>, width: f32, p: MoonPalette, cx: &
             continue;
         }
         any = true;
-        let columns = if width >= 400. { 3 } else { 2 };
-        let gap = 8.;
+        let columns = if width >= design::ui_value(cx, 400.) {
+            3
+        } else {
+            2
+        };
+        let gap = design::ui_value(cx, 8.);
         let card_width = (width - gap * (columns - 1) as f32) / columns as f32;
-        let mut section = v_flex().gap(px(8.)).mb(px(16.)).child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.to_string()),
-        );
+        let mut section = v_flex()
+            .gap(design::ui_px(cx, 8.))
+            .mb(design::ui_px(cx, 16.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.to_string()),
+            );
         if columns == 2 && cards.len() % 2 == 1 {
             let (kind, label) = cards.remove(0);
             section = section.child(card(screen, kind, label, width, p, cx));
@@ -125,7 +132,7 @@ fn card(
     // At high zoom the scroll viewport can be shorter than a full miniature. Reserve
     // one caption line, its two insets, the divider and the card's two outer borders.
     // The pane has no measured height on the first frame. Start with the full card.
-    let height = state.bounds.size.height.as_f32();
+    let height = state.bounds.size.height.as_f32() / design::ui_value(cx, 1.);
     let page = if height > 0. {
         height - super::TAB_HEIGHT
     } else {
@@ -142,13 +149,13 @@ fn card(
         move |bounds, (), window, _| draw(kind, bounds, p, window),
     )
     .w_full()
-    .h(px(art_height))
+    .h(design::ui_px(cx, art_height))
     .bg(rgb(p.chart_bg));
     // Extend the illustration to the inner edges of MoonSelectableCard's ten-pixel inset.
     let tooltip = crate::panels::common::text_tooltip(label.clone());
     let content = v_flex()
-        .mx(-px(10.))
-        .my(-px(10.))
+        .mx(-design::ui_px(cx, 10.))
+        .my(-design::ui_px(cx, 10.))
         .when(art_height >= 16., |d| d.child(art))
         .child(
             div()
@@ -156,10 +163,10 @@ fn card(
                 .when(page < 52. + caption + 16., |d| d.truncate())
                 .border_t_1()
                 .border_color(rgb(p.border_soft))
-                .px(px(8.))
-                .py(px(6.))
+                .px(design::ui_px(cx, 8.))
+                .py(design::ui_px(cx, 6.))
                 .text_size(design::t_body_step_px(cx, -0.5))
-                .line_height(px(16.))
+                .line_height(design::ui_px(cx, 16.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(label),
         );
@@ -169,7 +176,7 @@ fn card(
         .relative()
         .debug_selector(|| format!("editor-card-{name}"))
         .tooltip(tooltip)
-        .rounded(px(7.))
+        .rounded(design::ui_px(cx, 7.))
         .overflow_hidden()
         .child(
             MoonSelectableCard::new(format!("preset-card-{name}"))
@@ -187,7 +194,7 @@ fn card(
                         .absolute()
                         .inset_0()
                         .border_1()
-                        .rounded(px(7.))
+                        .rounded(design::ui_px(cx, 7.))
                         .border_color(transparent_black())
                         .hover(move |d| d.border_color(rgb(p.accent))),
                 )

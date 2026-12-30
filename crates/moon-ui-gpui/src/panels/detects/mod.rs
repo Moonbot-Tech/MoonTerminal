@@ -889,11 +889,20 @@ impl Panel for DetectsPanel {
     }
 }
 
+impl DetectsPanel {
+    /// Cards retain a snapshot of the owner's saved colours for the buffered list callback.
+    pub(crate) fn card_theme(&self, b: &Backend, window: &Window) -> moon_core::config::ChartTheme {
+        b.scene_look(&self.group, window)
+            .saved_chart_theme(&b.config)
+            .clone()
+    }
+}
+
 impl Render for DetectsPanel {
     /// Render retained detection cards from the group's available cores in the active preset.
     ///
     /// Args:
-    ///     _window: Owning window; unused because card interactions use the application context.
+    ///     _window: Drawing host, including the draft scene of an edited workspace.
     ///     cx: Panel context providing workspace scope, theme, and configuration.
     ///
     /// Returns:
@@ -940,7 +949,7 @@ impl Render for DetectsPanel {
         // feed.
         let badges = self.backend.read(cx).config.badges.clone();
         // The chart theme supplies colors for card candle and line vectors.
-        let theme = self.backend.read(cx).config.chart_theme().clone();
+        let theme = self.card_theme(self.backend.read(cx), _window);
         let now = now_unix_ms();
         let (mode, marker, feed_cores, available_cores) = self.scope_facts(self.backend.read(cx));
 

@@ -265,7 +265,7 @@ impl Render for TradeWindowView {
         let header = trade_header(title, embedded, focus, settings, scale, cx);
         // Built per branch rather than cloned: `AnyElement` is single-use by construction, which
         // is also what keeps a stray second mount from silently sharing element ids.
-        let body = self.chart_area(p, cx);
+        let body = self.chart_area(p, window, cx);
         // Built once per render and placed in whichever of the two rail positions is live.
         let mut strategy = self.strategy_block(cx).map(|block| {
             crate::problem_report::covers::covered_whole(strategy::render_block(
@@ -372,6 +372,12 @@ mod tests;
 #[cfg(test)]
 mod leak_fixture;
 
+/// The time axis uses the monitor's density. Convert it to content pixels before adding
+/// the caption's UI gap, as for the news and warning cards over a live chart.
+fn caption_bottom(window: &Window, cx: &App) -> Pixels {
+    px(moon_chart::TIME_AXIS_H / window.content_zoom()) + design::ui_px(cx, 6.0)
+}
+
 impl TradeWindowView {
     /// Capture the replay itself and its public overlay when a report is opened from another window.
     pub(crate) fn report_object(
@@ -403,11 +409,12 @@ impl TradeWindowView {
     ///
     /// Args:
     ///     p: Active palette.
+    ///     window: Host whose content zoom places the caption over the time axis.
     ///     cx: View context.
     ///
     /// Returns:
     ///     The chart area's content.
-    fn chart_area(&self, p: MoonPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn chart_area(&self, p: MoonPalette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.overlays_chart() {
             // EXHAUSTIVE over `Ready`, with no catch-all arm. The `_ =>` that used to stand here is
             // exactly what let the caption claim "minute candles" over five-minute bars: a
@@ -580,7 +587,7 @@ impl TradeWindowView {
                         .absolute()
                         .left(design::ui_px(cx, 8.0))
                         // Above the time axis, whose labels it would otherwise print over.
-                        .bottom(px(moon_chart::TIME_AXIS_H) + design::ui_px(cx, 6.0))
+                        .bottom(caption_bottom(window, cx))
                         .text_size(design::t_body(cx))
                         .text_color(moon(p.text_muted))
                         .child(crate::problem_report::covers::covered_if(

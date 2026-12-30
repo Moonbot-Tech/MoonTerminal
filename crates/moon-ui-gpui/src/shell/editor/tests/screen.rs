@@ -111,6 +111,7 @@ fn mount_record(
                 },
                 selected: None,
                 issue: None,
+                scale: Default::default(),
                 saving: false,
             });
             t.shell.update(cx, |shell, cx| {

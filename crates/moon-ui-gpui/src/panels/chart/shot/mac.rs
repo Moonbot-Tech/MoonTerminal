@@ -171,7 +171,9 @@ impl Shot {
             if native.isMiniaturized() || !native.isVisible() {
                 return None;
             }
-            let source = capture_mac::source(&view, &native, rect, scale)?;
+            // NSView uses platform points, independently of GPUI content zoom.
+            let backing_scale = window.scale_factor() / window.content_zoom();
+            let source = capture_mac::source(&view, &native, rect, backing_scale)?;
             let layer = view.layer()?;
             let (sender, receiver) = mpsc::channel();
             let panel = self.panel.clone();

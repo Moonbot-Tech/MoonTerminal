@@ -52,6 +52,29 @@ impl MaxCeiling {
     }
 }
 
+/// Hover and header selection must resolve to the same size core in both fit and paint.
+fn displayed_size_core(b: &Backend, group: &str, display_core: Option<CoreId>) -> Option<CoreId> {
+    b.header_chart_core(group).or(display_core)
+}
+
+/// Charge the editor only for the controls left after all optional sections have folded.
+/// A normal render never measures this additional row.
+pub(crate) fn fixed_width(
+    backend: &Entity<Backend>,
+    group: &str,
+    lite: &LiteView,
+    cx: &App,
+) -> f32 {
+    #[cfg(test)]
+    SCALE_PROBES.with(|count| count.set(count.get() + 1));
+    let b = backend.read(cx);
+    let core = displayed_size_core(b, group, effective_chart_display_core(backend, group, cx));
+    let (values, selected, _) = b.effective_order_size_state(group, core);
+    let mut shape = RowShape::of(lite);
+    shape.own_trade &= core.is_some();
+    minimum_width(cx, strips::size_labels(values), selected, shape)
+}
+
 /// The toolbar strip: an ordinary `Shell` child between the header and the dock, not a dock panel.
 /// It reads size and exit state from the window group, plus leverage and manual strategy from the
 /// active core. While a chart is hovered, manual-strategy applicability follows that chart's core
@@ -69,6 +92,7 @@ impl MaxCeiling {
 ///     inputs: Current trading facts shared with the shell's redraw decision.
 ///     backend: Shared terminal state and singleton-window registry.
 ///     group: Main-window group whose trading controls are rendered.
+///     size_first: The first visible slot at this window's trading-row placement.
 ///     size_edit: Active manual-size editor text and cell index, when any.
 ///     size_input: Shared input state for the active size editor.
 ///     sell_edit: Active sell-percentage editor text and cell index, when any.
@@ -79,6 +103,7 @@ impl MaxCeiling {
 ///         cap and the position cap at the applied leverage.
 ///     quote: Quote token displayed beside a present ceiling.
 ///     chrome_width: Available toolbar width in logical pixels.
+///     own_scale: Keep one selected size and both stops when a preset owns the zoom.
 ///     lite: This frame's Lite view: which controls are drawn and which one flashes.
 ///     cx: Application context used for state reads and rendering.
 ///
@@ -92,6 +117,7 @@ pub fn toolbar(
     inputs: ToolbarInputs,
     backend: &Entity<Backend>,
     group: &str,
+    size_first: &std::cell::Cell<usize>,
     size_edit: Option<usize>,
     size_input: &Entity<MoonInputState>,
     sell_edit: Option<usize>,
@@ -101,6 +127,7 @@ pub fn toolbar(
     max_order: MaxCeiling,
     quote: &str,
     chrome_width: f32,
+    own_scale: bool,
     lite: &LiteView,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -206,8 +233,7 @@ pub fn toolbar(
     // labels' fate read them. One computation, one source.
     crate::diag::record_us(&crate::diag::TOOLBAR_DATA_US, phase_us);
     let phase_us = crate::diag::timer();
-    // Lite draws the first N buttons of each strip; Full draws all six. The cells carry the count,
-    // so the strip and the budget below draw and measure the same buttons.
+    // Lite limits the number of cells. Fit and paint the same window around the active size.
     let mut shape = RowShape::of(lite);
     shape.own_trade &= size_core.is_some();
     // Two whole-block notices, in priority order. The strips going non-interactive comes first: it
@@ -254,6 +280,10 @@ pub fn toolbar(
         strips::size_labels(size_values),
         strips::sell_labels(sell_pcts),
         lite.size_buttons(),
+        size_first.get(),
+        size_sel,
+        size_edit,
+        own_scale,
         lite.sell_buttons(),
         LauncherLabels {
             screener: &screener_label,
@@ -267,6 +297,10 @@ pub fn toolbar(
     );
     let fit = &resolved.fit;
     let size_cells = &resolved.size;
+    // Neither a trial contraction nor a hidden strip can move the next click.
+    if let Some(first) = size_cells.first_slot() {
+        size_first.set(first);
+    }
     let sell_cells = &resolved.sell;
     crate::diag::record_us(&crate::diag::TOOLBAR_FIT_US, phase_us);
     let phase_us = crate::diag::timer();
@@ -862,7 +896,7 @@ impl RowState {
     ) -> Self {
         // Check each strip against its own write destination, including on hover.
         let write_matches_display = b.manual_display_matches_write(group, display_core);
-        let size_core = b.header_chart_core(group).or(display_core);
+        let size_core = displayed_size_core(b, group, display_core);
         let size_matches_display = b
             .manual()
             .manual_display_matches_write(b.size_core(group), size_core);

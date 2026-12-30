@@ -220,7 +220,16 @@ impl ExchangeBooksPanel {
             self.block_kind.update(cx, |choice, _| *choice = style);
         }
         let kind = self.effective_kind(&selected, cx);
-        let style_changed = visible && self.model.depth_theme.is_some() != (kind == BookKind::Bars);
+        // The timer owns the style, the host render owns the palette. A scene may
+        // be previewing colours that deliberately differ from the committed workspace.
+        let bars = kind == BookKind::Bars;
+        let style_changed = visible && self.model.depth_theme.is_some() != bars;
+        let depth_theme =
+            (visible && bars).then(|| backend.read(cx).workspace_chart_theme(&self.group));
+        let palette_changed = visible && self.polled_depth_theme.as_ref() != depth_theme;
+        if palette_changed {
+            self.polled_depth_theme = depth_theme.cloned();
+        }
         let mut header_changed = style_changed;
         let mut chooser_changed = false;
         let notify = backend.update(cx, |b, bcx| {
@@ -251,6 +260,7 @@ impl ExchangeBooksPanel {
                 } else {
                     model.take_depth(&mut self.model);
                 }
+                model.depth_theme = self.model.depth_theme.take();
                 self.model = model;
                 self.catalog_dirty = false;
             }
@@ -258,8 +268,10 @@ impl ExchangeBooksPanel {
                 if self.preview.is_none() {
                     self.sync_pending(b.session.store(), bcx);
                 }
-                self.model
-                    .apply_kind(kind, b.preview.as_ref().unwrap_or(&b.config).chart_theme());
+                if self.model.depth_theme.is_some() != bars {
+                    self.model
+                        .apply_kind(kind, b.workspace_chart_theme(&self.group));
+                }
                 self.model.sample(
                     &BookFeed::live(b, &b.session.market_source()),
                     &mut self.last_grid,
@@ -292,7 +304,7 @@ impl ExchangeBooksPanel {
         if reset_axis {
             self.stop_tracking(cx);
         }
-        if style_changed || moved || notify || (reset_axis && visible) {
+        if palette_changed || style_changed || moved || notify || (reset_axis && visible) {
             cx.notify();
         }
     }
@@ -712,6 +724,17 @@ impl Render for ExchangeBooksPanel {
             .is_some_and(|b| self.is_fixed(b.read(cx)));
         self.device_scale = window.scale_factor();
         self.track_plot(window, cx);
+        // A look change can draw before the next market poll, including on an idle book.
+        if let Some(theme) = &mut self.model.depth_theme
+            && let Some(backend) = self.backend.upgrade()
+        {
+            theme.clone_from(
+                backend
+                    .read(cx)
+                    .scene_appearance(Some(&self.group), window)
+                    .chart_theme(),
+            );
+        }
         let panel = cx.weak_entity();
         let picker = panel.clone();
         let measure = panel.clone();

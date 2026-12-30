@@ -1,10 +1,18 @@
 //! Submit the real inline preset fields and exercise the window's keyboard dispatch.
+//! Native clear colour of the group window in headless tests.
 
 use crate::{shell::presets::tests::terminal::Terminal, test_support::fixtures};
 use gpui::{Focusable, VisualTestContext};
 use moon_core::config::{GroupConfig, WorkspaceMode};
 
 const GROUP: &str = "UNIT_01";
+
+impl super::Shell {
+    /// The headless platform discards native clear calls. Inspect the host's retained value.
+    pub(crate) fn retained_ground(&self) -> crate::design::FacetGround {
+        self.ground
+    }
+}
 
 /// Check the first key after submission without another click, a focus transfer by the
 /// fixture, or a run of idle frames that could repair a lost dispatch path.

@@ -100,6 +100,9 @@ pub(crate) struct DetachedChartHost {
     strip_room: super::strip_fit::StripRoom,
 }
 
+#[cfg(test)]
+mod tests;
+
 impl DetachedChartHost {
     /// Construct a detached chart host and attach its window and persistence observers.
     ///
@@ -129,6 +132,8 @@ impl DetachedChartHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::design::window_look::bind(&backend, &group, window, cx);
+        let ground = crate::window::windowing::configure_chart_clear_color(window, cx);
         let host = panel.read(cx).origin_host.clone();
         let window_id = window.window_handle().window_id();
         // Persist geometry from causal bounds events to charts.json for restoration in the same place.
@@ -408,9 +413,8 @@ impl DetachedChartHost {
             taskbar_hide,
             taskbar_hidden,
             taskbar_mode,
-            // The opener cleared this window with the palette's chart background just before
-            // building the host (`windowing::configure_chart_clear_color`).
-            ground: crate::design::FacetGround::new(moon_ui::MoonPalette::active(cx).chart_bg),
+            // The host installed its chart ground after binding the owner's look.
+            ground,
             lite: crate::chrome::lite::LiteHost::default(),
             fig_seen,
             strip_room: super::strip_fit::StripRoom::default(),

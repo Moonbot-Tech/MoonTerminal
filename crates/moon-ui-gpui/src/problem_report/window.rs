@@ -84,11 +84,12 @@ impl Slot {
     }
 }
 
-/// Keep the footer above the entry on the initiating monitor, including negative screen origins.
+/// Size the report at application zoom, leaving room for the initiating window's status bar.
 fn place(
     work: Bounds<Pixels>,
     caller: Bounds<Pixels>,
     automatic: bool,
+    caller_zoom: f32,
     zoom: f32,
     desired: f32,
 ) -> Bounds<Pixels> {
@@ -96,7 +97,7 @@ fn place(
     let floor = if automatic {
         work.bottom()
     } else {
-        (caller.bottom() - px(24. * zoom + 8.)).min(work.bottom())
+        (caller.bottom() - px(24. * caller_zoom + 8.)).min(work.bottom())
     };
     // The title, prompt, minimum input and fixed action must fit even above a short caller.
     let floor = if floor - work.top() < px(220. * zoom + 6.) {
@@ -252,7 +253,7 @@ fn show(
     let area = display
         .and_then(|id| cx.find_display(id))
         .map_or(caller, |d| d.visible_bounds());
-    let zoom = window.content_zoom();
+    let caller_zoom = window.content_zoom();
     cx.spawn(async move |cx| {
         while cx.update(|cx| {
             cx.global::<Slot>()
@@ -274,6 +275,7 @@ fn show(
                 .await;
         }
         cx.update(|cx| {
+            let zoom = crate::design::window_look::common_zoom(cx);
             let width = (f32::from(area.size.width) / zoom).min(620.);
             let desired = super::view::opening_height(
                 &session.borrow(),
@@ -285,6 +287,7 @@ fn show(
                 area,
                 caller,
                 session.borrow().draft.automatic,
+                caller_zoom,
                 zoom,
                 desired,
             );
