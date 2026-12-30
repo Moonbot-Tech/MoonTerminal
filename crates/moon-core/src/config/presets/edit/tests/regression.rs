@@ -479,3 +479,33 @@ fn shared_edit_replaces_local() {
     .unwrap();
     assert!(d.snapshot()["blocks"]["entries"].get("Orders").is_none());
 }
+
+/// Removing a neighbour frees a tab strip that once held a fixed-height feed.
+/// The saved tree and its visible projection must agree on every divider after a restart.
+#[test]
+fn removing_a_neighbour_promotes_the_remaining_tabs() {
+    let mut d = one("Orders");
+    d.apply(EditOp::Add(K::DetectsStrip), AREA).unwrap();
+    d.apply(
+        EditOp::Place {
+            source: Source::New(K::News),
+            target: Target::Tab {
+                strip: "DetectsStrip".into(),
+                index: 1,
+            },
+        },
+        AREA,
+    )
+    .unwrap();
+    let before = d.snapshot();
+    d.apply(EditOp::Remove("Orders".into()), AREA).unwrap();
+    let saved = d.snapshot();
+    let reopened = EditView::read(PresetMode::Manual, &saved).unwrap();
+    assert!(matches!(&reopened.dock.center, Node::Tabs { panels, .. }
+        if panels == &["DetectsStrip", "News"]));
+    assert_eq!(&reopened, d.view());
+    assert!(d.undo());
+    assert_eq!(d.snapshot(), before);
+    assert!(d.redo());
+    assert_eq!(d.snapshot(), saved);
+}

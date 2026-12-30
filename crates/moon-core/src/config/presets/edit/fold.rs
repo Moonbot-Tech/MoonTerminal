@@ -193,7 +193,8 @@ pub(super) fn take_fixed(node: &mut Node) -> Option<f32> {
     }
 }
 
-/// Reclaim the space of a removed panel or detached window.
+/// Reclaim the space of a removed panel or detached window in one pass so reopening
+/// the saved topology never exposes a wrapper that the editable projection dropped.
 pub(super) fn prune(node: &mut Node, removed: &[String], parent: Option<Axis>) {
     match node {
         Node::Panel { name, .. } if removed.contains(name) => *node = Node::Empty,
@@ -221,6 +222,14 @@ pub(super) fn prune(node: &mut Node, removed: &[String], parent: Option<Axis>) {
                 [] => *node = Node::Empty,
                 [(Node::Tabs { .. }, size)] if fixed_px.is_some() => *size = None,
                 [(only, _)] => {
+                    // A fixed extent is the only reason to wrap tabs in a split.
+                    // Promotion replaces that extent with the parent's, which may be absent.
+                    if let (None, Node::Split { children, .. }) = (*fixed_px, &mut *only) {
+                        if let [(tabs @ Node::Tabs { .. }, _)] = children.as_mut_slice() {
+                            *node = std::mem::take(tabs);
+                            return;
+                        }
+                    }
                     let mut child = std::mem::take(only);
                     match &mut child {
                         Node::Panel { name, .. }
