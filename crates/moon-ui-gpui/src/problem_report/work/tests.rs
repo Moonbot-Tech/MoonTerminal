@@ -199,6 +199,10 @@ fn unnamed_window_requires_an_owner() {
                 .expect("untitled root");
             let inventory = |cx: &mut App| ui::inventory(&backend, Some(handle.into()), cx);
             assert!(inventory(app).0.is_empty());
+            let minimized = |cx: &mut App| {
+                ui::inventory_with(&backend, Some(handle.into()), None, cx, |_| Some(true))
+            };
+            assert!(minimized(app).0.is_empty());
             backend.update(app, |b, _| b.settings_window = Some(handle));
             assert!(inventory(app).0.is_empty());
             backend.update(app, |b, _| {
@@ -208,6 +212,12 @@ fn unnamed_window_requires_an_owner() {
             let (offers, visible) = inventory(app);
             assert_eq!(offers.len(), 1);
             assert_eq!(offers[0].title, "Скринер");
+            let (unavailable, hidden) = minimized(app);
+            assert!(hidden.windows.is_empty() && hidden.system.windows.is_empty());
+            assert_eq!(unavailable.len(), 1);
+            assert_eq!(unavailable[0].title, "Скринер");
+            assert_eq!(unavailable[0].refusal, Some(NoPicture::NotReadable));
+            assert!(unavailable[0].chart.is_none() && unavailable[0].strip.core.is_none());
             assert!(matches!(
                 visible.system.windows.as_slice(),
                 [Window::Screener]

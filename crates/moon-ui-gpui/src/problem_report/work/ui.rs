@@ -284,6 +284,18 @@ pub(super) fn inventory_at(
     origin: Option<&input::Origin>,
     cx: &mut App,
 ) -> (Vec<Candidate>, Visible) {
+    inventory_with(backend, front, origin, cx, windowing::minimized_state)
+}
+
+/// The test platform has no native minimization handle. Keep the registry and eligibility
+/// decisions on the same path for both real windows and the headless inventory.
+pub(super) fn inventory_with(
+    backend: &Entity<Backend>,
+    front: Option<AnyWindowHandle>,
+    origin: Option<&input::Origin>,
+    cx: &mut App,
+    minimized: impl Fn(&gpui::Window) -> Option<bool>,
+) -> (Vec<Candidate>, Visible) {
     let mut system = SystemFacts::default();
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
@@ -299,20 +311,19 @@ pub(super) fn inventory_at(
         let Some(eligible) = super::adapter::eligibility(backend.read(cx), handle) else {
             continue;
         };
-        let Ok(Some((native, display, scale))) = handle.update(cx, |_, window, cx| {
-            if windowing::minimized_state(window) == Some(true)
-                || windowing::most_covered_display_id(window.bounds(), cx).is_none()
-            {
-                return None;
-            }
-            Some((
-                window.window_title(),
-                window.display(cx).map(|d| d.id()),
-                native_scale(window.scale_factor(), window.content_zoom()),
-            ))
-        }) else {
-            continue;
-        };
+        let (native, geometry) = handle
+            .update(cx, |_, window, cx| {
+                let readable = minimized(window) != Some(true)
+                    && windowing::most_covered_display_id(window.bounds(), cx).is_some();
+                let geometry = readable.then(|| {
+                    (
+                        window.display(cx).map(|d| d.id()),
+                        native_scale(window.scale_factor(), window.content_zoom()),
+                    )
+                });
+                (window.window_title(), geometry)
+            })
+            .unwrap_or_default();
         let b = backend.read(cx);
         let id = handle.window_id();
         let kind = facts::window_source(b, id);
@@ -340,6 +351,27 @@ pub(super) fn inventory_at(
         };
         let theme = b.preview.as_ref().unwrap_or(&b.config).ui_theme_mode;
         let labels = super::super::picture::Labels::new(&rust_i18n::locale());
+        // List a named refusal without attributing a chart, a core or a monitor to its pixels.
+        let Some((display, scale)) = geometry else {
+            candidates.push(Candidate {
+                handle,
+                #[cfg(any(windows, target_os = "macos", test))]
+                identity: Identity::default(),
+                shot: Shot(id.as_u64()),
+                title,
+                group,
+                strip: super::super::picture::Strip {
+                    core: None,
+                    exchange: None,
+                    theme,
+                    labels,
+                    taken_ms: 0,
+                },
+                chart: None,
+                refusal: Some(NoPicture::NotReadable),
+            });
+            continue;
+        };
         visible.push(handle.window_id());
         if let (Some(id), Some(scale)) = (display, scale) {
             scales.insert(id, scale);

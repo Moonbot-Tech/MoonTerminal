@@ -53,6 +53,7 @@ const STATES: &[&str] = &[
     "freeze_nolog",
     "cores60",
     "logs",
+    "minimized",
     "one_core",
     "long",
     "es",
@@ -249,6 +250,11 @@ fn fixture(name: &str, window: &mut Window, cx: &mut Context<Report>) -> Report 
     let mut offers = vec![offer(0)];
     match name {
         "wins" => offers.extend((1..10).map(offer)),
+        "minimized" => offers.push(Offer {
+            title: t!("toolbar.screener").to_string(),
+            picture: Err(NoPicture::NotReadable),
+            ..offer(1)
+        }),
         "two" | "dropped" => offers.push(offer(1)),
         "macold" => {
             offers[0].picture = Err(NoPicture::Unproven);
@@ -662,6 +668,18 @@ fn footer_and_picture_fit(cx: &mut TestAppContext) {
                     title.left() >= header.left() && title.right() <= header.right(),
                     "{context}"
                 );
+                if case == "minimized" {
+                    edit(handle, cx, |report, _, _| {
+                        let mut state = report.session.borrow_mut();
+                        let d = &mut state.draft;
+                        assert!(matches!(d.offers[1].picture, Err(NoPicture::NotReadable)));
+                        assert_eq!(d.offers[1].title, t!("toolbar.screener").to_string());
+                        d.select(Shot(1));
+                        assert_eq!(d.current, Some(Shot(0)));
+                        assert_eq!(d.included, [Shot(0)]);
+                    })
+                    .unwrap();
+                }
                 if case == "logs" {
                     edit(handle, cx, |report, _, app| {
                         let state = report.session.borrow();
