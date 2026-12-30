@@ -400,6 +400,17 @@ fn listed_access(cores: &[CoreInfo], access: &BTreeMap<u64, BTreeSet<Scope>>) ->
     listed
 }
 
+/// What the open form is about to give, counted over the listed cores: `read 3/10 · trading 1/10`.
+/// A heading checkbox reaches cores scrolled out of sight, and this line sits by the button.
+fn chosen_totals(cores: usize, chosen: &[CoreAccess], name: impl Fn(Scope) -> String) -> String {
+    ALL_SCOPES
+        .map(|scope| {
+            let holding = chosen.iter().filter(|core| core.scopes.contains(&scope));
+            format!("{} {}/{cores}", name(scope), holding.count())
+        })
+        .join(" · ")
+}
+
 /// The select-all checkbox as `(checked, indeterminate)`, over [`listed_access`]: a selected core
 /// removed since would otherwise make a partial choice look complete.
 fn select_all_state(cores: &[CoreInfo], access: &BTreeMap<u64, BTreeSet<Scope>>) -> (bool, bool) {
@@ -1008,13 +1019,13 @@ impl SettingsView {
                     consent = consent.child(div().child(t!("station_mcp.no_cores").to_string()));
                 } else {
                     consent = consent
+                        .child(div().child(t!("station_mcp.access_hint").to_string()))
                         .child(self.mcp_core_table(
                             state,
                             editing,
                             requested.map(|request| request.scopes.as_slice()),
                             cx,
-                        ))
-                        .child(div().child(t!("station_mcp.access_hint").to_string()));
+                        ));
                     for scope in WRITE_SCOPES {
                         consent = consent.child(div().text_color(muted).child(format!(
                             "{}: {}",
@@ -1032,6 +1043,7 @@ impl SettingsView {
                     // left with the first typed character of the code and Approve jumped up just
                     // as the pointer headed for it.
                     consent = consent
+                        .child(div().child(chosen_totals(state.cores.len(), &chosen, scope_short)))
                         .child(
                             MoonButton::new("mcp-approve")
                                 .label(t!("station_mcp.approve").to_string())
@@ -1105,42 +1117,44 @@ impl SettingsView {
                     // #1342): above Apply and Cancel, the line came and went as cores were ticked
                     // — and appeared ("busy") right after a click — moving them; between them and
                     // Revoke, it moved the destructive button instead.
-                    clients = clients.child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(design::ui_px(cx, 8.0))
-                            .child(
-                                v_flex().flex_1().min_w_0().child(
-                                    MoonButton::new("mcp-apply-access")
-                                        .label(t!("station_mcp.apply_access").to_string())
-                                        .disabled(disabled)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.mcp_admin(
-                                                AdminRequest::SetAccess {
-                                                    grant_id: id.clone(),
-                                                    expected: expected.clone(),
-                                                    access: chosen.clone(),
-                                                },
-                                                cx,
-                                            );
-                                            if let Some(edit) = &mut this.mcp.edit {
-                                                edit.sent = Some(chosen.clone());
-                                            }
-                                        })),
+                    clients = clients
+                        .child(div().child(chosen_totals(state.cores.len(), &chosen, scope_short)))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(design::ui_px(cx, 8.0))
+                                .child(
+                                    v_flex().flex_1().min_w_0().child(
+                                        MoonButton::new("mcp-apply-access")
+                                            .label(t!("station_mcp.apply_access").to_string())
+                                            .disabled(disabled)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.mcp_admin(
+                                                    AdminRequest::SetAccess {
+                                                        grant_id: id.clone(),
+                                                        expected: expected.clone(),
+                                                        access: chosen.clone(),
+                                                    },
+                                                    cx,
+                                                );
+                                                if let Some(edit) = &mut this.mcp.edit {
+                                                    edit.sent = Some(chosen.clone());
+                                                }
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    v_flex().flex_1().min_w_0().child(
+                                        MoonButton::new("mcp-cancel-edit")
+                                            .label(t!("station_mcp.cancel_edit").to_string())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.mcp.edit = None;
+                                                cx.notify();
+                                            })),
+                                    ),
                                 ),
-                            )
-                            .child(
-                                v_flex().flex_1().min_w_0().child(
-                                    MoonButton::new("mcp-cancel-edit")
-                                        .label(t!("station_mcp.cancel_edit").to_string())
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.mcp.edit = None;
-                                            cx.notify();
-                                        })),
-                                ),
-                            ),
-                    );
+                        );
                     edit_hint = blocked;
                 } else if state.enabled {
                     let loaded = access_of(grant);

@@ -32,6 +32,7 @@ moon-core/src/automation/reports/rows.rs | "unknown field {field}; known: {}, {}
 moon-core/src/automation/reports/stats.rs | "unknown metric {name}; known: {}, native_profit, native_totals",known.join(", ") | Report schema and metric names.
 moon-core/src/automation/reports/stats.rs | "{name} is per currency and cannot be compared; use profit_usdt_sum" | Report schema and metric names.
 moon-core/src/automation/settings.rs | "unknown SDK setting path {path:?}. Read settings_read with compact=true and no field to discover exac | SDK configuration field returned to the caller, not a filesystem path.
+moon-core/src/automation/settings.rs | "{path} is not available to AI clients: it turns the core's order protection off. | SDK configuration field returned to the caller, not a filesystem path.
 moon-core/src/automation/settings.rs | "unknown setting: {path}" | SDK configuration field returned to the caller, not a filesystem path.
 moon-core/src/automation/strategies.rs | "unknown field {name}" | SDK setting and strategy field keys.
 moon-core/src/automation/strategies/schema_view.rs | field.static_picklist.iter().any(|choice|choice==requested),"{} requires an exact live choice: | SDK field key in choice validation.

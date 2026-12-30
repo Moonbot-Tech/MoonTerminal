@@ -1396,7 +1396,7 @@ fn build_catalog() -> Vec<Tool> {
         )),
         tool(
             "settings_read",
-            "Read current safe-share settings with exact SDK field paths, types, constraints and MoonDoc references. Follow next_page or select one exact field without offset. compact=true returns current values without repeating schemas; use it to discover paths. Service versions are read-only; schema defaults are not current values. Use action_preview/settings_patch to edit named fields on a fresh base.",
+            "Read current safe-share settings with exact SDK field paths, types, constraints and MoonDoc references. Follow next_page or select one exact field without offset. compact=true returns current values without repeating schemas; use it to discover paths. Service versions and trading.orders_control.ignore_protection are read-only; schema defaults are not current values. Use action_preview/settings_patch to edit named fields on a fresh base.",
             json!({"core":core,"field":{"type":"string","maxLength":256},"compact":{"type":"boolean"},"offset":offset}),
             &["core"],
             true,

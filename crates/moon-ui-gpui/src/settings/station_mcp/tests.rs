@@ -12,9 +12,9 @@ use rust_i18n::t;
 
 use super::{
     AccessEdit, MCP_CONSENT_W, MCP_CORE_COL_W, MCP_HISTORY_W, access_of, access_text,
-    approval_block, column_state, drop_write_scopes, edit_applied, edit_block, edit_in_sync,
-    excess_scopes, grant_lines, listed_access, mcp_column, mcp_columns, mcp_core_row, request_of,
-    scope_column, scope_short, select_all, select_all_state, set_column, set_scope,
+    approval_block, chosen_totals, column_state, drop_write_scopes, edit_applied, edit_block,
+    edit_in_sync, excess_scopes, grant_lines, listed_access, mcp_column, mcp_columns, mcp_core_row,
+    request_of, scope_column, scope_short, select_all, select_all_state, set_column, set_scope,
 };
 use crate::settings::common::{CHECKBOX_LEAD, floored_checkbox, prose};
 use crate::settings::general::probe_host::{host, stub};
@@ -331,6 +331,32 @@ fn a_removed_core_never_reaches_the_approval() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].core, 2);
     assert!(listed_access(&cores(&[1]), &selected(&[99])).is_empty());
+}
+
+/// A heading tick reaches every listed core, also one never ticked by hand: the line by the button
+/// is where the owner sees that before approving.
+#[test]
+fn the_totals_count_what_a_heading_tick_spread() {
+    let listed = cores(&[1, 2, 3]);
+    let mut access = selected(&[1]);
+    let totals = |access: &BTreeMap<u64, BTreeSet<Scope>>| {
+        chosen_totals(listed.len(), &listed_access(&listed, access), name)
+    };
+    assert!(totals(&access).starts_with(&format!("{} 1/3", name(Scope::Read))));
+    set_column(&mut access, &listed, Scope::Trading, true);
+    let spread = totals(&access);
+    assert!(
+        spread.contains(&format!("{} 3/3", name(Scope::Read))),
+        "{spread}"
+    );
+    assert!(
+        spread.contains(&format!("{} 3/3", name(Scope::Trading))),
+        "{spread}"
+    );
+    assert!(
+        spread.contains(&format!("{} 0/3", name(Scope::Settings))),
+        "{spread}"
+    );
 }
 
 #[test]

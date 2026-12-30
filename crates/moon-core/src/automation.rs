@@ -1107,7 +1107,8 @@ pub(crate) fn preview(
                 Action::RuntimeRestart => "Start/restart the market runtime, leave passive mode and start checked strategies. This can start trading.",
                 Action::Trading { running: true } => "Explicit Start reconciles saved checked strategies with active membership. Order, worker and Watcher subscription effects require independent observation.",
                 Action::Trading { running: false } => "Stop the global strategy engine. Position and order effects require independent observation.",
-                Action::Autodetect { .. } => "Change the market autodetection flag.",
+                Action::Autodetect { enabled: true } => "Leave passive mode: strategies that are running look for entries again and may place real orders at once. Stopped strategies stay stopped.",
+                Action::Autodetect { enabled: false } => "Enter passive mode: no new entries by detection. Position and order effects require independent observation.",
                 _ => "Change the account hedge-mode setting; exchange constraints still apply."
             }});
             if matches!(action, Action::Trading { running: true }) {
