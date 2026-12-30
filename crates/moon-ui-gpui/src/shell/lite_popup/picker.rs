@@ -243,7 +243,9 @@ pub(super) fn entry_with_actions(
                                 .child(row.description),
                         )
                         .when_some(actions, |el, actions| {
-                            el.gap(design::ui_px(cx, 6.)).child(actions)
+                            // Without an explicit minimum, intrinsic sizing can reserve a line
+                            // per action even when they fit together at the final column width.
+                            el.min_h_0().gap(design::ui_px(cx, 6.)).child(actions)
                         }),
                 ),
         );
