@@ -349,6 +349,27 @@ fn only_a_new_profile_skips_the_legacy_button_carry_over() {
     }
 }
 
+/// Seeding every load would hide the last trade on upgrade or undo an explicit opt-in.
+#[test]
+fn only_a_new_profile_starts_without_the_last_trade_in_profit_monitor() {
+    crate::config::tests::in_test_profile(|| {
+        let established = WindowLayout::load(ProfileAge::Established);
+        assert_eq!(established.profit_monitor_last_trade, None);
+
+        let mut layout = WindowLayout::load(ProfileAge::FirstRun);
+        assert!(layout.is_first_run_profile());
+        assert_eq!(layout.profit_monitor_last_trade, Some(false));
+        assert!(layout.save());
+        let restored = WindowLayout::load(ProfileAge::Established);
+        assert_eq!(restored.profit_monitor_last_trade, Some(false));
+
+        layout.profit_monitor_last_trade = Some(true);
+        assert!(layout.save());
+        let opted_in = WindowLayout::load(ProfileAge::FirstRun);
+        assert_eq!(opted_in.profit_monitor_last_trade, Some(true));
+    });
+}
+
 /// `layout.rs:ChartGraphicsCfg` must keep its shipped defaults and salvage a single malformed
 /// field; replacing its lenient reader can reset chart settings or discard the surrounding layout.
 #[test]

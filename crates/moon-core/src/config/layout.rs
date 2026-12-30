@@ -471,6 +471,7 @@ pub struct WindowLayout {
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_compact_badge: Option<bool>,
     /// Profit Monitor: whether the profit cell appends the latest closed trade in parentheses.
+    /// New profiles start with it off. An absent key on upgrade keeps it on.
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_last_trade: Option<bool>,
     /// Profit Monitor: opt in to the win rate column when the window is wide enough.
@@ -1153,7 +1154,7 @@ impl WindowLayout {
     ///     age: Whether any file of a configured profile existed at launch.
     ///
     /// Returns:
-    ///     The stored layout, with the first-run workspace preset seeded when there is one.
+    ///     The stored layout with first-run defaults applied to a new profile.
     pub fn load(age: super::ProfileAge) -> Self {
         let mut layout = Self::read_saved().unwrap_or_else(|| {
             // Without the original markers we cannot tell a legacy chart
@@ -1217,6 +1218,7 @@ impl WindowLayout {
     pub(crate) fn apply_profile_defaults(&mut self, age: ProfileAge) {
         self.first_run_profile = age == ProfileAge::FirstRun;
         if self.first_run_profile {
+            self.profit_monitor_last_trade.get_or_insert(false);
             // The old button positions have no predecessor on a fresh profile.
             self.chart_action_buttons_migrated = true;
         }

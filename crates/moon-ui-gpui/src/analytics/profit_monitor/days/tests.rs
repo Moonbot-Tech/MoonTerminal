@@ -2,12 +2,15 @@
 
 use super::super::days_model::{DayReport, DayRow};
 use super::{
-    DayHeader, begin_days_read, core_count_noun, day_header, day_profit, day_table, newest_rows,
-    table_text_width, total_cells,
+    DayColumns, DayHeader, begin_days_read, core_count_noun, day_header, day_profit, day_table,
+    day_table_row, newest_rows, table_text_width, total_cells,
 };
 use crate::design;
 use crate::load_state::LoadState;
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
+use gpui::{
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
+    div, px,
+};
 use moon_core::db::{QuoteBreakdown, UsdtTotal, ValuationCoverage};
 use moon_ui::{MoonPalette, MoonTheme, v_flex};
 
@@ -174,6 +177,40 @@ fn core_captions_use_real_count_grammar_instead_of_empty_templates() {
             assert_eq!(core_count_noun(count), noun, "core caption grammar");
         }
     }
+}
+
+/// A wide row whose first slot underestimates the shaped caption, with room before the result.
+struct ShortCaptionSlot;
+
+impl Render for ShortCaptionSlot {
+    /// Force a short measurement independently of the platform's font metrics.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let values = ["Итого за период", "+12.00$", "3"].map(String::from);
+        let layout = DayColumns {
+            widths: [table_text_width(cx, "Итого за", 700.0, false), 300.0, 40.0],
+            stacked: false,
+        };
+        let palette = MoonPalette::active(cx);
+        v_flex().child(
+            day_table_row(&values, layout, "total", false, None, palette, cx)
+                .font_weight(FontWeight::BOLD)
+                .border_1()
+                .debug_selector(|| "days-total".into()),
+        )
+    }
+}
+
+/// Allowing wraps pushes the caption outside the fixed band while the count stays on one line.
+#[gpui::test]
+fn wide_total_keeps_an_underestimated_caption_on_one_line(cx: &mut gpui::TestAppContext) {
+    let mut visual = crate::test_scale::draw_at(cx, (600.0, 100.0), 1.0, ShortCaptionSlot);
+    let band = visual.debug_bounds("days-total").expect("total band");
+    let caption = visual.debug_bounds("days-cell-total-0").expect("caption");
+    let count = visual.debug_bounds("days-cell-total-2").expect("count");
+    let row_height = visual.update(|_, cx| px(design::table_row_h(cx)));
+    assert_eq!(band.size.height, row_height);
+    assert_eq!(caption.size.height, count.size.height);
+    assert!(caption.origin.y >= band.origin.y && caption.bottom() <= band.bottom());
 }
 
 /// A backend-free host renders the production header, separate total and day table.
