@@ -372,5 +372,15 @@ pub(crate) fn record(window: &Window, bounds: Bounds<Pixels>, kind: Kind) {
     }
 }
 
+/// Split two test draws without a refresh. The real union would hide a missing second plate.
+#[cfg(test)]
+pub(super) fn take_frame_plates() -> Vec<Plate> {
+    MAP.with_borrow_mut(|state| {
+        let recording = state.as_mut().expect("active capture");
+        recording.seen.clear();
+        std::mem::take(&mut recording.map.plates)
+    })
+}
+
 #[cfg(test)]
 mod tests;

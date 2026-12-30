@@ -33,6 +33,9 @@ fn localized_tests_initialize_on_default_stacks() {
 const COLD_LOOKUPS: &[&str] = &[
     "problem_report::covers::leak_tests::analytics::analytics_private_values_never_reach_a_picture",
     "problem_report::covers::leak_tests::profit_monitor::monitor_masks_results_but_preserves_dates_and_counts",
+    "problem_report::covers::leak_tests::regions::header_and_toolbar_record_each_armed_frame",
+    "problem_report::covers::leak_tests::regions::auto_rail_records_each_armed_frame",
+    "problem_report::covers::leak_tests::regions::report_cells_record_each_armed_frame",
     "problem_report::covers::leak_tests::screener::screener_keeps_public_market_data_visible",
     "problem_report::covers::leak_tests::strategies::strategies_pictures_keep_only_public_text",
     "panels::orders::report::tests::report_uses_only_the_published_scope",
