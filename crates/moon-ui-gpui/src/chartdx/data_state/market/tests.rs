@@ -105,6 +105,7 @@ fn replay_price_transform() {
                 quantity: 130.0,
                 is_short: true,
                 emulator: false,
+                strategy: None,
                 profit: Some(5.47),
                 quote: None,
                 profit_pct: Some(1.85),

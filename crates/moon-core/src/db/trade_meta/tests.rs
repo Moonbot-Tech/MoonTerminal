@@ -26,6 +26,7 @@ fn record(core_uid: u64, record_id: i64, coin: &str, buy: i64, close: i64) -> Ch
         quantity: 3.0,
         is_short: false,
         emulator: false,
+        strategy: None,
         profit: None,
         quote: None,
         profit_pct: None,

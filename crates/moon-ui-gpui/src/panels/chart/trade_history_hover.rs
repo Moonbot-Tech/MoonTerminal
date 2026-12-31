@@ -49,7 +49,15 @@ use crate::problem_report::covers::{Alias, Kind, covered_name, covered_span, cov
 
 /// Card width in logical pixels, before the UI-scale slider. Narrower than the news card: a trade
 /// row is figures rather than prose, so it needs no room for a wrapped headline.
+///
+/// A FLOOR rather than the final width: a name longer than this fits grows the card instead of
+/// being cut (see [`card_fit_w`]). The figures never need more, so a card whose text all fits
+/// keeps exactly this width.
 const CARD_W: f32 = 268.0;
+/// Horizontal space a row loses to the card's own chrome, in logical pixels: `card_surface`
+/// pads the column by 8 a side, inside MoonSurface's border of `ui(1.0)` a side (its `build`
+/// sets exactly one, on all four edges, and adds no padding of its own). 8 + 8 + 1 + 1.
+const CARD_CHROME_W: f32 = 18.0;
 /// How many trades the card spells out before collapsing the rest into a counter. A dense cluster
 /// can hold hundreds; the card exists to identify what is under the cursor, not to be a report.
 const CARD_MAX_ITEMS: usize = 6;
@@ -322,6 +330,7 @@ impl ChartPanel {
         &self,
         sf: f32,
         palette: MoonPalette,
+        window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
         let hover = self.trade_hover.hover.as_ref()?;
@@ -369,17 +378,34 @@ impl ChartPanel {
                 });
                 let single = shown.len() == 1;
                 let hidden = shown.len().saturating_sub(CARD_MAX_ITEMS);
+                // One source for the caption the row draws and the one the card is sized on.
+                let core_of = |record: &ChartTradeRecord| {
+                    show_core.then(|| {
+                        session_names
+                            .iter()
+                            .find(|(id, _)| *id == record.core_uid)
+                            .map(|(_, name)| name.clone())
+                            .unwrap_or_else(|| record.core_uid.to_string())
+                    })
+                };
+                // Every line the card draws that TRUNCATES, so the card can be sized to the
+                // longest of them: the strategy name, and the core caption.
+                let lines = shown
+                    .iter()
+                    .take(CARD_MAX_ITEMS)
+                    .flat_map(|(record, _)| {
+                        [
+                            Some(strategy_label(record)),
+                            core_of(record).map(SharedString::from),
+                        ]
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
                 let rows = shown
                     .into_iter()
                     .take(CARD_MAX_ITEMS)
                     .map(|(record, mark)| {
-                        let core_name = show_core.then(|| {
-                            session_names
-                                .iter()
-                                .find(|(id, _)| *id == record.core_uid)
-                                .map(|(_, name)| name.clone())
-                                .unwrap_or_else(|| record.core_uid.to_string())
-                        });
+                        let core_name = core_of(record);
                         trade_row(
                             record,
                             axis,
@@ -394,10 +420,10 @@ impl ChartPanel {
                         )
                     })
                     .collect::<Vec<_>>();
-                (rows, hidden)
+                (rows, hidden, lines)
             })
         });
-        let (rows, hidden) = rows;
+        let (rows, hidden, lines) = rows;
         if rows.is_empty() {
             return None;
         }
@@ -405,11 +431,85 @@ impl ChartPanel {
         Some(self.card_at_cursor(
             cursor,
             sf,
-            CARD_W,
+            card_fit_w(&lines, window, cx),
             card_surface(rows, hidden, palette, cx),
             cx,
         ))
     }
+}
+
+/// The strategy line's text: the name the core filed, or the word standing in for none.
+///
+/// One source for both the drawn line and [`card_fit_w`]'s measurement — a card sized on
+/// one string and painted with another would cut the very name it made room for.
+///
+/// Args:
+///     record: The trade whose strategy heads its block.
+///
+/// Returns:
+///     Text as the line draws it.
+fn strategy_label(record: &ChartTradeRecord) -> SharedString {
+    record.strategy.clone().map_or_else(
+        || SharedString::from(t!("chart.trade_history.hover.strategy_unknown").to_string()),
+        SharedString::from,
+    )
+}
+
+/// Width in logical pixels the card needs for its longest TRUNCATING line.
+///
+/// The card's width is fixed BEFORE its elements are built (`card_at_cursor` applies it as a
+/// hard `w`), so GPUI cannot grow it around the text: a line that would be cut has to be
+/// measured here, in the font and size it is drawn in, and the widest handed down.
+///
+/// Only the lines that TRUNCATE are measured — the strategy name, and the core name. Each is
+/// measured ALONE, which is the width it actually gets: the strategy has its own line, and the
+/// head row is `flex_wrap`, so a core name that does not fit beside the clocks drops to a line
+/// of its own rather than being squeezed.
+///
+/// The clock pair is left out on purpose: `trade_row` wraps it rather than clipping it, because
+/// a dated millisecond pair outgrows any sane card width and its end is the `.mmm` the reader
+/// opened the card for. Sizing the card around it would undo that deliberate wrap.
+///
+/// Returns [`CARD_W`] when everything fits it, so a card over short text is unchanged. The
+/// result is NOT capped: `card_at_cursor` already clamps to the plot's width less its insets,
+/// which is the only bound that matters — a card wider than the chart helps nobody.
+///
+/// Args:
+///     lines: Every truncating line the card will draw, as it will be drawn.
+///     window: Window whose text system shapes the measurement.
+///     cx: Application context for the caption size and UI scale.
+///
+/// Returns:
+///     Logical width to pass to `card_at_cursor`, at least [`CARD_W`].
+fn card_fit_w(lines: &[SharedString], window: &Window, cx: &App) -> f32 {
+    let size = design::t_caption(cx);
+    let font = font(design::ui_font());
+    let widest = lines
+        .iter()
+        .map(|text| {
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(
+                window
+                    .text_system()
+                    .shape_line(text.clone(), size, &[run], None)
+                    .width(),
+            )
+        })
+        .fold(0.0_f32, f32::max);
+    if widest <= 0.0 {
+        return CARD_W;
+    }
+    // `shape_line` answers in scaled pixels, while `card_at_cursor` scales what it is given:
+    // divide the scale back out so it is not applied twice. `CARD_CHROME_W` is already logical.
+    let scale = design::ui_value(cx, 1.0).max(0.01);
+    CARD_W.max(widest / scale + CARD_CHROME_W)
 }
 
 /// Keep production card padding and border in the layout probe.
@@ -649,9 +749,39 @@ fn trade_row(
                 t!("chart.trade_history.hover.pnl_unknown")
             )),
     };
+    // The strategy that made the trade, heading the block it belongs to. Its own line rather
+    // than a chip beside the times: on a clustered mark each trade keeps its own block, so the
+    // name reads as that block's title and the stack stays legible.
+    //
+    // A row the core filed without a strategy says so, rather than dropping the line — an absent
+    // line would shift every figure up one row and make two stacked trades hard to tell apart.
+    let strategy = div()
+        .id(SharedString::from(format!(
+            "chart-hover-strategy-{}-{}-{}",
+            record.core_uid, record.record_id, record.buy_date
+        )))
+        .w_full()
+        .min_w_0()
+        .truncate()
+        .text_size(design::t_caption(cx))
+        .text_color(rgb(match record.strategy {
+            Some(_) => p.text,
+            None => p.text_muted,
+        }))
+        .when_some(record.strategy.clone(), |this, name| {
+            this.tooltip(crate::panels::common::text_tooltip_value(name))
+        })
+        // Covered like the core name beside it: a problem-report screenshot must not carry the
+        // strategy's name. The alias resolves through `strategy_wire_id`, which is `0` for a row
+        // the core filed without one — the same "no strategy" the replica stores.
+        .child(covered_name(
+            Alias::Strategy(record.core_uid, record.strategy_wire_id()),
+            strategy_label(record),
+        ));
     let mut row = v_flex()
         .w_full()
         .gap(design::ui_px(cx, 2.0))
+        .child(strategy)
         .child(head)
         .child(prices);
     if split {

@@ -344,6 +344,10 @@ pub(crate) fn history(n: usize) -> Vec<ChartTradeRecord> {
                 quantity: 1.0,
                 is_short: false,
                 emulator: false,
+                // None, not a made-up name: these rows never came from a strategy store, and
+                // the field's own documentation makes None a real state rather than a stand-in.
+                // These are scale fixtures for benchmarks, so nothing here reads the name.
+                strategy: None,
                 profit: Some(2.0),
                 profit_pct: Some(20.0),
                 report_uid: Some(id),

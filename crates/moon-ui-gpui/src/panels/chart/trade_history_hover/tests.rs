@@ -56,6 +56,9 @@ impl Render for CardProbe {
             quantity: 50_000.0,
             is_short: false,
             emulator: false,
+            // None: this fixture never came from a strategy store, and the hover row under
+            // test asserts on the figures, not on the name's line.
+            strategy: None,
             profit: Some(749.50),
             quote: Some(QuoteCurrency::usdt()),
             profit_pct: Some(1.2),

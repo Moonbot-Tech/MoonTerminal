@@ -74,6 +74,7 @@ fn record(
         quantity: 100.0,
         is_short: false,
         emulator,
+        strategy: None,
         profit: None,
         quote: None,
         profit_pct: None,

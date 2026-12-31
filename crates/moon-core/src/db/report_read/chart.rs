@@ -164,12 +164,31 @@ pub fn query_chart_trade_history_for_cores(
         } else {
             "NULL".to_string()
         };
+        // The strategy's CURRENT name, by the row's own `(core_uid, strategyid)`.
+        //
+        // A correlated subquery, not a JOIN: a join against `strat.strategies` would multiply
+        // rows if the store ever held two rows for one pair, and the row cap is applied by this
+        // very statement — duplicated rows would silently evict older trades from the chart.
+        //
+        // Optional on BOTH counts, like `emulator` above: a source without `strategyid`, and a
+        // connection with no readable strategy store, each read NULL and leave every mark
+        // unnamed. Rows carrying `strategyid = 0` (the core reported no strategy) match nothing
+        // and read NULL too, which is the honest answer rather than an invented name.
+        // `strategies_attached` is read once above, for the id expression as well.
+        let strategy_sql = if source.cols.contains("strategyid") && strategies_attached {
+            "(SELECT st.name FROM strat.strategies st \
+             WHERE st.core_uid = r.core_uid AND st.strategy_id = r.\"strategyid\" \
+             AND st.deleted = 0 LIMIT 1)"
+        } else {
+            "NULL"
+        };
         let sql = format!(
             "SELECT {record_id}, r.core_uid, r.coin, r.buydate, r.closedate, \
              r.buyprice, r.sellprice, r.quantity, r.isshort, \
              {profit_sql}, {quote_sql}, {percent_sql}, {emulator_sql}, \
              {buy_ms_sql}, {close_ms_sql}, {report_uid_sql}, {sell_set_sql}, {sell_set_ms_sql}, \
-             {buy_set_ms_sql}, {corridor_down_sql}, {corridor_up_sql}, {strategy_id_sql} \
+             {buy_set_ms_sql}, {corridor_down_sql}, {corridor_up_sql}, {strategy_id_sql}, \
+             {strategy_sql} \
              FROM {} r{where_sql} \
              ORDER BY r.closedate DESC, {record_id} DESC LIMIT ?",
             source.table
@@ -204,6 +223,7 @@ pub fn query_chart_trade_history_for_cores(
                     cell(19)?,
                     cell(20)?,
                     cell(21)?,
+                    cell(22)?,
                 ])
             })
             .map_err(|error| read_fail_on(conn, CONTEXT, error))?;

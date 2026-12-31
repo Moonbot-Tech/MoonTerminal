@@ -389,7 +389,7 @@ impl Render for ChartPanel {
         // PRICE, so it slides out from under a resting cursor on a Y auto-fit as well as on a
         // scroll. This card needs no modifier (see `trade_history_hover`).
         self.revalidate_trade_hover(cx);
-        let trade_card = self.trade_hover_card(sf, palette, cx);
+        let trade_card = self.trade_hover_card(sf, palette, window, cx);
         // Auto lines: same re-validate — the price pass can take a line away from under a resting
         // cursor. Ctrl-gated like the news card (LinKvo, 19.11.2026): a pointer crossing lines
         // must not repaint GPUI, and only a held modifier asks for the card.

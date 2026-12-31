@@ -138,6 +138,18 @@ pub struct ChartTradeRecord {
     /// visible and recoverable. On such a replica the "emulator trades" checkbox appears inert,
     /// which is the correct failure.
     pub emulator: bool,
+    /// Name of the strategy that made this trade, or `None` when it cannot be named.
+    ///
+    /// Resolved by joining the row's `(core_uid, strategyid)` against the strategy store, so it is
+    /// the name the strategy carries NOW, not one archived with the trade — a renamed strategy
+    /// reads under its current name on old trades too.
+    ///
+    /// OPTIONAL at the source like [`Self::emulator`], and absent for three distinct reasons that
+    /// all read the same here: the source has no `strategyid` column, the row carries `0` (the
+    /// core reported no strategy, which older rows often do), or the id names a strategy the
+    /// store has never seen. A name is never invented for any of them: the reader is told the
+    /// trade carries none, which is the honest answer.
+    pub strategy: Option<String>,
     /// Realized profit as the row SETTLED it, or `None` when this source carries no profit column.
     ///
     /// Read through `quote::settled_amount_expr`, the same correction the Report grid and the

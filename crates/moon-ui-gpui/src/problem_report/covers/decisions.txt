@@ -496,6 +496,7 @@ panels/chart/figures/mod.rs try_open_figure_menu keyed-item root-menu
 panels/chart/figures/mod.rs try_open_figure_menu keyed-item root-menu
 panels/chart/market_actions.rs action_buttons MoonButtonSegment::new(label public-control-label
 panels/chart/trade_history_hover.rs profit_text result:profit_pct covered-return
+panels/chart/trade_history_hover.rs trade_row .child(strategy covered-strategy
 panels/chart/volume_menu.rs build_items keyed-item root-menu
 panels/chart/volume_menu.rs build_items keyed-item root-menu
 panels/chart/volume_menu.rs build_items keyed-item root-menu

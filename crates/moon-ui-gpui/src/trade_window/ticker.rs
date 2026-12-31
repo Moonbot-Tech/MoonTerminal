@@ -258,6 +258,9 @@ pub(crate) fn embedded_ticker_view(
         record_id: opening.0,
         core_uid: 0,
         coin: subject.name.clone(),
+        // No core and no identity, so no strategy can be named: the card says so instead
+        // rather than invent one.
+        strategy: None,
         buy_date: opening.0.div_euclid(1000),
         close_date: opening.1.div_euclid(1000),
         buy_ms: Some(opening.0),
