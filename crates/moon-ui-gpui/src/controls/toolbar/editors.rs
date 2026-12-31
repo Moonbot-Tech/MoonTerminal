@@ -68,8 +68,8 @@ impl TradePlace {
                         && item.key() == self.address.control.as_ref()
                         && item.shown()
                         && slot.is_none_or(|ix| {
-                            // A size strip can scroll through all six cells. A changed count
-                            // invalidates its old interval before the next mount.
+                            // The last size cell can show any slot. A count change
+                            // invalidates its old address before the next mount.
                             if item.key()
                                 == moon_core::config::presets::sections::bars::controls::SIZES
                             {
@@ -119,7 +119,7 @@ impl TradePlace {
 pub(crate) struct PresetCell {
     pub(crate) index: usize,
     pub(crate) place: Option<TradePlace>,
-    /// A native strip can scroll to F6 even with three cells. Only a change to
+    /// A native strip can show F6 even with three cells. Only a change to
     /// the configured count can remove that editor, never a width contraction.
     pub(crate) native_sizes: Option<usize>,
 }

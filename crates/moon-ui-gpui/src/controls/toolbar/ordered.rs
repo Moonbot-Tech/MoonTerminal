@@ -131,13 +131,13 @@ fn required(entries: &[Entry<'_>]) -> Vec<usize> {
 }
 
 /// Price the same reserved placements as the last contraction, including section dividers.
-/// Each size strip can slide to any of the six slots selected by a key.
+/// The last amount reserves the widest shortcut and a button grant keeps B1 available.
 pub(super) fn fixed_width(
     backend: &Entity<Backend>,
     group: &str,
     lite: &LiteView,
     window: AnyWindowHandle,
-    (values, selected): ([f64; 6], usize),
+    (values, focus): ([f64; 6], strips::SizeFocus),
     cx: &App,
 ) -> f32 {
     let items = lite.row(&BarId::Trading);
@@ -154,7 +154,7 @@ pub(super) fn fixed_width(
             continue;
         }
         let minimum = if item.key() == controls::SIZES {
-            faces::size_minimum(values, selected, cx)
+            faces::size_minimum(values, focus, cx)
         } else if let Some(width) =
             visitors.fixed_width(item, &BarId::Trading, group, window, backend, cx)
         {
@@ -394,9 +394,7 @@ pub(super) fn row(
             let editing = shell
                 .as_ref()
                 .and_then(|s| s.read(cx).editing_size_at(item.place()));
-            let id = SharedString::from(format!("size-origin:{}", host.key()));
-            let start = strips::SizeFocus::origin(id, window, cx);
-            faces.placed_sizes(&host, editing, start, cx)
+            faces.placed_sizes(&host, editing, cx)
         } else {
             None
         };

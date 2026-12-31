@@ -16,7 +16,7 @@ pub(crate) struct ToolbarProbe {
 impl gpui::Global for ToolbarProbe {}
 
 /// The real segment items carry the formatted amounts, selection, enabled state and fitted widths.
-type SizeStrip = (std::ops::Range<usize>, Vec<moon_ui::MoonSegmentItem>);
+type SizeStrip = (Vec<usize>, Vec<moon_ui::MoonSegmentItem>);
 
 thread_local! {
     static SIZES: std::cell::RefCell<Option<SizeStrip>> = const { std::cell::RefCell::new(None) };
@@ -38,18 +38,18 @@ pub(crate) struct ToolbarDraw {
 impl ToolbarProbe {
     /// Begin sampling on demand. A test with one size strip can then read its last mounted items.
     pub(crate) fn sizes() -> SizeStrip {
-        SIZES.with_borrow_mut(|sample| sample.get_or_insert_with(|| (0..0, Vec::new())).clone())
+        SIZES.with_borrow_mut(|sample| sample.get_or_insert_with(SizeStrip::default).clone())
     }
 
     /// Observe the items passed into MoonUI itself so a stale frame cannot hide behind new settings.
     pub(in crate::controls) fn observe_items(
         id: &str,
-        slots: std::ops::Range<usize>,
+        slots: impl Iterator<Item = usize>,
         items: impl Iterator<Item = moon_ui::MoonSegmentItem>,
     ) -> impl Iterator<Item = moon_ui::MoonSegmentItem> {
         let record = id == "toolbar-size-presets" && SIZES.with_borrow(Option::is_some);
         if record {
-            SIZES.replace(Some((slots, Vec::new())));
+            SIZES.replace(Some((slots.collect(), Vec::new())));
         }
         items.inspect(move |item| {
             if record {

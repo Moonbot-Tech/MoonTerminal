@@ -525,6 +525,117 @@ fn panel_ticker_throttles_quotes_without_waking_the_chart_gear() {
     );
 }
 
+/// A quote consumes the comparison interval before each click. Selection changes must
+/// reach the actual pressed face in one frame without making subsequent quotes read facts.
+#[test]
+fn trading_selections_repaint_on_the_next_frame_during_a_quote_burst() {
+    use crate::{
+        chrome::controls::tests::ROW_FACTS,
+        hotkeys::{self, HotkeyAction, KeyAim},
+        shell::own_button::Origin,
+    };
+    use moon_core::config::KeySlot;
+
+    run(
+        concat!(
+            module_path!(),
+            "::trading_selections_repaint_on_the_next_frame_during_a_quote_burst"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let _clock = fixtures::freeze_clock(0);
+            seed(t);
+            dock(t, PresetMode::Manual, 580.);
+            for row in [BarId::Panel(PANEL.into()), BarId::Chart] {
+                let mut rows = empty();
+                append(&mut rows, &BarId::Trading, TP);
+                let [size, sell] = [KeySlot::OrderSize(4), KeySlot::SellPreset(4)].map(|slot| {
+                    let link = own::insert(t, slot);
+                    place(&mut rows, Source::Button(link), row.clone(), 0)
+                });
+                t.backend.update(&mut t.cx, |b, _| {
+                    b.set_order_size_sel(GROUP, 0);
+                    b.edit_group_exit(
+                        GROUP,
+                        moon_core::feed::ClientSettingsEdit::EngageMainTakeProfit,
+                    );
+                });
+                install(t, &rows);
+                let size_at = painted(t, v, &row, &size).expect("B5");
+                let sell_at = painted(t, v, &row, &sell).expect("S5");
+                let main_tp = bounds(v, "toolbar-tp").center();
+                t.cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(300));
+                frames(t, v);
+                t.backend.update(&mut t.cx, |_, cx| cx.notify());
+                frames(t, v);
+                for (action, lit) in [
+                    (HotkeyAction::OrderSize(4), Some(size_at)),
+                    (HotkeyAction::OrderSize(0), None),
+                    (HotkeyAction::SellPreset(4), Some(sell_at)),
+                ] {
+                    ROW_FACTS.take();
+                    for _ in 0..3 {
+                        t.backend.update(&mut t.cx, |_, cx| cx.notify());
+                    }
+                    t.cx.run_until_parked();
+                    assert_eq!(ROW_FACTS.take(), (0, 0), "quiet burst before {action:?}");
+                    start_tracking(v);
+                    t.backend.update(&mut t.cx, |b, cx| {
+                        let origin = Origin::Key(KeyAim {
+                            target: None,
+                            active_core: Some(1),
+                        });
+                        assert!(hotkeys::apply(action, b, cx, GROUP, origin));
+                    });
+                    t.cx.run_until_parked();
+                    v.simulate_frame();
+                    assert!(
+                        repainted(v, &row),
+                        "{row:?} waited for the timer on {action:?}"
+                    );
+                    let active = v.debug_bounds("own-row-pressed");
+                    assert_eq!(active.is_some(), lit.is_some(), "{row:?} {action:?}");
+                    if let Some(expected) = lit {
+                        assert!(
+                            expected.contains(&active.unwrap().center()),
+                            "{row:?} {action:?}"
+                        );
+                    }
+                }
+                // A native TP click also disengages a fixed sell in every cached copy.
+                let state = |t: &Terminal| {
+                    t.backend.read_with(&t.cx, |b, _| {
+                        (
+                            b.order_size_rev,
+                            b.write_aligned_group_exit(GROUP).fixed_sell_slot,
+                        )
+                    })
+                };
+                let (revision, active) = state(t);
+                assert_eq!(active, Some(5));
+                start_tracking(v);
+                v.simulate_click(main_tp, Modifiers::none());
+                t.cx.run_until_parked();
+                v.simulate_frame();
+                assert_eq!(state(t).1, None, "TP left S5 engaged on {row:?}");
+                assert_eq!(
+                    state(t).0,
+                    revision.wrapping_add(1),
+                    "TP revision on {row:?}"
+                );
+                assert!(repainted(v, &row), "{row:?} waited for the timer on TP");
+                assert!(
+                    v.debug_bounds("own-row-pressed").is_none(),
+                    "{row:?} kept S5 lit"
+                );
+                v.simulate_keystrokes("escape");
+                frames(t, v);
+            }
+        },
+    );
+}
+
 /// Wake counts alone miss the cost of rebuilding an unchanged trade snapshot at feed rate.
 #[test]
 fn a_quiet_row_samples_the_burst_instead_of_reading_every_quote() {

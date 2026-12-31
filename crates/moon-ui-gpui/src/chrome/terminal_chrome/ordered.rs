@@ -121,25 +121,20 @@ fn fit_stored(
         cx,
     );
     let controls = fit::window_controls_width(cx);
-    let normal_gap = design::ui_value(cx, design::CHROME_GAP);
+    let gap = design::ui_value(cx, design::CHROME_GAP);
     let frame = brand
         + selectors
         + 1.
         + controls
         + design::ui_value(cx, design::titlebar_leading_inset() + design::HEADER_PAD_X)
-        + 5. * normal_gap;
+        + 5. * gap;
     let more = design::glyph_btn_w(cx).ceil();
     let required = entries
         .iter()
         .filter(|entry| entry.required)
-        .map(|entry| entry.face.minimum_width() + normal_gap)
+        .map(|entry| entry.face.minimum_width() + gap)
         .sum::<f32>();
     let stacked = design::header_stacked(cx, width) || frame + required + more > width;
-    let gap = if stacked {
-        design::ui_value(cx, header_row::COMPACT_PAD)
-    } else {
-        normal_gap
-    };
     let mut room = width - if stacked { brand + 4. * gap } else { frame };
     // Count one gap per control, including the first after the spacer or the last before
     // window controls. The empty section's existing gap is a small reserve for rounding.
@@ -335,16 +330,12 @@ pub(super) fn compose(
                         .is_some_and(|p| p.id().as_str() == place)
                 })
                 .map(|cell| cell.index);
-            let Some(start) = request.size_origins.get(place) else {
-                continue;
-            };
             crate::controls::toolbar::header_sizes(
                 visitors.trade(&host, request.backend, cx),
                 &host,
                 request.backend,
                 &request.shell,
                 editing,
-                start.clone(),
                 cx,
             )
             .map(|(face, strip)| {
@@ -423,7 +414,7 @@ pub(super) fn compose(
             continue;
         }
         if breaks.next_if_eq(&placed).is_some() {
-            let gap = design::ui_px(cx, header_row::COMPACT_PAD);
+            let gap = design::ui_px(cx, design::CHROME_GAP);
             controls.continuation.push(
                 h_flex()
                     .flex_none()

@@ -12,24 +12,46 @@ use moon_core::feed::ClientSettingsEdit as Edit;
 use moon_ui::{Root, h_flex};
 use std::{borrow::Cow, cell::RefCell, rc::Rc, sync::Arc};
 
-/// Glyphs and icons are irrelevant to fill and border comparisons.
-struct NoAtlas;
+thread_local! {
+    static SPRITES: RefCell<Vec<gpui::MonochromeSprite>> = const { RefCell::new(Vec::new()) };
+}
 
-impl PlatformAtlas for NoAtlas {
-    /// Omit every sprite from the captured scene.
+/// Keep the ellipsis and any measured glyphs, with their actual positions and colours.
+struct PaintAtlas;
+
+impl PlatformAtlas for PaintAtlas {
+    /// A zero id denotes the ellipsis. Shaped text keeps its original run id.
     fn get_or_insert_with<'a>(
         &self,
-        _: &AtlasKey,
-        _: &mut dyn FnMut() -> anyhow::Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+        key: &AtlasKey,
+        build: &mut dyn FnMut() -> anyhow::Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> anyhow::Result<Option<AtlasTile>> {
-        Ok(None)
+        let (id, extent) = match key {
+            AtlasKey::Svg(svg) if svg.path.as_ref() == "icons/ellipsis.svg" => (0, svg.size),
+            AtlasKey::Glyph(g) => {
+                let Some((extent, _)) = build()? else {
+                    return Ok(None);
+                };
+                (g.glyph_id.0, extent)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(AtlasTile {
+            texture_id: gpui::AtlasTextureId {
+                index: 0,
+                kind: key.texture_kind(),
+            },
+            tile_id: gpui::TileId(id),
+            padding: 0,
+            bounds: Bounds::new(Default::default(), extent),
+        }))
     }
 
     /// No persistent tiles.
     fn remove(&self, _: &AtlasKey) {}
 }
 
-/// Keep only painted quads, after MoonUI has applied all disabled and selected styles.
+/// Keep the final quads and sprites after MoonUI applies button styles.
 struct Paint(Rc<RefCell<Vec<Quad>>>);
 
 impl PlatformHeadlessRenderer for Paint {
@@ -43,15 +65,16 @@ impl PlatformHeadlessRenderer for Paint {
         Ok(image::RgbaImage::default())
     }
 
-    /// Discard earlier frames.
+    /// Discard earlier frames, including icons from any previous theme.
     fn render_scene(&mut self, scene: &Scene, _: Size<DevicePixels>) -> anyhow::Result<()> {
+        SPRITES.with_borrow_mut(|icons| icons.clone_from(&scene.monochrome_sprites));
         self.0.borrow_mut().clone_from(&scene.quads);
         Ok(())
     }
 
-    /// No text rasterization is needed.
+    /// The scene records positions and tint without any texture storage.
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
-        Arc::new(NoAtlas)
+        Arc::new(PaintAtlas)
     }
 }
 
@@ -60,16 +83,23 @@ fn scene(
     test: &str,
     check: impl FnOnce(&mut HeadlessAppContext, Entity<Backend>, &RefCell<Vec<Quad>>) + Send + 'static,
 ) {
+    scene_with_text(test, Arc::new(NoopTextSystem), check);
+}
+
+/// Use shaped glyphs only when measuring painted text rather than the enclosing controls.
+fn scene_with_text(
+    test: &str,
+    text: Arc<dyn gpui::PlatformTextSystem>,
+    check: impl FnOnce(&mut HeadlessAppContext, Entity<Backend>, &RefCell<Vec<Quad>>) + Send + 'static,
+) {
     fixtures::in_own_data_dir(test, || {
         fixtures::on_visual_stack(move || {
             crate::test_locale::warm();
             let output = Rc::new(RefCell::new(Vec::new()));
             let quads = output.clone();
-            let mut app = HeadlessAppContext::with_platform(
-                Arc::new(NoopTextSystem),
-                Arc::new(()),
-                move || Some(Box::new(Paint(quads.clone()))),
-            );
+            let mut app = HeadlessAppContext::with_platform(text, Arc::new(()), move || {
+                Some(Box::new(Paint(quads.clone())))
+            });
             let backend = app.update(|cx| {
                 moon_ui::init(cx);
                 moon_ui::MoonTheme::install_config(
@@ -470,4 +500,228 @@ impl Render for RowCommand {
             .unwrap(),
         )
     }
+}
+
+/// Render the full-size header and trading triggers, the compact chart popup, and a
+/// real panel forced to fold. The editor wraps the same triggers before mounting.
+struct MoreButtons;
+
+impl Render for MoreButtons {
+    /// Each host uses its normal size. The spacing keeps background samples disjoint.
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::chrome::controls::{Drawn, more_button};
+        use gpui::Styled;
+
+        let p = MoonPalette::active(cx);
+        h_flex()
+            .size_full()
+            .gap(px(12.))
+            .items_center()
+            .child(more_button("header-more-button", p, cx))
+            .child(more_button("trade-more", p, cx))
+            .child(Drawn::overflow(
+                "chart-more".into(),
+                Vec::new(),
+                w.viewport_size().height,
+                cx,
+            ))
+            .child(crate::panels::buttons_panel::tests::folded_row(w, cx))
+    }
+}
+
+/// Convert the actual opaque sprite and ground colours back to sRGB for the contrast test.
+fn opaque(color: gpui::Hsla) -> [u8; 3] {
+    assert_eq!(color.a, 1., "{color:?}");
+    let rgba = color.to_rgb();
+    [rgba.r, rgba.g, rgba.b].map(|v| (v * 255.).round() as u8)
+}
+
+/// A ghost label, a tinted glyph or a transparent face loses the cue in a dark panel.
+/// Check the paint after the component resolves its own foreground and button surface.
+#[test]
+fn more_uses_the_same_readable_button_in_all_four_rows_and_every_theme() {
+    scene(
+        concat!(
+            module_path!(),
+            "::more_uses_the_same_readable_button_in_all_four_rows_and_every_theme"
+        ),
+        |app, _, quads| {
+            let handle = app
+                .open_window(size(px(420.), px(88.)), |w, cx| {
+                    let view = cx.new(|_| MoreButtons);
+                    cx.new(|cx| Root::new(view, w, cx).bordered(false))
+                })
+                .unwrap();
+            for mode in [
+                UiThemeMode::Dark,
+                UiThemeMode::Light,
+                UiThemeMode::Graphite,
+                UiThemeMode::Obsidian,
+                UiThemeMode::LightExperimental,
+                UiThemeMode::DarkExperimental,
+            ] {
+                let palette = app
+                    .update_window(handle.into(), |_, w, cx| {
+                        moon_ui::MoonTheme::install_config(
+                            crate::startup::moon_theme_config_for_presentation(mode, 1.),
+                            cx,
+                        );
+                        w.simulate_mouse_move(point(px(380.), px(75.)), cx);
+                        w.refresh();
+                        let _ = w.draw(cx);
+                        w.render_to_image().unwrap();
+                        MoonPalette::active(cx)
+                    })
+                    .unwrap();
+                let sprites: Vec<_> = SPRITES
+                    .take()
+                    .into_iter()
+                    .filter(|s| s.tile.tile_id.0 == 0)
+                    .collect();
+                assert_eq!(
+                    sprites.len(),
+                    4,
+                    "{mode:?} header, toolbar, chart and panel"
+                );
+                let painted = quads.take();
+                let mut shared = None;
+                for glyph in sprites {
+                    assert_eq!(
+                        glyph.bounds.intersect(&glyph.content_mask.bounds),
+                        glyph.bounds
+                    );
+                    let ink = opaque(glyph.color);
+                    assert_eq!(ink, crate::design::u32_to_rgb(palette.text), "{mode:?}");
+                    let fill = painted
+                        .iter()
+                        .filter(|q| {
+                            q.bounds.contains(&glyph.bounds.center())
+                                && q.bounds.size.width.0 < 2. * q.bounds.size.height.0
+                                && q.background.as_solid().is_none_or(|v| v.a > 0.)
+                        })
+                        .min_by(|a, b| a.bounds.size.width.0.total_cmp(&b.bounds.size.width.0))
+                        .unwrap_or_else(|| panic!("no resting face for {mode:?} {glyph:?}"))
+                        .background;
+                    assert_eq!(*shared.get_or_insert(fill), fill, "{mode:?}");
+                    let grounds = if let Some(color) = fill.as_solid() {
+                        let ground = if mode.is_light() {
+                            palette.surface
+                        } else {
+                            palette.shell_high
+                        };
+                        assert_eq!(opaque(color), crate::design::u32_to_rgb(ground));
+                        [color; 2]
+                    } else {
+                        // The faceted skin paints a gradient. Check both ends of the actual fill.
+                        let data = serde_json::to_value(fill).unwrap();
+                        let stops: [gpui::LinearColorStop; 2] =
+                            serde_json::from_value(data["colors"].clone()).unwrap();
+                        stops.map(|s| s.color)
+                    };
+                    for ground in grounds {
+                        let ratio = crate::contrast::contrast_ratio(ink, opaque(ground));
+                        assert!(ratio >= 4.5, "{mode:?} {ratio} {ink:?} on {ground:?}");
+                    }
+                }
+            }
+        },
+    );
+}
+
+/// A full desktop row can leave enough space in its boxes but paint over that space.
+/// Measure from the actual launcher border to the first visible digit of the rate.
+#[test]
+fn the_painted_strategy_frame_leaves_a_full_gap_before_the_ticker() {
+    let text = Arc::new(crate::problem_report::covers::ProbeText::default());
+    scene_with_text(
+        concat!(
+            module_path!(),
+            "::the_painted_strategy_frame_leaves_a_full_gap_before_the_ticker"
+        ),
+        text.clone(),
+        move |app, backend, quads| {
+            let _locale = crate::test_locale::force("ru");
+            let mut rows = bars::derive(&|k| k == "header.ticker", 3, 0);
+            let before = rows
+                .row(&BarId::Header)
+                .unwrap()
+                .iter()
+                .position(|item| item.key() == "header.ticker")
+                .unwrap();
+            place(
+                &mut rows,
+                Source::Add("toolbar.strategies"),
+                BarId::Header,
+                before,
+            );
+            app.update(|cx| {
+                moon_ui::MoonTheme::install_config(
+                    crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.),
+                    cx,
+                );
+                backend.update(cx, |b, cx| {
+                    b.config.ui_theme_mode = UiThemeMode::Dark;
+                    b.layout.header_ticker = None;
+                    b.header_ticker_default = None;
+                    assert!(b.install_bars(GROUP, PresetMode::Manual, Some(rows), cx));
+                });
+                crate::persistence::dock_persist::register_panels(cx, backend.clone(), 0.);
+            });
+            let window = app
+                .open_window(size(px(1920.), px(1044.)), |w, cx| {
+                    let shell = cx.new(|cx| {
+                        crate::shell::Shell::new(
+                            backend,
+                            GROUP.into(),
+                            None,
+                            0.,
+                            Default::default(),
+                            w,
+                            cx,
+                        )
+                    });
+                    cx.new(|cx| Root::new(shell, w, cx).bordered(false))
+                })
+                .unwrap();
+            app.update_window(window.into(), |_, w, cx| {
+                w.refresh();
+                let _ = w.draw(cx);
+                w.render_to_image().unwrap();
+                assert!(!MoonPalette::active(cx).is_light());
+                let sprites = SPRITES.take();
+                let first = |label: &str| {
+                    let glyph = sprites
+                        .iter()
+                        .filter(|s| text.starts_run(s.tile.tile_id, label))
+                        .min_by(|a, b| a.bounds.top().0.total_cmp(&b.bounds.top().0))
+                        .unwrap_or_else(|| panic!("missing header text {label}"));
+                    let ink = glyph.bounds.intersect(&glyph.content_mask.bounds);
+                    assert!(ink.size.width.0 > 0. && ink.size.height.0 > 0.);
+                    ink
+                };
+                let label = first(&rust_i18n::t!("toolbar.strategies"));
+                let rate = first("1 BTC =");
+                let painted = quads.take();
+                let frame = painted
+                    .iter()
+                    .filter(|q| {
+                        q.border_widths.right.0 > 0.
+                            && q.border_color.a > 0.
+                            && q.bounds.contains(&label.center())
+                    })
+                    .min_by(|a, b| a.bounds.size.width.0.total_cmp(&b.bounds.size.width.0))
+                    .expect("painted Strategies button");
+                assert!(
+                    frame.bounds.top() < rate.center().y && rate.center().y < frame.bounds.bottom()
+                );
+                let gap = (rate.left().0 - frame.bounds.right().0) / w.scale_factor();
+                eprintln!(
+                    "1920x1044 dark header: button={:?} ticker={rate:?} gap={gap}",
+                    frame.bounds
+                );
+                assert!((gap - 8.).abs() <= 1., "button to ticker gap {gap}");
+            })
+            .unwrap();
+        },
+    );
 }

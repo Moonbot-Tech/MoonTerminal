@@ -165,7 +165,7 @@ impl OrderedMinimum {
             return None;
         }
         let items = lite.row(&BarId::Header);
-        let pad = design::ui_value(cx, COMPACT_PAD);
+        let gap = design::ui_value(cx, design::CHROME_GAP);
         let visitors = placements::RowControls::default();
         let mut fixed = 0.;
         let mut core = false;
@@ -187,11 +187,11 @@ impl OrderedMinimum {
             } else if let Some(width) =
                 visitors.fixed_width(item, &BarId::Header, group, window, backend, cx)
             {
-                fixed += width + pad;
+                fixed += width + gap;
             }
         }
         if more {
-            fixed += design::glyph_btn_w(cx).ceil() + pad;
+            fixed += design::glyph_btn_w(cx).ceil() + gap;
         }
         Some(Self { core, fixed })
     }
@@ -204,13 +204,13 @@ impl OrderedMinimum {
         window: &mut Window,
         cx: &mut App,
     ) -> [f32; 2] {
-        let pad = design::ui_value(cx, COMPACT_PAD);
+        let gap = design::ui_value(cx, design::CHROME_GAP);
         let mut fixed = self.fixed + natural_width("measure-mark", faces.brand, window, cx);
         if self.core {
-            fixed += natural_width("measure-core", core, window, cx) + pad;
+            fixed += natural_width("measure-core", core, window, cx) + gap;
         }
         if let Some(update) = faces.update {
-            fixed += natural_width("measure-update", update, window, cx) + pad;
+            fixed += natural_width("measure-update", update, window, cx) + gap;
         }
         [
             natural_width("measure-selectors", faces.selectors, window, cx),
@@ -285,7 +285,7 @@ impl ScaleProbe {
             } else {
                 faces.widths(COMPACT_PAD, window, cx)
             };
-            HeaderNeeds::minimum_width(widths, gear, cx)
+            HeaderNeeds::minimum_width(widths, gear, self.ordered.is_some(), cx)
         })
     }
 }
@@ -377,7 +377,7 @@ impl HeaderNeeds {
 
     /// Both compact rows must fit. Each has two gaps and two insets, except for the
     /// native leading inset on the macOS title row. The manual strategy may collapse.
-    fn minimum_width([selectors, fixed]: [f32; 2], gear: f32, cx: &App) -> f32 {
+    fn minimum_width([selectors, fixed]: [f32; 2], gear: f32, ordered: bool, cx: &App) -> f32 {
         let pad = design::ui_value(cx, COMPACT_PAD);
         let leading = if cfg!(target_os = "macos") {
             design::ui_value(cx, design::titlebar_leading_inset())
@@ -385,7 +385,8 @@ impl HeaderNeeds {
             pad
         };
         let top = selectors + window_controls_width(cx) + leading + 3. * pad;
-        top.max(fixed + Self::visible_gear(gear, true, pad) + 4. * pad)
+        let gap = design::ui_value(cx, header_row::lower_gap(ordered));
+        top.max(fixed + Self::visible_gear(gear, true, gap) + 4. * gap)
     }
 
     /// Price only the controls requested by this view. The plane and frame buttons never yield.

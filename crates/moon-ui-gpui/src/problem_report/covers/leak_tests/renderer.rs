@@ -23,7 +23,20 @@ pub(super) struct Glyph {
 
 /// Each glyph id identifies its source run and byte position, even for repeated digits.
 #[derive(Default)]
-pub(super) struct Text(Mutex<Vec<(Arc<str>, usize)>>);
+pub(crate) struct Text(Mutex<Vec<(Arc<str>, usize)>>);
+
+impl Text {
+    /// Identify the first painted glyph of an exact run, excluding reserved image tiles.
+    pub(crate) fn starts_run(&self, tile: TileId, label: &str) -> bool {
+        tile.0.checked_sub(1).is_some_and(|id| {
+            self.0
+                .lock()
+                .expect("glyph registry")
+                .get(id as usize)
+                .is_some_and(|(text, offset)| *offset == 0 && text.as_ref() == label)
+        })
+    }
+}
 
 impl PlatformTextSystem for Text {
     /// Deterministic metrics do not need installed fonts.

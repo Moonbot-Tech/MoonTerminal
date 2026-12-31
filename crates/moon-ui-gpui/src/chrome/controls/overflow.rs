@@ -10,13 +10,17 @@ use rust_i18n::t;
 use super::Drawn;
 use crate::{design, shell::Shell};
 
-/// One full-height ellipsis for both persistent rows, including the inherited toolbar.
-pub(crate) fn more_button(id: &'static str, p: MoonPalette, cx: &App) -> MoonButton {
+/// Use the normal button surface and foreground in every row, including draft previews.
+fn more_face(id: &'static str, p: MoonPalette) -> MoonButton {
     MoonButton::new(id)
-        .width(design::glyph_btn_w(cx))
-        .variant(MoonButtonVariant::Soft)
-        .leading_icon(MoonButtonIconSlot::new("icons/ellipsis.svg").color(p.text_soft))
+        .variant(MoonButtonVariant::Panel)
+        .leading_icon(MoonButtonIconSlot::new("icons/ellipsis.svg").color(p.text))
         .tooltip(t!("toolbar.more_launchers").to_string())
+}
+
+/// Header and trading rows reserve a square at the normal control height.
+pub(crate) fn more_button(id: &'static str, p: MoonPalette, cx: &App) -> MoonButton {
+    more_face(id, p).width(design::glyph_btn_w(cx))
 }
 
 /// An inherited toolbar has only launcher actions in More. Preserve its Root-managed
@@ -150,19 +154,15 @@ impl Drawn {
         }
         overflow(
             key,
-            Self::more_trigger(),
+            Self::more_trigger("row-more", MoonPalette::active(cx)),
             list.w(px(width.ceil())),
             None,
             keys,
         )
     }
 
-    /// The editor opens a list of captions using exactly the live trigger's geometry.
-    pub(crate) fn more_trigger() -> MoonButton {
-        MoonButton::new("row-more")
-            .leading_icon(MoonButtonIconSlot::new("icons/ellipsis.svg"))
-            .size(MoonSize::Xs)
-            .variant(MoonButtonVariant::Soft)
-            .tooltip(t!("toolbar.more_launchers").to_string())
+    /// Compact rows keep their own button size and share the full-height trigger's face.
+    pub(crate) fn more_trigger(id: &'static str, p: MoonPalette) -> MoonButton {
+        more_face(id, p).size(MoonSize::Xs)
     }
 }

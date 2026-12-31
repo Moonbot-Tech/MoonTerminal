@@ -184,6 +184,7 @@ impl gpui::Render for FundedHeader {
             );
         }
         let row = chrome::HeaderRow {
+            ordered: false,
             edit_frame: None,
             brand: chrome::header_brand(
                 MoonWindowFrame::main("header-brand", 0.).drag_handle(),
@@ -425,6 +426,7 @@ impl gpui::Render for PresetHeader {
             message: "synthetic".into(),
         };
         let row = chrome::HeaderRow {
+            ordered: false,
             edit_frame: None,
             brand: chrome::header_brand(
                 MoonWindowFrame::main("header-brand", 0.).drag_handle(),

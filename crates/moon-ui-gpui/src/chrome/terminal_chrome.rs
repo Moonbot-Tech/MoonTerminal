@@ -63,7 +63,6 @@ pub(crate) struct Header<'a> {
     pub updater: &'a Entity<crate::update::UpdateController>,
     pub shell: Entity<Shell>,
     pub size_edit: Option<&'a crate::controls::toolbar::PresetCell>,
-    pub size_origins: std::collections::HashMap<String, Entity<std::cell::Cell<usize>>>,
     pub selected: Option<(u64, String)>,
     pub preset: HeaderPreset,
     pub lite: &'a LiteView,
@@ -101,7 +100,6 @@ pub fn header(
         updater,
         ref shell,
         size_edit: _,
-        size_origins: _,
         ref selected,
         ref preset,
         lite,
@@ -208,6 +206,7 @@ pub fn header(
         .h(design::header_height_px(cx))
         .flex_none();
     let row = HeaderRow {
+        ordered: edited,
         brand: crate::shell::editor::gate::mark(
             brand.debug_selector(|| "edit-title".into()),
             &edit_frame,

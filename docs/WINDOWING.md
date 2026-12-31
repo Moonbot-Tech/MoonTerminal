@@ -18,7 +18,7 @@ Current factories:
 - `trading_window_options` - the main group/terminal window.
 - `tool_window_options` - owned tool/secondary windows such as Settings,
   Strategies, Assets and Report a problem.
-- `detached_panel_window_options` - detached non-chart panels: every entry of
+- `detached_panel_window_options` - preset windows and detached non-chart panels from
   `panels/registry.rs` (`Orders`, `Assets`, `Report`, `Alerts`, `News`, `CoreStatus`, `Log`,
   `BtcMini`, `Coins`, `ExchangeBooks`).
 - `detached_chart_window_options` - detached chart windows; deliberately

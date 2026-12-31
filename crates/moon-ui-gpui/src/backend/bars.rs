@@ -32,24 +32,32 @@ pub(crate) fn lite_default(key: &str) -> bool {
     LiteControl::from_key(key).is_some_and(LiteControl::lite_default)
 }
 
-/// A short size strip can scroll past the built-in prefix. Only an explicit grant
-/// enables an extra cell, never the intervening slots exposed by the same scroll.
+/// Only explicit button grants extend a restricted strip. Even with unrestricted keys,
+/// the first such grant determines whether to reserve a second cell beside B1.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TradeSlots {
     pub(crate) sizes: [bool; ORDER_SIZE_KEYS],
     pub(crate) sells: [bool; SELL_PRESET_KEYS],
+    pub(crate) first_size_button: Option<usize>,
 }
 
 impl TradeSlots {
-    pub(super) const ALL: Self = Self {
+    pub(crate) const ALL: Self = Self {
         sizes: [true; ORDER_SIZE_KEYS],
         sells: [true; SELL_PRESET_KEYS],
+        first_size_button: None,
     };
 
     /// A library entry can be edited without rebuilding the host's layout.
     fn grant(&mut self, slot: KeySlot) {
         let cell = match slot {
-            KeySlot::OrderSize(i) => self.sizes.get_mut(i),
+            KeySlot::OrderSize(i) => {
+                let cell = self.sizes.get_mut(i);
+                if i > 0 && cell.is_some() {
+                    self.first_size_button = Some(i.min(self.first_size_button.unwrap_or(i)));
+                }
+                cell
+            }
             KeySlot::SellPreset(i) => self.sells.get_mut(i),
             _ => None,
         };
@@ -207,12 +215,10 @@ impl BarLayout {
         chart: bool,
     ) -> TradeSlots {
         let (sizes, sells) = self.slot_counts(chart);
-        if sizes == ORDER_SIZE_KEYS && sells == SELL_PRESET_KEYS {
-            return TradeSlots::ALL;
-        }
         let mut allowed = TradeSlots {
             sizes: std::array::from_fn(|i| i < sizes),
             sells: std::array::from_fn(|i| i < sells),
+            first_size_button: None,
         };
         for &slot in blocks.into_iter().flatten() {
             allowed.grant(slot);

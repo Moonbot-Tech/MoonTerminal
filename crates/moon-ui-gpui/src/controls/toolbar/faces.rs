@@ -1,6 +1,6 @@
 //! The same trading widgets serve a fitted native row and a placement in any other host.
 
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 use super::editors::Address;
 use super::*;
@@ -10,11 +10,7 @@ use moon_core::config::presets::sections::bars::controls;
 /// A placement chooses its own caption, level of detail and number of slots.
 /// The underlying trading state is shared by every copy.
 pub(super) enum Face {
-    Sizes(
-        strips::FittedCells,
-        Option<SharedString>,
-        Option<Entity<Cell<usize>>>,
-    ),
+    Sizes(strips::FittedCells, Option<SharedString>),
     Sells(strips::FittedCells, Option<SharedString>),
     WrappedSells(Vec<strips::FittedCells>),
     Leverage {
@@ -37,15 +33,15 @@ pub(crate) fn stop_width(cx: &App) -> f32 {
     sl_toggle_width(cx) + design::ui_value(cx, design::CHROME_GAP) + design::font_w(cx, SL_W)
 }
 
-/// The compact amount shown at the zoom limit is independent of the configured cell count.
-pub(crate) fn size_minimum(values: [f64; 6], selected: usize, cx: &App) -> f32 {
+/// The compact floor includes B1 alongside a value selected through an own button.
+pub(super) fn size_minimum(values: [f64; 6], focus: strips::SizeFocus, cx: &App) -> f32 {
     strips::FittedCells::fit_density(
         cx,
         strips::size_labels(values),
         6,
         moon_ui::MoonSegmentDensity::Compact,
     )
-    .for_size(1, strips::SizeFocus::selected(selected, None))
+    .for_size(1, focus)
     .total_width()
     .ceil()
 }
@@ -53,16 +49,15 @@ pub(crate) fn size_minimum(values: [f64; 6], selected: usize, cx: &App) -> f32 {
 impl ToolbarInputs {
     /// Share the trading row's final contraction when the strip visits the header.
     pub(crate) fn size_width(&self, cx: &App) -> f32 {
-        size_minimum(self.state.size_values, self.state.size_sel, cx)
+        let focus = strips::SizeFocus::new(self.state.size_sel, None, self.slots);
+        size_minimum(self.state.size_values, focus, cx)
     }
 }
 
-/// A placement has its own sliding interval. All probes start from the last mounted one,
-/// even when a wider candidate is measured before the winning narrow form.
+/// Reuse the compact labels while looking for the longest prefix that fits.
 pub(crate) struct PlacedSizes {
     faces: Rc<Faces>,
     address: Address,
-    start: Entity<Cell<usize>>,
     focus: strips::SizeFocus,
     compact: strips::FittedCells,
     count: usize,
@@ -72,13 +67,13 @@ impl PlacedSizes {
     /// Keep a full copy for ordinary fitting. Contract only after optional controls have folded.
     pub(crate) fn shorten(&self, face: &mut Drawn, room: f32) -> usize {
         let mut cells = self.compact.for_size(self.count, self.focus);
-        while cells.count() > 1 && cells.total_width().ceil() > room {
+        while cells.count() > self.focus.minimum() && cells.total_width().ceil() > room {
             cells = self.compact.for_size(cells.count() - 1, self.focus);
         }
         let count = cells.count();
         face.width = cells.total_width().ceil();
         face.body = self.faces.element(
-            Face::Sizes(cells, None, Some(self.start.clone())),
+            Face::Sizes(cells, None),
             design::CHROME_GAP,
             Some(self.address.clone()),
         );
@@ -142,22 +137,19 @@ impl Faces {
         .into_any_element()
     }
 
-    /// Load the interval in the owning window. The header has an active shell lease and
-    /// passes its editor explicitly instead of reading the shell again.
+    /// The header passes its active editor explicitly while the shell is leased.
     pub(super) fn placed_sizes(
         self: &Rc<Self>,
         host: &ControlHost<'_>,
         editing: Option<usize>,
-        start: Entity<Cell<usize>>,
         cx: &App,
     ) -> Option<Box<PlacedSizes>> {
         let count = host.count?;
         let state = &self.inputs.state;
-        let focus = strips::SizeFocus::at(&start, state.size_sel, editing, cx);
+        let focus = strips::SizeFocus::new(state.size_sel, editing, self.inputs.slots);
         Some(Box::new(PlacedSizes {
             faces: self.clone(),
             address: Address::of(host, controls::SIZES),
-            start,
             focus,
             compact: strips::FittedCells::fit_density(
                 cx,
@@ -208,16 +200,31 @@ impl Faces {
                 };
                 let make = |cells, caption| {
                     widget(if size {
-                        Face::Sizes(cells, caption, sizes.map(|strip| strip.start.clone()))
+                        Face::Sizes(cells, caption)
                     } else {
                         Face::Sells(cells, caption)
                     })
                 };
-                let (cells, compact) = if let Some(strip) = sizes {
-                    (
-                        strips::FittedCells::fit(cx, labels, 6).for_size(count, strip.focus),
-                        strip.compact.for_size(count, strip.focus),
-                    )
+                let (cells, compact) = if size {
+                    let focus = sizes.map_or_else(
+                        || strips::SizeFocus::new(state.size_sel, None, self.inputs.slots),
+                        |strip| strip.focus,
+                    );
+                    let regular =
+                        strips::FittedCells::fit(cx, labels.clone(), 6).for_size(count, focus);
+                    let compact = sizes.map_or_else(
+                        || {
+                            strips::FittedCells::fit_density(
+                                cx,
+                                labels,
+                                6,
+                                moon_ui::MoonSegmentDensity::Compact,
+                            )
+                            .for_size(count, focus)
+                        },
+                        |strip| strip.compact.for_size(count, focus),
+                    );
+                    (regular, compact)
                 } else {
                     (
                         strips::FittedCells::fit(cx, labels.clone(), count),
@@ -332,28 +339,6 @@ impl Faces {
     }
 }
 
-/// The shell can measure a header directly or defer it to a cached child view.
-/// Use the shell's path in both cases so a first click cannot slide the strip before the second.
-pub(crate) fn header_origins(
-    lite: &LiteView,
-    window: &mut Window,
-    cx: &mut App,
-) -> std::collections::HashMap<String, Entity<Cell<usize>>> {
-    use moon_core::config::presets::sections::bars::BarId;
-    if lite.is_native(&BarId::Header) {
-        return Default::default();
-    }
-    lite.row(&BarId::Header)
-        .iter()
-        .filter(|item| item.shown() && item.key() == controls::SIZES)
-        .map(|item| {
-            let place = item.place().as_str();
-            let id = SharedString::from(format!("header-size-origin:{place}"));
-            (place.to_owned(), strips::SizeFocus::origin(id, window, cx))
-        })
-        .collect()
-}
-
 /// Header measurements run under the shell lease. Use the same input snapshot as the other visitors.
 pub(crate) fn header_sizes(
     inputs: Rc<ToolbarInputs>,
@@ -361,7 +346,6 @@ pub(crate) fn header_sizes(
     backend: &Entity<Backend>,
     shell: &Entity<Shell>,
     editing: Option<usize>,
-    start: Entity<Cell<usize>>,
     cx: &mut App,
 ) -> Option<(Drawn, Box<PlacedSizes>)> {
     let faces = Faces::new(
@@ -371,7 +355,7 @@ pub(crate) fn header_sizes(
         Some(shell),
         MoonPalette::active(cx),
     );
-    let sizes = faces.placed_sizes(host, editing, start, cx)?;
+    let sizes = faces.placed_sizes(host, editing, cx)?;
     Some((faces.draw(controls::SIZES, host, Some(&sizes), cx)?, sizes))
 }
 
@@ -420,18 +404,24 @@ impl RenderOnce for TradeWidget {
                 .or(rejected)
         };
         match self.face {
-            Face::Sizes(cells, caption, start) => {
-                if let Some(start) = start {
-                    cells.remember(&start, cx);
-                }
+            Face::Sizes(mut cells, caption) => {
+                let editing = editor.inline(false, cx);
+                let pointer = cells.track_pointer(
+                    &editor,
+                    state.size_sel,
+                    editing.as_ref().map(|(index, _)| *index),
+                    f.inputs.slots.sizes,
+                    window,
+                    cx,
+                );
                 let owner = state
                     .size_core
                     .filter(|_| state.size_source == ManualSource::CoreOwn);
                 let strip = size_strip(
                     &cells,
                     f.inputs.slots.sizes,
-                    state.size_sel,
-                    editor.inline(false, cx),
+                    pointer,
+                    editing,
                     backend.clone(),
                     state.size_matches_display.then(|| (f.group.clone(), owner)),
                     editor,

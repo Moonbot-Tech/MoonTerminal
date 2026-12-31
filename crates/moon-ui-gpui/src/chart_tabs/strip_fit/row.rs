@@ -266,7 +266,14 @@ impl Row<'_> {
             if !hidden.is_empty() {
                 let key = SharedString::from(format!("chart-more-{}", self.host));
                 let more = if let Some(editor) = &self.lite.editor {
-                    editor.more(self.lite, key, ids, Drawn::more_trigger(), window, cx)
+                    editor.more(
+                        self.lite,
+                        key,
+                        ids,
+                        Drawn::more_trigger("row-more", p),
+                        window,
+                        cx,
+                    )
                 } else {
                     Drawn::overflow(key, hidden, window.viewport_size().height, cx)
                 };

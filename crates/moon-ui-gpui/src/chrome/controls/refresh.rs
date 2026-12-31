@@ -1,5 +1,5 @@
-//! A changed placement wakes its cached host at most four times a second.
-//! The last tick of a burst must still be painted if the feed falls silent.
+//! Trade selections wake a cached host immediately. Quotes share a four-per-second gate
+//! with a final retry when a burst stops between samples.
 
 use super::{ControlHost, Facts, RowControls};
 use crate::{
@@ -88,6 +88,8 @@ impl Inputs {
 pub(crate) struct Refresh {
     pub(crate) gate: RenderGate,
     pub(crate) painted: Option<Inputs>,
+    /// Only rows with trading faces or command buttons can show a changed selection.
+    order_size_rev: Option<u64>,
     retry: Option<gpui::Task<()>>,
 }
 
@@ -118,16 +120,30 @@ impl Refresh {
         .until_release(cx);
     }
 
-    /// Drop any pending update before replacing the rendered snapshot.
+    /// Capture the revision alongside the paint so an unrelated redraw cannot turn
+    /// the next ordinary quote into an immediate selection refresh.
+    pub(crate) fn record_paint(&mut self, inputs: Option<Inputs>, revision: u64) {
+        self.retry = None;
+        self.order_size_rev = inputs.as_ref().and_then(|row| {
+            row.faces
+                .iter()
+                .any(|(_, face)| matches!(face, Facts::Trading(_) | Facts::Button(_)))
+                .then_some(revision)
+        });
+        self.painted = inputs;
+    }
+
+    /// Drop any pending update when the host is hidden or loses its owner.
     pub(crate) fn clear(&mut self) {
         self.painted = None;
         self.retry = None;
     }
 
-    /// Test the clock before looking up chart, order or command state. Each burst gets
-    /// one trailing comparison even when the last quote arrives inside the waiting period.
+    /// Test only the revision and the clock before looking up chart, order or command state.
+    /// Consume each change once even if the new selection belongs to a different group.
     pub(crate) fn ready<T: 'static>(
         &mut self,
+        revision: u64,
         tick: fn(&mut T, &mut Context<T>),
         cx: &mut Context<T>,
     ) -> bool {
@@ -135,7 +151,15 @@ impl Refresh {
             self.retry = None;
             return false;
         }
-        let Some(wait) = self.gate.wait_for_change(cx.background_executor().now()) else {
+        let changed = self
+            .order_size_rev
+            .as_mut()
+            .is_some_and(|last| std::mem::replace(last, revision) != revision);
+        let Some(wait) = self
+            .gate
+            .wait_for_change(cx.background_executor().now())
+            .filter(|_| !changed)
+        else {
             self.retry = None;
             return true;
         };

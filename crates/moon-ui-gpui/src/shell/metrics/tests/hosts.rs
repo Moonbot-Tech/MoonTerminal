@@ -147,6 +147,160 @@ fn refusal(key: &str, row: &BarId) -> Option<Refusal> {
     }
 }
 
+/// Compact rows used to halve the gap between a moved action and the next caption.
+/// Keep the measured controls clear of the frame edges even when the optional tail folds.
+#[test]
+fn placed_header_actions_keep_the_native_gap_on_both_sides_and_at_the_edges() {
+    use crate::design::window_look::Look;
+    use moon_core::config::KeySlot;
+    run(
+        concat!(
+            module_path!(),
+            "::placed_header_actions_keep_the_native_gap_on_both_sides_and_at_the_edges"
+        ),
+        |t, v| {
+            seed(t);
+            let mut rows = bars::derive(&|k| k == "header.ticker", 3, 0);
+            let row = BarId::Header;
+            let own = own::insert(t, KeySlot::OrderSize(4));
+            let left = place(&mut rows, Source::Button(own), row.clone(), 3);
+            let stop = place(
+                &mut rows,
+                Source::Move(PlaceId("trading.stop_loss".into())),
+                row.clone(),
+                5,
+            );
+            let before = rows
+                .row(&row)
+                .unwrap()
+                .iter()
+                .position(|i| i.key() == "header.ticker")
+                .unwrap();
+            let launcher = place(
+                &mut rows,
+                Source::Add("toolbar.strategies"),
+                row.clone(),
+                before,
+            );
+            let end = rows.row(&row).unwrap().len() - 1;
+            let right = place(&mut rows, Source::Button(own), row.clone(), end);
+            install(t, &rows);
+            for (width, height, zoom) in [
+                (1920., 1044., 1.),
+                (GROUP_WINDOW_MIN_W, GROUP_WINDOW_MIN_H, 1.),
+                (GROUP_WINDOW_MIN_W, GROUP_WINDOW_MIN_H, 2.),
+                // A smaller monitor work area caps even the native window minimum.
+                (960., GROUP_WINDOW_MIN_H, 2.),
+            ] {
+                let extent = size(px(width), px(height));
+                v.update(|w, cx| {
+                    // A preset-owned scale would increase the native minimum and make the
+                    // test measure a wider window. Common zoom keeps the work area fixed.
+                    moon_ui::MoonTheme::install_config(
+                        crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, zoom),
+                        cx,
+                    );
+                    w.set_content_zoom(zoom, cx);
+                    let minimum =
+                        crate::window::group_window::minimum(Look::default(), Some(extent), cx);
+                    w.set_min_size(Some(minimum), cx);
+                });
+                v.simulate_resize(extent);
+                for language in Language::ALL {
+                    let _locale = crate::test_locale::force(language.code());
+                    t.settle();
+                    let room = v.update(|w, _| {
+                        assert_eq!(w.content_zoom(), zoom);
+                        w.viewport_size().width
+                    });
+                    assert!(
+                        (room - px(width / zoom)).abs() <= px(1.),
+                        "actual width {room:?} at {width}px and {zoom}x"
+                    );
+                    let slots = PopupAnchor::painted(v);
+                    let lookup = |place: &PlaceId| {
+                        let key = ControlHost {
+                            window: t.window.into(),
+                            group: GROUP,
+                            row: &row,
+                            host: row.as_str(),
+                            place: place.as_str(),
+                            count: None,
+                            tab: None,
+                        }
+                        .key();
+                        slots.get(&key).copied()
+                    };
+                    let at = format!("{width}px {zoom}x {language:?}");
+                    let mut visible: Vec<_> = rows
+                        .row(&row)
+                        .unwrap()
+                        .iter()
+                        .filter(|item| !controls::PINNED.contains(&item.key()))
+                        .filter_map(|item| lookup(item.place()))
+                        .collect();
+                    assert!(lookup(&stop).is_some(), "required stop: {at}");
+                    if width == 960. {
+                        let title = bounds(v, "edit-title");
+                        assert!(
+                            title.top() > px(0.),
+                            "expected a second row at {at} {title:?} in {room:?}"
+                        );
+                        assert!((title.left() - px(8.)).abs() <= px(1.), "{at} {title:?}");
+                        let first = *visible.first().expect("required stop");
+                        assert!(
+                            first.left() - title.right() >= px(7.),
+                            "{at} {title:?} {first:?}"
+                        );
+                    }
+                    if width == 1920. {
+                        for id in [&left, &right, &launcher] {
+                            assert!(lookup(id).is_some(), "{id:?} folded at {at}");
+                        }
+                        let ticker = bounds(v, "header-ticker");
+                        let moved = lookup(&launcher).unwrap();
+                        let before = ticker.left() - moved.right();
+                        assert!(
+                            (before - px(8.)).abs() <= px(1.),
+                            "{at} {moved:?} {ticker:?}"
+                        );
+                        let after = lookup(&right).unwrap().left() - ticker.right();
+                        assert!(
+                            (after - px(8.)).abs() <= px(1.),
+                            "{at} ticker to own: {after:?}"
+                        );
+                    }
+                    if let Some(more) = v.debug_bounds("header-more") {
+                        visible.push(more);
+                    }
+                    if crate::design::show_custom_window_controls() {
+                        let frame = bounds(v, "window-controls");
+                        if width == 1920. {
+                            let after = frame.left() - lookup(&right).unwrap().right();
+                            assert!(
+                                (after - px(8.)).abs() <= px(1.),
+                                "{at} own to frame: {after:?}"
+                            );
+                        }
+                    }
+                    for area in &visible {
+                        assert!(
+                            area.left() >= px(7.) && area.right() <= room - px(7.),
+                            "{at} {area:?} in {room:?}"
+                        );
+                    }
+                    for pair in visible.windows(2) {
+                        let [a, b] = [pair[0], pair[1]];
+                        if (a.center().y - b.center().y).abs() <= px(2.) {
+                            assert!(b.left() - a.right() >= px(7.), "{at} {a:?} {b:?}");
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// The same admission check applies before a row fits its inline and overflow positions.
 #[test]
 fn each_host_enforces_the_frame_and_required_control_boundaries() {

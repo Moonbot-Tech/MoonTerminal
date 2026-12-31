@@ -205,7 +205,7 @@ impl ButtonsPanel {
     }
 
     /// Editor transitions must remove the input shield immediately, even in a quiet market.
-    /// All ordinary changes share the same four-per-second limit as neighbouring panels.
+    /// Trade selections also update at once. Ordinary quotes keep the shared clock.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let Some(host) = self.host else { return };
         let b = self.backend.read(cx);
@@ -220,7 +220,7 @@ impl ButtonsPanel {
             cx.notify();
             return;
         }
-        if !self.refresh.ready(Self::tick, cx) {
+        if !self.refresh.ready(b.order_size_rev, Self::tick, cx) {
             return;
         }
         let Some(last) = &self.refresh.painted else {
@@ -263,7 +263,7 @@ impl ButtonsPanel {
         })
     }
 
-    /// Secondary hosts keep the owner's actions and clock but cannot mount a Shell popup.
+    /// Capture the visible faces and their selection revision, including in secondary hosts.
     fn controls(
         &mut self,
         target: Host,
@@ -325,8 +325,10 @@ impl ButtonsPanel {
                 controls.push(face);
             }
         }
-        self.refresh.clear();
-        self.refresh.painted = (!blocked).then_some(painted);
+        self.refresh.record_paint(
+            (!blocked).then_some(painted),
+            self.backend.read(cx).order_size_rev,
+        );
         self.follow((!blocked && clock).then_some(shell), cx);
         // A temporarily hidden row must not claim that its placements have been deleted.
         (edit.is_some() || items.is_empty() || !controls.is_empty()).then(|| {
