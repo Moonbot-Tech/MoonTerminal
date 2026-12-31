@@ -151,14 +151,17 @@ fn read_files(expected: &[&Path]) {
 
 /// Without a receipt the entire list must belong to this installation before a press can clear it.
 fn restarted_press(handle: isize, foreign: &[&Path]) {
-    let folder = moon_core::config::paths::reports_dir().join("7");
+    let reports = moon_core::config::paths::reports_dir();
+    let folder = reports.join("7");
     let picture = folder.join("Окно 1.png");
     let text = folder.join("Report.txt");
+    let sibling = reports.with_file_name("reports-old").join("Report.txt");
     let valid = AtomicBool::new(true);
     for paths in [
         foreign,
         &[picture.as_path(), foreign[1]],
         &[foreign[0], text.as_path()],
+        &[sibling.as_path()],
         &[folder.join("../../outside.txt").as_path()],
     ] {
         let other = copy(handle, paths, &valid).unwrap();
@@ -181,7 +184,6 @@ fn restarted_press(handle: isize, foreign: &[&Path]) {
 
     let old = copy(handle, &[&picture, &text], &valid).unwrap();
     // A delayed inspection must not retire a newer report, even in the same folder.
-    let reports = moon_core::config::paths::reports_dir();
     assert!(clear_if_ours(plain, Some(&reports)));
     assert!(still_ours(old));
     assert!(pending_press(None, false, None));
@@ -193,6 +195,12 @@ fn restarted_press(handle: isize, foreign: &[&Path]) {
         assert!(GetClipboardData(CF_HDROP.0.into()).is_err());
         guard.close().unwrap();
     }
+
+    // The executable path can have different casing after a restart.
+    let previous = reports.with_file_name("REPORTS").join("7/Report.txt");
+    let old = copy(handle, &[&previous], &valid).unwrap();
+    assert!(pending_press(None, false, None));
+    assert!(!still_ours(old), "same installation with different casing");
 }
 
 /// Exercise both a running terminal and a restart. Process exit releases the station.

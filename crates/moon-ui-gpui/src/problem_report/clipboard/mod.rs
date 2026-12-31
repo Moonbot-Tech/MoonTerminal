@@ -14,12 +14,22 @@ pub use mac::{clear_if_ours, copy, sequence, still_ours};
 /// Check whole path components without probing foreign files or depending on old files surviving.
 #[cfg(any(windows, target_os = "macos"))]
 fn in_reports(path: &Path, reports: &Path) -> bool {
-    path.strip_prefix(reports).is_ok_and(|relative| {
-        relative.file_name().is_some()
-            && relative
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
-    })
+    let mut parts = path.components();
+    for expected in reports.components() {
+        let Some(actual) = parts.next() else {
+            return false;
+        };
+        if actual == expected {
+            continue;
+        }
+        #[cfg(windows)]
+        if win::same_component(actual, expected) {
+            continue;
+        }
+        return false;
+    }
+    parts.as_path().file_name().is_some()
+        && parts.all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
 /// The UI may retry a busy clipboard. All other failures must leave the copy action available.

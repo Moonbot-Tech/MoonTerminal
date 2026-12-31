@@ -46,6 +46,26 @@ fn drop_files(paths: &[&Path]) -> Result<Vec<u8>, CopyError> {
     Ok(bytes)
 }
 
+/// Compare Windows path spellings without following links or contacting a clipboard-supplied share.
+pub(super) fn same_component(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    use std::path::{Component, Prefix};
+    match (a, b) {
+        (Component::Prefix(a), Component::Prefix(b)) => match (a.kind(), b.kind()) {
+            (
+                Prefix::Disk(x) | Prefix::VerbatimDisk(x),
+                Prefix::Disk(y) | Prefix::VerbatimDisk(y),
+            ) => x.eq_ignore_ascii_case(&y),
+            (
+                Prefix::UNC(s, x) | Prefix::VerbatimUNC(s, x),
+                Prefix::UNC(t, y) | Prefix::VerbatimUNC(t, y),
+            ) => s.eq_ignore_ascii_case(t) && x.eq_ignore_ascii_case(y),
+            _ => false,
+        },
+        (Component::Normal(a), Component::Normal(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    }
+}
+
 /// Read the complete list while the clipboard is open. An unreadable entry vetoes the clear.
 fn report_files(reports: &Path) -> bool {
     // SAFETY: the caller holds the clipboard open for the lifetime of the borrowed drop handle.
@@ -86,9 +106,9 @@ pub fn clear_if_ours(number: u32, reports: Option<&Path>) -> bool {
     if !still_ours(number) || reports.is_some_and(|root| !report_files(root)) {
         return true;
     }
-    // Delayed rendering during the read can change the sequence even while open.
-    // SAFETY: the guard holds the clipboard open until this function returns.
-    !still_ours(number) || unsafe { EmptyClipboard() }.is_ok()
+    // SAFETY: the guard excludes other writers from the recheck through the clear.
+    // Rendering CF_HDROP on demand can advance the sequence without replacing the list.
+    unsafe { EmptyClipboard() }.is_ok()
 }
 
 /// Retry only acquisition. Once open, close exactly once and keep the receipt only on full success.

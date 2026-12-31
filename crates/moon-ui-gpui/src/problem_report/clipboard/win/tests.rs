@@ -5,6 +5,26 @@ use std::cell::Cell;
 
 mod isolated;
 
+/// Launching with an extended path must not leave the old paste or absorb a different share.
+#[test]
+fn report_root_aliases() {
+    let inside =
+        |file: &str, root: &str| super::super::in_reports(Path::new(file), Path::new(root));
+    assert!(inside(
+        r"\\?\C:\App\Reports\1\Report.txt",
+        r"c:\app\reports"
+    ));
+    assert!(inside(
+        r"\\server\Share\App\1.txt",
+        r"\\?\UNC\SERVER\share\app"
+    ));
+    assert!(!inside(
+        r"\\server\Other\App\1.txt",
+        r"\\?\UNC\SERVER\share\app"
+    ));
+    assert!(!inside(r"D:\App\Reports\1.txt", r"C:\App\Reports"));
+}
+
 /// A wrong header offset or missing final NUL silently truncates the Telegram paste.
 #[test]
 fn wide_pair_preserves_spaces_cyrillic_and_both_terminators() {
