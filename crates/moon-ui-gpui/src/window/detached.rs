@@ -515,7 +515,7 @@ impl DetachedWindow {
                     b.focus_singleton_owner(&activation_group, bcx);
                 });
             } else {
-                crate::shell::editor::gate::release_look(&activation_backend, window, None, cx);
+                crate::shell::editor::gate::deactivate(&activation_backend, window, cx);
             }
         })
         .detach();

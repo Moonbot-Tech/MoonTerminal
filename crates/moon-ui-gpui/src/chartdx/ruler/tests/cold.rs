@@ -391,6 +391,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::presets::tests::windows::routing::moving_a_window_retains_its_native_host_and_open_markets",
     "shell::presets::tests::windows::routing::guarded_toast_reaches_the_owner_once_after_revocation",
     "shell::editor::tests::lock::desktop::editor_removal_and_handoff_spend_every_secondary_command",
+    "shell::editor::tests::lock::books::docked_book_requires_fresh_input_after_reactivation",
+    "shell::editor::tests::lock::books::detached_book_requires_fresh_input_after_reactivation",
     "shell::presets::tests::windows::routing::an_auto_table_reveals_its_own_covered_main",
     "shell::editor::tests::screen::windows::the_map_can_place_an_initially_unspecified_main_window",
     "shell::editor::tests::screen::windows::workspace::the_child_chart_has_real_tabs_and_an_editable_book_setting",
