@@ -835,6 +835,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::exchange_books::tests::keys::a_key_on_a_moved_price_sends_nothing",
     "panels::exchange_books::tests::keys::a_key_where_no_order_can_go_never_reaches_the_main_chart",
     "panels::exchange_books::tests::keys::a_move_outside_or_in_another_window_releases_the_book_price",
+    "panels::exchange_books::tests::keys::an_explicit_exit_blocks_the_book_until_a_local_move",
     "panels::exchange_books::tests::keys::a_key_off_the_panel_keeps_its_old_target",
     "panels::exchange_books::tests::keys::a_key_over_the_dock_header_sends_nothing",
     "panels::exchange_books::tests::keys::a_quiet_row_still_sees_the_clicks_after_a_closed_list",
