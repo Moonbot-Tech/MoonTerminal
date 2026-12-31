@@ -1195,8 +1195,9 @@ fn deal_row(
                     .debug_selector(move || format!("an-ticks-text-{key}-{core}-{source}-{uid}"))
                     .child(match key {
                         COL_CORE => covers::covered_name(covers::Alias::Core(d.core_uid), text),
-                        COL_PROFIT => covers::covered_sum(text),
-                        COL_PLAN => crate::analytics::covered_pnl(text),
+                        COL_RESULT | COL_PROFIT | COL_PLAN if !text.is_empty() && text != "—" => {
+                            crate::analytics::covered_pnl(text)
+                        }
                         COL_REASON => covers::covered_whole(text),
                         _ => text.into_any_element(),
                     }),

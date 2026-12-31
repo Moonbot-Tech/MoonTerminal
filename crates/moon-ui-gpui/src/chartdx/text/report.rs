@@ -163,6 +163,7 @@ pub(super) fn caption(
         Some(Field::Core) => Some(core.map_or(Kind::Whole, |id| Kind::Name(Alias::Core(id)))),
         Some(
             Field::OpenPnlMoney
+            | Field::OpenPnlPct
             | Field::Exposure
             | Field::PosSize
             | Field::ExchPosSize
@@ -190,7 +191,6 @@ pub(super) fn caption(
             | Field::LastPrice
             | Field::Delta1h
             | Field::Delta24h
-            | Field::OpenPnlPct
             | Field::OpenOrders
             | Field::PositionAge
             | Field::ExchangeDelta1h

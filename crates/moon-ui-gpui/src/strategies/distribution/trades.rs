@@ -288,11 +288,15 @@ impl StrategiesView {
                             report_cell(name, &row[*col_ix], quote, p, &axis, core_uid, &zone);
                         if covers::active() {
                             match *name {
-                                "closedate" | "isshort" | "profitpct" => {}
+                                "closedate" | "isshort" => {}
                                 "core_name" => {
                                     return private_cell(Kind::Name(Alias::Core(core_uid)), text);
                                 }
-                                "valuation_profit_usdt" => return private_cell(Kind::Sum, text),
+                                "profitpct" | "valuation_profit_usdt" => {
+                                    if !text.is_empty() && text != "—" {
+                                        return private_cell(Kind::Sum, text);
+                                    }
+                                }
                                 _ => return private_cell(Kind::Whole, text),
                             }
                         }

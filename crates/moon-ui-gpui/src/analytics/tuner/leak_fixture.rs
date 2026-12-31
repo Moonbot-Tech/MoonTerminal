@@ -34,7 +34,9 @@ impl AnalyticsView {
             }
             "coins" | "coins-pct" | "auto" => StratMode::Coins,
             "time" | "time-pct" => StratMode::Time,
-            "ticks" | "schema" | "ticks-pct" | "ticks-empty" | "confirm" => StratMode::Ticks,
+            "ticks" | "ticks-loss" | "schema" | "ticks-pct" | "ticks-empty" | "confirm" => {
+                StratMode::Ticks
+            }
             "sets" | "rename" | "backtest" | "count-pct" | "trades-pct" | "manage" | "cut" => {
                 StratMode::Backtest
             }

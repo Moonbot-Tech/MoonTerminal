@@ -24,6 +24,9 @@ impl AnalyticsView {
         deal.sell_reason = format!("EXIT_{suffix}");
         deal.coin = "XALPHA".into();
         deal.profit = Some(amount);
+        if case == "ticks-loss" {
+            deal.sell_price = 9.875;
+        }
         let key = deal.key();
         let row = DealRow {
             deal,

@@ -358,10 +358,10 @@ fn pnl_cell(e: &OrderEntry) -> MoonDataCell {
     }
 }
 
-/// Build the PnL-percent cell as a signed green or red value with two decimals, or a dash.
+/// Protect the signed return like the amount beside it, leaving the missing-position dash visible.
 fn pnl_pct_cell(e: &OrderEntry) -> MoonDataCell {
     match e.pnl_pct.and_then(|v| fmt::signed_pct(v, MONEY_DECIMALS)) {
-        Some((text, sign)) => MoonDataCell::text(text)
+        Some((text, sign)) => private_cell(Kind::Sum, text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
         None => MoonDataCell::text("–").tone(MoonTone::Muted),

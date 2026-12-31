@@ -3,7 +3,7 @@
 use super::*;
 
 /// Warm caches before arming, then exercise a second draw in the same capture interval.
-fn picture(case: &str, suffix: char) -> Result<Draw, Refusal> {
+pub(super) fn picture(case: &str, suffix: char) -> Result<Draw, Refusal> {
     let (mut app, glyphs) = recorder(1.);
     let handle = app
         .open_window(size(px(2400.), px(1900.)), |window, cx| {

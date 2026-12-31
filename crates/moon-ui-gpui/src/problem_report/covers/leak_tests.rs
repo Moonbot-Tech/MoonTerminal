@@ -214,7 +214,11 @@ fn sample(
         "FaultCard" => CoreStatusView::fault_fixture(suffix, cx),
         "updates" => CoreStatusView::history_fixture(backend.clone(), window, cx),
         "Dust" => AssetsView::dust_fixture(1, core, cx).into_any_element(),
-        "Trade" => trade::card(suffix, cx).into_any_element(),
+        "Trade" => trade::card(suffix, 10., true, cx).into_any_element(),
+        "TradeResult" | "PercentOnly" => {
+            trade::card('A', report::percent(suffix), name == "TradeResult", cx).into_any_element()
+        }
+        "Ratios" => crate::panels::tile::Face::ratio_fixture(suffix == 'B', cx),
         "WarningCard" => {
             ChartPanel::warning_fixture(format!("NODE_{suffix}"), backend.read(cx), cx)
         }
@@ -285,7 +289,9 @@ fn panel(name: &'static str, scale: f32, suffix: char) -> Draw {
         let dock = match name {
             "by-ip" | "problems" => "CoreStatus",
             "Wallet" | "Position" => "Assets",
-            "TradeWindow" => return Surface::Hosted(trade::window(backend, suffix, window, cx)),
+            "TradeWindow" => {
+                return Surface::Hosted(trade::window(backend, suffix, 10., window, cx));
+            }
             "DetachedPanel" => {
                 return Surface::Hosted(detached::panel("News", backend, suffix, window, cx));
             }
@@ -486,7 +492,7 @@ fn scrolled_report() {
             scene
                 .glyphs
                 .iter()
-                .any(|g| g.text.contains("4.50%") && !scene.covers(g))
+                .any(|g| g.text.contains("4.50%") && scene.covers(g))
         );
     }
     assert!(positions[1] < positions[0], "Report table did not scroll");

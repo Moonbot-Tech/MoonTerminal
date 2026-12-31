@@ -1,4 +1,4 @@
-//! Review every new deferred surface and direct identity sink before it can enter a report.
+//! Review new deferred surfaces, identities and result percentages before they enter a picture.
 
 use std::{fs, path::Path};
 
@@ -44,6 +44,22 @@ fn inventory(file: &str, source: &str, sites: &mut Vec<String>) {
                 .unwrap();
         }
         let line: String = line.split_whitespace().collect();
+        // Tables often pass a generic `text` to the painter. Inventory the field read
+        // even when a formatter or local binding separates it from the cell.
+        let separator = |c: char| !c.is_ascii_alphanumeric() && c != '_';
+        let selectors = line
+            .split_once("=>")
+            .into_iter()
+            .flat_map(|(keys, _)| keys.split(separator));
+        let fields = line
+            .split('.')
+            .skip(1)
+            .filter_map(|s| s.split(separator).next());
+        for token in fields.chain(selectors) {
+            if result_percent(token) {
+                sites.push(format!("{file} {function} result:{token}"));
+            }
+        }
         for (prefix, kind) in [
             ("MoonPopover::new(", "popover"),
             ("MoonPopupMenu::new(", "popup"),
@@ -54,6 +70,7 @@ fn inventory(file: &str, source: &str, sites: &mut Vec<String>) {
             ("open_fitted_moon_context_menu", "menu"),
             (".tooltip(move|", "tip"),
             (".tooltip(|", "tip"),
+            ("::result_pct(", "deal-return"),
         ] {
             for (at, _) in line.match_indices(prefix) {
                 if kind == "deferred" && at > 0 && line.as_bytes()[at - 1] == b'_' {
@@ -82,28 +99,53 @@ fn inventory(file: &str, source: &str, sites: &mut Vec<String>) {
     }
 }
 
+/// Recognize wire names, calculated returns and named captures in formatted cells.
+fn result_percent(token: &str) -> bool {
+    if token.len() < 6 {
+        return false;
+    }
+    let key = token.to_ascii_lowercase().replace('_', "");
+    matches!(key.as_str(), "profitabs" | "openpnlpct")
+        || [
+            "profitpct",
+            "profitpercent",
+            "pnlpct",
+            "pnlpercent",
+            "returnpct",
+            "returnpercent",
+            "resultpct",
+            "resultpercent",
+        ]
+        .iter()
+        .any(|name| key.starts_with(*name))
+}
+
 /// Direct field reads, simple bindings and named captures inside formatted captions.
 fn identity(expression: &str) -> Option<&str> {
     let name = |field: &str| {
-        matches!(
-            field,
-            "name"
-                | "title"
-                | "label"
-                | "display_name"
-                | "core"
-                | "server"
-                | "group"
-                | "preset"
-                | "strategy"
-                | "core_name"
-                | "server_name"
-                | "group_name"
-                | "preset_name"
-                | "strat_name"
-                | "strategy_name"
-                | "pick_server"
-        )
+        result_percent(field)
+            || matches!(
+                field,
+                "name"
+                    | "title"
+                    | "label"
+                    | "display_name"
+                    | "core"
+                    | "server"
+                    | "group"
+                    | "preset"
+                    | "strategy"
+                    | "core_name"
+                    | "server_name"
+                    | "group_name"
+                    | "preset_name"
+                    | "strat_name"
+                    | "strategy_name"
+                    | "pick_server"
+                    | "winrate"
+                    | "win_rate"
+                    | "profit_factor"
+            )
     };
     if let Some(format) = expression.strip_prefix("format!(\"") {
         return format
@@ -112,6 +154,7 @@ fn identity(expression: &str) -> Option<&str> {
             .split('{')
             .skip(1)
             .filter_map(|s| s.split_once('}').map(|(key, _)| key))
+            .map(|key| key.split_once(':').map_or(key, |(field, _)| field))
             .find(|key| name(key));
     }
     let first = expression
@@ -119,6 +162,29 @@ fn identity(expression: &str) -> Option<&str> {
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '.')
         .next()?;
     first.split('.').take(2).find(|field| name(field))
+}
+
+/// Adding an unreviewed column must fail even if the formatter and painter are separate.
+#[test]
+fn result_columns_require_review_before_paint() {
+    let mut sites = Vec::new();
+    inventory(
+        "table.rs",
+        "fn row() {\nlet text = fmt(row.pnl_pct);\nMoonDataCell::text(text)\n}",
+        &mut sites,
+    );
+    assert_eq!(sites, ["table.rs row result:pnl_pct"]);
+    inventory(
+        "table.rs",
+        "fn cell() {\n\"profitpct\" => paint(text),\n}",
+        &mut sites,
+    );
+    assert_eq!(sites.last().unwrap(), "table.rs cell result:profitpct");
+    assert_eq!(
+        identity("format!(\"{profit_pct:+.2}%\")"),
+        Some("profit_pct")
+    );
+    assert_eq!(identity("row.change_24h_pct"), None);
 }
 
 /// Select and combobox menus do not publish a PopoverState. Review every new construction,
@@ -173,7 +239,7 @@ fn independent_picker_menus_have_a_guard() {
     );
 }
 
-/// Any new MoonUI layer, custom tooltip view or directly painted name needs review.
+/// New layers, identity sinks and percentage readers need an explicit privacy decision.
 #[test]
 fn every_layer_and_identity_has_a_decision() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -406,6 +472,38 @@ const REQUIRED: &[(&str, &str, usize)] = &[
         1,
     ),
     ("trade_window/figures.rs", "covered_sum(profit_text)", 1),
+    ("trade_window/figures.rs", "covered_sum(text)", 1),
+    ("panels/orders/table.rs", "private_cell(Kind::Sum,text)", 3),
+    (
+        "panels/tile/face.rs",
+        "covers::covered_if(private,plot::sparkline(points,line))",
+        2,
+    ),
+    (
+        "panels/tile/face.rs",
+        "covers::covered_if(private,value)",
+        2,
+    ),
+    (
+        "panels/report/columns.rs",
+        "keyifis_return_column(key)=>{ifmissing{display.into_any_element()}else{covered_sum(display)",
+        1,
+    ),
+    (
+        "chartdx/text/report.rs",
+        "Field::OpenPnlMoney|Field::OpenPnlPct",
+        1,
+    ),
+    (
+        "analytics/tuner/ticks/mod.rs",
+        "COL_RESULT|COL_PROFIT|COL_PLANif!text.is_empty()&&text!=\"—\"=>{crate::analytics::covered_pnl(text)",
+        1,
+    ),
+    (
+        "strategies/distribution/trades.rs",
+        "\"profitpct\"|\"valuation_profit_usdt\"=>{if!text.is_empty()&&text!=\"—\"{returnprivate_cell(Kind::Sum,text)",
+        1,
+    ),
     (
         "window/detached.rs",
         "covered_name(crate::problem_report::covers::Alias::Group,",
@@ -448,7 +546,7 @@ const REQUIRED: &[(&str, &str, usize)] = &[
     ),
     (
         "panels/chart/trade_history_hover.rs",
-        "covered_span(Kind::Sum,parts.join(",
+        "pct.map(|(text,_)|covered_sum(text))",
         1,
     ),
     (

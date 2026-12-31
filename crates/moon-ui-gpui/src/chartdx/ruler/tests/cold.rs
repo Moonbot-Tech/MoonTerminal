@@ -719,6 +719,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::editor::tests::screen::forms::inherited::oversized_report_selection_refuses_first_toggle",
     "shell::editor::tests::screen::matrix::minimum_window_in_every_language",
     "problem_report::covers::leak_tests::analytics::analytics_private_values_never_reach_a_picture",
+    "problem_report::covers::leak_tests::report::changing_only_returns_never_changes_the_picture",
     "problem_report::covers::leak_tests::profit_monitor::monitor_masks_results_but_preserves_dates_and_counts",
     "problem_report::covers::leak_tests::regions::header_and_toolbar_union_covers_both_armed_frames",
     "problem_report::covers::leak_tests::regions::auto_rail_union_covers_both_armed_frames",
