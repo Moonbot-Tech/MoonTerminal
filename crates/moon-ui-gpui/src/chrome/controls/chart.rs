@@ -86,7 +86,7 @@ pub(super) fn draw(
             Strip::Detached(view) => Owner::Detached(view.downgrade(), target.tab.clone()),
         })
         .unwrap_or_else(|| Owner::Unavailable(backend.downgrade()));
-    host.chart_face(control, owner, FigForm::Buttons, palette, cx)
+    host.chart_face(control, owner, None, palette, cx)
 }
 
 impl ControlHost<'_> {
@@ -96,11 +96,11 @@ impl ControlHost<'_> {
         &self,
         control: &str,
         owner: Owner,
-        tools: FigForm,
+        native: Option<FigForm>,
         palette: MoonPalette,
         cx: &App,
     ) -> Option<Drawn> {
-        let anchor = PopupAnchor::new(self.key());
+        let anchor = PopupAnchor::for_row(self.key(), native.is_some(), control);
         let build = |face| {
             Trigger {
                 owner: owner.clone(),
@@ -116,16 +116,16 @@ impl ControlHost<'_> {
         };
         let mut folded = Vec::new();
         let (width, face) = if control == controls::TIMEFRAMES {
-            (timeframes_width(cx), Face::Timeframes)
+            let width = native.map_or_else(|| timeframes_width(cx), |_| 0.);
+            (width, Face::Timeframes)
         } else {
             let item = LiteControl::from_key(control)?;
             let width = match item {
+                // The native strip has already budgeted these controls. It will
+                // mount one intrinsic form and has no use for a second layout.
+                _ if native.is_some() => 0.,
                 LiteControl::ChartFigTools => {
-                    let options: &[FigForm] = match tools {
-                        FigForm::Buttons => &[FigForm::Picker, FigForm::Mark],
-                        FigForm::Picker => &[FigForm::Mark],
-                        FigForm::Mark => &[],
-                    };
+                    let options = [FigForm::Picker, FigForm::Mark];
                     // The compact gear uses a text glyph. Its intrinsic advance need not
                     // fill the square allowed by the strip budget. Keep the allocated slot
                     // stable in all rows without changing the inherited strip's layout.
@@ -138,7 +138,7 @@ impl ControlHost<'_> {
                             .into_any_element();
                         (width, child)
                     }));
-                    fig_tools_width(tools, cx)
+                    fig_tools_width(FigForm::Buttons, cx)
                 }
                 LiteControl::ChartCoinSearch => design::font_w(cx, 80.),
                 LiteControl::ChartScale => {
@@ -158,7 +158,7 @@ impl ControlHost<'_> {
                 _ => return None,
             };
             let face = if item == LiteControl::ChartFigTools {
-                Face::Tools(tools)
+                Face::Tools(native.unwrap_or(FigForm::Buttons))
             } else {
                 Face::Control(item)
             };

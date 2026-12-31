@@ -163,13 +163,65 @@ fn write_cfg<T: CandlePopupHost>(
     });
 }
 
-/// The timeframes as `(label, lit)`, for both places that offer them.
-fn tf_choices(cfg: CandleViewCfg) -> impl Iterator<Item = (String, bool)> {
-    TFS.iter().map(move |(min, key)| {
-        // Highlight legacy 30-second configs (`tf_min=0`) as one minute, their clamp target.
-        let lit = *min == cfg.tf_min || (cfg.tf_min == 0 && *min == 1);
-        (t!(*key).to_string(), lit)
-    })
+/// Only text and widths travel between frames. The selection always comes from the current host.
+struct Timeframes {
+    system: std::sync::Weak<TextSystem>,
+    font: u64,
+    pad: f32,
+    locale: String,
+    title: SharedString,
+    labels: [(SharedString, f32); TFS.len()],
+    width: f32,
+}
+
+impl Timeframes {
+    /// The fold budget, the mounted buttons and the popup share one translation and font sample.
+    fn read(cx: &App) -> std::rc::Rc<Self> {
+        use std::{cell::RefCell, rc::Rc, sync::Arc};
+        thread_local! {
+            static LAST: RefCell<Option<Rc<Timeframes>>> = const { RefCell::new(None) };
+        }
+        let font = design::text_metrics_key(cx, TF_LABEL_SIZE, TF_LABEL_WEIGHT, true);
+        let pad = design::ui_value(cx, TF_PAD_X);
+        let locale = rust_i18n::locale();
+        let locale: &str = &locale;
+        let system = Arc::downgrade(cx.text_system());
+        LAST.with_borrow_mut(|slot| {
+            if let Some(last) = slot
+                && last.system.ptr_eq(&system)
+                && last.font == font
+                && last.pad == pad
+                && last.locale == locale
+            {
+                return last.clone();
+            }
+            #[cfg(test)]
+            crate::chrome::tests::record::measurement("measure-timeframes");
+            let labels = TFS.map(|(_, key)| {
+                let label = t!(key).to_string();
+                let text = design::ui_text_width(cx, &label, TF_LABEL_SIZE, TF_LABEL_WEIGHT, true);
+                (SharedString::from(label), (text + 2. * pad).ceil())
+            });
+            let measured = Rc::new(Self {
+                system,
+                font,
+                pad,
+                locale: locale.to_string(),
+                title: t!("chart.candles.tf").to_string().into(),
+                width: labels.iter().map(|(_, width)| width).sum(),
+                labels,
+            });
+            *slot = Some(measured.clone());
+            measured
+        })
+    }
+
+    /// The former 30-second choice clamps to the one-minute segment.
+    fn choices(&self, selected: u32) -> impl Iterator<Item = (SharedString, f32, bool)> + '_ {
+        TFS.iter()
+            .zip(&self.labels)
+            .map(move |((min, _), (text, width))| (text.clone(), *width, *min == selected.max(1)))
+    }
 }
 
 /// Take the timeframe at `ix` of [`TFS`] for the target, from either place that offers them.
@@ -185,30 +237,21 @@ fn pick_tf<T: CandlePopupHost>(entity: &Entity<T>, app: &mut App, ix: usize) {
 /// The timeframe buttons with nothing behind them yet, each exactly as wide as
 /// [`timeframes_width`] budgets it.
 fn timeframe_row(id: &'static str, cfg: CandleViewCfg, cx: &App) -> MoonSegmentedControl {
+    let row = Timeframes::read(cx);
     MoonSegmentedControl::new(id)
         .accent(MoonAccent::Blue)
         .density(MoonSegmentDensity::Compact)
-        .items(tf_choices(cfg).map(|(label, lit)| {
-            let width = timeframe_width(&label, cx);
+        .items(row.choices(cfg.tf_min).map(|(label, width, lit)| {
             MoonSegmentItem::new("", label)
                 .width(width)
                 .selected(lit)
-                .tooltip(t!("chart.candles.tf").to_string())
+                .tooltip(row.title.clone())
         }))
-}
-
-/// Rendered width of one timeframe button. Glyph advances come from the shared cache, so the row
-/// is not shaped again on every frame.
-fn timeframe_width(label: &str, cx: &App) -> f32 {
-    let text = design::ui_text_width(cx, label, TF_LABEL_SIZE, TF_LABEL_WEIGHT, true);
-    (text + 2.0 * design::ui_value(cx, TF_PAD_X)).ceil()
 }
 
 /// Rendered width of the whole row, for the header's budget.
 pub(crate) fn timeframes_width(cx: &App) -> f32 {
-    tf_choices(CandleViewCfg::default())
-        .map(|(label, _)| timeframe_width(&label, cx))
-        .sum()
+    Timeframes::read(cx).width
 }
 
 /// The timeframe buttons of a chart host's header: the popup's row in one press, on the same target
@@ -257,10 +300,13 @@ fn render_candle_popup<T: CandlePopupHost>(
     // --- Candles frame: time frame, mode, and outline thickness. ---
     let tf_row = {
         let entity = entity.clone();
+        let row = Timeframes::read(cx);
         seg_row(
             format!("{id}-tf"),
-            t!("chart.candles.tf").to_string(),
-            tf_choices(cfg).collect(),
+            row.title.to_string(),
+            row.choices(cfg.tf_min)
+                .map(|(label, _, lit)| (label.to_string(), lit))
+                .collect(),
             42.0,
             p,
             cx,

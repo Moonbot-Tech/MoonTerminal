@@ -10,11 +10,21 @@ use gpui::{
 #[cfg(test)]
 mod tests;
 
-/// Popup and fold state share the same scope. The owning row retains the anchor of the chosen face.
+/// A custom placement can repeat a widget id. A native control already has a unique id,
+/// and only a popup positioned outside the control reads its painted coordinates.
+#[derive(Clone, Copy)]
+enum Mount {
+    Scoped,
+    Floating,
+    Inline,
+}
+
+/// Each trigger keeps its address for popup ownership, even without a paint observer.
 #[derive(Clone)]
 pub(crate) struct PopupAnchor {
     pub key: SharedString,
     pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    mount: Mount,
 }
 
 impl PopupAnchor {
@@ -23,21 +33,52 @@ impl PopupAnchor {
         Self {
             key,
             bounds: Rc::default(),
+            mount: Mount::Scoped,
+        }
+    }
+
+    /// The ticker menu and chart search results float outside their native rows.
+    /// The tour observes its own faces independently while it is open.
+    pub(super) fn for_row(key: SharedString, native: bool, control: &str) -> Self {
+        use crate::chrome::lite::LiteControl;
+
+        let mut anchor = Self::new(key);
+        if native {
+            anchor.mount = if control == LiteControl::Ticker.key()
+                || control == LiteControl::ChartCoinSearch.key()
+            {
+                Mount::Floating
+            } else {
+                Mount::Inline
+            };
+        }
+        anchor
+    }
+
+    /// An inline native face needs neither a placement prefix nor final coordinates.
+    pub(super) fn mount(self, child: AnyElement) -> AnyElement {
+        match self.mount {
+            Mount::Inline => {
+                #[cfg(test)]
+                let child = tests::inspect(self.key, child);
+                child
+            }
+            Mount::Scoped | Mount::Floating => self.track(child),
         }
     }
 }
 
 impl ObserveBounds for PopupAnchor {
-    /// Keep a child's native hitbox and its popover inside one placement-specific id path.
+    /// The popup lifetime still uses the full address, even for an implicit placement.
     fn scope(&self) -> Option<ElementId> {
-        Some(self.key.clone().into())
+        matches!(self.mount, Mount::Scoped).then(|| self.key.clone().into())
     }
 
     /// Measuring a discarded form must never move its open popup.
     fn record(&self, bounds: Bounds<Pixels>, _window: &mut Window, _: &mut App) {
         self.bounds.set(Some(bounds));
         #[cfg(test)]
-        tests::record(self, _window, bounds);
+        tests::record(&self.key, _window, bounds);
     }
 }
 

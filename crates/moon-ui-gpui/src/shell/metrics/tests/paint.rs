@@ -28,6 +28,9 @@ impl PlatformAtlas for PaintAtlas {
     ) -> anyhow::Result<Option<AtlasTile>> {
         let (id, extent) = match key {
             AtlasKey::Svg(svg) if svg.path.as_ref() == "icons/ellipsis.svg" => (0, svg.size),
+            // The real shell also paints full-colour images. GPUI requires a tile
+            // for each RenderImage, even though only monochrome sprites are sampled.
+            AtlasKey::Image(_) => (u32::MAX, build()?.expect("image pixels").0),
             AtlasKey::Glyph(g) => {
                 let Some((extent, _)) = build()? else {
                     return Ok(None);
@@ -502,33 +505,6 @@ impl Render for RowCommand {
     }
 }
 
-/// Render the full-size header and trading triggers, the compact chart popup, and a
-/// real panel forced to fold. The editor wraps the same triggers before mounting.
-struct MoreButtons;
-
-impl Render for MoreButtons {
-    /// Each host uses its normal size. The spacing keeps background samples disjoint.
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::chrome::controls::{Drawn, more_button};
-        use gpui::Styled;
-
-        let p = MoonPalette::active(cx);
-        h_flex()
-            .size_full()
-            .gap(px(12.))
-            .items_center()
-            .child(more_button("header-more-button", p, cx))
-            .child(more_button("trade-more", p, cx))
-            .child(Drawn::overflow(
-                "chart-more".into(),
-                Vec::new(),
-                w.viewport_size().height,
-                cx,
-            ))
-            .child(crate::panels::buttons_panel::tests::folded_row(w, cx))
-    }
-}
-
 /// Convert the actual opaque sprite and ground colours back to sRGB for the contrast test.
 fn opaque(color: gpui::Hsla) -> [u8; 3] {
     assert_eq!(color.a, 1., "{color:?}");
@@ -545,13 +521,52 @@ fn more_uses_the_same_readable_button_in_all_four_rows_and_every_theme() {
             module_path!(),
             "::more_uses_the_same_readable_button_in_all_four_rows_and_every_theme"
         ),
-        |app, _, quads| {
+        |app, backend, quads| {
+            let _locale = crate::test_locale::force("en");
+            let id = app.update(|cx| {
+                crate::persistence::dock_persist::register_panels(cx, backend.clone(), 0.);
+                backend.update(cx, |b, _| {
+                    *b.session.store_mut() = fixtures::core_store(2, 0, 0, 0, 0);
+                    crate::shell::presets::tests::copies::seed_markets(b, 1);
+                    b.presets
+                        .add_user(
+                            &moon_core::config::paths::user_presets_dir(),
+                            hosts::folded_preset(),
+                            &[],
+                            false,
+                        )
+                        .unwrap()
+                })
+            });
+            let mut shell = None;
             let handle = app
-                .open_window(size(px(420.), px(88.)), |w, cx| {
-                    let view = cx.new(|_| MoreButtons);
+                .open_window(size(px(1180.), px(900.)), |w, cx| {
+                    let view = cx.new(|cx| {
+                        crate::shell::Shell::new(
+                            backend.clone(),
+                            GROUP.into(),
+                            None,
+                            0.,
+                            Default::default(),
+                            w,
+                            cx,
+                        )
+                    });
+                    shell = Some(view.clone());
                     cx.new(|cx| Root::new(view, w, cx).bordered(false))
                 })
                 .unwrap();
+            let shell = shell.unwrap();
+            app.update_window(handle.into(), |_, w, cx| {
+                backend.update(cx, |b, _| {
+                    b.group_windows.insert(GROUP.into(), handle);
+                });
+                shell.update(cx, |s, cx| {
+                    assert!(s.switch_preset(PresetMode::Manual, &id, w, cx));
+                });
+            })
+            .unwrap();
+            app.run_until_parked();
             for mode in [
                 UiThemeMode::Dark,
                 UiThemeMode::Light,
@@ -560,17 +575,18 @@ fn more_uses_the_same_readable_button_in_all_four_rows_and_every_theme() {
                 UiThemeMode::LightExperimental,
                 UiThemeMode::DarkExperimental,
             ] {
-                let palette = app
+                let (palette, scale) = app
                     .update_window(handle.into(), |_, w, cx| {
+                        backend.update(cx, |b, _| b.config.ui_theme_mode = mode);
                         moon_ui::MoonTheme::install_config(
                             crate::startup::moon_theme_config_for_presentation(mode, 1.),
                             cx,
                         );
-                        w.simulate_mouse_move(point(px(380.), px(75.)), cx);
+                        w.simulate_mouse_move(point(px(380.), px(400.)), cx);
                         w.refresh();
                         let _ = w.draw(cx);
                         w.render_to_image().unwrap();
-                        MoonPalette::active(cx)
+                        (MoonPalette::active(cx), w.scale_factor())
                     })
                     .unwrap();
                 let sprites: Vec<_> = SPRITES
@@ -578,10 +594,25 @@ fn more_uses_the_same_readable_button_in_all_four_rows_and_every_theme() {
                     .into_iter()
                     .filter(|s| s.tile.tile_id.0 == 0)
                     .collect();
+
+                // The header, trading row and chart occupy separate lines. The fourth
+                // trigger must belong to the 110 px panel on the right of the chart.
+                let mut centers: Vec<_> = sprites.iter().map(|s| s.bounds.center()).collect();
+                centers.sort_by(|a, b| a.y.0.total_cmp(&b.y.0));
                 assert_eq!(
-                    sprites.len(),
+                    centers.len(),
                     4,
-                    "{mode:?} header, toolbar, chart and panel"
+                    "{mode:?} header, toolbar, chart and panel {centers:?}"
+                );
+                assert!(
+                    centers[0].y < centers[1].y && centers[1].y < centers[2].y,
+                    "{mode:?} {centers:?}"
+                );
+                let divider = (1180. - 110.) * scale;
+                assert_eq!(
+                    centers[2..].iter().filter(|p| p.x.0 >= divider).count(),
+                    1,
+                    "{mode:?} {centers:?}"
                 );
                 let painted = quads.take();
                 let mut shared = None;

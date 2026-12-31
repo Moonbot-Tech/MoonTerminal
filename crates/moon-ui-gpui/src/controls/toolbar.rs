@@ -104,18 +104,18 @@ const SELL_CAPTION: &str = "Sell";
 /// Stable unit for group-local manual order-size equivalents.
 pub(crate) const SIZE_UNIT: &str = "USDT eq.";
 
-/// The localized labels of the four labeled singleton-window launchers at the row's trailing edge
-/// (Profit Monitor has none: it is icon-only at every width).
-///
-/// Grouped because they are ONE fact — the trailing cluster's text — and the budget reads all
-/// four or none of them. Passing them separately also pushed [`row_fit`] past the argument count
-/// where a reader stops tracking which string is which.
-#[derive(Clone, Copy)]
-struct LauncherLabels<'a> {
-    screener: &'a str,
-    analytics: &'a str,
-    strategies: &'a str,
-    settings: &'a str,
+/// Reusable typography for the native toolbar. Scope, order values and
+/// selected indices always come from the frame being rendered.
+#[derive(Clone)]
+struct Captions {
+    launchers: [f32; 4],
+    max_order: SharedString,
+    max_width: f32,
+    size: f32,
+    unit: f32,
+    sell: f32,
+    live: f32,
+    stop: f32,
 }
 
 /// Incremental widths of the optional labels above the icon-only row.

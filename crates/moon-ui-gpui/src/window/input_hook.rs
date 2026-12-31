@@ -16,6 +16,19 @@
 
 use gpui::{App, DispatchPhase, IntoElement, MouseEvent, Styled as _, Window, canvas};
 
+/// A native window keeps its last mouse position after the pointer has left it.
+/// GPUI's test platform has no desktop pointer owner, so the fixture names one.
+pub(crate) fn window_owns_pointer(window: &Window) -> bool {
+    #[cfg(not(test))]
+    {
+        window.is_window_hovered()
+    }
+    #[cfg(test)]
+    {
+        crate::test_support::HOVERED.get() == Some(window.window_handle().window_id())
+    }
+}
+
 /// A zero-sized element that installs one window-level mouse listener when it is painted.
 ///
 /// Add it as a child anywhere in the tree; it draws nothing and occupies nothing. The listener is

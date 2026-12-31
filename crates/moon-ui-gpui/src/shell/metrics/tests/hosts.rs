@@ -2,7 +2,11 @@
 
 use super::*;
 use crate::{chrome::controls::PopupAnchor, shell::presets::tests::copies};
-use moon_core::config::presets::{PresetNode, sections::bars::Refusal};
+use moon_core::config::presets::{
+    Preset, PresetNode, PresetTopology, Sections,
+    sections::{bars::Refusal, blocks::BlocksSection},
+    user,
+};
 use moon_core::feed::FeedMsg;
 
 mod cached;
@@ -54,7 +58,7 @@ fn seed(t: &mut Terminal) {
 
 /// Put an addressable chart and a real button panel in the same window. Narrow panels
 /// use an exact extent because a relative divider can reclaim space under a resize.
-fn dock(t: &mut Terminal, mode: PresetMode, panel_width: f32) {
+fn host_layout(mode: PresetMode, panel_width: f32) -> (PresetTopology, BlocksSection) {
     let mut dock = match mode {
         PresetMode::Manual => copies::row(&[CHART, PANEL]),
         PresetMode::Auto => copies::row(&[CHART, PANEL, "Detects"]),
@@ -68,7 +72,38 @@ fn dock(t: &mut Terminal, mode: PresetMode, panel_width: f32) {
     *fixed_px = Some(panel_width);
     let mut blocks = copies::charts(PresetMode::Manual);
     blocks.entries.retain(|name, _| name == CHART);
+    (dock, blocks)
+}
+
+/// Apply the same chart and button panel to an interactive window.
+fn dock(t: &mut Terminal, mode: PresetMode, panel_width: f32) {
+    let (dock, blocks) = host_layout(mode, panel_width);
     copies::choose(t, mode, &dock, blocks);
+}
+
+/// Fill all four real hosts at once. Even a single sell strip exceeds the narrow panel.
+pub(super) fn folded_preset() -> Preset {
+    use serde_json::json;
+
+    let mode = PresetMode::Manual;
+    let (dock, blocks) = host_layout(mode, 110.);
+    let mut rows = empty();
+    for row in [BarId::Header, BarId::Trading, BarId::Chart] {
+        for _ in 0..8 {
+            append(&mut rows, &row, controls::SELLS);
+        }
+    }
+    append(&mut rows, &BarId::Panel(PANEL.into()), controls::SELLS);
+    user::snapshot(
+        "Overflow",
+        mode,
+        Sections::from([
+            ("manual_dock".into(), json!(dock)),
+            ("blocks".into(), json!(blocks)),
+            ("bars".into(), json!(rows)),
+        ]),
+    )
+    .unwrap()
 }
 
 /// Keep the mandatory faces and make an empty named row using the editor's own operation.

@@ -25,6 +25,7 @@ mod own;
 mod own_base;
 mod own_live;
 mod peers;
+mod transfer;
 mod walk;
 mod windows;
 

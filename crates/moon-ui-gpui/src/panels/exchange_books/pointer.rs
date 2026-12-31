@@ -1,8 +1,7 @@
 //! Where the pointer rests on this panel at the moment a trading key is pressed.
 //!
-//! Nothing here is remembered between frames: a key asks the painted frame itself. A panel that
-//! is hidden, closed or covered has no hitbox under the pointer, so an old hover cannot aim an
-//! order.
+//! A key asks the painted frame for a row only while its window owns the pointer.
+//! A panel that is hidden, closed or covered has no hitbox under the pointer.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,6 +14,7 @@ use super::adapter::RowBinding;
 use super::{ExchangeBooksPanel, view};
 use crate::Backend;
 use crate::hotkeys::HotkeyAction;
+use crate::window::input_hook::window_owns_pointer;
 
 /// One painted area. A frame that no longer draws it leaves its hitbox out of the hit test.
 #[derive(Clone, Default)]
@@ -134,19 +134,6 @@ enum Aim {
     Nowhere(String),
 }
 
-/// Whether the platform reports the pointer over this window. The position a window keeps after
-/// the pointer has left it is not a hover.
-#[cfg(not(test))]
-fn pointer_in(window: &Window) -> bool {
-    window.is_window_hovered()
-}
-
-/// The headless platform never reports a hover, so a test names the window itself.
-#[cfg(test)]
-fn pointer_in(window: &Window) -> bool {
-    HOVERED.get() == Some(window.window_handle().window_id())
-}
-
 #[cfg(test)]
 pub(super) use crate::test_support::HOVERED;
 
@@ -206,7 +193,7 @@ impl ExchangeBooksPanel {
 
     /// Answer from the frame on screen, or `None` while the pointer is not on this panel.
     fn aim(&self, window: &Window) -> Option<Aim> {
-        if !self.gate.is_active() || !pointer_in(window) {
+        if !self.gate.is_active() || !window_owns_pointer(window) {
             return None;
         }
         let picker = self.picker.as_ref().filter(|picker| picker.is_open());
@@ -376,7 +363,7 @@ fn fixed_aim(
     })
 }
 
-/// Resolve the same hitboxes for entry and exit, even with focus in another window.
+/// Check the window that painted the book, even when another window received the key.
 fn hovered_book(
     backend: &Entity<Backend>,
     window: &Window,
@@ -387,6 +374,10 @@ fn hovered_book(
         let Some(owner) = panel.read(cx).areas.body.window() else {
             continue;
         };
+        #[cfg(any(target_os = "macos", test))]
+        if crate::shell::editor::gate::pointer_outside(backend.read(cx), owner) {
+            continue;
+        }
         let aim = if owner == window.window_handle() {
             panel.read(cx).aim(window)
         } else {

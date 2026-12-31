@@ -324,7 +324,7 @@ impl Render for Shell {
             let slot = super::regions::region("terminal-header", header_key, window, cx);
             let owner = cx.entity();
             let header_lite = lite.clone();
-            let build = move |shell: &Shell, window: &mut Window, cx: &mut App| {
+            let build = move |shell: &mut Shell, window: &mut Window, cx: &mut App| {
                 let _t = crate::diag::scope(&crate::diag::SHELL_HEADER_US);
                 terminal_chrome::header(
                     terminal_chrome::Header {
@@ -341,6 +341,7 @@ impl Render for Shell {
                         strat_room: shell.header_strat_room(),
                         width: chrome_width,
                     },
+                    &mut shell.header_widths,
                     p,
                     window,
                     cx,

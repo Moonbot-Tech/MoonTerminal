@@ -198,9 +198,11 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
                     {
                         hold.release(owner.window_id(), None, &moves, cx);
                     }
-                    let pointer = &moves.read(cx).edit_gate.pointer;
-                    if event.pressed_button.is_none() && pointer.owns_press(window) {
-                        pointer.released();
+                    let gate = &moves.read(cx).edit_gate;
+                    #[cfg(any(target_os = "macos", test))]
+                    gate.pointer_outside.borrow_mut().remove(&owner.window_id());
+                    if event.pressed_button.is_none() && gate.pointer.owns_press(window) {
+                        gate.pointer.released();
                     }
                     hit(&moves, window, pending, false, cx);
                 }
@@ -213,7 +215,10 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
                     {
                         hold.release(owner.window_id(), None, &exit, cx);
                     }
-                    exit.read(cx).edit_gate.pointer.exited(owner.window_id());
+                    let gate = &exit.read(cx).edit_gate;
+                    #[cfg(any(target_os = "macos", test))]
+                    gate.pointer_outside.borrow_mut().insert(owner.window_id());
+                    gate.pointer.exited(owner.window_id());
                 }
             });
             listen::<MouseDownEvent>(&backend, window, |e| e.position);

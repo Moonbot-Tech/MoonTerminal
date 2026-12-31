@@ -725,6 +725,7 @@ impl Shell {
             strat_slot_menu: None,
             strat_slots_open: false,
             header_strat_room: None,
+            header_widths: Default::default(),
             header_needs: None,
             header_places: Default::default(),
             tp_slider_normal,

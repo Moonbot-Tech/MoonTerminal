@@ -38,6 +38,23 @@ impl<F: FnOnce(&mut Window, &mut App) -> AnyElement + 'static> RenderOnce for Tr
     }
 }
 
+/// Only a movable face needs both alternatives. Native fitting compares rounded widths,
+/// so keep the full form when shortening could not actually release a pixel.
+fn readout(
+    [short, full]: [f32; 2],
+    expanded: Option<bool>,
+    folded: &mut Vec<(f32, AnyElement)>,
+    face: impl Fn(bool) -> AnyElement,
+) -> (f32, AnyElement) {
+    if expanded == Some(false) && short.ceil() < full.ceil() {
+        return (short, face(false));
+    }
+    if expanded.is_none() && short < full {
+        folded.push((short, face(false)));
+    }
+    (full, face(true))
+}
+
 /// A visitor has no header stretch, draft identity or native measurements.
 pub(super) fn draw(
     control: &str,
@@ -51,7 +68,7 @@ pub(super) fn draw(
 }
 
 impl ControlHost<'_> {
-    /// Pair the real trigger and its lifetime with the anchor that Drawn tracks at paint.
+    /// Tie the real trigger and its lifetime to the same placement as the chosen face.
     fn popup(
         &self,
         kind: Popup,
@@ -81,10 +98,10 @@ impl ControlHost<'_> {
         p: MoonPalette,
         cx: &App,
     ) -> Option<Drawn> {
-        let anchor = PopupAnchor::new(self.key());
         let b = backend.read(cx);
         let group = self.group;
-        let scoped = b.scoped_trade_core(group);
+        let fit = native.and_then(|row| row.fit);
+        let anchor = PopupAnchor::for_row(self.key(), fit.is_some(), control);
         let available = native.map_or(f32::INFINITY, |row| row.width);
         let mut folded = Vec::new();
         let (width, body) = match control {
@@ -94,7 +111,8 @@ impl ControlHost<'_> {
                     WorkspaceMode::Classic => t!("workspace.mode.classic"),
                 }
                 .to_string();
-                let width = width::selector(&label, cx);
+                // The native pair is measured together and always uses intrinsic sizing.
+                let width = native.map_or_else(|| width::selector(&label, cx), |_| 0.);
                 let group = group.to_owned();
                 let backend = backend.clone();
                 let owner = shell.cloned();
@@ -119,7 +137,7 @@ impl ControlHost<'_> {
                         highlight: b.presets.highlight_picker,
                         draft_private: None,
                     });
-                let width = width::selector(&preset.name, cx);
+                let width = native.map_or_else(|| width::selector(&preset.name, cx), |_| 0.);
                 let backend = backend.clone();
                 let group = group.to_owned();
                 let owner = shell.cloned();
@@ -160,12 +178,12 @@ impl ControlHost<'_> {
                     p,
                     move |place, state, _, cx| {
                         header::core_selector(&group, &backend, place, state.open, available, p, cx)
-                            .0
                     },
                 );
                 (width, body)
             }
             MARKET => {
+                let scoped = b.scoped_trade_core(group);
                 let width = native.map_or_else(
                     || market_badge::width(scoped, b, cx),
                     |row| Some(row.needs.market),
@@ -187,9 +205,9 @@ impl ControlHost<'_> {
                 (width, body)
             }
             TRADE_MODE => {
-                let emu = header::scoped_readouts(b, scoped).1?;
+                let emu = header::scoped_readouts(b, b.scoped_trade_core(group)).1?;
                 (
-                    width::trade_mode(emu, cx),
+                    fit.map_or_else(|| width::trade_mode(emu, cx), |_| 0.),
                     header::header_trade_mode_tag(Some(emu))?,
                 )
             }
@@ -242,7 +260,7 @@ impl ControlHost<'_> {
                 )
             }
             BALANCE => {
-                let balance = header::scoped_readouts(b, scoped).0;
+                let balance = header::scoped_readouts(b, b.scoped_trade_core(group)).0;
                 let [free, total] =
                     native.map_or_else(|| width::balance(balance, cx), |row| row.needs.balance);
                 let face = |show_total| {
@@ -256,10 +274,7 @@ impl ControlHost<'_> {
                     )
                     .into_any_element()
                 };
-                if free < total {
-                    folded.push((free, face(false)));
-                }
-                (total, face(true))
+                readout([free, total], fit.map(|f| f.total), &mut folded, face)
             }
             STRATEGY => {
                 let minimum = match native {
@@ -331,10 +346,7 @@ impl ControlHost<'_> {
                             .into_any_element()
                     })
                 };
-                if short < full {
-                    folded.push((short, face(false)));
-                }
-                (full, face(true))
+                readout([short, full], fit.map(|f| f.deltas), &mut folded, face)
             }
             "header.quiet" => {
                 let backend = backend.clone();
@@ -350,7 +362,10 @@ impl ControlHost<'_> {
                 (quiet::header_quiet_width(cx), body)
             }
             "header.clock" => (
-                clock::header_clock_width(backend, cx),
+                native.map_or_else(
+                    || clock::header_clock_width(backend, cx),
+                    |row| row.needs.clock,
+                ),
                 clock::header_clock(backend, p, cx),
             ),
             _ => return None,

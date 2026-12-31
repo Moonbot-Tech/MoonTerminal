@@ -1367,6 +1367,7 @@ fn toolbar_launcher_labels_are_measured_and_all_or_none() {
     let text = read_module_tree("controls/toolbar.rs");
     let fit = fn_body(&text, "fn row_fit(");
     let measure = fn_body(&text, "fn launcher_label_width(");
+    let captions = fn_body(&text, "fn translated(");
     let resolve = fn_body(&text, "fn resolve_row(");
     let toolbar = fn_body(&text, "pub fn toolbar(");
     let button = fn_body(&text, "fn open_window_button(");
@@ -1392,16 +1393,26 @@ fn toolbar_launcher_labels_are_measured_and_all_or_none() {
         "the Strategies/Analytics section and Settings hosting div must both render control captions in the UI family measured by launcher_label_width"
     );
     assert!(measure.contains(".max(design::glyph_btn_w(cx))"));
+    assert!(
+        toolbar.contains("Captions::for_window(window, cx)")
+            && captions.contains("labels.map(|label| launcher_label_width(cx, &label))")
+            && resolve.contains("captions,")
+            && fit.contains("] = captions.launchers;"),
+        "the toolbar must pass measured launcher widths into every fit"
+    );
+    let mut previous = 0;
     for (label, width) in [
-        ("launchers.analytics", "fit.analytics_width"),
-        ("launchers.strategies", "fit.strategies_width"),
-        ("launchers.settings", "fit.settings_width"),
-        ("launchers.screener", "fit.screener_width"),
+        ("toolbar.screener", "fit.screener_width"),
+        ("toolbar.analytics", "fit.analytics_width"),
+        ("toolbar.strategies", "fit.strategies_width"),
+        ("shell.settings_btn", "fit.settings_width"),
     ] {
+        let start = captions.find(&format!("t!(\"{label}\")")).expect(label);
+        assert!(start > previous, "launcher order changed at {label}");
+        previous = start;
         assert!(
-            resolve.contains(&format!("launcher_label_width(cx, {label})"))
-                && fit.contains(width.trim_start_matches("fit.")),
-            "resolve_row must measure {label} and row_fit must budget its width"
+            fit.contains(width.trim_start_matches("fit.")),
+            "row_fit must budget the measured width of {label}"
         );
         assert!(
             toolbar.contains(width),
@@ -2570,4 +2581,50 @@ fn a_fold_of_settings_has_no_caret_with_a_click_of_its_own() {
     let tape = code_only(&fs::read_to_string(tape).unwrap());
     let caret = tape.split_once("MoonDisclosure::button").unwrap().1;
     assert!(caret.split_once("app.stop_propagation()").unwrap().0.len() < 500);
+}
+
+/// A renderer that replays an old presentation skips the width guard altogether.
+/// Resolve fonts only for measurement, and keep the shared presentation inputs in step.
+#[test]
+fn replay_and_measurement_share_presentation_inputs() {
+    /// Keep the common fields and ignore comments, qualifications and local state.
+    fn shared(
+        source: &str,
+        signature: &str,
+        skip: &[&str],
+    ) -> std::collections::BTreeMap<String, String> {
+        code_only(braced_body(source, signature))
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.trim().split_once(':'))
+            .filter(|(name, _)| !skip.contains(name))
+            .map(|(name, value)| {
+                (
+                    name.to_owned(),
+                    value.trim().replace("gpui::Pixels", "Pixels"),
+                )
+            })
+            .collect()
+    }
+    let chrome = read_src("chrome/mod.rs");
+    let regions = read_src("shell/regions.rs");
+    let local = ["viewport", "active", "maximized", "fullscreen", "focus"];
+    let labels = shared(&chrome, "struct MeasureStyle", &["fonts"]);
+    assert_eq!(labels, shared(&regions, "struct Presentation", &local));
+    assert!(
+        ["scale", "zoom", "rem", "locale", "theme"]
+            .iter()
+            .all(|key| labels.contains_key(*key))
+    );
+    let reader = braced_body(&chrome, "fn read(");
+    let render = braced_body(&regions, "fn region<");
+    let measured = shared(reader, "Self {", &["fonts"]);
+    let replayed = shared(render, "Presentation {", &local);
+    for key in labels.keys() {
+        assert_eq!(
+            measured.get(key).expect(key),
+            replayed.get(key).expect(key),
+            "{key}"
+        );
+    }
 }

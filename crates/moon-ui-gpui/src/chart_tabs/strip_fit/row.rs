@@ -66,6 +66,11 @@ impl Row<'_> {
                 count: item.count(),
             })
             .collect();
+        // The layout already contains every persistent control in order. Only
+        // a transient reveal, history scope or search can add a missing one.
+        if !self.all_cores_on && !self.new_tab && !self.lite.has_temporary_controls() {
+            return places;
+        }
         // Only inherited lists project visibility from Lite. Native geometry also applies
         // to an unchanged chart in an otherwise edited preset.
         let inherited = !self.lite.stored();
@@ -138,11 +143,9 @@ impl Row<'_> {
             tab: None,
         };
         let key = req.key;
-        if key == controls::GATHER || controls::home(key) != Some(BarId::Chart) {
-            if key == controls::GATHER
-                && self.lite.is_native(&BarId::Chart)
-                && matches!(self.owner, Owner::Detached(..))
-            {
+        let native = self.lite.is_native(&BarId::Chart);
+        if key == controls::GATHER || (!native && controls::home(key) != Some(BarId::Chart)) {
+            if key == controls::GATHER && native && matches!(self.owner, Owner::Detached(..)) {
                 return None;
             }
             return visitors.draw(key, host, self.backend, shell, p, cx);
@@ -150,15 +153,15 @@ impl Row<'_> {
         if chrome::unavailable(key, self.group, self.backend, cx).is_some() {
             return None;
         }
-        let mut form = FigForm::Buttons;
-        if self.lite.is_native(&BarId::Chart) {
-            if key == controls::TIMEFRAMES && !self.fold.shows_timeframes() {
-                return None;
-            }
-            if key == controls::FIGURES {
-                form = self.fold.tools()?;
-            }
-        }
+        let form = if !native {
+            None
+        } else if key == controls::FIGURES {
+            Some(self.fold.tools()?)
+        } else if key == controls::TIMEFRAMES && !self.fold.shows_timeframes() {
+            return None;
+        } else {
+            Some(FigForm::Buttons)
+        };
         host.chart_face(key, self.owner.clone(), form, p, cx)
     }
 
@@ -193,16 +196,13 @@ impl Row<'_> {
         if !self.lite.is_native(&BarId::Chart) {
             visitors.watch_chart(self.group, self.host, self.backend, self.lite, window, cx);
         }
-        let mut faces: Vec<_> = self
-            .requests()
-            .into_iter()
-            .filter_map(|req| {
-                self.build(&visitors, &req, window, shell.as_ref(), p, cx)
-                    .map(|face| (req, face))
-            })
-            .collect();
+        let faces = self.requests().into_iter().filter_map(|req| {
+            self.build(&visitors, &req, window, shell.as_ref(), p, cx)
+                .map(|face| (req, face))
+        });
         let mut parts = Parts::default();
         if !self.lite.is_native(&BarId::Chart) {
+            let mut faces: Vec<_> = faces.collect();
             // Use the fixed search section while + owns the input. Its real width comes out
             // of the next measurement and a closed popover can never hide the focused field.
             if self.new_tab

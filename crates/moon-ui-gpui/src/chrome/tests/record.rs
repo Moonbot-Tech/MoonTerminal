@@ -24,11 +24,21 @@ pub(super) struct Row {
 pub(super) struct Frame {
     window: WindowId,
     pub rows: HashMap<LiteSection, Row>,
+    pub measurements: Vec<&'static str>,
 }
 
 thread_local! {
     /// Each isolated visual test drives GPUI on its own thread.
     static FRAME: RefCell<Option<Frame>> = const { RefCell::new(None) };
+}
+
+/// Record actual layout work separately from the visible controls that survived fitting.
+pub(crate) fn measurement(sample: &'static str) {
+    FRAME.with_borrow_mut(|frame| {
+        if let Some(frame) = frame {
+            frame.measurements.push(sample);
+        }
+    });
 }
 
 /// Only a frame requested by the golden test receives paint observers.
@@ -204,17 +214,32 @@ pub(crate) fn chart(root: Div) -> Div {
     })
 }
 
-/// Draw through the same shell and collect fixed faces with existing debug selectors.
-pub(super) fn capture(visual: &mut VisualTestContext) -> Frame {
-    let mut frame = visual.update(|window, app| {
+/// Observe GPUI measurements independently of whether a caller draws a complete row.
+pub(super) fn trace(
+    visual: &mut VisualTestContext,
+    prepare: impl FnOnce(&mut Window, &mut App),
+) -> Frame {
+    visual.update(|window, app| {
+        prepare(window, app);
         FRAME.set(Some(Frame {
             window: window.window_handle().window_id(),
             rows: HashMap::new(),
+            measurements: Vec::new(),
         }));
         window.refresh();
         let _ = window.draw(app);
         FRAME.take().expect("recorded window")
-    });
+    })
+}
+
+/// Sample a single isolated change that the platform cannot deliver by itself.
+pub(in crate::chrome) fn samples(visual: &mut VisualTestContext) -> Vec<&'static str> {
+    trace(visual, |_, _| {}).measurements
+}
+
+/// Draw through the same shell and collect fixed faces with existing debug selectors.
+pub(super) fn capture(visual: &mut VisualTestContext) -> Frame {
+    let mut frame = trace(visual, |_, _| {});
     let header = frame.rows.get_mut(&LiteSection::Header).expect("header");
     for (selector, key) in [
         ("edit-title", "header.logo"),

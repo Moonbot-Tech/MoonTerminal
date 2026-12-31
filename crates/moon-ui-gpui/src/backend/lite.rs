@@ -27,28 +27,28 @@ use crate::shell::own_button::VisibleSlots;
 use std::rc::Rc;
 
 impl BarSource<'_> {
-    /// Only explicit rows can assign slots or drawing actions to a disabled chart strip.
+    /// A switched-off chart can remove actions from explicitly stored rows.
+    fn rows_and_chart(&self, group: &str) -> (Rc<BarLayout>, bool) {
+        let rows = self.bars(group);
+        let chart = !rows.effective.stored || self.chart_enabled(group);
+        (rows, chart)
+    }
+
+    /// An inherited layout limits shortcuts only when Lite is on.
     fn restricted(&self, group: &str) -> Option<(Rc<BarLayout>, bool)> {
         if !self.layout.lite_silences(group) {
             return None;
         }
-        let rows = self.bars(group);
-        if !rows.effective.stored && !self.layout.lite_for(group).is_some_and(|cfg| cfg.on) {
-            return None;
-        }
-        let chart = !rows.effective.stored || self.chart_enabled(group);
-        Some((rows, chart))
+        let (rows, chart) = self.rows_and_chart(group);
+        (rows.effective.stored || self.layout.lite_for(group).is_some_and(|cfg| cfg.on))
+            .then_some((rows, chart))
     }
 
     /// Unrestricted layouts still need the first explicit grant to keep B1 reachable.
     fn trade_slots(&self, group: &str, own: &VisibleSlots) -> TradeSlots {
         let restricted = self.restricted(group);
         let limited = restricted.is_some();
-        let (rows, chart) = restricted.unwrap_or_else(|| {
-            let rows = self.bars(group);
-            let chart = !rows.effective.stored || self.chart_enabled(group);
-            (rows, chart)
-        });
+        let (rows, chart) = restricted.unwrap_or_else(|| self.rows_and_chart(group));
         let blocks = own.for_group(
             group,
             super::workspace_scope::group_mode(self.layout, group),
@@ -99,8 +99,7 @@ fn hidden(rows: &BarLayout, chart: bool, key: &str) -> bool {
 impl Backend {
     /// Keep a visible way to disarm drawing if all copies of the picker are unreachable.
     pub(crate) fn figure_picker_hidden(&self, group: &str) -> bool {
-        let rows = self.bars(group);
-        let chart = !rows.effective.stored || self.bar_source().chart_enabled(group);
+        let (rows, chart) = self.bar_source().rows_and_chart(group);
         hidden(&rows, chart, controls::FIGURES)
     }
 

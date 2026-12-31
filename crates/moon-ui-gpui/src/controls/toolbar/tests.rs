@@ -1,8 +1,8 @@
 //! Adaptive-fit and manual-strategy target regressions for the trading toolbar.
 
 use super::{
-    ICON_BTN_W, LAUNCHER_FOLD_ORDER, LEV_W, LabelLadder, LabelWidths, Launcher, LauncherFoldWidths,
-    LauncherLabels, RowShape, SL_W, TOOLBAR_LAUNCHER_BORDER_W, TOOLBAR_LAUNCHER_PAD_X, TP_W,
+    Captions, ICON_BTN_W, LAUNCHER_FOLD_ORDER, LEV_W, LabelLadder, LabelWidths, Launcher,
+    LauncherFoldWidths, RowShape, SL_W, TOOLBAR_LAUNCHER_BORDER_W, TOOLBAR_LAUNCHER_PAD_X, TP_W,
     TailHide, captioned_strip, gap_counts, label_ladder, launcher_fold, launcher_label_width,
     live_button_face, live_button_width, manual_strategy_core, own_trade_toggle_width,
     pin_overflow_section, resolve_row, sl_toggle_width, strip_caption,
@@ -417,11 +417,6 @@ fn live9_row_stand_in(width: f32, manual: bool, shape: RowShape, cx: &App) -> im
     use moon_ui::{MoonAccent, MoonPalette, MoonSegmentedControl};
 
     let (sizes, sells, max_value) = live9_row_values(manual);
-    let screener = t!("toolbar.screener").to_string();
-    let analytics = t!("toolbar.analytics").to_string();
-    let strategies = t!("toolbar.strategies").to_string();
-    let settings = t!("shell.settings_btn").to_string();
-    let max_caption = t!("toolbar.max_order_short").to_string();
     let resolved = resolve_row(
         cx,
         width,
@@ -431,13 +426,7 @@ fn live9_row_stand_in(width: f32, manual: bool, shape: RowShape, cx: &App) -> im
         false,
         6,
         Default::default(),
-        LauncherLabels {
-            screener: &screener,
-            analytics: &analytics,
-            strategies: &strategies,
-            settings: &settings,
-        },
-        &max_caption,
+        &Captions::translated(cx),
         max_value,
         shape,
     );
@@ -628,11 +617,6 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
                     );
                     let resolved = cx.update(|app| {
                         let (sizes, sells, max_value) = live9_row_values(manual);
-                        let screener = t!("toolbar.screener").to_string();
-                        let analytics = t!("toolbar.analytics").to_string();
-                        let strategies = t!("toolbar.strategies").to_string();
-                        let settings = t!("shell.settings_btn").to_string();
-                        let max_caption = t!("toolbar.max_order_short").to_string();
                         resolve_row(
                             app,
                             width,
@@ -642,13 +626,7 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
                             false,
                             6,
                             Default::default(),
-                            LauncherLabels {
-                                screener: &screener,
-                                analytics: &analytics,
-                                strategies: &strategies,
-                                settings: &settings,
-                            },
-                            &max_caption,
+                            &Captions::translated(app),
                             max_value,
                             FULL_ROW,
                         )

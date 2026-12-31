@@ -61,6 +61,10 @@ pub(crate) fn scene_market<'a>(b: &'a Backend, group: &str) -> Option<&'a SceneM
 pub(crate) struct EditGate {
     windows: HashMap<AnyWindowHandle, Edit>,
     pointer: desktop::Tracker,
+    /// GPUI on macOS reports focus as hover and keeps the last position on exit.
+    /// Track exits at the root even when the books are behind a different tab.
+    #[cfg(any(target_os = "macos", test))]
+    pointer_outside: std::cell::RefCell<HashSet<WindowId>>,
     /// Auto-repeat can outlive the editor and move between terminal windows.
     keys: keys::Keys,
     /// Edits removed under a stationary pointer still own market refusals until a
@@ -116,6 +120,15 @@ pub(crate) fn on_begin_in<T: 'static>(
 /// One input rule for editors, removed docks waiting on a guard and retiring native hosts.
 pub(crate) fn is_edited(b: &Backend, owner: AnyWindowHandle) -> bool {
     b.edit_gate.windows.contains_key(&owner) || crate::window::preset_window::retired(b, owner)
+}
+
+/// An exit invalidates the stored coordinates until a move in that same window.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn pointer_outside(b: &Backend, owner: AnyWindowHandle) -> bool {
+    b.edit_gate
+        .pointer_outside
+        .borrow()
+        .contains(&owner.window_id())
 }
 
 /// The workspace and the editor's slider must show the same temporary zoom.
@@ -381,6 +394,8 @@ pub(crate) fn closed(b: &mut Backend, id: WindowId, cx: &mut Context<Backend>) {
     }
     b.edit_gate.windows.retain(|w, _| w.window_id() != id);
     b.edit_gate.keys.closed(id);
+    #[cfg(any(target_os = "macos", test))]
+    b.edit_gate.pointer_outside.get_mut().remove(&id);
     if let Some(group) = b.edit_gate.pointer.closed(id)
         && b.window_looks
             .get(&*group)

@@ -9,6 +9,8 @@ use moon_core::config::{
 
 use super::super::{Action, active_name};
 
+mod guards;
+
 const GROUP: &str = "UNIT_01";
 
 /// A library import publishes both files without changing the open preset or borrowing a local id.
@@ -92,11 +94,16 @@ fn staged_card_import_preserves_selection_and_explains_the_transfer() {
 
 /// A real window over synthetic markets, with an empty private catalogue.
 fn run(test: &str, check: fn(&mut Terminal)) {
+    run_with_cores(test, 1, check);
+}
+
+/// The second group in the synthetic catalogue begins at the eleventh core.
+fn run_with_cores(test: &str, cores: usize, check: fn(&mut Terminal)) {
     fixtures::in_own_data_dir(test, || {
         fixtures::on_visual_stack(move || {
             let _en = crate::test_locale::force("en");
             let mut cx = Terminal::app();
-            let backend = cx.update(|app| fixtures::backend_with_cores(1, app));
+            let backend = cx.update(|app| fixtures::backend_with_cores(cores, app));
             backend.update(&mut cx, |b, _| {
                 b.layout
                     .workspace_mode_by_group

@@ -1,47 +1,80 @@
 //! Cold-process coverage for dictionary lookups that previously overflowed default test stacks.
 
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    process::Command,
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-    thread,
-};
+use std::{path::Path, process::Command};
 
-/// Run each lookup in a fresh process with a default test stack. Limit simultaneous
-/// launches and report every failure in list order, regardless of completion order.
-#[test]
-fn localized_tests_initialize_on_default_stacks() {
-    let binary = std::env::current_exe().expect("terminal test binary");
-    let workers = thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4);
-    let next = AtomicUsize::new(0);
-    let failures = Mutex::new(BTreeMap::new());
-    thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&test) = COLD_LOOKUPS.get(index) else {
-                        break;
-                    };
-                    if let Err(error) = run_cold_test(&binary, test) {
-                        failures.lock().unwrap().insert(index, error);
-                    }
+/// CI already runs each enabled test in its own process. Exact children also cover a target
+/// if it becomes ignored and clear inherited stack and data overrides on developer machines.
+/// Nextest can schedule the shards independently, with one active child per shard.
+mod localized_tests_initialize_on_default_stacks {
+    use super::{COLD_LOOKUPS, run_cold_test};
+    use std::sync::Mutex;
+
+    // Nextest runs one test per process. Only libtest shares these four lanes.
+    static LANES: [Mutex<()>; 4] = [const { Mutex::new(()) }; 4];
+
+    /// Declare the tests and the partition table together. Removing a name redistributes
+    /// its lookups instead of silently leaving a gap.
+    macro_rules! shards {
+        ($($name:ident),+ $(,)?) => {
+            const SHARDS: &[&str] = &[$(stringify!($name)),+];
+
+            $(
+                /// Run this part of the list in isolation, one child at a time.
+                #[test]
+                fn $name() {
+                    run(stringify!($name));
                 }
-            });
-        }
-    });
-    let failures = failures.into_inner().unwrap();
-    assert!(
-        failures.is_empty(),
-        "{}",
-        failures.into_values().collect::<Vec<_>>().join("\n\n")
+            )+
+        };
+    }
+
+    shards!(
+        shard_00, shard_01, shard_02, shard_03, shard_04, shard_05, shard_06, shard_07, shard_08,
+        shard_09, shard_10, shard_11, shard_12, shard_13, shard_14, shard_15, shard_16, shard_17,
+        shard_18, shard_19, shard_20, shard_21, shard_22, shard_23, shard_24, shard_25, shard_26,
+        shard_27, shard_28, shard_29, shard_30, shard_31,
     );
+
+    /// Spread adjacent tests of the same (sometimes expensive) UI module across shards.
+    fn members(index: usize) -> impl Iterator<Item = &'static str> {
+        COLD_LOOKUPS
+            .iter()
+            .copied()
+            .skip(index)
+            .step_by(SHARDS.len())
+    }
+
+    /// Keep failures in list order and release the lane before reporting them.
+    fn run(name: &str) {
+        let index = SHARDS
+            .iter()
+            .position(|&id| id == name)
+            .expect("registered shard");
+        let binary = std::env::current_exe().expect("terminal test binary");
+        let lane = LANES[index % LANES.len()].lock().unwrap();
+        let failures: Vec<_> = members(index)
+            .filter_map(|test| run_cold_test(&binary, test).err())
+            .collect();
+        drop(lane);
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+
+    /// Check the exact partition on every platform, including conditional entries.
+    #[test]
+    fn every_lookup_runs_in_one_shard() {
+        let mut scheduled = Vec::new();
+        for (index, name) in SHARDS.iter().enumerate() {
+            let start = scheduled.len();
+            scheduled.extend(members(index));
+            assert!(scheduled.len() > start, "empty {name}");
+        }
+        let mut expected = COLD_LOOKUPS.to_vec();
+        expected.sort_unstable();
+        scheduled.sort_unstable();
+        assert_eq!(scheduled, expected);
+        scheduled.dedup();
+        assert_eq!(scheduled.len(), expected.len(), "duplicate cold test");
+    }
 }
 
 /// Keep a failed launch, panic or empty exact match local to the responsible test.
@@ -97,6 +130,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::tile::face::tests::a_tile_without_a_core_shows_only_the_gap_and_its_period",
     "shell::editor::tests::screen::own::library::the_back_button_and_action_list_start_on_the_left_in_the_light_inspector",
     "shell::editor::session::tests::walk::mixed_rows_blocks_and_windows_survive_restart_cancel_done_and_transfer",
+    "shell::editor::session::tests::transfer::three_table_copies_survive_export_import_and_save_as",
     "controls::strips::tests::the_detached_sell_hint_names_the_next_click_in_each_language",
     "shell::editor::tests::screen::buttons::offline_header_readouts_stay_selectable_in_the_editor",
     "shell::metrics::tests::hosts::navigation::the_tour_keeps_cached_chart_search_until_its_real_tab_is_covered",
@@ -509,6 +543,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::editor::session::tests::own::shared_button_changes_are_private_until_done_and_reversible_afterwards",
     "shell::editor::session::tests::own::global_deletion_and_notice_undo_restore_the_same_placements",
     "shell::lite_popup::presets::tests::session::staged_card_import_preserves_selection_and_explains_the_transfer",
+    "shell::lite_popup::presets::tests::session::guards::the_personal_baseline_has_no_rename_or_delete_and_a_copy_keeps_its_typed_name",
+    "shell::lite_popup::presets::tests::session::guards::every_picker_action_rechecks_local_and_shared_refusals",
     "analytics::tuner::ticks::tapes::download::tests::status_bar_download_window_uses_the_common_minimum_and_opening_size",
     "chart_tabs::tests::pointer_target::window_look::workspace_look_never_arms_a_preview_arrival",
     "chart_tabs::tests::pointer_target::window_look::workspace_look_restyles_the_held_arrival_without_restarting_it",
@@ -631,6 +667,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::news::tests::reading_a_copy_keeps_its_siblings_badge",
     "shell::lite_popup::presets::tests::session::imported_scope_notice_includes_only_affected_tables_and_skips",
     "shell::editor::tests::screen::overflow::crowded_dock_reveals_its_members_and_inserts_at_the_marker",
+    "shell::editor::tests::screen::overflow::every_crowded_dock_tab_is_reachable_at_double_zoom_in_every_language",
     "shell::editor::tests::screen::overflow::dock_tab_reserves_the_drawn_monospace_caption",
     "shell::editor::tests::screen::overflow::chart_actions_share_the_toolbar_row_and_fall_back_to_the_form",
     "shell::editor::tests::screen::overflow::compressed_groups_leave_both_selectors_reachable",
@@ -744,6 +781,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::covers::leak_tests::deliberately_broken_wrapper_exposes_the_entire_run",
     "chrome::tests::golden::legacy_rows_match_painted_frames",
     "chrome::tests::golden::localized_row_on_a_cold_stack",
+    "chrome::tests::golden::native_rows_remeasure_only_changed_labels",
+    "chrome::tests::golden::native_tour_tracks_every_step_with_only_two_popup_anchors",
     "backend::local_core::tests::failed_test_lookup_never_calls_the_installer",
     "connect_wizard::tests::core_version_rows_fit_every_install_at_minimum_width",
     "connect_wizard::tests::core_version_follows_only_the_current_attempt",
@@ -795,6 +834,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::exchange_books::tests::keys::a_key_over_the_aligned_depth_takes_the_native_tick",
     "panels::exchange_books::tests::keys::a_key_on_a_moved_price_sends_nothing",
     "panels::exchange_books::tests::keys::a_key_where_no_order_can_go_never_reaches_the_main_chart",
+    "panels::exchange_books::tests::keys::a_window_exit_releases_the_book_price_until_the_pointer_returns",
     "panels::exchange_books::tests::keys::a_key_off_the_panel_keeps_its_old_target",
     "panels::exchange_books::tests::keys::a_key_over_the_dock_header_sends_nothing",
     "panels::exchange_books::tests::keys::a_quiet_row_still_sees_the_clicks_after_a_closed_list",

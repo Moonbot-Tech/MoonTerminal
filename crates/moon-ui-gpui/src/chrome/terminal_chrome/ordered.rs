@@ -86,11 +86,14 @@ fn placements(lite: &LiteView, pin_gear: bool) -> Vec<(&str, &str, Option<usize>
         .filter(|item| item.shown())
         .map(|item| (item.key(), item.place().as_str(), item.count()))
         .collect();
+    if !pin_gear && !lite.has_temporary_controls() {
+        return list;
+    }
     for control in LiteControl::ALL {
         let key = control.key();
         let reveal = lite.revealed_only(control) || (pin_gear && key == GEAR);
-        if controls::home(key) != Some(BarId::Header)
-            || !reveal
+        if !reveal
+            || controls::home(key) != Some(BarId::Header)
             || list.iter().any(|(shown, ..)| *shown == key)
         {
             continue;
@@ -292,23 +295,28 @@ pub(super) fn compose(
     cx: &mut App,
 ) -> Controls {
     let lite = request.lite;
-    let mut fit = native.needs.fit(request.width, lite, cx);
+    let edited = native.fit.is_none();
+    let mut fit = native.fit.unwrap_or_default();
     let mut selectors = design::chrome_section(cx);
     let mut entries = Vec::new();
     let mut after_update = false;
-    let mut required = std::collections::HashSet::from(REQUIRED);
-    if request.pin_gear {
-        required.insert(GEAR);
-    }
     let list = placements(lite, request.pin_gear);
+    let mut required = std::collections::HashSet::new();
+    let mut sizes = None;
+    if edited {
+        required.extend(REQUIRED);
+        if request.pin_gear {
+            required.insert(GEAR);
+        }
+        sizes = placements::reserved_index(SIZES, list.iter().map(|&(key, _, count)| (key, count)));
+    }
     let visitors = placements::RowControls::for_rows(lite);
-    let sizes = placements::reserved_index(SIZES, list.iter().map(|&(key, _, count)| (key, count)));
     for (index, (key, place, count)) in list.into_iter().enumerate() {
         if matches!(key, LOGO | WINDOW_BUTTONS) {
             continue;
         }
         after_update |= key == UPDATE;
-        if !native.edited && LiteControl::from_key(key).is_some_and(|control| !control.fits(&fit)) {
+        if !edited && LiteControl::from_key(key).is_some_and(|control| !control.fits(&fit)) {
             continue;
         }
         let host = ControlHost {
@@ -342,7 +350,7 @@ pub(super) fn compose(
                 placed_sizes = Some(strip);
                 face
             })
-        } else if controls::home(key) == Some(BarId::Header) {
+        } else if !edited || controls::home(key) == Some(BarId::Header) {
             if placements::unavailable(key, request.group, request.backend, cx).is_some() {
                 continue;
             }
@@ -363,7 +371,7 @@ pub(super) fn compose(
             UPDATE => true,
             _ => required.remove(key),
         };
-        let mut entry = Entry {
+        let entry = Entry {
             key,
             place,
             after_update,
@@ -375,18 +383,13 @@ pub(super) fn compose(
             folded: false,
         };
         if matches!(key, MODE | PRESET) {
-            selectors = selectors.child(entry.mount(lite, native.edited, cx));
+            selectors = selectors.child(entry.mount(lite, edited, cx));
             continue;
-        }
-        if !native.edited
-            && ((key == BALANCE && !fit.total) || (key == "header.ticker" && !fit.deltas))
-        {
-            entry.choose(0.);
         }
         entries.push(entry);
     }
     let mut breaks = Vec::new();
-    if native.edited {
+    if edited {
         (fit, breaks) = fit_stored(
             &mut entries,
             native.needs.selectors,
@@ -429,19 +432,19 @@ pub(super) fn compose(
         placed += 1;
         let key = entry.key;
         let right = entry.after_update;
-        let body = entry.mount(lite, native.edited, cx);
+        let body = entry.mount(lite, edited, cx);
         if let Some(line) = controls.continuation.last_mut() {
             line.extend([body]);
         } else if key == UPDATE {
             controls.update = Some(h_flex().flex_none().child(body));
         } else if right {
-            if !native.edited && !controls.ambient.is_empty() {
+            if !edited && !controls.ambient.is_empty() {
                 controls
                     .ambient
                     .push(design::chrome_divider(cx, p).into_any_element());
             }
             controls.ambient.push(body);
-        } else if !native.edited && key == STRATEGY {
+        } else if !edited && key == STRATEGY {
             controls.manual = Some(
                 h_flex()
                     .min_w_0()
@@ -454,7 +457,7 @@ pub(super) fn compose(
         } else {
             controls.trading = controls
                 .trading
-                .when(!native.edited && key == BALANCE, |row| {
+                .when(!edited && key == BALANCE, |row| {
                     row.child(design::chrome_divider(cx, p))
                 })
                 .child(body);

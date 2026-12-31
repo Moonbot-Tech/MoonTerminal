@@ -28,10 +28,12 @@ mod fit;
 mod header_row;
 mod ordered;
 pub(super) mod update_button;
+mod widths;
 
 pub(super) use fit::fixed_faces;
 pub(crate) use fit::{HeaderFit, HeaderNeeds, ScaleProbe};
 pub(super) use header_row::HeaderRow;
+pub(crate) use widths::HeaderWidths;
 
 /// The header gear's trigger, built once for both faces it can open.
 ///
@@ -79,7 +81,8 @@ pub(super) struct Native<'a> {
     pub selected: &'a Option<(u64, String)>,
     pub ticker: &'a Ticker,
     pub needs: HeaderNeeds,
-    pub edited: bool,
+    /// An inherited row already knows which forms it will mount.
+    pub fit: Option<HeaderFit>,
     pub strategy_rooms: Vec<f32>,
     pub core: f32,
     pub update: f32,
@@ -90,6 +93,7 @@ pub(super) struct Native<'a> {
 /// explicit edit uses its original width ladder and divider rhythm.
 pub fn header(
     request: Header<'_>,
+    widths: &mut HeaderWidths,
     p: MoonPalette,
     window: &mut Window,
     cx: &mut App,
@@ -119,43 +123,41 @@ pub fn header(
         Vec::new()
     };
     let ticker = Ticker::read(selected.as_ref(), b);
-    let mode = b.workspace_mode(group);
-    let market = crate::chrome::market_badge::badge_face(scoped_core, b, cx);
-    let state = updater.read(cx).state();
-    let core = CoreSelector::read(b, group, p).face;
-    let fixed = fixed_faces(
-        (mode_label(mode), preset.name.clone()),
-        core.render(width, p, cx),
-        trade_emu,
-        &state,
+    // Keys describe passive samples only. No button or command receives a cached address.
+    let labels = widths::Labels {
+        style: crate::chrome::MeasureStyle::read(window, cx),
         width,
-        cx,
-    );
+        mode: b.workspace_mode(group),
+        preset: preset.name.clone(),
+        core: CoreSelector::read(b, group, p).face,
+        trade_emu,
+        update: updater.read(cx).state(),
+        market: scoped_core
+            .and_then(|id| crate::chrome::market_badge::caption(id, &b.session))
+            .map(|caption| {
+                (
+                    caption,
+                    crate::chrome::market_badge::picker_available(scoped_core, backend, cx),
+                )
+            }),
+        overview,
+        edited,
+    };
     let clock = crate::chrome::clock::header_clock_width(backend, cx);
-    let mut needs = HeaderNeeds::measure(fixed, market, account, &ticker, clock, window, cx);
+    let (mut needs, core, update) = widths.measure(labels, account, &ticker, clock, window, cx);
     needs.manual = manual;
-    let mut native = Native {
+    let native = Native {
         width,
         preset,
         selected,
         ticker: &ticker,
         needs,
-        edited,
+        fit: (!edited).then(|| needs.fit(width, lite, cx)),
         strategy_rooms,
-        core: 0.,
-        update: 0.,
+        core,
+        update,
         room: (!edited).then_some(strat_room).flatten(),
     };
-    // These have a combined width on the original row. A moved or doubled core needs its own.
-    if edited {
-        let core = core.render(width, p, cx);
-        native.core = fit::natural_width("measure-core", core, window, cx);
-        if let Some(label) = update_button::update_button_label(&state) {
-            let sample =
-                update_button::cluster(label, &state, String::new(), p, cx, width, |_, _, _| {});
-            native.update = fit::natural_width("measure-update", sample, window, cx);
-        }
-    }
     let ordered::Controls {
         selectors,
         trading,
@@ -984,7 +986,7 @@ impl CoreFace {
 /// # Returns
 ///
 /// The interactive Classic selector, passive Auto indicator, or a Classic placeholder when the
-/// group has no cores, paired with a passive copy for intrinsic width measurement.
+/// group has no cores. The width pass supplies its own passive sample.
 pub(super) fn core_selector(
     group: &str,
     backend: &Entity<Backend>,
@@ -993,12 +995,12 @@ pub(super) fn core_selector(
     chrome_width: f32,
     p: MoonPalette,
     cx: &App,
-) -> (AnyElement, AnyElement) {
+) -> AnyElement {
     let b = backend.read(cx);
     let choice = CoreSelector::read(b, group, p);
     let face = || choice.face.render(chrome_width, p, cx);
     if choice.face.placeholder {
-        return (face(), face());
+        return face();
     }
     let active = choice.active;
     let auto = choice.face.auto;
@@ -1056,9 +1058,8 @@ pub(super) fn core_selector(
         ),
         None => face(),
     };
-    let sample = face();
     if auto {
-        return (pill.into_any_element(), sample);
+        return pill.into_any_element();
     }
 
     if shell.disabled() {
@@ -1070,9 +1071,9 @@ pub(super) fn core_selector(
                 choice.face.name.clone(),
             ))
             .child(pill);
-        return (passive.into_any_element(), sample);
+        return passive.into_any_element();
     }
-    let picker = MoonPopover::new("header-core-selector")
+    MoonPopover::new("header-core-selector")
         .placement(MoonPopoverPlacement::BottomStart)
         .fit_content()
         .open(open)
@@ -1094,8 +1095,7 @@ pub(super) fn core_selector(
                 .items(items)
                 .render(),
         ))
-        .into_any_element();
-    (picker, sample)
+        .into_any_element()
 }
 
 /// Render one header gear button and its anchored settings `MoonPopover`.

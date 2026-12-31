@@ -235,11 +235,7 @@ pub fn toolbar(
     let phase_us = crate::diag::timer();
     let mut shape = RowShape::of(lite);
     shape.own_trade &= !overview && state.size_core.is_some();
-    let max_order_caption = t!("toolbar.max_order_short").to_string();
-    let screener_label = t!("toolbar.screener").to_string();
-    let analytics_label = t!("toolbar.analytics").to_string();
-    let strategies_label = t!("toolbar.strategies").to_string();
-    let settings_label = t!("shell.settings_btn").to_string();
+    let captions = Captions::for_window(window, cx);
     let focus = strips::SizeFocus::new(state.size_sel, size_edit, faces.inputs.slots);
     let resolved = resolve_row(
         cx,
@@ -250,13 +246,7 @@ pub fn toolbar(
         own_scale,
         lite.sell_buttons(),
         focus,
-        LauncherLabels {
-            screener: &screener_label,
-            analytics: &analytics_label,
-            strategies: &strategies_label,
-            settings: &settings_label,
-        },
-        &max_order_caption,
+        &captions,
         &faces.max_value,
         shape,
     );

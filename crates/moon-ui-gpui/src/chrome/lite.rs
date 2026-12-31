@@ -182,7 +182,7 @@ impl LiteControl {
         }
     }
 
-    /// The registry order also assigns each control its bit in the reveal mask.
+    /// Keep the display order aligned with the variants used for the reveal mask.
     pub(crate) const ALL: [LiteControl; 32] = [
         LiteControl::WorkspaceMode,
         LiteControl::MarketBadge,
@@ -218,13 +218,9 @@ impl LiteControl {
         LiteControl::DetectsGear,
     ];
 
-    /// This control's bit in a per-control mask: its position in [`Self::ALL`].
-    pub(crate) fn bit(self) -> u64 {
-        let ix = LiteControl::ALL
-            .iter()
-            .position(|c| *c == self)
-            .unwrap_or_default();
-        1 << ix
+    /// The mask is local to this process. Each unit variant has a distinct bit.
+    pub(crate) const fn bit(self) -> u64 {
+        1 << self as u8
     }
 
     /// The chart-strip controls, left to right. The docked strip keys its Lite repaint on these;
@@ -521,6 +517,11 @@ impl LiteView {
     /// Drafts use the same zero revision for inherited and edited rows. Fit the actual snapshot.
     pub(crate) fn stored(&self) -> bool {
         self.bars.effective.stored
+    }
+
+    /// Only a reveal, a tour or an open popup can add controls to an inherited row.
+    pub(crate) fn has_temporary_controls(&self) -> bool {
+        self.pinned != 0 || self.marking()
     }
 
     /// A temporary reveal can add a missing button, never a second copy of a relocated one.

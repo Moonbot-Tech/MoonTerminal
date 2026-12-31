@@ -21,7 +21,7 @@ use moon_core::config::{
 #[derive(Clone, Debug, PartialEq)]
 struct Scene {
     view: EditView,
-    rows: BarsSection,
+    rows: Option<BarsSection>,
     look: LookSection,
     cards: BTreeMap<LibraryId, OwnBlock>,
 }
@@ -33,7 +33,9 @@ impl Scene {
             let d = &s.editing.as_ref().unwrap().read(cx).record.draft;
             Self {
                 view: d.view().clone(),
-                rows: serde_json::from_value(d.section("bars").unwrap().clone()).unwrap(),
+                rows: d
+                    .section("bars")
+                    .map(|v| serde_json::from_value(v.clone()).unwrap()),
                 look: d.look(),
                 cards: d
                     .own_entries(&s.backend.read(cx).presets.library)
@@ -47,13 +49,17 @@ impl Scene {
     fn stored(p: &Preset, library: &Library) -> Self {
         Self {
             view: EditView::read(p.mode, &p.sections).unwrap(),
-            rows: serde_json::from_value(p.sections["bars"].clone()).unwrap(),
+            rows: Some(serde_json::from_value(p.sections["bars"].clone()).unwrap()),
             look: LookSection::from_sections(p.mode, &p.sections),
             cards: library.entries().map(|e| (e.id, e.block.clone())).collect(),
         }
     }
 
-    /// Imported identities are local. Resolve each link at its actual position before comparing.
+    /// The empty editor inherits rows until the first button is dragged onto a strip.
+    fn rows(&self) -> &BarsSection {
+        self.rows.as_ref().expect("explicit button rows")
+    }
+
     fn resolved(&self) -> Value {
         let mut rows = json!(self.rows);
         for list in rows.as_object_mut().unwrap().values_mut() {
@@ -75,10 +81,13 @@ impl Scene {
 }
 
 /// Keep an immovable tab in each dock so transfer targets stay valid as other blocks move.
-fn start(t: &mut Terminal) {
+fn start(t: &mut Terminal) -> Vec<Scene> {
     act(t, |s, w, c| open(s, Entry::New { empty: true }, w, c));
+    let mut history = vec![Scene::draft(t)];
     edit(t, EditOp::Add(BlockKind::Orders));
+    history.push(Scene::draft(t));
     edit(t, EditOp::Add(BlockKind::Button));
+    history.push(Scene::draft(t));
     act(t, |s, _, c| {
         s.editing.as_ref().unwrap().update(c, |e, cx| {
             let id = e.record.draft.view().blocks.entries["Button"]
@@ -95,6 +104,7 @@ fn start(t: &mut Terminal) {
             );
         })
     });
+    history.push(Scene::draft(t));
     edit(
         t,
         EditOp::ButtonToRow {
@@ -103,9 +113,12 @@ fn start(t: &mut Terminal) {
             index: 0,
         },
     );
+    history.push(Scene::draft(t));
     edit(t, EditOp::Add(BlockKind::Tile));
+    history.push(Scene::draft(t));
     edit(t, EditOp::Add(BlockKind::Buttons));
-    let first = Scene::draft(t).rows.row(&BarId::Trading).unwrap()[0]
+    history.push(Scene::draft(t));
+    let first = Scene::draft(t).rows().row(&BarId::Trading).unwrap()[0]
         .place()
         .clone();
     for source in [Member::Duplicate(first), Member::Add("header.clock")] {
@@ -117,11 +130,13 @@ fn start(t: &mut Terminal) {
                 index: 0,
             }),
         );
+        history.push(Scene::draft(t));
     }
     edit(
         t,
         EditOp::Look(LookSection::new(Some(UiThemeMode::Graphite), Some(90))),
     );
+    history.push(Scene::draft(t));
     act(t, |s, _, c| {
         s.editing.as_ref().unwrap().update(c, |e, cx| {
             e.record
@@ -141,29 +156,144 @@ fn start(t: &mut Terminal) {
             e.changed(cx);
         })
     });
+    history.push(Scene::draft(t));
+    history
 }
 
-/// Use a fixed seed so that a failure can be replayed at the same gesture.
-fn walk(t: &mut Terminal) -> Vec<Scene> {
-    let mut seed = 12673_u32;
+/// A link follows a rename. A duplicate keeps its own definition. Removing one
+/// placement leaves the other live, while a card deletion removes its last placement.
+fn own_step(t: &mut Terminal, before: &Scene, phase: usize, pick: &mut impl FnMut(usize) -> usize) {
+    let places = before
+        .view
+        .panel_names()
+        .into_iter()
+        .filter_map(|name| {
+            let id = before.view.blocks.entries.get(&name)?.library_id()?;
+            matches!(before.cards[&id], OwnBlock::Button(_)).then_some((name, id))
+        })
+        .collect::<Vec<_>>();
+    let linked = || {
+        places
+            .iter()
+            .filter(|(_, key)| places.iter().filter(|(_, other)| key == other).count() == 2)
+            .collect::<Vec<_>>()
+    };
+    match phase % 8 {
+        0 => {
+            assert!(places.is_empty());
+            edit(t, EditOp::Add(BlockKind::Button));
+        }
+        1 | 4 => {
+            let id = if phase % 8 == 1 {
+                places[0].1
+            } else {
+                linked()[0].1
+            };
+            let block = OwnBlock::Button(Button {
+                label: Some(format!("Choice {phase}")),
+                action: Some(ButtonAction::Key(KeySlot::OrderSize(pick(6)))),
+                ..Default::default()
+            });
+            act(t, |s, _, c| {
+                s.editing
+                    .as_ref()
+                    .unwrap()
+                    .update(c, |e, cx| e.change_own(id, block.clone(), cx))
+            });
+            let after = Scene::draft(t);
+            assert_eq!(after.cards[&id], block);
+            for (_, other) in places.iter().filter(|(_, key)| *key != id) {
+                assert_eq!(after.cards[other], before.cards[other]);
+            }
+        }
+        2 => {
+            edit(t, EditOp::Link(BlockKind::Button, places[0].1));
+            assert_eq!(Scene::draft(t).cards, before.cards);
+        }
+        3 => {
+            assert_eq!(linked().len(), 2);
+            edit(t, EditOp::Duplicate(places[pick(2)].0.clone()));
+            let after = Scene::draft(t);
+            assert_eq!(after.cards.len(), before.cards.len() + 1);
+            let (_, copy) = after
+                .cards
+                .iter()
+                .find(|&(id, _)| !before.cards.contains_key(id))
+                .unwrap();
+            assert_eq!(*copy, before.cards[&places[0].1]);
+        }
+        5 => {
+            let name = linked()[pick(2)].0.clone();
+            edit(t, EditOp::Remove(name));
+            assert_eq!(Scene::draft(t).cards, before.cards);
+        }
+        _ => {
+            let id = places[pick(places.len())].1;
+            act(t, |s, _, c| {
+                s.editing
+                    .as_ref()
+                    .unwrap()
+                    .update(c, |e, cx| e.delete_own(id, cx))
+            });
+            assert!(!Scene::draft(t).cards.contains_key(&id));
+        }
+    }
+}
+
+/// Randomize the order of the five kinds of gesture, preserving the prerequisites of each card.
+#[derive(Clone, Copy)]
+enum Gesture {
+    Row,
+    Block,
+    Window,
+    Card,
+    Look,
+}
+
+/// Recreate every gesture from the seed printed before editing.
+fn walk(t: &mut Terminal, mut seed: u32) -> Vec<Scene> {
     let mut pick = |limit: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (seed >> 8) as usize % limit
     };
-    let mut history = vec![Scene::draft(t)];
+    let mut history = start(t);
     let monitor = t.cx.update(|app| {
         crate::window::preset_window::geometry::monitors(app)
             .into_iter()
             .find(|m| m.primary)
             .unwrap()
     });
-    for step in 0..24 {
+    // Two complete card lifecycles, two resets to inheritance and a final explicit look.
+    // Keep the entire walk inside the editor's 64-step history, including setup.
+    use Gesture::*;
+    let mut gestures = [Row, Block, Window, Card, Card, Look].repeat(8);
+    let mut card = 0;
+    let mut look = 0;
+    for step in 0..gestures.len() {
         let before = history.last().unwrap();
         let children = &before.view.windows.as_ref().unwrap().windows;
-        match step % 3 {
-            0 => {
+        match gestures.swap_remove(pick(gestures.len())) {
+            Card => {
+                own_step(t, before, card, &mut pick);
+                card += 1;
+            }
+            Look => {
+                let setting = match look % 3 {
+                    0 => {
+                        let theme =
+                            [UiThemeMode::Dark, UiThemeMode::Obsidian, UiThemeMode::Light][pick(3)];
+                        LookSection::new(Some(theme), before.look.scale())
+                    }
+                    1 => LookSection::new(before.look.theme(), Some([80, 100, 110, 125][pick(4)])),
+                    _ => LookSection::default(),
+                };
+                edit(t, EditOp::Look(setting));
+                assert_eq!(Scene::draft(t).look, setting);
+                look += 1;
+            }
+            Row => {
                 let movable = before
-                    .rows
+                    .rows()
                     .items()
                     .filter(|(_, item)| item.library_id().is_some() || item.key() == "header.clock")
                     .collect::<Vec<_>>();
@@ -176,7 +306,7 @@ fn walk(t: &mut Terminal) -> Vec<Scene> {
                 ];
                 let choices = rows.into_iter().filter(|r| r != from).collect::<Vec<_>>();
                 let row = choices[pick(choices.len())].clone();
-                let len = before.rows.row(&row).unwrap().len();
+                let len = before.rows().row(&row).unwrap().len();
                 let index = if row == BarId::Header {
                     3 + pick(len - 3)
                 } else {
@@ -191,11 +321,11 @@ fn walk(t: &mut Terminal) -> Vec<Scene> {
                     }),
                 );
                 assert_eq!(
-                    Scene::draft(t).rows.row(&row).unwrap()[index].place(),
+                    Scene::draft(t).rows().row(&row).unwrap()[index].place(),
                     item.place()
                 );
             }
-            1 => {
+            Block => {
                 let name = ["Tile", "Buttons"][pick(2)];
                 let docks = [
                     (DockId::Main, "Orders", &before.view.dock),
@@ -233,7 +363,7 @@ fn walk(t: &mut Terminal) -> Vec<Scene> {
                     })
                 });
             }
-            _ => {
+            Window => {
                 let id = children[pick(2)].id;
                 let position = [20 + pick(88) as i32, 10 + pick(64) as i32];
                 act(t, |s, _, c| {
@@ -247,7 +377,7 @@ fn walk(t: &mut Terminal) -> Vec<Scene> {
                                     position,
                                 },
                                 e.area.gap,
-                                0.9,
+                                f32::from(before.look.scale().unwrap_or(100)) / 100.,
                             )
                             .unwrap();
                         e.changed(cx);
@@ -290,7 +420,7 @@ fn transfer(t: &mut Terminal, expected: &Scene) {
     let library = Library::load(&paths::blocks_path());
     assert_eq!(&Scene::stored(saved, &library), expected);
     // Duplicate forks a button. The file carries both identities and the separate tile.
-    let originals = expected.rows.buttons().collect::<Vec<_>>();
+    let originals = expected.rows().buttons().collect::<Vec<_>>();
     assert_eq!(originals.len(), 2);
     assert_ne!(originals[0], originals[1]);
     assert_eq!(expected.cards[&originals[0]], expected.cards[&originals[1]]);
@@ -313,16 +443,63 @@ fn transfer(t: &mut Terminal, expected: &Scene) {
     );
     // Import reuses matching content, preserving the two placements of the same button.
     assert_eq!(actual.cards.len(), 2);
-    let ids = actual.rows.buttons().collect::<Vec<_>>();
+    let ids = actual.rows().buttons().collect::<Vec<_>>();
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0], ids[1]);
     assert_eq!(actual.resolved(), expected.resolved());
 }
 
-/// The group map gets a new randomized iteration order on reload. Preserve every JSON
-/// value, including the wire version, without treating key order as an edit.
-fn journal() -> Value {
-    serde_json::from_slice(&fs::read(paths::presets_state_path()).unwrap()).unwrap()
+/// Park in the middle, cross the beginning and the end, then cancel every change on disk.
+fn round(t: &mut Terminal, seed: u32, commit: bool) {
+    println!("workspace walk seed {seed}");
+    let initial_state = load(t);
+    t.backend
+        .update(&mut t.cx, |b, _| b.presets = initial_state);
+    let initial = live(t);
+    let files = profile();
+    let original = fs::read(paths::presets_state_path()).unwrap();
+    let history = walk(t, seed);
+    let last = history.last().unwrap();
+    let parked = history.len() / 2;
+    replay(t, history[parked..history.len() - 1].iter().rev(), false);
+    act(t, close);
+    let state = load(t);
+    assert_eq!(live(t), initial);
+    // The input format describes the entire file just read, including the parked
+    // draft's own blocks. No other live value may change during the restart.
+    let mut resumed = initial.clone();
+    resumed["state"]["format"] = json!(state.format);
+    t.backend.update(&mut t.cx, |b, _| b.presets = state);
+    assert_eq!(live(t), resumed);
+    act(t, |s, w, c| open(s, Entry::Resume, w, c));
+    assert_eq!(Scene::draft(t), history[parked]);
+    replay(t, history[..parked].iter().rev(), false);
+    t.with_shell(|s, _, cx| {
+        let start = &s.editing.as_ref().unwrap().read(cx).record.draft;
+        assert!(!start.can_undo() && !start.is_changed());
+    });
+    replay(t, &history[1..], true);
+    t.with_shell(|s, _, cx| assert!(!s.editing.as_ref().unwrap().read(cx).record.draft.can_redo()));
+    assert_eq!(profile(), files);
+    type_name(t, "Workspace");
+    let kept = load(t).drafts.iter().next().unwrap().clone();
+    assert_eq!(live(t), resumed);
+    assert!(secondary(t).is_empty());
+    act(t, cancel);
+    let cancelled = load(t);
+    assert!(cancelled.drafts.is_empty());
+    assert_eq!(live(t), resumed);
+    assert_eq!(profile(), files);
+    assert_eq!(fs::read(paths::presets_state_path()).unwrap(), original);
+    t.backend.update(&mut t.cx, |b, _| b.presets = cancelled);
+    assert_eq!(live(t), initial);
+    if !commit {
+        return;
+    }
+    act(t, |s, w, c| assert!(restore(s, &kept, w, c)));
+    assert_eq!(&Scene::draft(t), last);
+    act(t, save);
+    transfer(t, last);
 }
 
 /// A parked redo branch and a subsequent Cancel must both preserve every live authority.
@@ -341,48 +518,15 @@ fn mixed_rows_blocks_and_windows_survive_restart_cancel_done_and_transfer() {
                 Default::default(),
             );
             drain(t);
-            // The writer selects the journal version from the stored sections. Compare
-            // two loads of that same profile, including the version and all stored values.
-            t.backend.read_with(&t.cx, |b, _| assert!(b.presets.save()));
-            let initial_state = load(t);
-            t.backend
-                .update(&mut t.cx, |b, _| b.presets = initial_state);
-            let initial = live(t);
-            let files = profile();
-            let original = journal();
-            start(t);
-            let history = walk(t);
-            let last = history.last().unwrap();
-            let parked = history.len() - 7;
-            replay(t, history[parked..history.len() - 1].iter().rev(), false);
-            act(t, close);
-            let state = load(t);
-            assert_eq!(live(t), initial);
-            // The input format describes the entire file just read, including the parked
-            // draft's own blocks. No other live value may change during the restart.
-            let mut resumed = initial.clone();
-            resumed["state"]["format"] = json!(state.format);
-            t.backend.update(&mut t.cx, |b, _| b.presets = state);
-            assert_eq!(live(t), resumed);
-            act(t, |s, w, c| open(s, Entry::Resume, w, c));
-            assert_eq!(Scene::draft(t), history[parked]);
-            replay(t, &history[parked + 1..], true);
-            type_name(t, "Workspace");
-            let kept = load(t).drafts.iter().next().unwrap().clone();
-            assert_eq!(live(t), resumed);
-            assert!(secondary(t).is_empty());
-            act(t, cancel);
-            let cancelled = load(t);
-            assert!(cancelled.drafts.is_empty());
-            assert_eq!(live(t), resumed);
-            assert_eq!(profile(), files);
-            assert_eq!(journal(), original);
-            t.backend.update(&mut t.cx, |b, _| b.presets = cancelled);
-            assert_eq!(live(t), initial);
-            act(t, |s, w, c| assert!(restore(s, &kept, w, c)));
-            assert_eq!(&Scene::draft(t), last);
-            act(t, save);
-            transfer(t, last);
+            // The synthetic roster here contains one group. Exclude the harness's empty
+            // peer so random HashMap order cannot change the journal bytes on restart.
+            t.backend.update(&mut t.cx, |b, _| {
+                b.presets.groups.remove(PEER);
+                assert!(b.presets.save());
+            });
+            for seed in [12673, 90831, 421107] {
+                round(t, seed, seed == 421107);
+            }
         },
     );
 }
