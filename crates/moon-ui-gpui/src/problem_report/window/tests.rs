@@ -5,10 +5,10 @@ use crate::problem_report::model::{self, Preview, Update, Work};
 use gpui::{Bounds, TestAppContext, point, px, size};
 use std::sync::mpsc;
 
-/// Exercise the real footer on the private window station with a previous publication.
+/// A missing token simulates a restart before the real footer click on the private station.
 #[cfg(windows)]
 pub(in crate::problem_report) fn pending_press(
-    token: u32,
+    token: Option<u32>,
     ready: bool,
     unblock: Option<&dyn Fn()>,
 ) -> bool {
@@ -41,7 +41,9 @@ pub(in crate::problem_report) fn pending_press(
             session: Some(session.clone()),
             ..Default::default()
         };
-        assert!(slot.accept(1, i64::from(token), 7));
+        if let Some(token) = token {
+            assert!(slot.accept(1, i64::from(token), 7));
+        }
         cx.set_global(slot);
     });
     let window = app.open_window(size(px(620.), px(600.)), |w, cx| {
@@ -68,16 +70,23 @@ pub(in crate::problem_report) fn pending_press(
         );
     }
     if let Some(unblock) = unblock {
-        assert!(app.update(|cx| cx.global::<Slot>().receipt.is_some()));
+        app.update(|cx| {
+            let slot = cx.global::<Slot>();
+            assert!(slot.retiring);
+            assert_eq!(slot.receipt.is_some(), token.is_some());
+        });
         unblock();
         app.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         app.run_until_parked();
     }
-    let released = app.update(|cx| cx.global::<Slot>().receipt.is_none())
-        && requests
+    let released = app.update(|cx| {
+        let slot = cx.global::<Slot>();
+        !slot.retiring && slot.receipt.is_none()
+    }) && (token.is_none()
+        || requests
             .try_iter()
-            .any(|cmd| matches!(cmd, model::Command::Pinned(None)));
+            .any(|cmd| matches!(cmd, model::Command::Pinned(None))));
     visual.update(|w, _| w.remove_window());
     app.quit();
     released

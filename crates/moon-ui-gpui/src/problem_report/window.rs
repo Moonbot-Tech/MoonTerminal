@@ -67,11 +67,13 @@ impl Slot {
 
     /// A delayed retirement cannot unpin files published since the press.
     fn release(&mut self, serial: u64) -> bool {
-        if self.published != serial || self.receipt.is_none() {
+        if self.published != serial {
             return false;
         }
-        self.receipt = None;
         self.retiring = false;
+        if self.receipt.take().is_none() {
+            return false;
+        }
         if let Some(session) = &self.session {
             let mut state = session.borrow_mut();
             state.draft.lost();
@@ -518,15 +520,20 @@ fn poll_draft(
 
 /// Publish a whole saved revision off the UI thread, then attach the receipt to that revision.
 impl Report {
-    /// Even a complete preview still needs a vocabulary check, save and native handoff.
+    /// Retire the last paste while the new preview is checked, saved and handed off.
     pub(super) fn request_copy(&self, cx: &mut Context<Self>) {
         self.session.borrow_mut().draft.request();
         cx.notify();
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(slot) = cx.try_global::<Slot>()
             && !slot.retiring
-            && let Some((token, _)) = slot.receipt
         {
+            // After a restart there is no receipt. Pin the sequence now, before the new
+            // writer can run, and require every path to belong to this installation.
+            let token = slot
+                .receipt
+                .map_or_else(super::clipboard::sequence, |(token, _)| token as _);
+            let inspect = slot.receipt.is_none();
             let serial = slot.published;
             cx.global_mut::<Slot>().retiring = true;
             cx.spawn(async move |_, cx| {
@@ -538,12 +545,8 @@ impl Report {
                             let _writer = WRITER
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            #[cfg(windows)]
-                            let token = token as u32;
-                            #[cfg(target_os = "macos")]
-                            let token = token as isize;
-                            super::clipboard::clear_if_ours(token);
-                            !super::clipboard::still_ours(token)
+                            let reports = inspect.then(moon_core::config::paths::reports_dir);
+                            super::clipboard::clear_if_ours(token, reports.as_deref())
                         })
                         .await;
                     if released {

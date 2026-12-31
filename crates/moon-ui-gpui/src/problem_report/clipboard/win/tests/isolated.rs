@@ -6,13 +6,9 @@ use std::{ffi::c_void, fs, mem::size_of_val, ptr::null};
 use windows::{
     Win32::{
         Foundation::GENERIC_ALL,
-        System::DataExchange::GetClipboardData,
-        UI::{
-            Shell::{DragQueryFileW, HDROP},
-            WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-                WS_POPUP, WSF_VISIBLE,
-            },
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+            WS_POPUP, WSF_VISIBLE,
         },
     },
     core::w,
@@ -153,7 +149,53 @@ fn read_files(expected: &[&Path]) {
     }
 }
 
-/// A real worker publishes a picture followed by the report. Process exit releases the station.
+/// Without a receipt the entire list must belong to this installation before a press can clear it.
+fn restarted_press(handle: isize, foreign: &[&Path]) {
+    let folder = moon_core::config::paths::reports_dir().join("7");
+    let picture = folder.join("Окно 1.png");
+    let text = folder.join("Report.txt");
+    let valid = AtomicBool::new(true);
+    for paths in [
+        foreign,
+        &[picture.as_path(), foreign[1]],
+        &[foreign[0], text.as_path()],
+        &[folder.join("../../outside.txt").as_path()],
+    ] {
+        let other = copy(handle, paths, &valid).unwrap();
+        assert!(pending_press(None, false, None));
+        assert!(still_ours(other), "foreign list lost: {paths:?}");
+    }
+
+    let data = stage(&[b"A\0\0\0"]).unwrap();
+    // SAFETY: this worker and its owner window share the private desktop.
+    unsafe {
+        OpenClipboard(Some(HWND(handle as *mut _))).unwrap();
+        let guard = ClipboardGuard;
+        EmptyClipboard().unwrap();
+        hand_over(data, windows::Win32::System::Ole::CF_UNICODETEXT.0.into()).unwrap();
+        guard.close().unwrap();
+    }
+    let plain = unsafe { GetClipboardSequenceNumber() };
+    assert!(pending_press(None, false, None));
+    assert!(still_ours(plain), "plain text lost");
+
+    let old = copy(handle, &[&picture, &text], &valid).unwrap();
+    // A delayed inspection must not retire a newer report, even in the same folder.
+    let reports = moon_core::config::paths::reports_dir();
+    assert!(clear_if_ours(plain, Some(&reports)));
+    assert!(still_ours(old));
+    assert!(pending_press(None, false, None));
+    assert!(!still_ours(old), "previous run still available for paste");
+    // SAFETY: this worker is still on the private desktop.
+    unsafe {
+        OpenClipboard(None).unwrap();
+        let guard = ClipboardGuard;
+        assert!(GetClipboardData(CF_HDROP.0.into()).is_err());
+        guard.close().unwrap();
+    }
+}
+
+/// Exercise both a running terminal and a restart. Process exit releases the station.
 #[test]
 #[ignore = "requires a separate process with its own Win32 window station"]
 fn private_file_list() {
@@ -161,6 +203,7 @@ fn private_file_list() {
     let (station, desktop) = private_desktop();
     let dir = std::env::temp_dir().join(format!("report-test-{}", std::process::id()));
     fs::create_dir(&dir).expect("fresh directory");
+    assert!(moon_core::config::paths::set_data_dir_override(dir.clone()));
     let picture = dir.join("Окно 1.png");
     let text = dir.join("Report.txt");
     image::RgbImage::new(1, 1).save(&picture).expect("PNG");
@@ -193,7 +236,7 @@ fn private_file_list() {
                 let receipt = copy(handle, &paths, &AtomicBool::new(true)).expect("native publish");
                 assert!(still_ours(receipt));
                 read_files(&paths);
-                let released = pending_press(receipt, false, None);
+                let released = pending_press(Some(receipt), false, None);
                 assert!(
                     !still_ours(receipt),
                     "new copy still offers the previous report"
@@ -207,12 +250,12 @@ fn private_file_list() {
                 }
                 assert!(released, "retired report still pinned");
                 let other = copy(handle, &paths[1..], &AtomicBool::new(true)).unwrap();
-                assert!(pending_press(receipt, false, None));
+                assert!(pending_press(Some(receipt), false, None));
                 assert!(still_ours(other));
-                clear_if_ours(receipt);
+                assert!(clear_if_ours(receipt, None));
                 read_files(&paths[1..]);
                 assert!(
-                    pending_press(other, true, None),
+                    pending_press(Some(other), true, None),
                     "save failure kept old files"
                 );
                 assert!(!still_ours(other));
@@ -239,7 +282,7 @@ fn private_file_list() {
                         "clipboard was not locked"
                     );
                     assert!(pending_press(
-                        busy,
+                        Some(busy),
                         false,
                         Some(&|| {
                             send.send(()).unwrap();
@@ -248,6 +291,7 @@ fn private_file_list() {
                     ));
                 });
                 assert!(!still_ours(busy));
+                restarted_press(handle, &paths);
             })
             .unwrap();
         // The worker may send a synchronous message to the owner during publication.
