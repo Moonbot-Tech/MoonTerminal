@@ -367,6 +367,15 @@ fn legacy_rows_match_painted_frames() {
     );
 }
 
+/// Count a specific layout pass independently of any other controls that also changed.
+fn measured_once(samples: &[&str], name: &str) {
+    assert_eq!(
+        samples.iter().filter(|&&s| s == name).count(),
+        1,
+        "{name} in {samples:?}"
+    );
+}
+
 /// A new selector or style must be measured once. Repeating the frame is free.
 fn changed(
     visual: &mut VisualTestContext,
@@ -489,8 +498,15 @@ fn header_values(t: &mut Terminal, visual: &mut VisualTestContext) {
     })
     .measurements;
     assert!(arranged.contains(&"measure-core"), "{arranged:?}");
-    // Only the arranged fit still measures its own brand on every draw.
-    assert_eq!(record::capture(visual).measurements, ["measure-mark"]);
+    measured_once(&arranged, "measure-mark");
+    assert!(record::capture(visual).measurements.is_empty());
+    let zoomed = record::trace(visual, |w, cx| {
+        let config = crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.25);
+        moon_ui::MoonTheme::set_window_config(w, Some(config), cx);
+    });
+    measured_once(&zoomed.measurements, "measure-mark");
+    measured_once(&zoomed.measurements, "measure-timeframes");
+    assert!(record::capture(visual).measurements.is_empty());
     changed(visual, "native", &["measure-fixed"], |_, app| {
         t.backend.update(app, |b, cx| {
             assert!(b.install_bars(GROUP, mode, None, cx));
@@ -513,13 +529,19 @@ fn two_presentations(t: &mut Terminal, first: &mut VisualTestContext) {
     record::capture(first);
     record::capture(&mut second);
     presentation(&mut second, UiThemeMode::Light, 1.5);
+    // Zoom alone scales the finished row. Change the measured font too so a
+    // shared single-entry cache cannot pass by returning identical metrics.
+    let config = crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.5)
+        .with_font_delta(crate::design::DESIGN_FONT_DELTA + 1.);
+    let resized = record::trace(&mut second, |w, cx| {
+        moon_ui::MoonTheme::set_window_config(w, Some(config), cx);
+    })
+    .measurements;
+    measured_once(&resized, "measure-timeframes");
     assert_eq!(first.update(|w, _| w.content_zoom()), 1.25);
     for window in [first, &mut second] {
         let samples = record::capture(window).measurements;
-        assert!(
-            samples.iter().all(|s| *s == "measure-timeframes"),
-            "cross-window {samples:?}"
-        );
+        assert!(samples.is_empty(), "cross-window {samples:?}");
     }
 }
 

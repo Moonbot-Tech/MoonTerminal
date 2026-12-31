@@ -747,7 +747,8 @@ fn a_double_click_follows_only_the_pressed_size() {
     );
 }
 
-/// macOS can send an exit while the window is still active and without an intervening move.
+/// X11 and Wayland can signal an exit without a move off the strip. A direct return
+/// must hold the next substitution even if GPUI still considers the strip hovered.
 #[test]
 fn a_window_exit_releases_the_substituted_size() {
     run(
@@ -775,6 +776,17 @@ fn a_window_exit_releases_the_substituted_size() {
                 "window exit without a move"
             );
             verify(t, v, &commands.long, AMOUNTS, 0);
+
+            v.simulate_mouse_move(at, None, Modifiers::none());
+            v.simulate_keystrokes("f5");
+            t.settle();
+            let last = size_at(v, 4);
+            v.simulate_click(at, Modifiers::none());
+            t.settle();
+            v.simulate_mouse_move(last, None, Modifiers::none());
+            v.simulate_click(last, Modifiers::none());
+            t.settle();
+            verify(t, v, &commands.long, AMOUNTS, 4);
         },
     );
 }

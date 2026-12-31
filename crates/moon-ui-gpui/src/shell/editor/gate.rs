@@ -13,7 +13,7 @@ use gpui::{AnyWindowHandle, App, Context, Entity, EventEmitter, KeystrokeEvent, 
 use moon_core::config::presets::sections::look::LookSection;
 
 use crate::{Backend, panels::instance::PanelSubscription as _};
-pub(crate) use pointer::{Frame, capture, finish_release, frame, mark, release_look, shield};
+pub(crate) use pointer::{Frame, capture, deactivate, finish_release, frame, mark, shield};
 
 /// Return true only to let the focused editor field process this keystroke.
 pub(crate) type KeyHook = Rc<dyn Fn(&KeystrokeEvent, &mut Window, &mut App) -> bool>;
@@ -61,8 +61,8 @@ pub(crate) fn scene_market<'a>(b: &'a Backend, group: &str) -> Option<&'a SceneM
 pub(crate) struct EditGate {
     windows: HashMap<AnyWindowHandle, Edit>,
     pointer: desktop::Tracker,
-    /// GPUI on macOS reports focus as hover and keeps the last position on exit.
-    /// Track exits at the root even when the books are behind a different tab.
+    /// AppKit reports focus as hover and keeps the last position on blur. Neither
+    /// a keyboard return nor a move in another window restores a book price.
     #[cfg(any(target_os = "macos", test))]
     pointer_outside: std::cell::RefCell<HashSet<WindowId>>,
     /// Auto-repeat can outlive the editor and move between terminal windows.
@@ -122,7 +122,7 @@ pub(crate) fn is_edited(b: &Backend, owner: AnyWindowHandle) -> bool {
     b.edit_gate.windows.contains_key(&owner) || crate::window::preset_window::retired(b, owner)
 }
 
-/// An exit invalidates the stored coordinates until a move in that same window.
+/// A blur or exit invalidates the book coordinates until local pointer input.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn pointer_outside(b: &Backend, owner: AnyWindowHandle) -> bool {
     b.edit_gate
@@ -464,10 +464,10 @@ pub(crate) fn release_key(backend: &Entity<Backend>, key: &str, cx: &mut App) {
     }
 }
 
-/// Losing focus can redirect the only physical release to another application.
+/// Losing focus retires pointer state and can redirect key releases to another app.
 pub(crate) fn activation(backend: &Entity<Backend>, window: &Window, cx: &mut App) {
     if !window.is_window_active() {
-        release_look(backend, window, None, cx);
+        deactivate(backend, window, cx);
     }
     if backend.read(cx).edit_gate.keys.watching {
         backend.update(cx, |b, _| {

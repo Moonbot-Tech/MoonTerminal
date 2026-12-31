@@ -57,7 +57,9 @@ impl Render for Required {
             },
         })
         .collect();
-        let (fit, breaks) = fit_stored(&mut entries, 200., width, MoonPalette::active(cx), w, cx);
+        let mark = super::header_brand(div(), false, MoonPalette::active(cx), cx);
+        let brand = super::fit::natural_width("measure-mark", mark, w, cx);
+        let (fit, breaks) = fit_stored(&mut entries, 200., width, brand, cx);
         let visible: Vec<_> = entries
             .iter()
             .filter(|e| !e.folded)

@@ -116,8 +116,9 @@ fn spend(backend: &Entity<Backend>, position: Point<Pixels>, window: &mut Window
     }
 }
 
-/// Read the lock at dispatch time too. A release may arrive before the first editor paint.
-fn listen<E: MouseEvent>(
+/// Capture the position before a child can spend the event. Only moves, presses
+/// and wheel input renew book aim. Pressure can leave GPUI's hit test unchanged.
+fn listen<E: MouseEvent, const BOOK_POSITION: bool>(
     backend: &Entity<Backend>,
     window: &mut Window,
     position: fn(&E) -> Point<Pixels>,
@@ -129,6 +130,13 @@ fn listen<E: MouseEvent>(
         }
         let pos = position(event);
         let b = backend.read(cx);
+        #[cfg(any(target_os = "macos", test))]
+        if BOOK_POSITION {
+            b.edit_gate
+                .pointer_outside
+                .borrow_mut()
+                .remove(&window.window_handle().window_id());
+        }
         b.edit_gate.pointer.moved(window, pos, super::watching(b));
         spend(&backend, pos, window, cx);
     });
@@ -199,8 +207,6 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
                         hold.release(owner.window_id(), None, &moves, cx);
                     }
                     let gate = &moves.read(cx).edit_gate;
-                    #[cfg(any(target_os = "macos", test))]
-                    gate.pointer_outside.borrow_mut().remove(&owner.window_id());
                     if event.pressed_button.is_none() && gate.pointer.owns_press(window) {
                         gate.pointer.released();
                     }
@@ -221,19 +227,32 @@ pub(crate) fn capture(backend: &Entity<Backend>, group: &str) -> impl IntoElemen
                     gate.pointer.exited(owner.window_id());
                 }
             });
-            listen::<MouseDownEvent>(&backend, window, |e| e.position);
-            listen::<MouseMoveEvent>(&backend, window, |e| e.position);
-            listen::<MousePressureEvent>(&backend, window, |e| e.position);
-            listen::<ScrollWheelEvent>(&backend, window, |e| e.position);
-            listen::<PinchEvent>(&backend, window, |e| e.position);
+            listen::<MouseDownEvent, true>(&backend, window, |e| e.position);
+            listen::<MouseMoveEvent, true>(&backend, window, |e| e.position);
+            listen::<MousePressureEvent, false>(&backend, window, |e| e.position);
+            listen::<ScrollWheelEvent, true>(&backend, window, |e| e.position);
+            listen::<PinchEvent, false>(&backend, window, |e| e.position);
         },
     )
     .absolute()
     .size_0()
 }
 
+/// All hosts release a pending look on blur. Normal and floating AppKit windows
+/// also need to retire the book hit here because they do not track mouse exits.
+pub(crate) fn deactivate(backend: &Entity<Backend>, window: &Window, cx: &mut App) {
+    #[cfg(any(target_os = "macos", test))]
+    backend
+        .read(cx)
+        .edit_gate
+        .pointer_outside
+        .borrow_mut()
+        .insert(window.window_handle().window_id());
+    release_look(backend, window, None, cx);
+}
+
 /// Only the host of the original press may release a deferred appearance change.
-pub(crate) fn release_look(
+fn release_look(
     backend: &Entity<Backend>,
     window: &Window,
     button: Option<MouseButton>,
