@@ -166,6 +166,7 @@ fn write_cfg<T: CandlePopupHost>(
 /// Only text and widths travel between frames. The selection always comes from the current host.
 struct Timeframes {
     system: std::sync::Weak<TextSystem>,
+    presentation: Option<std::rc::Weak<dyn std::any::Any>>,
     font: u64,
     pad: f32,
     locale: String,
@@ -175,19 +176,27 @@ struct Timeframes {
 }
 
 impl Timeframes {
-    /// The fold budget, the mounted buttons and the popup share one translation and font sample.
+    /// Budgeting has only an App, and the mounted buttons can belong to another
+    /// view. Both see the same window theme through GPUI's ambient snapshot.
+    /// Windows following the app theme share its slot.
     fn read(cx: &App) -> std::rc::Rc<Self> {
         use std::{cell::RefCell, rc::Rc, sync::Arc};
         thread_local! {
-            static LAST: RefCell<Option<Rc<Timeframes>>> = const { RefCell::new(None) };
+            static ROWS: RefCell<Vec<Rc<Timeframes>>> = const { RefCell::new(Vec::new()) };
         }
         let font = design::text_metrics_key(cx, TF_LABEL_SIZE, TF_LABEL_WEIGHT, true);
         let pad = design::ui_value(cx, TF_PAD_X);
         let locale = rust_i18n::locale();
         let locale: &str = &locale;
         let system = Arc::downgrade(cx.text_system());
-        LAST.with_borrow_mut(|slot| {
-            if let Some(last) = slot
+        let presentation = cx.ambient().map(Rc::downgrade);
+        ROWS.with_borrow_mut(|rows| {
+            let same = |row: &Self| match (&row.presentation, &presentation) {
+                (Some(a), Some(b)) => a.ptr_eq(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if let Some(last) = rows.iter().find(|row| same(row))
                 && last.system.ptr_eq(&system)
                 && last.font == font
                 && last.pad == pad
@@ -195,6 +204,15 @@ impl Timeframes {
             {
                 return last.clone();
             }
+            // Retire replaced themes and closed windows without retaining their snapshots.
+            rows.retain(|row| {
+                row.system.ptr_eq(&system)
+                    && row
+                        .presentation
+                        .as_ref()
+                        .is_none_or(|p| p.strong_count() > 0)
+                    && !same(row)
+            });
             #[cfg(test)]
             crate::chrome::tests::record::measurement("measure-timeframes");
             let labels = TFS.map(|(_, key)| {
@@ -204,6 +222,7 @@ impl Timeframes {
             });
             let measured = Rc::new(Self {
                 system,
+                presentation,
                 font,
                 pad,
                 locale: locale.to_string(),
@@ -211,7 +230,7 @@ impl Timeframes {
                 width: labels.iter().map(|(_, width)| width).sum(),
                 labels,
             });
-            *slot = Some(measured.clone());
+            rows.push(measured.clone());
             measured
         })
     }

@@ -60,6 +60,7 @@ impl Scene {
         self.rows.as_ref().expect("explicit button rows")
     }
 
+    /// Compare imported scenes by button and tile content because import can reuse library ids.
     fn resolved(&self) -> Value {
         let mut rows = json!(self.rows);
         for list in rows.as_object_mut().unwrap().values_mut() {

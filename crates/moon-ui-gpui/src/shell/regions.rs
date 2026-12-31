@@ -21,17 +21,13 @@ type Builder = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 /// Window-local presentation inputs that can change without altering a row's data.
 /// GPUI also checks bounds and inherited text style before replay.
 #[derive(PartialEq)]
-struct Presentation {
-    scale: f32,
-    zoom: f32,
-    rem: Pixels,
+struct RegionPresentation {
+    style: crate::chrome::Presentation,
     viewport: Size<Pixels>,
     active: bool,
     maximized: bool,
     fullscreen: bool,
     focus: Option<WeakFocusHandle>,
-    locale: String,
-    theme: moon_ui::MoonThemeTokens,
 }
 
 /// One stable GPUI identity per region and window, including on an input change.
@@ -166,17 +162,13 @@ pub(super) fn region<K: PartialEq + 'static>(
         .map(|key| {
             (
                 key,
-                Presentation {
-                    scale: window.scale_factor(),
-                    zoom: window.content_zoom(),
-                    rem: window.rem_size(),
+                RegionPresentation {
+                    style: crate::chrome::Presentation::read(window, cx),
                     viewport: window.viewport_size(),
                     active: window.is_window_active(),
                     maximized: window.is_maximized(),
                     fullscreen: window.is_fullscreen(),
                     focus: window.focused(cx).map(|handle| handle.downgrade()),
-                    locale: rust_i18n::locale().to_string(),
-                    theme: moon_ui::MoonTheme::active_tokens(cx),
                 },
             )
         });

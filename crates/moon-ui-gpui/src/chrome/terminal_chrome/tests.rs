@@ -550,11 +550,11 @@ impl super::HeaderWidths {
 
         type Change = fn(&mut Labels);
         let cases: &[(&str, Change)] = &[
-            ("DPI", |l| l.style.scale *= 1.5),
-            ("zoom", |l| l.style.zoom *= 1.25),
-            ("rem", |l| l.style.rem += gpui::px(1.)),
-            ("theme", |l| l.style.theme.palette.text ^= 1),
-            ("language", |l| l.style.locale = "zh".into()),
+            ("DPI", |l| l.style.presentation.scale *= 1.5),
+            ("zoom", |l| l.style.presentation.zoom *= 1.25),
+            ("rem", |l| l.style.presentation.rem += gpui::px(1.)),
+            ("theme", |l| l.style.presentation.theme.palette.text ^= 1),
+            ("language", |l| l.style.presentation.locale = "zh".into()),
             ("font", |l| l.style.fonts[0] ^= 1),
             ("mono", |l| l.style.fonts[1] ^= 1),
             ("width", |l| l.width -= 200.),
