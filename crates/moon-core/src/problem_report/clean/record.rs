@@ -9,7 +9,8 @@ use regex::Regex;
 pub(super) const MASK: char = '\0';
 pub(super) const LABEL: char = '\x01';
 pub(super) const UNIT: char = '\x02';
-const SLOTS: [char; 3] = [MASK, LABEL, UNIT];
+pub(super) const PERCENT: char = '\x03';
+const SLOTS: [char; 4] = [MASK, LABEL, UNIT, PERCENT];
 
 /// The slots in the working text and the aliases in reading order always correspond.
 #[derive(Default)]
@@ -115,6 +116,11 @@ impl Edits<'_> {
     /// Keep a structured label distinct from a name matched in free text.
     pub fn label(&mut self, span: Range<usize>, alias: &str) {
         self.put(span, alias, LABEL);
+    }
+
+    /// A result percentage can precede a second, monetary reading in the same field.
+    pub fn percent(&mut self, span: Range<usize>) {
+        self.put(span, "<процент>", PERCENT);
     }
 
     /// Skip matches swallowed by a preceding variable-width replacement.

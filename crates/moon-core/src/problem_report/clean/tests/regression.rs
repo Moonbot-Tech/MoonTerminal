@@ -458,7 +458,87 @@ fn code_context() {
     }
 }
 
-/// Preserve percentages and tickers, but remove every quantity and comparison amount.
+/// A punctuation variant must not disclose the size of a rejected order.
+#[test]
+fn dotted_order_quantities() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for field in [
+        "vol",
+        "qty",
+        "quantity",
+        "orderQty",
+        "amount",
+        "size",
+        "ActualQ",
+        "wsBTC",
+        "TotalBTC",
+        "rQ",
+        "filled",
+        "remaining",
+        "объём",
+    ] {
+        check(
+            &mut cleaner,
+            &format!(
+                "=== FAILED TO SET BUY ORDER ! {field}. 5000.00000000 price: 0.041350 total: 40"
+            ),
+            &format!(
+                "=== FAILED TO SET BUY ORDER ! {field}. <сумма> price: 0.041350 total: <сумма>"
+            ),
+            &["5000"],
+        );
+    }
+    let market = "Signal XALPHA Vol. 12.35 price: 5.2";
+    check(&mut cleaner, market, market, &[]);
+}
+
+/// Only the complete subscription diagnostic can excuse a mixed-case token.
+#[test]
+fn subscription_status_is_not_a_credential() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let line = "10:00:00.001\tINFO\t\tSubscribeOrders_2: OK\n";
+    assert_eq!(cleaner.log(line, Source::Core).text, line);
+    for token in [
+        "AbcDefGhIjk1LmNoP",
+        "SubscribeOrders_A9",
+        "xSubscribeOrders_2",
+    ] {
+        let line = format!("SubscribeOrders_2: OK {token}: OK\n");
+        assert_eq!(cleaner.log(&line, Source::Core).dropped, 1, "{token}");
+    }
+}
+
+/// Hiding a position result must leave market and strategy percentages intelligible.
+#[test]
+fn result_percentages() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for input in [
+        "position PnL: −3,15%",
+        "прибыль +3.15%",
+        "order profit=-3.15%",
+        "deal result: +3.15%",
+        "realizedPnl=+3.15%",
+        "профит: +3.15 %",
+        "profit=27 USD (+3.15%)",
+        "pnl_pct=+3.15",
+        r#"{"pnl":"-3.15%"}"#,
+    ] {
+        let result = cleaner.log(&format!("{input}\n"), Source::Core);
+        assert!(result.text.contains("<процент>"), "{input}: {result:?}");
+        assert!(
+            !result.text.contains(['+', '-', '−', '3']),
+            "{input}: {result:?}"
+        );
+        assert_eq!(
+            cleaner.recheck_record(&result.text, Source::Core),
+            Some(result.text)
+        );
+    }
+    let public = "market +2% spread=3% distance=1% stop=4% TakeProfit=5% take profit: 6% trailing=2% CPU=40% progress=99%";
+    check(&mut cleaner, public, public, &[]);
+}
+
+/// Preserve public percentages and tickers, but hide results and every quantity.
 #[test]
 fn monetary_context() {
     let mut known = values();
@@ -472,17 +552,17 @@ fn monetary_context() {
         ("1000BONK (48190)", "1000BONK (48190)"),
         ("1INCH", "1INCH"),
         ("2 1INCH", "<сумма>"),
-        ("profit=250 3.5%", "profit=<сумма> 3.5%"),
+        ("profit=250 3.5%", "profit=<сумма> <процент>"),
         ("amount=731 XALPHA: error", "amount=<сумма>: error"),
         ("$250 3.5%", "<сумма> 3.5%"),
         ("qty=1.5/3.0 5%", "qty=<сумма> 5%"),
-        ("pnl=+2.4% (+38.15)", "pnl=+2.4% (<сумма>)"),
-        ("pnl=+2.4% price=38.15", "pnl=+2.4% price=38.15"),
+        ("pnl=+2.4% (+38.15)", "pnl=<процент> (<сумма>)"),
+        ("pnl=+2.4% price=38.15", "pnl=<процент> price=38.15"),
         ("1.5/3.0 SOL", "<сумма>"),
         ("100-120 USDT", "<сумма>"),
         ("balance=100.5 → 120.7", "balance=<сумма>"),
-        ("profit=1.25%", "profit=1.25%"),
-        ("profit:10%", "profit:10%"),
+        ("profit=1.25%", "profit=<процент>"),
+        ("profit:10%", "profit:<процент>"),
         ("$1.25%", "$1.25%"),
         ("USDT 1.25%", "USDT 1.25%"),
         ("balance=100.5 -> 120.7 failed", "balance=<сумма> failed"),
@@ -519,7 +599,7 @@ fn aggregate_results_do_not_survive_log_or_preview_cleaning() {
     check(
         &mut cleaner,
         "winrate=73.84% PF 2.67 recovery_factor:1.93 drawdown=-6.32% holdout_loses true pnl=+4.5%",
-        "winrate=<скрыто> PF <скрыто> recovery_factor:<скрыто> drawdown=<скрыто> holdout_loses <скрыто> pnl=+4.5%",
+        "winrate=<скрыто> PF <скрыто> recovery_factor:<скрыто> drawdown=<скрыто> holdout_loses <скрыто> pnl=<процент>",
         &["73.84", "2.67", "1.93", "6.32", "true"],
     );
 }

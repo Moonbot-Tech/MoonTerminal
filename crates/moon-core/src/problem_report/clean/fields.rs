@@ -80,14 +80,15 @@ fn market_context(gap: &str, previous: bool) -> bool {
         .unwrap_or(previous)
 }
 
-/// Read escaped and indexed names without decoding the contents of the record.
+/// A period followed by a space introduces a numeric trade quantity only.
+/// Do not let ordinary sentence endings terminate an earlier private field.
 fn headers<'a>(
     text: &'a str,
     hidden: &'a HashMap<usize, Kind>,
 ) -> impl Iterator<Item = Header> + 'a {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|(?i:24vol)|[\x00\x02])(?:\\*["'])?\]?[ \t]*[=:＝：(>][ \t]*"#,
+            r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|(?i:24vol)|[\x00\x02])(?:\\*["'])?\]?(?:[ \t]*[=:＝：(>][ \t]*|\.[ \t]+)"#,
         )
     });
     static ALIAS: LazyLock<Regex> =
@@ -132,6 +133,22 @@ fn headers<'a>(
         } else {
             classify(name)
         };
+        if sep == '.'
+            && (!matches!(
+                kind,
+                Some(
+                    Kind::Sum
+                        | Kind::OrderSize
+                        | Kind::Remainder
+                        | Kind::Volume
+                        | Kind::MarketVolume
+                )
+            ) || !text[m.end()..]
+                .trim_start_matches(['+', '-', '−'])
+                .starts_with(|c: char| c.is_ascii_digit()))
+        {
+            return None;
+        }
         if matches!(sep, '(' | '>') && kind != Some(Kind::Key) {
             return None;
         }
@@ -313,7 +330,12 @@ fn spans<'a>(
                     .strip_prefix("Some(")
                     .unwrap_or(rest)
                     .trim_start_matches(['\\', '"', '\'']);
-                if scalar.starts_with(LABEL) || scalar.starts_with("<сумма>") {
+                if scalar.starts_with(LABEL)
+                    || scalar.starts_with("<сумма>")
+                    || scalar.starts_with("<процент>")
+                    || scalar.starts_with(super::record::PERCENT)
+                        && !rest.starts_with(super::record::PERCENT)
+                {
                     continue;
                 }
                 if let Some(range) = wire_scalar(rest, kind) {

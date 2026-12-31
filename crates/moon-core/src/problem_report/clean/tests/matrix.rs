@@ -57,7 +57,14 @@ fn verify(cleaner: &mut Cleaner, body: &str, private: &str, mode: usize, suffix:
     assert!(!rest.ends_with("=QZ"), "{input:?} -> {result:?}");
     for fact in ["price=46.91", "3.7%", "failed", " > 9", "code=401"] {
         if suffix.contains(fact) {
-            assert!(rest.contains(fact), "{input:?} -> {result:?}");
+            let result_pct = fact == "3.7%"
+                && ["pnl=", "profit=", "прибыль="]
+                    .iter()
+                    .any(|key| body.starts_with(key));
+            assert!(
+                rest.contains(if result_pct { "<процент>" } else { fact }),
+                "{input:?} -> {result:?}"
+            );
         }
     }
 }
@@ -158,7 +165,17 @@ fn amounts() {
                         let private = if public { "" } else { "82 63 75 53 26" };
                         verify(&mut cleaner, &body, private, mode, after);
                         let result = export(&mut cleaner, &body, mode);
-                        assert_eq!(result.contains("3.7%"), before, "{body:?} -> {result:?}");
+                        let hidden = matches!(key, "pnl" | "profit" | "прибыль");
+                        assert_eq!(
+                            result.contains("3.7%"),
+                            before && !hidden,
+                            "{body:?} -> {result:?}"
+                        );
+                        assert_eq!(
+                            result.contains("<процент>"),
+                            before && hidden,
+                            "{body:?} -> {result:?}"
+                        );
                         assert_eq!(result.contains(number), public, "{body:?} -> {result:?}");
                     }
                 }

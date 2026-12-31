@@ -18,13 +18,60 @@ pub(super) fn hide(record: &mut Record, known: &Known, code: bool, prose: bool) 
     hosts(record);
     if !code {
         keys(record);
+        // A paired amount is now a single slot, regardless of its currency or range syntax.
+        percentages(record, &known.coins);
         results(record);
     }
     sums(record, &known.coins, prose);
 }
 
+/// A result can follow an amount, including in brackets. Match the sign with the value,
+/// before the ordinary quantity pass consumes quotes or a Debug enclosure.
+pub(super) fn percentages(record: &mut Record, coins: &HashSet<String>) {
+    static PCT_FIELD: LazyLock<Regex> = LazyLock::new(|| fixed(r"(?i)p(?:ct|ercent)\b"));
+    static RESULT: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(concat!(
+            r#"(?i)(?:\b|_)(?:(?:realized|unrealized|closed|position|order|deal|trade|net|gross)[ _-]?)?(?:pnl|profit|loss|прибыль|профит|убыток|(?:deal|trade|order|position)[ _-]?result|результат (?:сделки|ордера|позиции))"#,
+            r#"(?P<pct>[ _-]?(?:pct|percent))?\b["']?[ \t]*[:=]?[ \t]*["']?(?:Some\()?"#,
+            r#"(?:[\x00\x01][ \t]+(?:(?P<unit>[\p{L}0-9]+)[ \t]+)?)?"#,
+            r#"\(?(?P<value>[+−-]?[0-9]+(?:[.,][0-9]+)?(?:[eE][+-]?[0-9]+)?(?:[ \t]*%)?)"#
+        ))
+    });
+    record.edit(|text, out| {
+        if !text.contains('%') && !PCT_FIELD.is_match(text) {
+            return;
+        }
+        for found in RESULT.captures_iter(text) {
+            // A lower-case ticker can remain after a masked amount in a quote.
+            if found
+                .name("unit")
+                .is_some_and(|unit| !coins.contains(&unit.as_str().to_uppercase()))
+            {
+                continue;
+            }
+            let value = found.name("value").expect("result reading");
+            if !value.as_str().ends_with('%') && found.name("pct").is_none() {
+                continue;
+            }
+            let before =
+                text[..found.get(0).expect("result").start()].trim_end_matches([' ', '-', '_']);
+            if before
+                .rsplit(|c: char| !c.is_alphabetic())
+                .next()
+                .is_some_and(|s| {
+                    ["take", "stop", "trailing"]
+                        .iter()
+                        .any(|label| s.eq_ignore_ascii_case(label))
+                })
+            {
+                continue;
+            }
+            out.percent(value.range());
+        }
+    });
+}
+
 /// Aggregate performance labels are private even when the value is a percentage.
-/// A single order's PnL percentage and unlabelled market prices remain useful evidence.
 fn results(record: &mut Record) {
     static RESULT: LazyLock<Regex> = LazyLock::new(|| {
         fixed(concat!(
@@ -494,7 +541,7 @@ fn chain(
     (end, monetary)
 }
 
-/// Skip public percentages under a monetary heading, stopping at the next field.
+/// A public level or a masked result may precede the amount under a monetary heading.
 pub(super) fn quantity(value: &str, coins: &HashSet<String>) -> Option<std::ops::Range<usize>> {
     static FOLLOWING: LazyLock<Regex> = LazyLock::new(|| fixed(NUMBER));
     if value.starts_with("<сумма>") {
@@ -507,7 +554,11 @@ pub(super) fn quantity(value: &str, coins: &HashSet<String>) -> Option<std::ops:
         return Some(0..0);
     }
     let mut numbers = FOLLOWING.find_iter(value).peekable();
-    if numbers.peek()?.start() != 0 {
+    if value.starts_with(super::record::PERCENT) {
+        if numbers.peek().is_none() || value[1..].trim_start().starts_with("<сумма>") {
+            return Some(0..0);
+        }
+    } else if numbers.peek()?.start() != 0 {
         return None;
     }
     for number in numbers {

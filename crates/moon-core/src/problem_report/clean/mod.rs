@@ -227,7 +227,7 @@ impl Cleaner {
         let mut record = Record::new(text);
         record.edit(|text, out| {
             for alias in ALIASES.find_iter(text) {
-                if alias.as_str() == "<сумма>" {
+                if matches!(alias.as_str(), "<сумма>" | "<процент>") {
                     // This is a complete scalar, even before a price or another field.
                     out.label(alias.range(), alias.as_str());
                 } else {
@@ -253,6 +253,7 @@ impl Cleaner {
         };
         let core = self.labels(&mut record, source_core, prose);
         if !code {
+            shapes::percentages(&mut record, &self.known.coins);
             angles::hide(
                 &mut record,
                 source.unwrap_or(Source::Own),
