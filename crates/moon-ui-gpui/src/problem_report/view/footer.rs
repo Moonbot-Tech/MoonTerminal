@@ -325,7 +325,7 @@ impl Report {
                             ) {
                                 this.reveal(cx);
                             } else {
-                                this.session.borrow_mut().draft.request();
+                                this.request_copy(cx);
                             }
                             cx.notify();
                         }))

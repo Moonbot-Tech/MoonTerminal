@@ -5,6 +5,47 @@ use crate::problem_report::model::{self, Preview, Update, Work};
 use gpui::{Bounds, TestAppContext, point, px, size};
 use std::sync::mpsc;
 
+/// Exercise the real footer on the private window station with a previous publication.
+#[cfg(windows)]
+pub(in crate::problem_report) fn pending_press(token: u32) -> bool {
+    use gpui::{AppContext as _, Modifiers, VisualTestContext};
+    use std::{cell::RefCell, rc::Rc};
+    let mut app = crate::test_support::fixtures::visual_app();
+    app.update(moon_ui::init);
+    let (commands, requests) = mpsc::channel();
+    let (_worker, updates) = model::updates();
+    let draft = Draft::new(1, None, false, Work { commands, updates });
+    let session = Rc::new(RefCell::new(super::State::new(draft)));
+    app.update(|cx| {
+        let mut slot = Slot {
+            session: Some(session.clone()),
+            ..Default::default()
+        };
+        assert!(slot.accept(1, i64::from(token), 7));
+        cx.set_global(slot);
+    });
+    let window = app.open_window(size(px(620.), px(600.)), |w, cx| {
+        let report = cx.new(|cx| super::Report::new(session.clone(), w, cx));
+        crate::window::windowing::frame(moon_ui::Root::new(report, w, cx))
+    });
+    let mut visual = VisualTestContext::from_window(window.into(), &app);
+    visual.simulate_frame();
+    let button = visual.debug_bounds("report-action").expect("copy action");
+    visual.simulate_click(button.center(), Modifiers::none());
+    app.run_until_parked();
+    assert_eq!(
+        session.borrow().draft.stage,
+        crate::problem_report::state::Stage::Wait
+    );
+    let released = app.update(|cx| cx.global::<Slot>().receipt.is_none())
+        && requests
+            .try_iter()
+            .any(|cmd| matches!(cmd, model::Command::Pinned(None)));
+    visual.update(|w, _| w.remove_window());
+    app.quit();
+    released
+}
+
 /// Waiting for the last offer would delay the editor when later windows stall.
 #[test]
 fn first_capture_releases_the_editor_before_the_full_inventory() {
@@ -523,6 +564,7 @@ fn reversed_receipts_and_delayed_probes_keep_the_latest_folder() {
     slot.probing = Some(1);
     assert!(slot.accept(3, 23, 9));
     assert!(!slot.checked(1, false));
+    assert!(!slot.release(1));
     assert!(!slot.accept(2, 22, 8));
     assert_eq!(slot.receipt, Some((23, 9)));
     slot.probing = Some(3);

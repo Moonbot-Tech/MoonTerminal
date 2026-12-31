@@ -5,11 +5,11 @@ use std::{path::Path, process::Command};
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::{copy, still_ours};
+pub use win::{clear_if_ours, copy, still_ours};
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{copy, still_ours};
+pub use mac::{clear_if_ours, copy, still_ours};
 
 /// The UI may retry a busy clipboard. All other failures must leave the copy action available.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

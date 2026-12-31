@@ -185,12 +185,33 @@ fn private_file_list() {
     let handle = window.0 as isize;
     std::thread::scope(|scope| {
         let paths = [picture.as_path(), text.as_path()];
-        let worker = scope.spawn(move || {
-            join_desktop(station, desktop);
-            let receipt = copy(handle, &paths, &AtomicBool::new(true)).expect("native publish");
-            assert!(still_ours(receipt));
-            read_files(&paths);
-        });
+        let worker = std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn_scoped(scope, move || {
+                join_desktop(station, desktop);
+                let receipt = copy(handle, &paths, &AtomicBool::new(true)).expect("native publish");
+                assert!(still_ours(receipt));
+                read_files(&paths);
+                let released = crate::problem_report::window::tests::pending_press(receipt);
+                assert!(
+                    !still_ours(receipt),
+                    "new copy still offers the previous report"
+                );
+                // SAFETY: this worker is attached to the private desktop.
+                unsafe {
+                    OpenClipboard(None).expect("open cleared clipboard");
+                    let guard = ClipboardGuard;
+                    assert!(GetClipboardData(CF_HDROP.0.into()).is_err());
+                    guard.close().unwrap();
+                }
+                assert!(released, "retired report still pinned");
+                let other = copy(handle, &paths[1..], &AtomicBool::new(true)).unwrap();
+                assert!(crate::problem_report::window::tests::pending_press(receipt));
+                assert!(still_ours(other));
+                clear_if_ours(receipt);
+                read_files(&paths[1..]);
+            })
+            .unwrap();
         // The worker may send a synchronous message to the owner during publication.
         let mut msg = MSG::default();
         while !worker.is_finished() {

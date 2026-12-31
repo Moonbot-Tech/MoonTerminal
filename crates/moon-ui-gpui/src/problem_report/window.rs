@@ -16,6 +16,10 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub(super) type Session = Rc<RefCell<State>>;
 
+/// Retiring a receipt and handing off a new file list must never interleave.
+#[cfg(any(windows, target_os = "macos"))]
+static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A pending open occupies the same slot as a visible window.
 #[derive(Default)]
 struct Slot {
@@ -56,7 +60,12 @@ impl Slot {
             return false;
         }
         self.probing = None;
-        if ours || self.published != serial {
+        !ours && self.release(serial)
+    }
+
+    /// A delayed retirement cannot unpin files published since the press.
+    fn release(&mut self, serial: u64) -> bool {
+        if self.published != serial || self.receipt.is_none() {
             return false;
         }
         self.receipt = None;
@@ -506,6 +515,41 @@ fn poll_draft(
 
 /// Publish a whole saved revision off the UI thread, then attach the receipt to that revision.
 impl Report {
+    /// A queued copy must not leave the previous report available to paste during collection.
+    pub(super) fn request_copy(&self, cx: &mut Context<Self>) {
+        self.session.borrow_mut().draft.request();
+        cx.notify();
+        #[cfg(any(windows, target_os = "macos"))]
+        if !self.session.borrow().draft.ready()
+            && let Some(slot) = cx.try_global::<Slot>()
+            && let Some((token, _)) = slot.receipt
+        {
+            let serial = slot.published;
+            cx.spawn(async move |_, cx| {
+                let released = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let _writer = WRITER
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        #[cfg(windows)]
+                        let token = token as u32;
+                        #[cfg(target_os = "macos")]
+                        let token = token as isize;
+                        super::clipboard::clear_if_ours(token);
+                        !super::clipboard::still_ours(token)
+                    })
+                    .await;
+                if released {
+                    cx.update(|cx| {
+                        cx.global_mut::<Slot>().release(serial);
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
     /// A failed collector is never resumed. Retry through a surviving owner or another shell.
     pub(super) fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>, retry: bool) {
         let Some(slot) = cx.try_global::<Slot>() else {
@@ -523,9 +567,8 @@ impl Report {
             fresh.pin(Some(number));
         }
         if retry {
-            let mut s = self.session.borrow_mut();
-            s.replace(fresh);
-            s.draft.request();
+            self.session.borrow_mut().replace(fresh);
+            self.request_copy(cx);
         } else {
             Guard::unmount(&mut cx.global_mut::<Slot>().guard);
             *self.session.borrow_mut() = State::new(fresh);
@@ -602,8 +645,6 @@ impl Report {
                 .background_executor()
                 .spawn(async move {
                     // A revoked writer must not race a newer one between clear and transfer.
-                    #[cfg(any(windows, target_os = "macos"))]
-                    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
                     #[cfg(any(windows, target_os = "macos"))]
                     let _writer = WRITER
                         .lock()
@@ -687,4 +728,4 @@ impl Report {
 
 pub(crate) mod front;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
