@@ -1,4 +1,4 @@
-//! Compare the outgoing attachment stack with the image sprites submitted for painting.
+//! Inspect report attachment geometry and waiting button ink at the GPUI paint boundary.
 use super::{Language, Offer, Picture, Shot, fixture};
 use gpui::{
     App, AppContext as _, AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels,
@@ -26,22 +26,32 @@ pub(in crate::problem_report::view) fn record_boxes(
     ));
 }
 
-/// Keep original image dimensions on the tiles without uploading any pixels.
+/// Preserve glyph ids and image bounds, reserving zero for SVG geometry.
 struct Atlas;
 
 impl PlatformAtlas for Atlas {
-    /// Only image tiles belong to the thumbnails, even if a label contains emoji.
+    /// Icons need only their bounds and tint, even without an asset source.
     fn get_or_insert_with<'a>(
         &self,
         key: &AtlasKey,
         build: &mut dyn FnMut() -> anyhow::Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> anyhow::Result<Option<AtlasTile>> {
-        Ok(build()?.map(|(size, _)| AtlasTile {
+        let (tile, size) = match key {
+            AtlasKey::Svg(svg) => (0, svg.size),
+            AtlasKey::Image(_) => (u32::MAX, build()?.expect("image pixels").0),
+            AtlasKey::Glyph(g) => {
+                let Some((size, _)) = build()? else {
+                    return Ok(None);
+                };
+                (g.glyph_id.0, size)
+            }
+        };
+        Ok(Some(AtlasTile {
             texture_id: AtlasTextureId {
                 index: 0,
                 kind: key.texture_kind(),
             },
-            tile_id: TileId(u32::from(matches!(key, AtlasKey::Image(_)))),
+            tile_id: TileId(tile),
             padding: 0,
             bounds: Bounds::new(Default::default(), size),
         }))
@@ -69,7 +79,7 @@ impl PlatformHeadlessRenderer for Images {
     fn render_scene(&mut self, scene: &Scene, _: Size<DevicePixels>) -> anyhow::Result<()> {
         let mut images = self.0.borrow_mut();
         images.clone_from(&scene.polychrome_sprites);
-        images.retain(|sprite| sprite.tile.tile_id.0 == 1);
+        images.retain(|sprite| sprite.tile.tile_id.0 == u32::MAX);
         images.sort_by(|a, b| a.bounds.top().0.total_cmp(&b.bounds.top().0));
         Ok(())
     }
@@ -78,6 +88,118 @@ impl PlatformHeadlessRenderer for Images {
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         Arc::new(Atlas)
     }
+}
+
+/// Record both the label and the surface beneath it after the widget applies opacity.
+#[derive(Default)]
+struct ButtonPaint {
+    quads: Vec<gpui::Quad>,
+    ink: Vec<gpui::MonochromeSprite>,
+}
+
+/// Inspect only the final frame, after layout and focus handling.
+struct Buttons(Rc<RefCell<ButtonPaint>>);
+
+impl PlatformHeadlessRenderer for Buttons {
+    /// A snapshot is requested only to inspect the submitted scene.
+    fn render_scene_to_image(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+    ) -> anyhow::Result<image::RgbaImage> {
+        self.render_scene(scene, size)?;
+        Ok(image::RgbaImage::default())
+    }
+
+    /// Keep the button's fill and the foreground of each run.
+    fn render_scene(&mut self, scene: &Scene, _: Size<DevicePixels>) -> anyhow::Result<()> {
+        let mut frame = self.0.borrow_mut();
+        frame.quads.clone_from(&scene.quads);
+        frame.ink.clone_from(&scene.monochrome_sprites);
+        Ok(())
+    }
+
+    /// Use the same geometry as the attachment probe.
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        Arc::new(Atlas)
+    }
+}
+
+/// Disabled and loading styles both fade paint. Measure the actual composite on the footer.
+#[test]
+fn waiting_button_contrast() {
+    use super::{MoonPalette, MoonTheme, UiThemeMode};
+    use rust_i18n::t;
+    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("ru");
+    let text = Arc::new(crate::problem_report::covers::ProbeText::default());
+    let paint = Rc::new(RefCell::new(ButtonPaint::default()));
+    let output = paint.clone();
+    let mut app = HeadlessAppContext::with_platform(text.clone(), Arc::new(()), move || {
+        Some(Box::new(Buttons(output.clone())))
+    });
+    app.update(moon_ui::init);
+    let mut least = f64::MAX;
+    for mode in [UiThemeMode::Light, UiThemeMode::Dark] {
+        let panel = app.update(|cx| {
+            MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.),
+                cx,
+            );
+            gpui::rgb(MoonPalette::active(cx).panel_head)
+        });
+        let handle = app
+            .open_window(size(px(800.), px(750.)), |w, cx| {
+                let report = cx.new(|cx| fixture("wait", w, cx));
+                cx.new(|cx| crate::window::windowing::frame(moon_ui::Root::new(report, w, cx)))
+            })
+            .unwrap();
+        app.update_window(handle.into(), |_, w, cx| {
+            let _ = w.draw(cx);
+            w.render_to_image().unwrap();
+            w.remove_window();
+        })
+        .unwrap();
+        let frame = paint.take();
+        let run = |label: &str| {
+            frame
+                .ink
+                .iter()
+                .find(|s| text.starts_run(s.tile.tile_id, label))
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        let caption = run(&t!("problem_report.wait"));
+        let count = run(&t!("problem_report.progress", done = 1, total = 2));
+        let button = frame
+            .quads
+            .iter()
+            .filter(|q| {
+                q.bounds.contains(&caption.bounds.center())
+                    && q.bounds.contains(&count.bounds.center())
+            })
+            .filter(|q| q.background.as_solid().is_some_and(|c| c.a > 0.))
+            .min_by(|a, b| a.bounds.size.width.0.total_cmp(&b.bounds.size.width.0))
+            .unwrap();
+        assert!(button.bounds.size.width.0 < 600.);
+        let fill = panel.blend(button.background.as_solid().unwrap().to_rgb());
+        let spinner = frame
+            .ink
+            .iter()
+            .find(|s| s.tile.tile_id.0 == 0 && button.bounds.contains(&s.bounds.center()))
+            .expect("spinner");
+        let rgb = |c: gpui::Rgba| [c.r, c.g, c.b].map(|v| (v * 255.).round() as u8);
+        for glyph in [caption, count, spinner] {
+            let ink = fill.blend(glyph.color.to_rgb());
+            let ratio = crate::contrast::contrast_ratio(rgb(ink), rgb(fill));
+            eprintln!(
+                "{mode:?} ink={:?} fill={:?} ratio={ratio:.2}",
+                rgb(ink),
+                rgb(fill)
+            );
+            least = least.min(ratio);
+        }
+    }
+    assert!(least >= 4.5, "waiting button contrast {least}");
 }
 
 /// A block-sized image can grow past its row and cover the next picture or the file card.

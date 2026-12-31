@@ -125,7 +125,8 @@ pub(super) fn status_text(d: &Draft, linux: bool) -> String {
 }
 
 impl Report {
-    /// The primary button remains clickable while collection is in progress.
+    /// One press queues the copy during collection. Loading blocks further activation
+    /// without applying the disabled palette to the progress label.
     pub(super) fn footer(&self, d: &Draft, width: f32, cx: &Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let linux = self.platform == Platform::Linux;
@@ -306,6 +307,8 @@ impl Report {
             (false, true) => t!("problem_report.wait"),
             (false, false) => t!("problem_report.copy"),
         };
+        let ink = p.ink_on(p.accent);
+        let label = moon_ui::MoonButtonSegment::new(action.to_string()).weight(600.);
         let mut button = MoonButton::new("report-send")
             .variant(MoonButtonVariant::Solid)
             .tab_stop(true)
@@ -318,15 +321,16 @@ impl Report {
                 gap: 7.,
             })
             .padding_x(if width < 580. { 12. } else { 18. })
-            .segment(moon_ui::MoonButtonSegment::new(action.to_string()).weight(600.))
-            .disabled(waiting);
+            .segment(if waiting { label.color(ink) } else { label })
+            .loading(waiting);
         if !linux {
             button = button
                 .leading_icon(MoonButtonIconSlot::new("icons/copy.svg").size(15.))
-                .loading(waiting);
+                .loading_icon_slot(MoonButtonIconSlot::new("icons/loader.svg").color(ink));
             if waiting && let Some(count) = copy_count(d) {
                 button = button.segment(
                     moon_ui::MoonButtonSegment::new(count)
+                        .color(ink)
                         .mono(true)
                         .weight(600.),
                 );

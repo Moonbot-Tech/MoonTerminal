@@ -765,6 +765,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::work::tests::unnamed_window_requires_an_owner",
     "problem_report::view::tests::footer_and_picture_fit",
     "problem_report::view::tests::thumbnails::preview_paints_whole_pictures",
+    "problem_report::view::tests::thumbnails::waiting_button_contrast",
     "problem_report::view::tests::disclosure_contrast_and_trade_labels",
     "problem_report::view::tests::language_change_preserves_draft_and_export",
     "problem_report::view::tests::enlarged_picture_returns_to_its_opener",
