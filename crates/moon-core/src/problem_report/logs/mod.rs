@@ -13,6 +13,7 @@ use crate::db::OffsetSegment;
 use crate::feed::CoreTimeOffsetStatus;
 
 pub use limit::{CleanRecord, Omission};
+pub(super) use read::clock_ms;
 #[cfg(test)]
 pub(super) use tests::collect_in;
 

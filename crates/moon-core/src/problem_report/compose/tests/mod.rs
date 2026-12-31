@@ -13,6 +13,108 @@ use crate::problem_report::{
 };
 use fixtures::case;
 
+/// Exercise the cleaned rows that both the report preview and saved file display.
+fn log_text(lines: &[&str]) -> String {
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let source = logs::Source::Core(3);
+    let records = lines
+        .iter()
+        .map(|line| logs::CleanRecord {
+            at_ms: CLICK,
+            text: clean_record(&mut cleaner, source, line).expect("retained row"),
+            dropped_bytes: 0,
+            memory: false,
+            receipt: false,
+        })
+        .collect();
+    let block = LogBlock {
+        source,
+        state: logs::CoverageState::Whole,
+        notes: logs::Notes::default(),
+        records,
+    };
+    compose(&input(), &mut cleaner, &[block]).text
+}
+
+/// A wrapped or reversed pair of clocks differs by a second only at the exact boundary.
+#[test]
+fn log_clocks() {
+    let text = log_text(&[
+        "23:59:59.901\tINFO\t\t00:00:00.900  next",
+        "10:00:00.100\tINFO\t\t09:59:59.101  prior",
+        "10:00:00.100\tINFO\t\t09:59:59.100  delayed",
+        "10:00:00.100\tINFO\t\t10:00:01.100  early",
+        "10:00:00.100\tINFO\t\t25:00:00.100  odd",
+    ]);
+    assert_eq!(text.matches("INFO").count(), 1, "{text}");
+    assert!(text.contains("23:59:59.901  next\n10:00:00.100  prior"));
+    for keep in [
+        "09:59:59.100  delayed",
+        "10:00:01.100  early",
+        "25:00:00.100  odd",
+    ] {
+        assert!(text.contains(keep), "{text}");
+    }
+}
+
+/// Repetition is local to consecutive messages with the same source, target and level.
+#[test]
+fn log_runs() {
+    let text = log_text(&[
+        "10:00:01.000\tINFO\t\t10:00:01.020  Prepare WS_API",
+        "10:00:02.000\tINFO\t\t10:00:02.020  Prepare WS_API",
+        "10:00:03.000\tINFO\t\tPrepare WS_API",
+        "10:00:04.000\tWARN\t\tPrepare WS_API",
+        "10:00:05.000\tINFO\t\tPrepare WS_API",
+        "10:00:06.000\tINFO\tfeed\tPrepare WS_API",
+    ]);
+    assert!(
+        text.contains("10:00:01.000  Prepare WS_API [x3, 10:00:03.000]\n10:00:04.000  WARN"),
+        "{text}"
+    );
+    assert_eq!(text.matches("Prepare WS_API").count(), 4);
+    assert!(text.contains("10:00:05.000  Prepare WS_API\n10:00:06.000  feed  Prepare WS_API"));
+}
+
+/// The success projection keeps both request and exchange identities and exact price digits.
+#[test]
+fn log_success_replies() {
+    let text = log_text(&[
+        "10:00:01.000\tINFO\t\tWS_API 17 => {\"id\":17,\"status\":200,\"result\":{\"orderId\":871,\"price\":\"1.2300\",\"status\":\"NEW\",\"origQty\":\"982.1\",\"clientOrderId\":\"AbcDefGhIjk1LmNoPq2Rs3\"}}",
+        "10:00:02.000\tINFO\t\t==> {\"code\":\"00000\",\"msg\":\"success\",\"requestTime\":1700000000000,\"data\":{\"orderId\":\"882\",\"price\":\"1.234\",\"state\":\"filled\"}}",
+    ]);
+    assert!(
+        text.contains("WS_API 17 => 200 orderId=871 price=1.2300 NEW <ордер 1>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("==> 00000 orderId=882 price=1.234 filled"),
+        "{text}"
+    );
+    assert!(!text.contains("982.1") && !text.contains("requestTime"));
+}
+
+/// A success-like field in a warning, error, partial response or malformed row proves nothing.
+#[test]
+fn log_unusual_and_failed_replies() {
+    for msg in [
+        r#"WS_API 17 => {"status":400,"error":{"code":-7,"msg":"slow"}}"#,
+        r#"WS_API 17 => {"status":200,"result":{"orderId":8,"error":"partial"}}"#,
+        r#"==> {"code":"00000","msg":"failure","data":{"orderId":"88"}}"#,
+        r#"==> {"code":"00000","msg":"success","data":[{"orderId":7}]}"#,
+        r#"WS_API 17 => {"status":200,"result":{"orderId":8}} trailing evidence"#,
+        r#"WS_API 17 => {"status":200,"result":{"orderId":8},"status":403}"#,
+    ] {
+        let line = format!("10:00:00.000\tINFO\t\t{msg}");
+        assert!(log_text(&[&line]).contains(msg), "{msg}");
+    }
+    let warning = "10:00:00.000\tWARN\t\tWS_API 17 => {\"status\":200,\"result\":{\"orderId\":8}}";
+    let odd = "an unusual line with no clock";
+    let text = log_text(&[warning, odd]);
+    assert!(text.contains(&warning.replace('\t', "  ")), "{text}");
+    assert!(text.ends_with(odd), "{text}");
+}
+
 /// Both endpoints are core-local without a measurement, even when the raw seconds look plausible.
 #[test]
 fn unmeasured_trade_is_never_on_the_utc_timeline() {
@@ -765,8 +867,13 @@ fn edited_words_keep_all_sources() {
             report.text.matches("всё, что дошло до терминала").count(),
             2
         );
-        for (block, section) in blocks.iter().zip(&report.sections[1..]) {
+        for (index, (block, section)) in blocks.iter().zip(&report.sections[1..]).enumerate() {
             let (_, rows) = report.text[section.range.clone()].split_once('\n').unwrap();
+            let rows = if index == 0 {
+                rows.strip_prefix("Строки без уровня — INFO.\n").unwrap()
+            } else {
+                rows
+            };
             assert!(
                 rows.lines()
                     .eq(block.records.iter().map(|r| r.text.as_str()))

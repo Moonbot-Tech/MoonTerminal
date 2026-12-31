@@ -50,4 +50,5 @@ NATIVE CRASH: SIGSEGV (11) code=неизвестно at address 0x00000000000A8C
 
 
 ==== ЛОГ терминал, 10:49:40 .. 11:19:40 UTC ====
-11:17:58.004  INFO  moonterminal::startup  started
+Строки без уровня — INFO.
+11:17:58.004  moonterminal::startup  started

@@ -517,6 +517,7 @@ fn body(
     block: &LogBlock,
     cleaner: &mut Cleaner,
     expand: bool,
+    first: bool,
 ) -> (String, String) {
     let n = &block.notes;
     let mut period = span(input);
@@ -542,23 +543,27 @@ fn body(
         }
     };
     let mut text = format!("==== ЛОГ {source}, {period} ====");
+    if first {
+        text.push_str("\nСтроки без уровня — INFO.");
+    }
     let mut gaps = [(n.middle.as_ref(), false), (n.protected.as_ref(), true)]
         .into_iter()
         .filter_map(|(o, p)| Some((o?, p)))
         .collect::<Vec<_>>();
     gaps.sort_by_key(|(o, _)| o.from_ms);
     let mut gaps = gaps.into_iter().peekable();
-    for row in &block.records {
+    let mut start = 0;
+    for (index, row) in block.records.iter().enumerate() {
+        if gaps.peek().is_none() {
+            break;
+        }
         while let Some((o, p)) = gaps.next_if(|(o, _)| o.from_ms <= row.at_ms) {
+            lines::write(&mut text, &block.records[start..index], expand);
+            start = index;
             text.push_str(&format!("\n\n{}\n", gap(o, p, true, input.pressed_at)));
         }
-        text.push('\n');
-        if expand {
-            text.push_str(&row.text.replacen('\t', "  ", 3));
-        } else {
-            text.push_str(&row.text);
-        }
     }
+    lines::write(&mut text, &block.records[start..], expand);
     for (o, p) in gaps {
         text.push_str(&format!("\n\n{}", gap(o, p, true, input.pressed_at)));
     }
@@ -577,18 +582,19 @@ pub(super) fn append(
         .filter(|b| {
             !b.records.is_empty() || b.notes.middle.is_some() || b.notes.protected.is_some()
         })
-        .map(|b| (b, body(input, b, cleaner, true)))
+        .enumerate()
+        .map(|(i, b)| (b, body(input, b, cleaner, true, i == 0)))
         .collect();
     let expanded = bodies
         .iter()
         .map(|(_, (_, text))| text.len() + "\n\n\n".len())
         .sum::<usize>();
     let expand = expanded <= LIMIT.saturating_sub(report.text.len());
-    for (block, expanded) in bodies {
+    for (i, (block, expanded)) in bodies.into_iter().enumerate() {
         let (title, text) = if expand {
             expanded
         } else {
-            body(input, block, cleaner, false)
+            body(input, block, cleaner, false, i == 0)
         };
         if !report.append(&title, &text) {
             break;

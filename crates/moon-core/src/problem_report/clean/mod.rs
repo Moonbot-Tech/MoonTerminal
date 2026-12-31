@@ -180,6 +180,12 @@ impl Cleaner {
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
+    /// The collector has already framed a complete row. Avoid adding a newline, searching
+    /// for the same boundary again and copying the cleaned row into another buffer.
+    pub(super) fn log_row(&mut self, line: &str, source: Source) -> Option<String> {
+        self.clean(Record::new(line), Some(source), false, false)
+    }
+
     /// Group continuations with their timestamp. Discard a torn last record before exporting it.
     pub fn log(&mut self, text: &str, source: Source) -> Cleaned {
         static HEADER: LazyLock<Regex> = LazyLock::new(|| {
@@ -204,7 +210,7 @@ impl Cleaner {
                 continue;
             };
             let body = line.strip_suffix('\r').unwrap_or(line);
-            if let Some(clean) = self.clean(Record::new(body), Some(source), false, false) {
+            if let Some(clean) = self.log_row(body, source) {
                 result.text.push_str(&clean);
                 result.text.push_str(&record[body.len()..]);
             } else {

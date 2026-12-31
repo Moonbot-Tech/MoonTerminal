@@ -48,4 +48,5 @@ PANIC at moon-ui-gpui/src/panels/report/rows.rs:218:31: index out of bounds
 
 
 ==== ЛОГ терминал, 10:49:40 .. 11:19:40 UTC ====
-11:17:58.004  INFO  moonterminal::startup  started
+Строки без уровня — INFO.
+11:17:58.004  moonterminal::startup  started

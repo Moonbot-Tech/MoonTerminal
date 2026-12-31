@@ -36,8 +36,9 @@ MoonTerminal, отчёт о проблеме
 
 
 ==== ЛОГ терминал, 10:52:16 .. 11:22:16 UTC ====
-11:17:58.004  INFO  moonterminal::startup  started
+Строки без уровня — INFO.
+11:17:58.004  moonterminal::startup  started
 
 
 ==== ЛОГ ядро 3, Bybit F, 10:52:16 .. 11:22:16 UTC, часы ядра UTC+3, пересчитаны в UTC ====
-11:17:58.004  INFO    (48190) SOLUSDT position opened side=short
+11:17:58.004  (48190) SOLUSDT position opened side=short

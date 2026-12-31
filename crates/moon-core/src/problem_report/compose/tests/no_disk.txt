@@ -34,4 +34,5 @@ MoonTerminal, отчёт о проблеме
 
 
 ==== ЛОГ терминал, последняя строка этого запуска, из памяти ====
-11:17:58.004  INFO  moonterminal::startup  started
+Строки без уровня — INFO.
+11:17:58.004  moonterminal::startup  started

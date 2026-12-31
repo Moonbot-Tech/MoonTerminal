@@ -41,4 +41,5 @@ MoonTerminal, отчёт о проблеме
 
 
 ==== ЛОГ терминал, 10:49:55 .. 11:19:55 UTC ====
-11:17:58.004  INFO  moonterminal::startup  started
+Строки без уровня — INFO.
+11:17:58.004  moonterminal::startup  started
