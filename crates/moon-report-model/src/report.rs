@@ -140,15 +140,19 @@ pub struct ChartTradeRecord {
     pub emulator: bool,
     /// Name of the strategy that made this trade, or `None` when it cannot be named.
     ///
-    /// Resolved by joining the row's `(core_uid, strategyid)` against the strategy store, so it is
-    /// the name the strategy carries NOW, not one archived with the trade — a renamed strategy
-    /// reads under its current name on old trades too.
+    /// The name of whichever strategy [`Self::strategy_id`] resolved to — NOT of the row's stored
+    /// `strategyid`. Attribution runs first (`effective_sid_expr`), so a liquidation the core
+    /// filed with `strategyid = 0` is named by the owner strategy it is credited to, and the
+    /// caption agrees with the colours its archived lines are drawn in. Read from the strategy
+    /// store, so it is the name the strategy carries NOW, not one archived with the trade: a
+    /// renamed strategy reads under its current name on old trades too, and a head the core has
+    /// REMOVED still names its own, as the Report's own rows do.
     ///
-    /// OPTIONAL at the source like [`Self::emulator`], and absent for three distinct reasons that
-    /// all read the same here: the source has no `strategyid` column, the row carries `0` (the
-    /// core reported no strategy, which older rows often do), or the id names a strategy the
-    /// store has never seen. A name is never invented for any of them: the reader is told the
-    /// trade carries none, which is the honest answer.
+    /// OPTIONAL at the source like [`Self::emulator`], and absent when: the source has no
+    /// `strategyid` column, the strategy store is not attached, attribution left a stored `0` as
+    /// `0` (no strategy owns the trade), or the resolved id names a strategy the store has never
+    /// seen. A name is never invented for any of them: the reader is told the trade carries none,
+    /// which is the honest answer.
     pub strategy: Option<String>,
     /// Realized profit as the row SETTLED it, or `None` when this source carries no profit column.
     ///
