@@ -457,7 +457,7 @@ fn round(t: &mut Terminal, seed: u32, commit: bool) {
     t.backend
         .update(&mut t.cx, |b, _| b.presets = initial_state);
     let initial = live(t);
-    let files = profile();
+    let files = profile(t);
     let original = fs::read(paths::presets_state_path()).unwrap();
     let history = walk(t, seed);
     let last = history.last().unwrap();
@@ -481,7 +481,7 @@ fn round(t: &mut Terminal, seed: u32, commit: bool) {
     });
     replay(t, &history[1..], true);
     t.with_shell(|s, _, cx| assert!(!s.editing.as_ref().unwrap().read(cx).record.draft.can_redo()));
-    assert_eq!(profile(), files);
+    assert_profile(t, &files);
     type_name(t, "Workspace");
     let kept = load(t).drafts.iter().next().unwrap().clone();
     assert_eq!(live(t), resumed);
@@ -490,8 +490,11 @@ fn round(t: &mut Terminal, seed: u32, commit: bool) {
     let cancelled = load(t);
     assert!(cancelled.drafts.is_empty());
     assert_eq!(live(t), resumed);
-    assert_eq!(profile(), files);
-    assert_eq!(fs::read(paths::presets_state_path()).unwrap(), original);
+    assert_profile(t, &files);
+    assert!(
+        fs::read(paths::presets_state_path()).unwrap() == original,
+        "presets.json changed after Cancel"
+    );
     t.backend.update(&mut t.cx, |b, _| b.presets = cancelled);
     assert_eq!(live(t), initial);
     if !commit {

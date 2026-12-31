@@ -1104,7 +1104,7 @@ fn auto_guard_blocks_done_and_only_the_changed_override_is_cleared() {
             let token = t
                 .backend
                 .update(&mut t.cx, |b, _| b.preset_guards.hold(Some(PEER.into())));
-            let before = profile();
+            let before = profile(t);
             act(t, save);
             t.with_shell(|s, _, c| {
                 let e = s.editing.as_ref().unwrap().read(c);
@@ -1114,7 +1114,7 @@ fn auto_guard_blocks_done_and_only_the_changed_override_is_cleared() {
                 assert!(!e.saving && !s.backend.read(c).persistence.borrow().committing());
             });
             assert!(load(t).drafts.get(&id, PresetMode::Auto).is_some());
-            assert_eq!(profile(), before);
+            assert_profile(t, &before);
             drop(token);
             t.with_shell(save);
             let state = load(t);

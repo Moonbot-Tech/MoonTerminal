@@ -6,7 +6,11 @@ use moon_core::config::{
     presets::{LoadResult, ids::BlockKind, sections::blocks::BlocksSection},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::PathBuf,
+};
 
 use super::super::NameIssue;
 use super::*;
@@ -139,25 +143,80 @@ fn load(t: &mut Terminal) -> PresetState {
     *state
 }
 
-/// Every authority other than the unfinished journal has to be unchanged on Cancel.
-fn profile() -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    let mut dirs = vec![paths::cfg_dir()];
-    while let Some(dir) = dirs.pop() {
-        if !dir.exists() {
-            continue;
+/// Every profile file except the journal, which Cancel must restore separately.
+type Profile = BTreeMap<PathBuf, Vec<u8>>;
+
+/// A draft save can leave its temporary file visible for several complete scans.
+/// Wait for the serial writer even when the last gesture has already painted.
+fn profile(t: &mut Terminal) -> Profile {
+    drain(t);
+    stable_profile(read_profile)
+}
+
+/// A rename invalidates the whole pass. Only accept two consecutive complete snapshots.
+fn stable_profile(mut scan: impl FnMut() -> io::Result<Profile>) -> Profile {
+    const LIMIT: usize = 8;
+    let mut previous = None;
+    for _ in 0..LIMIT {
+        match scan() {
+            Ok(files) if previous.as_ref() == Some(&files) => return files,
+            Ok(files) => previous = Some(files),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => previous = None,
+            Err(error) => panic!("cannot read private profile: {error}"),
         }
-        for entry in fs::read_dir(dir).expect("private profile") {
-            let path = entry.expect("entry").path();
-            if path.is_dir() {
+    }
+    panic!("private profile did not stabilize after {LIMIT} scans");
+}
+
+/// Read each file in full, including any temporary file left behind by a failed save.
+fn read_profile() -> io::Result<Profile> {
+    let mut files = BTreeMap::new();
+    let root = paths::cfg_dir();
+    if !root.try_exists()? {
+        return Ok(files);
+    }
+    let mut dirs = vec![root];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.metadata()?.is_dir() {
                 dirs.push(path);
             } else if path != paths::presets_state_path() {
-                let bytes = fs::read(&path).expect("bytes");
+                let bytes = fs::read(&path)?;
                 files.insert(path, bytes);
             }
         }
     }
-    files
+    Ok(files)
+}
+
+/// Name every added, removed or modified file without printing its bytes.
+#[track_caller]
+fn assert_profile(t: &mut Terminal, before: &Profile) {
+    let after = profile(t);
+    let changes = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .collect::<BTreeSet<_>>();
+    assert!(changes.is_empty(), "profile changed: {changes:?}");
+}
+
+/// Matching scans across a failed read must not hide a later rewrite or deletion.
+#[test]
+fn profile_restarts_after_a_rename() {
+    let old = Profile::from([("first".into(), vec![1]), ("second".into(), vec![2])]);
+    let new = Profile::from([("first".into(), vec![3])]);
+    let mut scans = [
+        Ok(old.clone()),
+        Err(io::ErrorKind::NotFound.into()),
+        Ok(old),
+        Ok(new.clone()),
+        Ok(new.clone()),
+    ]
+    .into_iter();
+    assert!(stable_profile(|| scans.next().expect("two equal scans")) == new);
+    assert!(scans.next().is_none());
 }
 
 /// Pending writes count as live edits too, even if a timer has yet to flush them.
@@ -427,8 +486,7 @@ fn cancel_is_byte_exact_and_restores_the_entire_undo_branch() {
                 &copies::row(&["ChartTabs", "Orders"]),
                 BlocksSection::default(),
             );
-            drain(t);
-            let before = profile();
+            let before = profile(t);
             assert!(!before.is_empty());
             t.backend.read_with(&t.cx, |b, _| assert!(b.presets.save()));
             let journal = fs::read(paths::presets_state_path()).expect("original journal");
@@ -459,7 +517,7 @@ fn cancel_is_byte_exact_and_restores_the_entire_undo_branch() {
                             .draft
                             .can_undo()
                     );
-                    assert_eq!(profile(), before);
+                    assert_profile(t, &before);
                     assert_eq!(live(t), initial);
                 }
                 let draft = load(t)
@@ -468,12 +526,12 @@ fn cancel_is_byte_exact_and_restores_the_entire_undo_branch() {
                     .expect("history");
                 act(t, cancel);
                 assert!(load(t).drafts.is_empty());
-                assert_eq!(
-                    fs::read(paths::presets_state_path()).expect("cancelled"),
-                    journal
+                assert!(
+                    fs::read(paths::presets_state_path()).expect("cancelled") == journal,
+                    "presets.json changed after Cancel"
                 );
                 assert_eq!(live(t), initial);
-                assert_eq!(profile(), before);
+                assert_profile(t, &before);
                 act(t, |s, w, c| assert!(restore(s, &draft, w, c)));
                 t.with_shell(|s, _, c| {
                     let e = s.editing.as_ref().unwrap().read(c);
@@ -481,11 +539,10 @@ fn cancel_is_byte_exact_and_restores_the_entire_undo_branch() {
                     assert_eq!(e.record.draft.view(), draft.record.draft.view());
                 });
                 act(t, cancel);
-                drain(t);
-                assert_eq!(profile(), before);
-                assert_eq!(
-                    fs::read(paths::presets_state_path()).expect("cancelled again"),
-                    journal
+                assert_profile(t, &before);
+                assert!(
+                    fs::read(paths::presets_state_path()).expect("cancelled again") == journal,
+                    "presets.json changed after the second Cancel"
                 );
             }
         },
