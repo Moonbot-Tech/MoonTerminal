@@ -40,6 +40,19 @@ fn drop_files(paths: &[&Path]) -> Result<Vec<u8>, CopyError> {
     Ok(bytes)
 }
 
+/// Try once per retirement tick. Do not hold up the new writer when the clipboard is busy.
+pub fn clear_if_ours(number: u32) {
+    if !still_ours(number) || unsafe { OpenClipboard(None) }.is_err() {
+        return;
+    }
+    let _guard = ClipboardGuard;
+    // A foreign copy may have landed between the first check and acquisition.
+    if still_ours(number) {
+        // SAFETY: the guard holds the open clipboard until this function returns.
+        let _ = unsafe { EmptyClipboard() };
+    }
+}
+
 /// Retry only acquisition. Once open, close exactly once and keep the receipt only on full success.
 fn publish<G>(
     valid: &AtomicBool,

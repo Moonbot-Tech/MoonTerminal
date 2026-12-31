@@ -2,6 +2,9 @@
 use super::*;
 use moon_core::problem_report::logs::CleanRecord;
 
+#[cfg(any(windows, target_os = "macos"))]
+mod profile;
+
 /// A rename while typing must be hidden in the partial preview and stay hidden through
 /// another rename, a save and the transfer of the original words to another incident.
 #[test]

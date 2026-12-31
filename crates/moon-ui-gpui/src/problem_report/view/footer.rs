@@ -88,6 +88,18 @@ pub(super) fn contents(d: &Draft) -> String {
     format!("{label}, {}", file_size(bytes))
 }
 
+/// Reserve as many monospaced digits as the total needs so the label never moves.
+pub(super) fn copy_count(d: &Draft) -> Option<String> {
+    let preview = d.preview.as_ref().filter(|v| v.cores_total > 0)?;
+    let total = preview.cores_total;
+    let done = format!(
+        "{:>width$}",
+        preview.cores_done,
+        width = total.to_string().len()
+    );
+    Some(t!("problem_report.progress", done = done, total = total).to_string())
+}
+
 /// Every outcome is described separately so a failed copy never reads as a busy clipboard.
 pub(super) fn status_text(d: &Draft, linux: bool) -> String {
     match d.outcome {
@@ -97,6 +109,7 @@ pub(super) fn status_text(d: &Draft, linux: bool) -> String {
         Outcome::Busy => t!("problem_report.busy").to_string(),
         Outcome::NoFolder => t!("problem_report.folder_failed").to_string(),
         Outcome::Copied => t!("problem_report.copied").to_string(),
+        _ if d.stage == Stage::Wait && !linux => String::new(),
         _ if d.stage != Stage::Ready => match d.preview.as_ref() {
             Some(v) if v.cores_total > 0 => t!(
                 "problem_report.collect",
@@ -135,7 +148,7 @@ impl Report {
             .gap(px(9.))
             .text_color(moon(readable(p.text_muted, p.panel_head)))
             .debug_selector(|| "report-status".into());
-        if d.stage != Stage::Ready {
+        if d.stage != Stage::Ready && (!waiting || linux) {
             status = status.child(moon_ui::MoonSpinner::new());
         }
         if d.outcome == Outcome::Copied {
@@ -307,8 +320,17 @@ impl Report {
             .padding_x(if width < 580. { 12. } else { 18. })
             .segment(moon_ui::MoonButtonSegment::new(action.to_string()).weight(600.))
             .disabled(waiting);
-        if !linux && !waiting {
-            button = button.leading_icon(MoonButtonIconSlot::new("icons/copy.svg").size(15.));
+        if !linux {
+            button = button
+                .leading_icon(MoonButtonIconSlot::new("icons/copy.svg").size(15.))
+                .loading(waiting);
+            if waiting && let Some(count) = copy_count(d) {
+                button = button.segment(
+                    moon_ui::MoonButtonSegment::new(count)
+                        .mono(true)
+                        .weight(600.),
+                );
+            }
         }
         bar = bar.child(status).child(
             div()
@@ -325,7 +347,7 @@ impl Report {
                             ) {
                                 this.reveal(cx);
                             } else {
-                                this.session.borrow_mut().draft.request();
+                                this.request_copy(cx);
                             }
                             cx.notify();
                         }))

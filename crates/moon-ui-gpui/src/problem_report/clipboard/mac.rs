@@ -41,3 +41,11 @@ pub fn copy(paths: &[&Path], valid: &AtomicBool) -> Result<isize, CopyError> {
 pub fn still_ours(number: isize) -> bool {
     NSPasteboard::generalPasteboard().changeCount() == number
 }
+
+/// Compare against this board immediately before clearing it under the report writer lock.
+pub fn clear_if_ours(number: isize) {
+    let board = NSPasteboard::generalPasteboard();
+    if board.changeCount() == number {
+        let _ = board.clearContents();
+    }
+}

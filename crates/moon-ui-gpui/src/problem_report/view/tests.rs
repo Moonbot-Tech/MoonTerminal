@@ -581,6 +581,12 @@ fn assert_text(name: &str, report: &Report) {
     };
     assert_eq!(inside(d), t!(summary).to_string(), "{name}");
     let status = footer::status_text(d, report.platform == Platform::Linux);
+    let status = if name == "wait" {
+        assert!(status.is_empty());
+        footer::copy_count(d).expect("progress on the button")
+    } else {
+        status
+    };
     let expected = match name {
         "full" => t!("problem_report.full"),
         "busy" => t!("problem_report.busy"),
@@ -588,7 +594,8 @@ fn assert_text(name: &str, report: &Report) {
         "nofolder" | "nofolder_win" => t!("problem_report.folder_failed"),
         "mac" | "copied" | "copy_folder_failed" => t!("problem_report.copied"),
         "linux" | "shown" => t!("problem_report.drag"),
-        "team" | "collect" | "wait" => t!("problem_report.collect", done = 1, total = 2),
+        "team" | "collect" => t!("problem_report.collect", done = 1, total = 2),
+        "wait" => t!("problem_report.progress", done = 1, total = 2),
         "capturing" => t!("problem_report.collect", done = 2, total = 2),
         "two" => t!(
             &crate::display_text::plural_key("problem_report.multiple", 2),
@@ -1144,12 +1151,12 @@ fn enlarged_picture_returns_to_its_opener(cx: &mut TestAppContext) {
     }
 }
 
-/// A terminal plus two requested cores starts at zero and keeps both counters through Save.
+/// The footer counts only cores until the button takes over on a copy request.
 #[gpui::test]
 fn progress_counts_only_completed_cores(cx: &mut TestAppContext) {
     let _locale = crate::test_locale::force("en");
     cx.update(moon_ui::init);
-    let handle = editor_window(cx, "wait", size(px(620.), px(570.)), 1.);
+    let handle = editor_window(cx, "collect", size(px(620.), px(570.)), 1.);
     edit(handle, cx, |report, w, _| {
         let mut state = report.session.borrow_mut();
         let d = &mut state.draft;
@@ -1175,6 +1182,69 @@ fn progress_counts_only_completed_cores(cx: &mut TestAppContext) {
         w.remove_window();
     })
     .expect("report");
+}
+
+/// A wider counter must not move either edge or push a translated caption out of the footer.
+#[gpui::test]
+fn copy_progress_fits_at_double_zoom(cx: &mut TestAppContext) {
+    crate::test_locale::warm();
+    cx.update(moon_ui::init);
+    cx.update(|app| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 2.),
+            app,
+        );
+    });
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for width in [320., 547.] {
+            let handle = editor_window(cx, "wait", size(px(width * 2.), px(900.)), 2.);
+            let mut visual = VisualTestContext::from_window(handle.into(), cx);
+            let mut previous = None;
+            for done in [9, 10, 32] {
+                let ink = edit(handle, cx, |report, _, app| {
+                    let mut state = report.session.borrow_mut();
+                    let d = &mut state.draft;
+                    let p = d.preview.as_mut().unwrap();
+                    p.cores_done = done;
+                    p.cores_total = 32;
+                    let count = footer::copy_count(d).unwrap();
+                    assert!(count.contains(&done.to_string()) && count.contains("32"));
+                    assert!(footer::status_text(d, false).is_empty());
+                    app.notify();
+                    let size = design::BODY_TEXT - 0.5;
+                    design::ui_text_width_zoomed(app, &t!("problem_report.wait"), size, 600., false)
+                        + design::ui_text_width_zoomed(app, &count, size, 600., true)
+                })
+                .unwrap();
+                visual.simulate_frame();
+                let action = visual.debug_bounds("report-action").unwrap();
+                let footer = visual.debug_bounds("report-footer").unwrap();
+                let status = visual.debug_bounds("report-status").unwrap();
+                let context = format!("{} {width} {done}: {action:?} {footer:?}", language.code());
+                assert!(
+                    action.left() >= footer.left() + px(20.)
+                        && action.right() <= footer.right() - px(20.),
+                    "{context}"
+                );
+                assert!(
+                    action.top() >= footer.top() && action.bottom() <= footer.bottom(),
+                    "{context}"
+                );
+                assert!(
+                    status.right() <= action.left() || status.bottom() <= action.top(),
+                    "{context}"
+                );
+                assert_eq!(action.size.height, px(36.), "{context}");
+                assert!(
+                    action.size.width >= px(ink + 24. + 12.),
+                    "{context} ink={ink}"
+                );
+                assert_eq!(*previous.get_or_insert(action), action, "{context}");
+            }
+            visual.update(|w, _| w.remove_window());
+        }
+    }
 }
 
 /// Single-core notices name the source. Plural notices count sources and keep fault severity.

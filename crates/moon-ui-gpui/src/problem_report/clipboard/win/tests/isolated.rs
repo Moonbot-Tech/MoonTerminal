@@ -1,6 +1,7 @@
 //! Exercise the native file transfer in a dedicated process with its own noninteractive clipboard.
 
 use super::super::*;
+use crate::problem_report::window::tests::pending_press;
 use std::{ffi::c_void, fs, mem::size_of_val, ptr::null};
 use windows::{
     Win32::{
@@ -185,12 +186,70 @@ fn private_file_list() {
     let handle = window.0 as isize;
     std::thread::scope(|scope| {
         let paths = [picture.as_path(), text.as_path()];
-        let worker = scope.spawn(move || {
-            join_desktop(station, desktop);
-            let receipt = copy(handle, &paths, &AtomicBool::new(true)).expect("native publish");
-            assert!(still_ours(receipt));
-            read_files(&paths);
-        });
+        let worker = std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn_scoped(scope, move || {
+                join_desktop(station, desktop);
+                let receipt = copy(handle, &paths, &AtomicBool::new(true)).expect("native publish");
+                assert!(still_ours(receipt));
+                read_files(&paths);
+                let released = pending_press(receipt, false, None);
+                assert!(
+                    !still_ours(receipt),
+                    "new copy still offers the previous report"
+                );
+                // SAFETY: this worker is attached to the private desktop.
+                unsafe {
+                    OpenClipboard(None).expect("open cleared clipboard");
+                    let guard = ClipboardGuard;
+                    assert!(GetClipboardData(CF_HDROP.0.into()).is_err());
+                    guard.close().unwrap();
+                }
+                assert!(released, "retired report still pinned");
+                let other = copy(handle, &paths[1..], &AtomicBool::new(true)).unwrap();
+                assert!(pending_press(receipt, false, None));
+                assert!(still_ours(other));
+                clear_if_ours(receipt);
+                read_files(&paths[1..]);
+                assert!(
+                    pending_press(other, true, None),
+                    "save failure kept old files"
+                );
+                assert!(!still_ours(other));
+                let busy = copy(handle, &paths, &AtomicBool::new(true)).unwrap();
+                std::thread::scope(|scope| {
+                    let (send, receive) = std::sync::mpsc::sync_channel(0);
+                    let (signal, events) = std::sync::mpsc::sync_channel(0);
+                    scope.spawn(move || {
+                        join_desktop(station, desktop);
+                        // Use the fixture HWND so the clear's null owner cannot reopen it.
+                        // SAFETY: the owner stays alive until both workers exit.
+                        unsafe { OpenClipboard(Some(HWND(handle as *mut _))) }.unwrap();
+                        let guard = ClipboardGuard;
+                        signal.send(()).unwrap();
+                        receive.recv().unwrap();
+                        guard.close().unwrap();
+                        signal.send(()).unwrap();
+                    });
+                    events.recv().unwrap();
+                    assert!(still_ours(busy));
+                    // SAFETY: only the fixture clipboard is reachable from this thread.
+                    assert!(
+                        unsafe { OpenClipboard(None) }.is_err(),
+                        "clipboard was not locked"
+                    );
+                    assert!(pending_press(
+                        busy,
+                        false,
+                        Some(&|| {
+                            send.send(()).unwrap();
+                            events.recv().unwrap();
+                        })
+                    ));
+                });
+                assert!(!still_ours(busy));
+            })
+            .unwrap();
         // The worker may send a synchronous message to the owner during publication.
         let mut msg = MSG::default();
         while !worker.is_finished() {
