@@ -2,11 +2,21 @@
 
 use super::*;
 
-/// Padding and inter-section gap shared by the two compact rows.
+/// The compact title and inherited trading row keep their original tight padding.
 pub(super) const COMPACT_PAD: f32 = 4.;
+
+/// A placed control needs the same space on both sides, even on a continuation line.
+pub(super) fn lower_gap(ordered: bool) -> f32 {
+    if ordered {
+        design::CHROME_GAP
+    } else {
+        COMPACT_PAD
+    }
+}
 
 /// The same production layout accepts controls backed by a session or by synthetic test facts.
 pub(in crate::chrome) struct HeaderRow {
+    pub(in crate::chrome) ordered: bool,
     pub(in crate::chrome) brand: AnyElement,
     pub(in crate::chrome) edit_frame: Option<crate::shell::editor::gate::Frame>,
     pub(in crate::chrome) selectors: Div,
@@ -88,13 +98,14 @@ impl HeaderRow {
                     &self.edit_frame,
                 ))
                 .child(edge);
+            let gap = design::ui_px(cx, lower_gap(self.ordered));
             let lower = h_flex()
                 .w_full()
                 .h(design::header_height_px(cx))
                 .flex_none()
                 .items_center()
                 .gap(gap)
-                .px(pad)
+                .px(gap)
                 .bg(rgb(p.shell_high))
                 .child(self.brand)
                 .child(self.trading.gap(gap))

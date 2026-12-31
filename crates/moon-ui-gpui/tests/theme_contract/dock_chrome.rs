@@ -358,9 +358,20 @@ fn dock_header_controls_and_reset_labels_keep_localized_tooltips() {
     let render = code_only(&read_src("shell/render.rs"));
     let panel = code_only(&read_src("panels/buttons_panel/layout.rs"));
     let menu = braced_body(&panel, "fn overflow(");
+    let overflow = code_only(&read_src("chrome/controls/overflow.rs"));
+    let trigger = braced_body(&overflow, "fn more_trigger(");
+    let face = braced_body(&overflow, "fn more_face(");
     assert!(
-        menu.contains("toolbar.more_launchers") && !menu.contains("dock.ctl.overflow"),
-        "a button panel folds controls, not dock tabs"
+        menu.contains("Drawn::more_trigger(")
+            && trigger.contains("more_face(id, p)")
+            && face.contains(r#".tooltip(t!("toolbar.more_launchers")"#)
+            && [menu, trigger]
+                .iter()
+                .all(|body| !body.contains(".tooltip("))
+            && [menu, trigger, face]
+                .iter()
+                .all(|body| !body.contains("dock.ctl.overflow")),
+        "the panel must retain the shared localized controls tooltip through both wrappers"
     );
     assert_locale_key_in_every_language("shell", "toolbar.more_launchers");
     let tooltips = braced_body(&init, "pub(super) fn resolved_dock_control_tooltips()");

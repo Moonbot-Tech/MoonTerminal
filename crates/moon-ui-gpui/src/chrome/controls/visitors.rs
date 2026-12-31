@@ -86,12 +86,18 @@ impl Visitors {
         });
     }
 
-    /// Native chart revisions already cover layout changes. Only visitors need this watch.
+    /// Only a selection revision bypasses the normal clock for non-chart controls.
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if !self.refresh.ready(Self::tick, cx) {
+        let Some(backend) = self.backend.upgrade() else {
+            return;
+        };
+        if !self
+            .refresh
+            .ready(backend.read(cx).order_size_rev, Self::tick, cx)
+        {
             return;
         }
-        let (Some(last), Some(backend)) = (&self.refresh.painted, self.backend.upgrade()) else {
+        let Some(last) = &self.refresh.painted else {
             return;
         };
         let unchanged = last.unchanged(
@@ -107,7 +113,7 @@ impl Visitors {
 }
 
 impl RowControls {
-    /// Scope observers to the lifetime of the visible strip. Native charts install none.
+    /// Bind the comparison and its selection revision to the visible chart visitors.
     pub(crate) fn watch_chart(
         &self,
         group: &str,
@@ -148,7 +154,6 @@ impl RowControls {
             }
         });
         watch.update(cx, |this, cx| {
-            this.refresh.clear();
             this.visitors.clear();
             let mut painted = Inputs::for_chart(lite);
             for item in items {
@@ -156,7 +161,8 @@ impl RowControls {
                 painted.record(item, facts, true);
                 this.visitors.push(item.clone());
             }
-            this.refresh.painted = Some(painted);
+            this.refresh
+                .record_paint(Some(painted), backend.read(cx).order_size_rev);
         });
     }
 }

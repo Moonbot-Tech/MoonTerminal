@@ -479,7 +479,8 @@ Auto permits reorder, split, and resize. Only the original layouts pin `ChartTab
 return a closed panel to its home strip. With the preset's `engine` mark, Auto admits every
 Classic block and its copies. The main chart can move, join a tab strip or disappear. The rail
 stays outside that tree. Its divider edits `auto_dock.rail_width` in the draft (52–560 px,
-short rows from 140 and full rows from 300). Panel and chart detach stay disabled.
+short rows from 140 and full rows from 300). Panels and Add or Custom chart tabs detach
+only in a marked layout, and only in the window that owns the preset's desktop.
 Settings → Appearance → Theme and colors → "Panel layout"
 returns every open group window to the layout of its active preset and forgets the edits made to
 that layout. A window whose preset cannot be used gets the default layout instead: Auto
@@ -523,8 +524,9 @@ activating another group window, not a visual grouping key.
 ### Workspace presets
 
 A preset is a versioned JSON file with named sections for workspace mode, dock layout, chart tabs
-and chart view, table columns, Detects, block settings (`blocks`), button rows (`bars`), additional
-windows (`windows`) and appearance (`look`). `moon-core/src/config/presets/`
+and chart view, table columns, Detects, visible controls (`lite`), block settings (`blocks`),
+button rows (`bars`), additional windows (`windows`) and appearance (`look`).
+`moon-core/src/config/presets/`
 owns the schema, validation and export allowlist of each section (`CODECS`);
 `moon-ui-gpui/src/shell/presets/sections/` captures and applies them to a live window, in the order
 of `presets::GLUES`. The built-in files in `assets/presets/` are embedded in the binary; the user's

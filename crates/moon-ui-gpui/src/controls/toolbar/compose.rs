@@ -158,12 +158,13 @@ pub(crate) fn fixed_width(
     let b = backend.read(cx);
     let core = displayed_size_core(b, group, effective_chart_display_core(backend, group, cx));
     let (values, selected, _) = b.effective_order_size_state(group, core);
+    let focus = strips::SizeFocus::new(selected, None, b.trade_slots(group));
     if !lite.is_native(&BarId::Trading) {
-        return super::ordered::fixed_width(backend, group, lite, window, (values, selected), cx);
+        return super::ordered::fixed_width(backend, group, lite, window, (values, focus), cx);
     }
     let mut shape = RowShape::of(lite);
     shape.own_trade &= core.is_some();
-    minimum_width(cx, strips::size_labels(values), selected, shape)
+    minimum_width(cx, strips::size_labels(values), focus, shape)
 }
 
 /// Keep native fitting for untouched trading rows, even in a preset with other edited rows.
@@ -239,8 +240,7 @@ pub fn toolbar(
     let analytics_label = t!("toolbar.analytics").to_string();
     let strategies_label = t!("toolbar.strategies").to_string();
     let settings_label = t!("shell.settings_btn").to_string();
-    let first = strips::SizeFocus::origin("native-size-origin", window, cx);
-    let focus = strips::SizeFocus::at(&first, state.size_sel, size_edit, cx);
+    let focus = strips::SizeFocus::new(state.size_sel, size_edit, faces.inputs.slots);
     let resolved = resolve_row(
         cx,
         chrome_width,
@@ -262,7 +262,6 @@ pub fn toolbar(
     );
     let fit = &resolved.fit;
     let size_cells = &resolved.size;
-    size_cells.remember(&first, cx);
     let sell_cells = &resolved.sell;
     let folded_editors = FoldedEditors {
         size: size_edit.is_some_and(|ix| !size_cells.contains(ix)),
@@ -290,6 +289,7 @@ pub fn toolbar(
 
     let face = |button| faces.element(button, inner_gap, None);
     let row = row
+        .px(fit.inset)
         .gap(design::ui_px(cx, resolved.rule_gap))
         .children(
             resolved
@@ -308,11 +308,7 @@ pub fn toolbar(
         .when(resolved.draws_size(), |row| {
             row.child(section().child(lite.toolbar_button(
                 LiteControl::SizeButtons,
-                face(Face::Sizes(
-                    size_cells.clone(),
-                    fit.size_caption.clone(),
-                    None,
-                )),
+                face(Face::Sizes(size_cells.clone(), fit.size_caption.clone())),
                 cx,
             )))
         })

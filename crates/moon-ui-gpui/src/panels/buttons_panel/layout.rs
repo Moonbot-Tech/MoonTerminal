@@ -11,7 +11,7 @@ use gpui::{
 };
 use moon_core::config::presets::sections::bars::{BarId, PlaceId};
 use moon_ui::{
-    MoonButton, MoonPalette, MoonScrollAxis, MoonScrollbarVisibility, h_flex,
+    MoonPalette, MoonScrollAxis, MoonScrollbarVisibility, h_flex,
     moon_scrollbar_overlay_with_palette, v_flex,
 };
 use rust_i18n::t;
@@ -293,12 +293,7 @@ fn overflow(
 ) -> Slot {
     let scale = window.scale_factor();
     let trigger = div().debug_selector(|| "button-panel-more".into()).child(
-        MoonButton::new("button-panel-more")
-            .xsmall()
-            .ghost()
-            .width(width.as_f32())
-            .label("…")
-            .tooltip(t!("toolbar.more_launchers").to_string()),
+        Drawn::more_trigger("button-panel-more", MoonPalette::active(cx)).width(width.as_f32()),
     );
     if let Some((view, ids)) = edit
         && let Some(editor) = &view.editor

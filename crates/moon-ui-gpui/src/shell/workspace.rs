@@ -54,7 +54,8 @@ fn park_for_layout(
     if requested.is_empty() && !marked {
         return;
     }
-    // Auto never shows a Classic-only panel, so one that a stale topology names stays parked.
+    // An unmarked Auto layout never shows a Classic-only panel, so one that a stale
+    // topology names stays parked.
     retained.retain(|p| {
         let panel_name = p.panel_name(cx);
         (!marked && auto_classic_only_panel_names().contains(&panel_name.as_ref()))

@@ -252,11 +252,16 @@ impl Shell {
             cx.notify();
             return;
         }
-        let value = self.backend.update(cx, |b, _| {
-            b.edit_group_exit(&self.group, edit);
+        let main_tp = matches!(edit, ClientSettingsEdit::EngageMainTakeProfit);
+        let value = self.backend.update(cx, |b, bcx| {
+            // Opening TP also turns off the fixed-sell light in cached chart and panel rows.
+            if b.edit_group_exit(&self.group, edit) && main_tp {
+                b.order_size_rev = b.order_size_rev.wrapping_add(1);
+                bcx.notify();
+            }
             metric.current(b, &self.group)
         });
-        if matches!(edit, ClientSettingsEdit::EngageMainTakeProfit) {
+        if main_tp {
             return;
         }
         // Echo the stored grid point, which can differ from the typed number.

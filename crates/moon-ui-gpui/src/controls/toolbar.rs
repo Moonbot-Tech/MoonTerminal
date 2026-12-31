@@ -37,7 +37,7 @@ pub(crate) use cores::*;
 pub(in crate::controls) use editors::EditorHost;
 pub(crate) use editors::{PresetCell, PresetField, TradePlace};
 use faces::{Face, Faces};
-pub(crate) use faces::{PlacedSizes, draw_control, header_origins, header_sizes, stop_width};
+pub(crate) use faces::{PlacedSizes, draw_control, header_sizes, stop_width};
 use fit::*;
 use launch::*;
 use strip::*;
@@ -333,6 +333,8 @@ impl RowShape {
 /// The optional labels the row renders at the current window width, already resolved to the values
 /// it renders — see [`row_fit`]. `None` means that label does not fit and is not drawn.
 struct RowFit {
+    /// Actual logical inset on each side after reserving a wider size label.
+    inset: Pixels,
     /// Which trailing launchers are drawn and which sit in the overflow menu.
     launchers: LauncherFold,
     size_caption: Option<SharedString>,

@@ -275,7 +275,14 @@ pub(super) fn toolbar(
     if !overflow.is_empty() {
         let key = this.block.element_id("detects-more");
         band = band.child(if let Some(editor) = &lite.editor {
-            editor.more(&lite, key, ids, Drawn::more_trigger(), window, cx)
+            editor.more(
+                &lite,
+                key,
+                ids,
+                Drawn::more_trigger("row-more", p),
+                window,
+                cx,
+            )
         } else {
             Drawn::overflow(key, overflow, window.viewport_size().height, cx)
         });

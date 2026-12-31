@@ -40,16 +40,28 @@ impl BarSource<'_> {
         Some((rows, chart))
     }
 
-    /// Unrestricted layouts admit every slot even when only a short strip fits.
+    /// Unrestricted layouts still need the first explicit grant to keep B1 reachable.
     fn trade_slots(&self, group: &str, own: &VisibleSlots) -> TradeSlots {
-        let Some((rows, chart)) = self.restricted(group) else {
-            return TradeSlots::ALL;
-        };
+        let restricted = self.restricted(group);
+        let limited = restricted.is_some();
+        let (rows, chart) = restricted.unwrap_or_else(|| {
+            let rows = self.bars(group);
+            let chart = !rows.effective.stored || self.chart_enabled(group);
+            (rows, chart)
+        });
         let blocks = own.for_group(
             group,
             super::workspace_scope::group_mode(self.layout, group),
         );
-        rows.trade_slots(blocks, &self.presets.library, chart)
+        let slots = rows.trade_slots(blocks, &self.presets.library, chart);
+        if limited {
+            slots
+        } else {
+            TradeSlots {
+                first_size_button: slots.first_size_button,
+                ..TradeSlots::ALL
+            }
+        }
     }
 
     /// Local strategies cannot be assigned to portable buttons.

@@ -29,7 +29,8 @@ use gpui::{
 };
 use moon_core::feed::{ConnStatus, FeedMsg};
 use moon_ui::{MoonTheme, PanelView, Root};
-use renderer::{Glyph, Recorder, Text};
+pub(crate) use renderer::Text;
+use renderer::{Glyph, Recorder};
 use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 
 const DOCK_FIXTURES: &[&str] = &[

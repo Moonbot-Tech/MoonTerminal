@@ -1,4 +1,4 @@
-//! A short strip can reveal a hidden neighbour of an explicitly granted slot.
+//! A chosen size can replace only the last cell of a short strip.
 //! Check the mounted MoonUI items and the real order command on both sides of the tick.
 
 use super::*;
@@ -26,6 +26,7 @@ struct Commands {
 /// Seed an isolated quote and three built-in slots. The only other grants are B5 and S5.
 fn mount(t: &mut Terminal, v: &mut VisualTestContext, host: Host) -> Commands {
     seed(t);
+    crate::test_support::HOVERED.set(Some(t.window.window_id()));
     v.simulate_resize(size(px(2600.), px(1000.)));
     v.update(|w, _| w.activate_window());
     t.cx.update(|app| crate::startup::boot::install_key_interceptor(&t.backend, app));
@@ -103,9 +104,11 @@ fn press(t: &mut Terminal, v: &mut VisualTestContext, id: &PlaceId) {
 /// Measure from the end of the actual control so the caption never enters the hit test.
 fn size_at(v: &mut VisualTestContext, index: usize) -> Point<Pixels> {
     let strip = bounds(v, "toolbar-size-caption");
-    let (range, items) = ToolbarProbe::sizes();
-    assert!(range.contains(&index), "{index} absent from {range:?}");
-    let cell = index - range.start;
+    let (slots, items) = ToolbarProbe::sizes();
+    let cell = slots
+        .iter()
+        .position(|&i| i == index)
+        .unwrap_or_else(|| panic!("{index} absent from {slots:?}"));
     let offset = items[cell].resolved_width() / 2.
         + items[cell + 1..]
             .iter()
@@ -122,6 +125,31 @@ fn size_at(v: &mut VisualTestContext, index: usize) -> Point<Pixels> {
 fn order(t: &mut Terminal, v: &mut VisualTestContext, long: &PlaceId) -> String {
     take_sent_core_commands();
     press(t, v, long);
+    sent_order()
+}
+
+/// Activate the actual header command without moving the test pointer off the size strip.
+/// Moving to New Long here would hide an incorrect hover reset after every gesture.
+fn next_order(t: &mut Terminal, v: &mut VisualTestContext, long: &PlaceId) -> String {
+    use crate::shell::own_button;
+    use moon_core::config::presets::library::OwnBlock;
+
+    let (button, activation) = t.backend.read_with(&t.cx, |b, _| {
+        let link = b.bars(GROUP).link(&BarId::Header, long.as_str()).unwrap();
+        let Some(OwnBlock::Button(button)) = b.presets.library.get(link) else {
+            panic!("missing New Long");
+        };
+        let face = own_button::ButtonState::at(button, GROUP, long.as_str(), b);
+        (button.clone(), face.activation.expect("active New Long"))
+    });
+    take_sent_core_commands();
+    v.update(|w, cx| own_button::run(&button, activation, &t.backend, w, cx));
+    t.settle();
+    sent_order()
+}
+
+/// Enforce the destination and the exact number of orders for both pointer and callback input.
+fn sent_order() -> String {
     let sent = take_sent_core_commands();
     assert_eq!(
         sent.len(),
@@ -155,21 +183,21 @@ fn verify(
             });
             t.settle();
         }
-        let (range, items) = ToolbarProbe::sizes();
+        let (slots, items) = ToolbarProbe::sizes();
         let state = t
             .backend
             .read_with(&t.cx, |b, _| b.write_aligned_order_sizes(GROUP));
-        let sent = order(t, v, long);
+        let sent = next_order(t, v, long);
         assert!(
             sent.contains(&format!("size: {:?},", amounts[selected])),
             "tick={tick} {sent}"
         );
         assert_eq!(state, (amounts, selected), "tick={tick}");
-        assert_eq!(range.len(), 3);
-        assert!(range.contains(&selected), "{range:?} selected={selected}");
+        assert_eq!(slots.len(), 3);
+        assert!(slots.contains(&selected), "{slots:?} selected={selected}");
         assert_eq!(items.len(), 3);
         // MoonUI exposes fitted width, but the label and selected flag are private.
-        for (index, item) in range.zip(items) {
+        for (index, item) in slots.into_iter().zip(items) {
             let item = format!("{item:?}");
             assert!(
                 item.contains(&format!("selected: {}", selected == index)),
@@ -178,10 +206,13 @@ fn verify(
             // The seeded walk crosses 1,000. The cell abbreviates it while
             // the order above must still contain the full numeric amount.
             let label = match amounts[index] {
-                1_000. => match moon_core::util::fmt::notation() {
-                    moon_core::util::fmt::Notation::MoonBot => "1 k".to_owned(),
-                    moon_core::util::fmt::Notation::Compact => "1K".to_owned(),
-                },
+                amount @ (1_000. | 2_000.) => {
+                    let thousands = amount / 1_000.;
+                    match moon_core::util::fmt::notation() {
+                        moon_core::util::fmt::Notation::MoonBot => format!("{thousands} k"),
+                        moon_core::util::fmt::Notation::Compact => format!("{thousands}K"),
+                    }
+                }
                 amount => amount.to_string(),
             };
             assert!(item.contains(&format!("label: {label:?}")), "{item}");
@@ -189,49 +220,42 @@ fn verify(
     }
 }
 
-/// A click on a neighbour of B5 used to send B4 immediately and B3 after 100 ms.
+/// The two resting cells stay reachable, while a refused neighbour has no hitbox at all.
 fn refused_size(t: &mut Terminal, v: &mut VisualTestContext, host: Host) {
     let _locale = crate::test_locale::force("en");
     let commands = mount(t, v, host);
+    let first = size_at(v, 0);
+    let middle = size_at(v, 1);
+    let end = size_at(v, 2);
     press(t, v, &commands.size);
-    assert_eq!(ToolbarProbe::sizes().0, 2..5);
-    let at = size_at(v, 3);
-    v.simulate_click(at, Modifiers::none());
-    t.settle();
-    t.backend.update(&mut t.cx, |b, cx| {
-        if b.bound_lite_selection() {
-            cx.notify();
-        }
-    });
+    assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+    assert_eq!([first, middle, end], [0, 1, 4].map(|i| size_at(v, i)));
+    v.simulate_keystrokes("f4");
     t.settle();
     verify(t, v, &commands.long, AMOUNTS, 4);
-    for gesture in 0..3 {
-        let at = size_at(v, 3);
-        match gesture {
-            0 => double_click(t, v, at),
-            1 => step(v, at),
-            _ => v.simulate_keystrokes("f4"),
-        }
+    for (index, at) in [(0, first), (1, middle)] {
+        v.simulate_mouse_move(at, None, Modifiers::none());
+        v.simulate_click(at, Modifiers::none());
         t.settle();
-        t.with_shell(|s, _, _| assert!(s.size_edit.is_none()));
+        assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+        verify(t, v, &commands.long, AMOUNTS, index);
+        v.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+        t.cx.run_until_parked();
+        v.simulate_frame();
+        assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2], "pointer left {host:?}");
+        verify(t, v, &commands.long, AMOUNTS, index);
+        v.simulate_keystrokes("f5");
+        t.settle();
         verify(t, v, &commands.long, AMOUNTS, 4);
     }
-    let items = ToolbarProbe::sizes().1;
-    assert!(format!("{:?}", items[1]).contains("disabled: true"));
-    assert!(format!("{:?}", items[2]).contains("disabled: false"));
-    let at = size_at(v, 3);
-    panel::assert_tip(t, v, at);
-    bounds(
-        v,
-        "value-tooltip:B4 is unavailable because this preset disables hidden shortcuts.",
-    );
-    let at = size_at(v, 2);
-    v.simulate_click(at, Modifiers::none());
+    v.simulate_mouse_move(middle, None, Modifiers::none());
+    v.simulate_keystrokes("f1");
     t.settle();
+    assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+    v.simulate_keystrokes("f3");
+    t.settle();
+    assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2]);
     verify(t, v, &commands.long, AMOUNTS, 2);
-    v.simulate_keystrokes("f5");
-    t.settle();
-    verify(t, v, &commands.long, AMOUNTS, 4);
 }
 
 /// Native fitting must not make an ungranted cell actionable.
@@ -289,12 +313,18 @@ fn revoked_size_rejects_a_stale_wheel_and_an_already_open_input() {
                 })
             };
             silence(t, false);
+            v.simulate_keystrokes("f4");
             t.settle();
             let at = size_at(v, 3);
+            // Keep the old frame while the selected slot loses its grant.
             silence(t, true);
             step(v, at);
             t.settle();
-            verify(t, v, &commands.long, AMOUNTS, 4);
+            assert_eq!(
+                t.backend
+                    .read_with(&t.cx, |b, _| b.write_aligned_order_sizes(GROUP).0),
+                AMOUNTS
+            );
             silence(t, false);
             t.settle();
             double_click(t, v, at);
@@ -317,11 +347,11 @@ fn revoked_size_rejects_a_stale_wheel_and_an_already_open_input() {
 
 /// A redundant copy inside More must keep its own hit addresses but share the size grants.
 #[test]
-fn folded_size_keeps_the_disabled_gap_between_b3_and_b5() {
+fn folded_size_keeps_the_prefix_and_the_real_last_slot() {
     run(
         concat!(
             module_path!(),
-            "::folded_size_keeps_the_disabled_gap_between_b3_and_b5"
+            "::folded_size_keeps_the_prefix_and_the_real_last_slot"
         ),
         |t, v| {
             let _locale = crate::test_locale::force("en");
@@ -357,21 +387,32 @@ fn folded_size_keeps_the_disabled_gap_between_b3_and_b5() {
             });
             let at = point(strip.right() - px(1.5 * cell), strip.center().y);
             assert!(bounds(v, "trade-overflow:popup").contains(&at));
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            v.simulate_mouse_move(at, None, Modifiers::none());
             step(v, at);
-            double_click(t, v, at);
-            t.with_shell(|s, _, _| assert!(s.size_edit.is_none()));
+            t.settle();
+            let mut changed = AMOUNTS;
+            changed[1] += 100.;
             assert_eq!(
                 t.backend
                     .read_with(&t.cx, |b, _| b.write_aligned_order_sizes(GROUP)),
-                (AMOUNTS, 4)
+                (changed, 4)
             );
+            double_click(t, v, at);
+            t.with_shell(|s, _, _| {
+                let edit = &s.size_edit.as_ref().unwrap().1;
+                assert_eq!(edit.place.as_ref().unwrap().id(), &original);
+                assert_eq!(edit.index, 1);
+            });
+            v.simulate_keystrokes("escape");
+            t.settle();
             let at = point(strip.right() - px(2.5 * cell), strip.center().y);
             v.simulate_click(at, Modifiers::none());
             t.settle();
             assert_eq!(
                 t.backend
                     .read_with(&t.cx, |b, _| b.write_aligned_order_sizes(GROUP).1),
-                2
+                0
             );
         },
     );
@@ -495,8 +536,502 @@ fn a_revealed_sell_strip_allows_only_the_granted_extra_slot() {
     );
 }
 
-/// Each random action is followed by two real order submissions. The independent model
-/// knows the three built-in slots and B5, never the application's eligibility function.
+/// B1 must remain available when a single configured size has more than one explicit grant.
+/// The last cell already fits the wider grant before the first press, even if keys are unrestricted.
+#[test]
+fn a_grant_reserves_two_cells_without_moving_a_neighbour() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_grant_reserves_two_cells_without_moving_a_neighbour"
+        ),
+        |t, v| {
+            let mut commands = mount(t, v, Host::Header);
+            let id = own::insert(t, KeySlot::OrderSize(5));
+            place(&mut commands.rows, Source::Button(id), BarId::Header, 3);
+            edit::apply(
+                &mut commands.rows,
+                &BarOp::SetCount {
+                    place: PlaceId("trading.size_buttons".into()),
+                    count: 1,
+                },
+                0,
+            )
+            .unwrap();
+            t.backend
+                .update(&mut t.cx, |b, _| b.set_order_size_value(GROUP, 5, 1234567.));
+            install(t, &commands.rows);
+            for silence in [true, false] {
+                t.backend.update(&mut t.cx, |b, cx| {
+                    b.layout.lite_silence_by_group.insert(GROUP.into(), silence);
+                    cx.notify();
+                });
+                t.settle();
+                let geometry = |t: &Terminal, v: &mut VisualTestContext| {
+                    (
+                        bounds(v, "toolbar-size-caption"),
+                        size_at(v, 0),
+                        painted(t, v, &BarId::Header, &commands.long).unwrap(),
+                    )
+                };
+                let initial = geometry(t, v);
+                assert_eq!(ToolbarProbe::sizes().0, [0, 4]);
+                v.simulate_keystrokes("f6");
+                t.settle();
+                assert_eq!(ToolbarProbe::sizes().0, [0, 5]);
+                assert_eq!(geometry(t, v), initial);
+                let at = size_at(v, 0);
+                v.simulate_mouse_move(at, None, Modifiers::none());
+                v.simulate_click(at, Modifiers::none());
+                t.settle();
+                assert_eq!(ToolbarProbe::sizes().0, [0, 5]);
+                v.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+                t.settle();
+                assert_eq!(ToolbarProbe::sizes().0, [0, 4]);
+                assert_eq!(geometry(t, v), initial);
+                assert!(next_order(t, v, &commands.long).contains("size: 100.0,"));
+            }
+        },
+    );
+}
+
+/// A blur closes the editor before the mouse comes up. B1 never changed address.
+#[test]
+fn a_first_cell_press_survives_the_last_edit_losing_focus() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_first_cell_press_survives_the_last_edit_losing_focus"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Native);
+            let third = size_at(v, 2);
+            v.simulate_mouse_move(third, None, Modifiers::none());
+            double_click(t, v, third);
+            t.with_shell(|s, w, cx| {
+                assert_eq!(s.size_edit.as_ref().unwrap().1.index, 2);
+                assert!(s.size_input.read(cx).focus_handle(cx).is_focused(w));
+            });
+            v.simulate_keystrokes("f5");
+            t.settle();
+            assert_eq!(
+                t.backend
+                    .read_with(&t.cx, |b, _| b.write_aligned_order_sizes(GROUP).1),
+                4
+            );
+            t.with_shell(|s, _, _| assert_eq!(s.size_edit.as_ref().unwrap().1.index, 2));
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2]);
+            let first = size_at(v, 0);
+            v.simulate_mouse_move(first, None, Modifiers::none());
+            v.simulate_mouse_down(first, MouseButton::Left, Modifiers::none());
+            t.settle();
+            t.with_shell(|s, _, _| assert!(s.size_edit.is_none()));
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            assert_eq!(size_at(v, 0), first);
+            v.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+            t.settle();
+            verify(t, v, &commands.long, AMOUNTS, 0);
+        },
+    );
+}
+
+/// GPUI suppresses hit testing after a keyboard event until a pointer move or
+/// down. Move one pixel within the same cell so the actual click reaches MoonUI.
+fn release_after_key(v: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) {
+    let position = point(at.x + px(1.), at.y);
+    v.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::none());
+    v.simulate_event(MouseUpEvent {
+        position,
+        button: MouseButton::Left,
+        click_count: clicks,
+        ..Default::default()
+    });
+}
+
+/// Feed the same Main projection that publishes a chart switch after a repaint.
+fn publish_main(b: &mut crate::Backend, core: u64, market: &str) {
+    let hosts = b.preset_charts.get_mut(GROUP).expect("group charts");
+    let chart = hosts.by_name.get_mut(CHART).expect("Main chart");
+    chart.target = Some((core, market.into()));
+    chart.tab = None;
+    b.refresh_chart_window(GROUP, false);
+    assert_eq!(b.active_trade_core(GROUP), Some(core));
+}
+
+/// A change of Main can replace the last column without any keyboard or pointer motion.
+/// The press belongs to B1 of the visible core and leaves the previous private sizes alone.
+#[test]
+fn a_stationary_press_on_b1_survives_a_core_change() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_stationary_press_on_b1_survives_a_core_change"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Native);
+            t.backend.update(&mut t.cx, |b, cx| {
+                b.set_order_size_sel(GROUP, 4);
+                b.set_core_own_trade(2, true);
+                b.manual_mut().set_order_size_sel(GROUP, Some(2), 2);
+                publish_main(b, 2, "XBETAUSDT");
+                cx.notify();
+            });
+            t.settle();
+            assert_eq!(
+                t.backend.read_with(&t.cx, |b, _| b.size_owner(GROUP)),
+                Some(2)
+            );
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2]);
+            let at = size_at(v, 0);
+            v.simulate_mouse_move(at, None, Modifiers::none());
+            v.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            t.backend.update(&mut t.cx, |b, cx| {
+                publish_main(b, 1, SYMBOL);
+                cx.notify();
+            });
+            t.settle();
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            assert_eq!(size_at(v, 0), at);
+            v.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            t.settle();
+            verify(t, v, &commands.long, AMOUNTS, 0);
+            assert_eq!(
+                t.backend
+                    .read_with(&t.cx, |b, _| b.effective_order_size_state(GROUP, Some(2)).1),
+                2
+            );
+        },
+    );
+}
+
+/// A second press opens the editor for an unchanged slot and cannot edit a replacement.
+#[test]
+fn a_double_click_follows_only_the_pressed_size() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_double_click_follows_only_the_pressed_size"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Ordered);
+            for column in [2, 0] {
+                v.simulate_keystrokes("f3");
+                t.settle();
+                let at = size_at(v, column);
+                v.simulate_mouse_move(at, None, Modifiers::none());
+                v.simulate_click(at, Modifiers::none());
+                t.settle();
+                v.simulate_event(MouseDownEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    click_count: 2,
+                    ..Default::default()
+                });
+                v.simulate_keystrokes("f5");
+                t.settle();
+                assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+                release_after_key(v, at, 2);
+                t.settle();
+                t.with_shell(|s, _, _| {
+                    let editing = s.size_edit.as_ref().map(|(_, cell)| cell.index);
+                    assert_eq!(editing, (column == 0).then_some(0), "column {column}");
+                });
+                if column == 2 {
+                    verify(t, v, &commands.long, AMOUNTS, 4);
+                }
+            }
+        },
+    );
+}
+
+/// macOS can send an exit while the window is still active and without an intervening move.
+#[test]
+fn a_window_exit_releases_the_substituted_size() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_window_exit_releases_the_substituted_size"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Header);
+            press(t, v, &commands.size);
+            let at = size_at(v, 0);
+            v.simulate_mouse_move(at, None, Modifiers::none());
+            v.simulate_click(at, Modifiers::none());
+            t.settle();
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            v.simulate_event(gpui::MouseExitEvent {
+                position: at,
+                ..Default::default()
+            });
+            t.settle();
+            assert_eq!(
+                ToolbarProbe::sizes().0,
+                [0, 1, 2],
+                "window exit without a move"
+            );
+            verify(t, v, &commands.long, AMOUNTS, 0);
+        },
+    );
+}
+
+/// A key between mouse down and up replaces B3 only. Both fixed columns
+/// must still select, and a press on B3 must not transfer to B5.
+fn hold_each_cell(t: &mut Terminal, v: &mut VisualTestContext, commands: &Commands) {
+    for column in 0..3 {
+        v.simulate_keystrokes("f3");
+        t.settle();
+        assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2]);
+        let at = size_at(v, column);
+        v.simulate_mouse_move(at, None, Modifiers::none());
+        v.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        v.simulate_keystrokes("f5");
+        t.settle();
+        assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+        let expected = if column == 2 { 4 } else { column };
+        assert_eq!(size_at(v, expected), at);
+        release_after_key(v, at, 1);
+        t.settle();
+        verify(t, v, &commands.long, AMOUNTS, expected);
+    }
+    v.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    v.simulate_keystrokes("f1");
+    t.settle();
+}
+
+/// A key can replace the last cell between mouse down and up, even before a new frame.
+#[test]
+fn a_replaced_size_ignores_an_unfinished_press() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_replaced_size_ignores_an_unfinished_press"
+        ),
+        |t, v| {
+            let commands = mount(t, v, Host::Ordered);
+            t.backend.update(&mut t.cx, |b, cx| {
+                b.layout.lite_silence_by_group.insert(GROUP.into(), false);
+                cx.notify();
+            });
+            let revision = |t: &Terminal| t.backend.read_with(&t.cx, |b, _| b.order_size_rev);
+            for repaint in [true, false] {
+                press(t, v, &commands.size);
+                let at = size_at(v, 4);
+                v.simulate_mouse_move(at, None, Modifiers::none());
+                v.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+                let before = revision(t);
+                if repaint {
+                    v.simulate_keystrokes("f6");
+                    t.settle();
+                    assert_eq!(ToolbarProbe::sizes().0, [0, 1, 5]);
+                    assert_eq!(size_at(v, 5), at);
+                    release_after_key(v, at, 1);
+                } else {
+                    v.update(|w, cx| {
+                        t.backend.update(cx, |b, cx| {
+                            b.set_order_size_sel(GROUP, 5);
+                            b.order_size_rev = b.order_size_rev.wrapping_add(1);
+                            cx.notify();
+                        });
+                        w.dispatch_event(
+                            gpui::PlatformInput::MouseUp(MouseUpEvent {
+                                position: at,
+                                button: MouseButton::Left,
+                                click_count: 1,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                    });
+                }
+                t.settle();
+                assert_eq!(revision(t), before.wrapping_add(1), "repaint={repaint}");
+                t.with_shell(|s, _, _| assert!(s.size_edit.is_none()));
+                verify(t, v, &commands.long, AMOUNTS, 5);
+            }
+        },
+    );
+}
+
+/// Choose a real preset and change workspace modes with the same grants. A stale
+/// placement or a lost grant would replace B5 on the first coordination tick.
+fn switch(t: &mut Terminal, commands: &Commands, mode: PresetMode) {
+    let workspace = if mode == PresetMode::Auto {
+        WorkspaceMode::AutoTrading
+    } else {
+        WorkspaceMode::Classic
+    };
+    t.backend.update(&mut t.cx, |b, cx| {
+        if b.workspace_mode(GROUP) != workspace {
+            b.auto_dock_automatic_persistence_allowed = true;
+            assert!(b.set_workspace_mode(GROUP, workspace, cx));
+        }
+    });
+    t.settle();
+    dock(t, mode, 500.);
+    t.backend.update(&mut t.cx, |b, cx| {
+        if mode == PresetMode::Auto {
+            b.select_auto_workspace_core(GROUP, Some(1), cx);
+        }
+        b.install_bars(GROUP, mode, Some(commands.rows.clone()), cx);
+        b.set_active_trade_core(GROUP, 1);
+        b.layout.lite_silence_by_group.insert(GROUP.into(), true);
+        cx.notify();
+    });
+    t.settle();
+    t.backend.read_with(&t.cx, |b, _| {
+        assert_eq!(b.workspace_mode(GROUP), workspace);
+        assert_eq!(b.bars(GROUP).slots, (3, 3));
+    });
+}
+
+/// Keep an independent expected cell list and issue two real commands after each step.
+/// The first three slots and B5 are the entire grant set when hidden keys are silenced.
+fn walk(t: &mut Terminal, v: &mut VisualTestContext, host: Host) {
+    let _locale = crate::test_locale::force("en");
+    let commands = mount(t, v, host);
+    hold_each_cell(t, v, &commands);
+    let mut rng = 67531_u32;
+    let mut pick = |limit: usize| {
+        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        (rng >> 8) as usize % limit
+    };
+    let mut amounts = AMOUNTS;
+    let mut selected = 0;
+    for mode in [PresetMode::Manual, PresetMode::Auto, PresetMode::Manual] {
+        switch(t, &commands, mode);
+        verify(t, v, &commands.long, amounts, selected);
+        assert_eq!(ToolbarProbe::sizes().0, [0, 1, selected.max(2)]);
+        press(t, v, &commands.size);
+        selected = 4;
+        verify(t, v, &commands.long, amounts, selected);
+    }
+    // The native leave notification refreshes the window without a mouse move.
+    // Re-enter at the same coordinate so no intermediate move can clear the hold.
+    let first = size_at(v, 0);
+    v.simulate_mouse_move(first, None, Modifiers::none());
+    v.simulate_click(first, Modifiers::none());
+    t.settle();
+    assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+    verify(t, v, &commands.long, amounts, 0);
+    for inside in [false, true] {
+        crate::test_support::HOVERED.set(inside.then_some(t.window.window_id()));
+        v.update(|w, _| w.refresh());
+        t.cx.run_until_parked();
+        v.simulate_frame();
+        assert_eq!(
+            ToolbarProbe::sizes().0,
+            [0, 1, 2],
+            "window hover {inside} without a move on {host:?}"
+        );
+        assert_eq!(size_at(v, 0), first);
+        verify(t, v, &commands.long, amounts, 0);
+    }
+    press(t, v, &commands.size);
+    selected = 4;
+    verify(t, v, &commands.long, amounts, selected);
+    let leave = point(px(1.), px(1.));
+    let mut hovered = false;
+    let mut tail = 4;
+    for silence in [true, false] {
+        t.backend.update(&mut t.cx, |b, cx| {
+            b.layout.lite_silence_by_group.insert(GROUP.into(), silence);
+            cx.notify();
+        });
+        t.settle();
+        let allows = |index: usize| !silence || index < 3 || index == 4;
+        let mut covered = [false; 7];
+        for turn in 0..30 {
+            let gesture = match turn {
+                0..=6 => [3, 5, 2, 0, 4, 6, 1][turn],
+                _ => pick(7),
+            };
+            covered[gesture] = true;
+            let previous = [0, 1, tail];
+            let anchors = previous.map(|index| size_at(v, index));
+            match gesture {
+                0 | 2 | 5 => {
+                    let column = match turn {
+                        2 => 2,
+                        3 => 1,
+                        _ => pick(3),
+                    };
+                    let index = previous[column];
+                    assert!(allows(index));
+                    let at = anchors[column];
+                    v.simulate_mouse_move(at, None, Modifiers::none());
+                    hovered = true;
+                    if gesture == 0 {
+                        v.simulate_click(at, Modifiers::none());
+                        selected = index;
+                    } else if gesture == 2 {
+                        step(v, at);
+                        amounts[index] = match amounts[index] {
+                            1_000. => 2_000.,
+                            amount if amount < 1_000. => amount + 100.,
+                            amount => panic!("unexpected wheel amount {amount}"),
+                        };
+                    }
+                }
+                1 => {
+                    let index = pick(6);
+                    v.simulate_keystrokes(&format!("f{}", index + 1));
+                    if allows(index) {
+                        selected = index;
+                    }
+                }
+                3 => {
+                    press(t, v, &commands.size);
+                    hovered = false;
+                    selected = 4;
+                }
+                4 => t
+                    .backend
+                    .update(&mut t.cx, |b, _| assert!(!b.bound_lite_selection())),
+                6 => {
+                    v.simulate_mouse_move(leave, None, Modifiers::none());
+                    hovered = false;
+                }
+                _ => unreachable!(),
+            }
+            if !hovered || selected >= 2 {
+                tail = selected.max(2);
+            }
+            t.settle();
+            let expected = [0, 1, tail];
+            assert_eq!(
+                ToolbarProbe::sizes().0,
+                expected,
+                "{host:?} turn={turn} gesture={gesture}"
+            );
+            if gesture != 2 {
+                assert_eq!(
+                    expected.map(|i| size_at(v, i)),
+                    anchors,
+                    "moved {host:?} turn={turn}"
+                );
+            }
+            verify(t, v, &commands.long, amounts, selected);
+            assert_eq!(ToolbarProbe::sizes().0, expected);
+        }
+        assert_eq!(covered, [true; 7]);
+    }
+    for index in 0..6 {
+        v.simulate_keystrokes(&format!("f{}", index + 1));
+        t.settle();
+        let at = size_at(v, index);
+        v.simulate_mouse_move(at, None, Modifiers::none());
+        v.simulate_click(at, Modifiers::none());
+        t.settle();
+        verify(t, v, &commands.long, amounts, index);
+    }
+}
+
+/// A header strip must display the next order through both selection and layout changes.
 #[test]
 fn the_next_order_matches_the_painted_size_through_mixed_input_and_ticks() {
     run(
@@ -504,87 +1039,31 @@ fn the_next_order_matches_the_painted_size_through_mixed_input_and_ticks() {
             module_path!(),
             "::the_next_order_matches_the_painted_size_through_mixed_input_and_ticks"
         ),
-        |t, v| {
-            let _locale = crate::test_locale::force("en");
-            let commands = mount(t, v, Host::Header);
-            let mut rng = 67531_u32;
-            let mut pick = |limit: usize| {
-                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                (rng >> 8) as usize % limit
-            };
-            let mut amounts = AMOUNTS;
-            let mut selected = 0;
-            for silence in [true, false] {
-                t.backend.update(&mut t.cx, |b, cx| {
-                    b.layout.lite_silence_by_group.insert(GROUP.into(), silence);
-                    cx.notify();
-                });
-                t.settle();
-                let allows = |index: usize| !silence || index < 3 || index == 4;
-                let mut covered = [false; 5];
-                for turn in 0..30 {
-                    let gesture = match turn {
-                        0 => 3,
-                        1 => 2,
-                        2 => 0,
-                        _ => pick(5),
-                    };
-                    covered[gesture] = true;
-                    match gesture {
-                        0 | 2 => {
-                            let range = ToolbarProbe::sizes().0;
-                            let index = match turn {
-                                1 => 4,
-                                2 => 3,
-                                _ => range.start + pick(range.len()),
-                            };
-                            let at = size_at(v, index);
-                            if gesture == 0 {
-                                v.simulate_click(at, Modifiers::none());
-                                if allows(index) {
-                                    selected = index;
-                                }
-                            } else {
-                                step(v, at);
-                                if allows(index) {
-                                    // All seeded and adjusted values are exact multiples of 100.
-                                    assert!(amounts[index] < 1000.);
-                                    amounts[index] += 100.;
-                                }
-                            }
-                        }
-                        1 => {
-                            let index = pick(6);
-                            v.simulate_keystrokes(&format!("f{}", index + 1));
-                            if allows(index) {
-                                selected = index;
-                            }
-                        }
-                        3 => {
-                            press(t, v, &commands.size);
-                            selected = 4;
-                        }
-                        _ => {
-                            t.backend
-                                .update(&mut t.cx, |b, _| assert!(!b.bound_lite_selection()));
-                        }
-                    }
-                    t.settle();
-                    verify(t, v, &commands.long, amounts, selected);
-                }
-                assert_eq!(covered, [true; 5]);
-                if !silence {
-                    for index in 0..6 {
-                        v.simulate_keystrokes(&format!("f{}", index + 1));
-                        t.settle();
-                        let at = size_at(v, index);
-                        v.simulate_click(at, Modifiers::none());
-                        t.settle();
-                        verify(t, v, &commands.long, amounts, index);
-                    }
-                }
-            }
-        },
+        |t, v| walk(t, v, Host::Header),
+    );
+}
+
+/// A native strip must display the next order through both selection and layout changes.
+#[test]
+fn native_sizes_match_the_next_order_through_preset_and_mode_changes() {
+    run(
+        concat!(
+            module_path!(),
+            "::native_sizes_match_the_next_order_through_preset_and_mode_changes"
+        ),
+        |t, v| walk(t, v, Host::Native),
+    );
+}
+
+/// A reordered strip must display the next order through both selection and layout changes.
+#[test]
+fn reordered_sizes_match_the_next_order_through_preset_and_mode_changes() {
+    run(
+        concat!(
+            module_path!(),
+            "::reordered_sizes_match_the_next_order_through_preset_and_mode_changes"
+        ),
+        |t, v| walk(t, v, Host::Ordered),
     );
 }
 
@@ -718,8 +1197,8 @@ fn pasted_panel_commands_and_the_detached_sell_strip_share_the_group_slots() {
                     .read_with(&t.cx, |b, _| b.write_aligned_group_exit(GROUP))
             };
             assert_eq!(exit(t).fixed_sell_slot, Some(5));
-            let at = size_at(v, 3);
-            v.simulate_click(at, Modifiers::none());
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            v.simulate_keystrokes("f4");
             t.settle();
             verify(t, v, &commands.long, AMOUNTS, 4);
             for (row, window) in [(&shown, &mut *v), (&detached, &mut other)] {

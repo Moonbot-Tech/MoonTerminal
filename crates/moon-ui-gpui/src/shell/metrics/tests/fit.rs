@@ -125,13 +125,13 @@ fn short_size_strips_follow_the_key_then_hold_the_clicked_cell() {
                 t.with_shell(|s, w, cx| {
                     assert_eq!(
                         s.backend.read(cx).write_aligned_order_sizes(GROUP).1,
-                        4,
-                        "{row:?} B5"
+                        0,
+                        "{row:?} B1"
                     );
                     assert_eq!(
                         s.size_edit.as_ref().unwrap().1.index,
-                        4,
-                        "{row:?} B5 editor"
+                        0,
+                        "{row:?} B1 editor"
                     );
                     assert!(s.size_input.read(cx).focus_handle(cx).is_focused(w));
                 });
@@ -142,7 +142,7 @@ fn short_size_strips_follow_the_key_then_hold_the_clicked_cell() {
     );
 }
 
-/// Moving all six sizes into the header must cost only one compact value at the zoom limit.
+/// The last cell must fit every shortcut without changing the allowed zoom on selection.
 #[test]
 fn header_can_contract_to_the_selected_amount_before_limiting_zoom() {
     run(
@@ -188,7 +188,9 @@ fn header_can_contract_to_the_selected_amount_before_limiting_zoom() {
                     .unwrap()
             });
             let single = t.with_shell(|_, _, cx| {
-                moon_ui::MoonSegmentItem::new("", "500")
+                let widest =
+                    moon_core::util::fmt::short(1200000., moon_core::util::fmt::Form::Label);
+                moon_ui::MoonSegmentItem::new("", widest)
                     .density(moon_ui::MoonSegmentDensity::Compact)
                     .fit_width(cx, 34., 104.)
                     .resolved_width()
@@ -372,36 +374,25 @@ fn a_shortened_strip_keeps_the_selected_size_and_its_real_index() {
     );
 }
 
-/// Measure the compact prefix independently of the visible window chosen by either row.
+/// Measure raw labels with MoonUI, independently of the visible addresses selected by the row.
 pub(super) fn compact_width(t: &mut Terminal, count: usize) -> f32 {
-    t.with_shell(|s, w, cx| {
-        let host = ControlHost {
-            window: w.window_handle(),
-            group: GROUP,
-            row: &BarId::Trading,
-            host: "trading",
-            place: "trading.size_buttons",
-            count: Some(count),
-            tab: None,
-        };
-        draw(
-            controls::SIZES,
-            host,
-            &s.backend,
-            Some(&cx.entity()),
-            MoonPalette::active(cx),
-            cx,
-        )
-        .unwrap()
-        .folded
-        .last()
-        .unwrap()
-        .0
+    t.with_shell(|s, _, cx| {
+        let values = s.backend.read(cx).write_aligned_order_sizes(GROUP).0;
+        values[..count]
+            .iter()
+            .map(|&amount| {
+                let text = moon_core::util::fmt::short(amount, moon_core::util::fmt::Form::Label);
+                moon_ui::MoonSegmentItem::new("", text)
+                    .density(moon_ui::MoonSegmentDensity::Compact)
+                    .fit_width(cx, 34., 104.)
+                    .resolved_width()
+            })
+            .sum()
     })
 }
 
-/// Start at B6 with room for exactly B4 through B6. If the first click moves the
-/// visible range, a second click at the very same pixel will edit a different preset.
+/// Fit just B1, B2 and B6 with a wider B5 available. Neither the first click nor
+/// the unselected wide value may change the second click target.
 fn shortened_click(t: &mut Terminal, v: &mut VisualTestContext, column: usize, placed: bool) {
     let mut rows = bars::derive(&|k| k == TP, 6, 0);
     if placed {
@@ -420,9 +411,12 @@ fn shortened_click(t: &mut Terminal, v: &mut VisualTestContext, column: usize, p
         b.set_order_size_sel(GROUP, 5);
     });
     install(t, &rows);
-    let [a, b, c, d] = [3, 4, 5, 6].map(|n| compact_width(t, n));
-    let three = d - a;
-    assert!(c - b > b - a, "B5 must be wider than B4");
+    let [a, b, d, e] = [1, 2, 4, 5].map(|n| compact_width(t, n));
+    let three = b + e - d;
+    assert!(
+        e - d > a,
+        "the last cell must reserve room for the wider B5"
+    );
     let start = three + v.update(|_, cx| 2. * design::ui_value(cx, design::HEADER_PAD_X));
     // Let each renderer choose its own remaining controls, with no caption in these three cells.
     let strip = (0..24)
@@ -433,11 +427,11 @@ fn shortened_click(t: &mut Terminal, v: &mut VisualTestContext, column: usize, p
                 .filter(|bounds| (bounds.size.width - px(three)).abs() <= px(1.))
         })
         .expect("a three-cell size strip");
-    let prefix = [a, b, c, d];
-    let center = (prefix[column] + prefix[column + 1]) / 2. - a;
+    let prefix = [0., a, b, three];
+    let center = (prefix[column] + prefix[column + 1]) / 2.;
     let at = point(strip.left() + px(center), strip.center().y);
     double_click(t, v, at);
-    let expected = 3 + column;
+    let expected = column;
     t.with_shell(|s, w, cx| {
         assert_eq!(
             s.backend.read(cx).write_aligned_order_sizes(GROUP).1,
@@ -513,7 +507,7 @@ fn a_shorter_copy_cannot_replace_the_clicked_strip_between_presses() {
     );
 }
 
-/// B4 remains under the pointer after its selection.
+/// B1 remains under the pointer after its selection.
 #[test]
 fn a_double_click_on_the_first_visible_cell_edits_that_same_size() {
     run(
@@ -525,7 +519,7 @@ fn a_double_click_on_the_first_visible_cell_edits_that_same_size() {
     );
 }
 
-/// B5 must not slide into the previous neighbour's hitbox either.
+/// Editing B2 must leave the replaced last slot alone.
 #[test]
 fn a_double_click_on_the_middle_visible_cell_edits_that_same_size() {
     run(
@@ -537,7 +531,7 @@ fn a_double_click_on_the_middle_visible_cell_edits_that_same_size() {
     );
 }
 
-/// The native fit must retain the origin across selection just like a placed strip.
+/// Native and placed strips keep B1 at the same address during a double click.
 #[test]
 fn native_shortening_keeps_the_first_visible_cell_under_both_clicks() {
     run(

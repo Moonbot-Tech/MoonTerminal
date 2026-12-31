@@ -10,33 +10,43 @@ use gpui::{Modifiers, Point, ScrollDelta};
 use moon_app::manual_trading::apply_group_exit_edit;
 use moon_core::config::GroupExitSettings;
 
-/// Selecting any painted slot must keep the next click at the same address.
-/// Search all possible windows independently of the range calculation.
+/// A single configured size can use its second cell only for a grant or a real selection.
+/// With more buttons the whole prefix is available, even if the input is on another slot.
 #[test]
-fn size_range_moves_only_to_reveal_an_outside_slot() {
+fn size_tail_keeps_the_resting_prefix_and_never_renumbers_an_editor() {
     for count in 1..=6 {
-        for first in 0..6_usize {
-            for selected in 0..6_usize {
-                for editing in std::iter::once(None).chain((0..6).map(Some)) {
-                    let expected = (0..=6 - count)
-                        .map(|start| start..start + count)
-                        .filter(|range| editing.is_none_or(|slot| range.contains(&slot)))
-                        .min_by_key(|range| {
-                            let distance =
-                                selected.abs_diff(selected.clamp(range.start, range.end - 1));
-                            (distance, first.abs_diff(range.start))
-                        })
-                        .expect("an edited slot fits at every positive count");
+        for selected in 0..6_usize {
+            for editing in std::iter::once(None).chain((0..6).map(Some)) {
+                for grant in [None, Some(1), Some(4), Some(5)] {
+                    let slots = crate::backend::bars::TradeSlots {
+                        first_size_button: grant,
+                        ..crate::backend::bars::TradeSlots::ALL
+                    };
+                    let focus = super::SizeFocus::new(selected, editing, slots);
+                    let mut visible = (0..count).collect::<Vec<_>>();
+                    if count == 1
+                        && let Some(slot) = grant
+                    {
+                        visible.push(slot);
+                    }
+                    let last = visible.len() - 1;
+                    if selected >= last {
+                        visible[last] = selected;
+                    }
+                    if let Some(slot) = editing
+                        && slot >= last
+                    {
+                        visible[last] = slot;
+                    }
                     assert_eq!(
-                        super::size_slots(first, count, selected, editing),
-                        expected,
-                        "first={first} count={count} selected={selected} editing={editing:?}"
+                        focus.last_slot(count),
+                        visible[last],
+                        "count={count} selected={selected} editing={editing:?} grant={grant:?}"
                     );
                 }
             }
         }
     }
-    assert_eq!(super::size_slots(3, 0, 5, None), 0..0);
 }
 
 /// Build a vertical line-based scroll delta for wheel-gate tests.

@@ -119,79 +119,97 @@ fn wheel_step_dir(modifiers: Modifiers, delta: ScrollDelta) -> Option<bool> {
     Some(dy > 0.0)
 }
 
-/// Keep the previous window of F1–F6 cells until a slot outside it needs to be seen.
-/// Reveal the input last so it stays mounted when both targets cannot fit together.
-pub(super) fn size_slots(
-    first: usize,
-    count: usize,
-    selected: usize,
-    editing: Option<usize>,
-) -> std::ops::Range<usize> {
-    let count = count.min(6);
-    if count == 0 {
-        return 0..0;
-    }
-    let reveal = |start: usize, slot: usize| {
-        let slot = slot.min(5);
-        start.clamp((slot + 1).saturating_sub(count), slot.min(6 - count))
-    };
-    let start = reveal(first, selected);
-    let start = editing.map_or(start, |slot| reveal(start, slot));
-    start..start + count
-}
-
-/// One immutable origin for all width probes. Only the winning layout can advance it.
-#[derive(Default, Clone, Copy)]
+/// One snapshot of the selection, active input and the actual grants for this window.
+/// A placement's hover belongs to its mounted control, never to a discarded width probe.
+#[derive(Clone, Copy)]
 pub(super) struct SizeFocus {
-    first: usize,
     selected: usize,
     editing: Option<usize>,
+    button: Option<usize>,
+    allowed: [bool; 6],
 }
 
 impl SizeFocus {
-    /// A width probe starts with no previous origin or editor.
-    pub(super) fn selected(selected: usize, editing: Option<usize>) -> Self {
-        Self {
-            first: 0,
-            selected,
-            editing,
-        }
-    }
-
-    /// Read the last mounted interval once, before any alternative width is measured.
-    pub(super) fn at(
-        first: &Entity<Cell<usize>>,
+    /// Use the same grants for every contraction and the minimum zoom budget.
+    pub(super) fn new(
         selected: usize,
         editing: Option<usize>,
-        cx: &App,
+        slots: crate::backend::bars::TradeSlots,
     ) -> Self {
         Self {
-            first: first.read(cx).get(),
-            selected,
-            editing,
+            selected: selected.min(5),
+            editing: editing.filter(|&i| i < 6),
+            button: slots.first_size_button,
+            allowed: slots.sizes,
         }
     }
 
-    /// Keep a placement's interval in its owning view, even when the widget moves into More.
-    pub(super) fn origin(
-        place: impl Into<ElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Cell<usize>> {
-        window.use_keyed_state(place, cx, |_, _| Cell::new(0))
+    /// Empty strips stay empty. Every visible strip needs a value, plus B1 for an own grant.
+    pub(super) fn minimum(self) -> usize {
+        1 + usize::from(self.button.is_some())
     }
+
+    /// An inline input owns its address until it closes. Otherwise a late selection
+    /// replaces only the last cell, leaving the earlier buttons within reach.
+    fn last_slot(self, count: usize) -> usize {
+        let last = count.max(self.minimum()) - 1;
+        if let Some(slot) = self.editing.filter(|&slot| slot >= last) {
+            slot
+        } else if self.selected >= last {
+            self.selected
+        } else if count == 1 {
+            self.button.unwrap_or(last)
+        } else {
+            last
+        }
+    }
+}
+
+/// Press and hover are distinct. A blur can repaint the tail before the pending
+/// click on another column arrives, and leaving the window ends only the hover.
+#[derive(Default)]
+struct SizeTracking {
+    held: Cell<Option<usize>>,
+    pressed_tail: Cell<Option<(usize, usize)>>,
+}
+
+impl SizeTracking {
+    /// Each column normally addresses its own slot. Only the last one can differ.
+    fn accepts(&self, cell: usize, slot: usize) -> bool {
+        let Some((last, pressed)) = self.pressed_tail.take() else {
+            return false;
+        };
+        let original = if cell == last { pressed } else { cell };
+        original == slot
+    }
+
+    /// Leaving the strip or the window restores the resting tail on the next draw.
+    fn leave(owner: &Entity<Self>, cx: &mut App) {
+        if owner.read(cx).held.take().is_some() {
+            cx.notify(owner.entity_id());
+        }
+    }
+}
+
+/// Each painted placement owns its pointer state, including a duplicate in More.
+pub(super) struct SizePointer {
+    selected: usize,
+    tracking: Entity<SizeTracking>,
 }
 
 /// Preset items fitted by MoonUI before the toolbar computes its row budget.
 ///
 /// Rendering and budgeting consume the same resolved items, so Terminal does not mirror segment
-/// padding, gaps, selected text weight, truncation, or pixel rounding. A shortened size
-/// strip can start after B1 so its selected slot remains visible.
+/// padding, gaps, selected text weight, truncation, or pixel rounding.
 #[derive(Clone)]
 pub(super) struct FittedCells {
     items: [MoonSegmentItem; 6],
-    /// One mapping for measurement, rendering, tooltips and input. Slot numbers never change.
+    /// Contiguous positions in the measured row, also absolute slots for fixed sells.
     slots: std::ops::Range<usize>,
+    /// A size strip has one replaceable address, independent of the reserved width.
+    tail: Option<usize>,
+    /// Additional width reserved beyond the original last label, before any choice.
+    pub(super) replacement_width: f32,
     /// Density the items were fitted at. The control must use the same one.
     density: MoonSegmentDensity,
 }
@@ -236,6 +254,8 @@ impl FittedCells {
                     .fit_width(cx, MIN_CELL_W, MAX_CELL_W)
             }),
             slots: 0..count.min(6),
+            tail: None,
+            replacement_width: 0.,
             density,
         }
     }
@@ -282,55 +302,111 @@ impl FittedCells {
         Self {
             items: self.items.clone(),
             slots: 0..count.min(self.count()),
+            tail: None,
+            replacement_width: 0.,
             density: self.density,
         }
     }
 
-    /// Slide over the full fitted set. The requested count limits how many cells, not which ones.
+    /// Charge the widest reachable replacement once. A refused shortcut cannot
+    /// displace a sell button, and a valid one cannot move its neighbours.
     pub(super) fn for_size(&self, count: usize, focus: SizeFocus) -> Self {
-        let mut cells = self.with_count(count);
-        let limit = self.count();
-        cells.slots = size_slots(
-            focus.first.min(limit - cells.count()),
-            cells.count(),
-            focus.selected.min(limit.saturating_sub(1)),
-            focus.editing.filter(|slot| *slot < limit),
-        );
+        if count == 0 {
+            return self.with_count(0);
+        }
+        let count = count.min(self.items.len());
+        let mut cells = self.with_count(count.max(focus.minimum()));
+        let last = cells.count() - 1;
+        let tail = focus.last_slot(count);
+        let width = self
+            .items
+            .iter()
+            .enumerate()
+            .skip(last)
+            .filter(|(index, _)| *index == tail || focus.allowed[*index])
+            .map(|(_, item)| item.resolved_width())
+            .fold(0., f32::max);
+        cells.replacement_width = (width - self.items[last].resolved_width()).max(0.);
+        cells.items[last] = self.items[last].clone().width(width);
+        cells.tail = Some(tail);
         cells
     }
 
-    /// A completely folded strip has no new first visible slot to remember.
-    pub(super) fn remember(&self, start: &Entity<Cell<usize>>, cx: &App) {
-        if !self.slots.is_empty() {
-            start.read(cx).set(self.slots.start);
-        }
+    /// Keep the absolute index even when the last visible cell skips one or more slots.
+    fn indices(&self) -> impl ExactSizeIterator<Item = usize> + Clone + use<> {
+        let tail = self.tail;
+        let end = self.slots.end;
+        self.slots.clone().map(move |cell| {
+            if cell + 1 == end {
+                tail.unwrap_or(cell)
+            } else {
+                cell
+            }
+        })
     }
 
-    /// An editor can live in the middle or at either end of the visible interval.
+    /// The editor must replace the cell with its real address, including a substituted tail.
     pub(super) fn contains(&self, slot: usize) -> bool {
-        self.slots.contains(&slot)
+        self.indices().any(|index| index == slot)
     }
 
-    /// Both the caption and its F-key tooltip name the real slot, even in a one-cell strip.
+    /// Keep the substituted value until the pointer leaves the mounted strip. A new
+    /// selection or input in the last column wins immediately, even during hover.
+    pub(super) fn track_pointer(
+        &mut self,
+        editor: &EditorHost,
+        selected: usize,
+        editing: Option<usize>,
+        allowed: [bool; 6],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> SizePointer {
+        let owner = editor
+            .place
+            .as_ref()
+            .map_or_else(|| window.current_view(), |p| p.mount);
+        let tracking =
+            window.use_keyed_state(("size-hover", owner), cx, |_, _| SizeTracking::default());
+        let held = &tracking.read(cx).held;
+        if let Some(slot) = held.get() {
+            let last = self.count().saturating_sub(1);
+            if window_owns_pointer(window)
+                && selected < last
+                && slot >= last
+                && allowed[slot]
+                && editing.is_none_or(|index| index < last)
+            {
+                self.tail = Some(slot);
+            }
+            held.set(self.tail);
+        }
+        SizePointer { selected, tracking }
+    }
+
+    /// The visible label and F-key tooltip use the same address as the click handler.
     pub(super) fn size_items(
         &self,
         sel: usize,
         interactive: bool,
         attached: bool,
     ) -> impl Iterator<Item = MoonSegmentItem> + '_ {
-        self.slots.clone().map(move |index| {
-            self.items[index]
-                .clone()
-                .selected(sel == index)
-                .disabled(!interactive)
-                .tooltip(size_hint(index, attached))
-        })
+        self.slots
+            .clone()
+            .zip(self.indices())
+            .map(move |(cell, index)| {
+                self.items[index]
+                    .clone()
+                    .width(self.items[cell].resolved_width())
+                    .selected(sel == index)
+                    .disabled(!interactive)
+                    .tooltip(size_hint(index, attached))
+            })
     }
 
     /// How many cells are drawn.
     ///
     /// Returns:
-    ///     The visible interval length, `0..=6`.
+    ///     The number of visible buttons, `0..=6`.
     pub(super) fn count(&self) -> usize {
         self.slots.len()
     }
@@ -426,12 +502,12 @@ fn sell_hint(index: usize, selected: bool, attached: bool) -> String {
 ///
 /// Single click selects and persists a preset, double click requests inline editing, and
 /// Ctrl+wheel changes the value by its order of magnitude. All gestures use the original
-/// slot number even when a narrow strip starts after B1.
+/// slot number even when the last cell has been replaced.
 ///
 /// Args:
 ///     cells: MoonUI-fitted preset cells used by both rendering and toolbar budgeting.
 ///     allowed: Which absolute slots the current preset still accepts.
-///     sel: Selected zero-based preset index.
+///     pointer: Selected slot and the placement tracking the last cell.
 ///     editing: A cell and field, only on the placement being edited.
 ///     backend: Application state receiving edits.
 ///     target: Group and optional private owner shown in this frame. None disables the strip.
@@ -442,20 +518,29 @@ fn sell_hint(index: usize, selected: bool, attached: bool) -> String {
 pub(super) fn size_strip(
     cells: &FittedCells,
     allowed: [bool; 6],
-    sel: usize,
+    pointer: SizePointer,
     editing: Option<(usize, Entity<MoonInputState>)>,
     backend: Entity<Backend>,
     target: Option<(String, Option<CoreId>)>,
     editor: EditorHost,
 ) -> impl IntoElement {
+    let SizePointer {
+        selected: sel,
+        tracking,
+    } = pointer;
     let interactive = target.is_some();
     let attached = editor.shell.is_some();
     let items = cells.size_items(sel, interactive, attached);
 
     let click_backend = backend.clone();
     let click_target = target.clone();
-    let click_slots = cells.slots.clone();
-    let wheel_slots = cells.slots.clone();
+    let click_slots = cells.indices();
+    let wheel_slots = cells.indices();
+    let tail = cells.tail;
+    let pressed = tracking.clone();
+    let clicked = tracking.clone();
+    let exit = tracking.clone();
+    let last = cells.count().saturating_sub(1);
     let scroll_place = editor.place.clone();
     let strip = preset_segment(
         "toolbar-size-presets",
@@ -469,6 +554,9 @@ pub(super) fn size_strip(
             let Some(index) = click_slots.clone().nth(cell) else {
                 return;
             };
+            if matches!(event, ClickEvent::Mouse(_)) && !clicked.read(app).accepts(cell, index) {
+                return;
+            }
             let Some(group) = placed_group(
                 click_target.as_ref(),
                 click_backend.read(app),
@@ -478,6 +566,14 @@ pub(super) fn size_strip(
             ) else {
                 return;
             };
+            // The new selection can arrive before GPUI paints the replacement.
+            // Recheck the live tail even when both pointer events saw the old frame.
+            if Some(index) == tail {
+                let current = click_backend.read(app).write_aligned_order_sizes(group).1;
+                if current != sel && current != index && current >= cell {
+                    return;
+                }
+            }
             match size_click_action(index, event.click_count()) {
                 SizeClickAction::Select(index) => click_backend.update(app, |backend, cx| {
                     backend.set_order_size_sel(group, index);
@@ -519,11 +615,11 @@ pub(super) fn size_strip(
             });
         });
 
-    if let Some((index, input)) =
-        editing.filter(|(index, _)| cells.contains(*index) && allowed[*index])
+    if let Some((index, input)) = editing.filter(|(index, _)| allowed.get(*index) == Some(&true))
+        && let Some(cell) = cells.indices().position(|slot| slot == index)
     {
         segment = segment.replace_item(
-            index - cells.slots.start,
+            cell,
             PresetField::wrap(
                 MoonInput::new("toolbar-size-edit")
                     .state(&input)
@@ -532,7 +628,34 @@ pub(super) fn size_strip(
         );
     }
     let content = crate::problem_report::covers::covered_cell(segment.render());
-    explain_disabled(cells, content, interactive, allowed, "B")
+    moon_ui::h_flex()
+        .flex_none()
+        .id(("size-hit-area", tracking.entity_id()))
+        .capture_any_mouse_down(move |event, _, cx| {
+            if event.button == MouseButton::Left {
+                pressed
+                    .read(cx)
+                    .pressed_tail
+                    .set(tail.map(|slot| (last, slot)));
+            }
+        })
+        .on_hover(move |inside, _, cx| {
+            if *inside {
+                tracking.read(cx).held.set(tail);
+            } else {
+                SizeTracking::leave(&tracking, cx);
+            }
+        })
+        .child(
+            crate::window::input_hook::window_mouse_hook::<MouseExitEvent>(
+                move |_, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        SizeTracking::leave(&exit, cx);
+                    }
+                },
+            ),
+        )
+        .child(explain_disabled(cells, content, interactive, allowed, "B"))
 }
 
 /// Build the fixed-sell preset strip beside the main take-profit button.
@@ -679,13 +802,13 @@ fn explain_disabled(
     allowed: [bool; 6],
     kind: &'static str,
 ) -> AnyElement {
-    if !interactive || cells.slots.clone().all(|i| allowed[i]) {
+    if !interactive || cells.indices().all(|i| allowed[i]) {
         return content;
     }
     let mut strip = moon_ui::h_flex().flex_none().relative().child(content);
     let mut offset = 0.;
-    for i in cells.slots.clone() {
-        let width = cells.items[i].resolved_width();
+    for (cell, i) in cells.slots.clone().zip(cells.indices()) {
+        let width = cells.items[cell].resolved_width();
         if !allowed[i] {
             let reason = t!("toolbar.slot_silenced", slot = format!("{kind}{}", i + 1)).to_string();
             strip = strip.child(
@@ -713,7 +836,7 @@ fn preset_segment(
     allowed: [bool; 6],
     items: impl Iterator<Item = MoonSegmentItem>,
 ) -> MoonSegmentedControl {
-    let items = items.zip(cells.slots.clone()).map(|(item, index)| {
+    let items = items.zip(cells.indices()).map(|(item, index)| {
         if allowed[index] {
             item
         } else {
@@ -721,11 +844,26 @@ fn preset_segment(
         }
     });
     #[cfg(test)]
-    let items = super::toolbar::ToolbarProbe::observe_items(id, cells.slots.clone(), items);
+    let items = super::toolbar::ToolbarProbe::observe_items(id, cells.indices(), items);
+    // MoonUI stores a pending press by column under this id. Replacing the
+    // last address must not discard a press on a different column.
     MoonSegmentedControl::new(id)
         .accent(accent)
         .density(cells.density)
         .items(items)
+}
+
+/// A native window can lose the pointer without a final move through the strip.
+fn window_owns_pointer(window: &Window) -> bool {
+    #[cfg(not(test))]
+    {
+        window.is_window_hovered()
+    }
+    #[cfg(test)]
+    {
+        // GPUI's test platform has no desktop pointer owner.
+        crate::test_support::HOVERED.get() == Some(window.window_handle().window_id())
+    }
 }
 
 /// Test-only reads. They stay below the wheel handlers: a source test cuts the file at the
@@ -739,7 +877,19 @@ impl FittedCells {
 
     /// The drawn cells, in order.
     pub(super) fn drawn_items(&self) -> impl Iterator<Item = MoonSegmentItem> + '_ {
-        self.items[self.slots.clone()].iter().cloned()
+        self.slots.clone().zip(self.indices()).map(|(cell, slot)| {
+            self.items[slot]
+                .clone()
+                .width(self.items[cell].resolved_width())
+        })
+    }
+}
+
+#[cfg(test)]
+impl Default for SizeFocus {
+    /// Width probes without a preset use the full row with every shortcut available.
+    fn default() -> Self {
+        Self::new(0, None, crate::backend::bars::TradeSlots::ALL)
     }
 }
 

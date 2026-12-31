@@ -324,7 +324,6 @@ impl Render for Shell {
             let slot = super::regions::region("terminal-header", header_key, window, cx);
             let owner = cx.entity();
             let header_lite = lite.clone();
-            let size_origins = controls::toolbar::header_origins(&header_lite, window, cx);
             let build = move |shell: &Shell, window: &mut Window, cx: &mut App| {
                 let _t = crate::diag::scope(&crate::diag::SHELL_HEADER_US);
                 terminal_chrome::header(
@@ -334,7 +333,6 @@ impl Render for Shell {
                         updater: &shell.updater,
                         shell: owner,
                         size_edit: shell.size_edit.as_ref().map(|(_, cell)| cell),
-                        size_origins,
                         selected: ticker_sel,
                         preset,
                         lite: &header_lite,

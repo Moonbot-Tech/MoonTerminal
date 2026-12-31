@@ -32,7 +32,7 @@ fn last_cell(v: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
 
 /// Measure one equal-width cell by showing a second identical digit count. The
 /// caption is outside the segments, so dividing the whole section would miss.
-fn shifted_double_click(t: &mut Terminal, cell: usize, scale: Option<f32>) {
+fn substituted_double_click(t: &mut Terminal, cell: usize, scale: Option<f32>) {
     t.cx.update(|app| crate::startup::boot::install_key_interceptor(&t.backend, app));
     let mut v = VisualTestContext::from_window(t.window.into(), &t.cx);
     v.simulate_resize(size(px(3800.), px(1600.)));
@@ -87,7 +87,7 @@ fn shifted_double_click(t: &mut Terminal, cell: usize, scale: Option<f32>) {
         strip.center().y,
     )
     .map(|p| p * zoom);
-    let slot = 3 + cell;
+    let slot = cell;
     v.simulate_mouse_move(position, None, Modifiers::none());
     for click_count in [1, 2] {
         v.simulate_event(MouseDownEvent {
@@ -125,27 +125,27 @@ fn shifted_double_click(t: &mut Terminal, cell: usize, scale: Option<f32>) {
     assert_eq!(next(t), 725.);
 }
 
-/// A first click on F4 must keep F4 at the left edge for the second click.
+/// A first click on F1 must keep F1 at the left edge for the second click.
 #[test]
-fn shifted_first_cell_keeps_its_address_through_both_clicks() {
+fn substituted_first_cell_keeps_its_address_through_both_clicks() {
     run(
         concat!(
             module_path!(),
-            "::shifted_first_cell_keeps_its_address_through_both_clicks"
+            "::substituted_first_cell_keeps_its_address_through_both_clicks"
         ),
-        |t| shifted_double_click(t, 0, None),
+        |t| substituted_double_click(t, 0, None),
     );
 }
 
 /// A middle click has a neighbour on either side that must not receive the edit.
 #[test]
-fn shifted_middle_cell_keeps_its_address_through_both_clicks() {
+fn substituted_middle_cell_keeps_its_address_through_both_clicks() {
     run(
         concat!(
             module_path!(),
-            "::shifted_middle_cell_keeps_its_address_through_both_clicks"
+            "::substituted_middle_cell_keeps_its_address_through_both_clicks"
         ),
-        |t| shifted_double_click(t, 1, None),
+        |t| substituted_double_click(t, 1, None),
     );
 }
 
@@ -157,7 +157,7 @@ fn scaled_first_cell_keeps_its_address_through_both_clicks() {
             module_path!(),
             "::scaled_first_cell_keeps_its_address_through_both_clicks"
         ),
-        |t| shifted_double_click(t, 0, Some(2.)),
+        |t| substituted_double_click(t, 0, Some(2.)),
     );
 }
 
@@ -169,7 +169,7 @@ fn scaled_middle_cell_keeps_its_address_through_both_clicks() {
             module_path!(),
             "::scaled_middle_cell_keeps_its_address_through_both_clicks"
         ),
-        |t| shifted_double_click(t, 1, Some(2.)),
+        |t| substituted_double_click(t, 1, Some(2.)),
     );
 }
 
@@ -272,8 +272,9 @@ fn preset_look_size_click_wheel_and_inline_use_the_painted_slot() {
             for silence in [false, true] {
                 for selected in 0..6 {
                     for count in 1..=6 {
-                        // Start with just the selected cell, then widen to its right.
-                        let slot = (selected + count - 1).min(5);
+                        // End the previous hover before installing a different count.
+                        v.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+                        let slot = selected.max(count - 1);
                         t.backend.update(&mut t.cx, |b, c| {
                             b.layout.lite_silence_by_group.insert(GROUP.into(), silence);
                             b.set_own_button_slots(
@@ -453,6 +454,8 @@ fn common_size_window_follows_the_shortcut_and_keeps_a_late_input() {
             v.simulate_keystrokes("enter");
             t.settle();
             assert_eq!(next(t), 100.);
+            v.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+            t.settle();
             let position = last_cell(&mut v);
             v.simulate_click(position, Modifiers::none());
             t.settle();

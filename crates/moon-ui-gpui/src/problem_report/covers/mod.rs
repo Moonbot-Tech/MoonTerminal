@@ -21,6 +21,8 @@ mod tests;
 
 #[cfg(test)]
 pub(super) mod leak_tests;
+#[cfg(test)]
+pub(crate) use leak_tests::Text as ProbeText;
 
 #[cfg(test)]
 mod source_tests;

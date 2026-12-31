@@ -581,8 +581,8 @@ struct Backend {
     /// longer repin. Both detach routes decline an already-detached panel, so a reader should treat
     /// a missing entry as "no window to close", never as "no window exists".
     detached_panel_windows: HashMap<(String, String), WindowHandle<Root>>,
-    /// Requests to return a chart tab to its strip after its detached window closes, as
-    /// `(group, number, bucket)`. The group's `ChartTabs` consumes each request and reattaches it.
+    /// Each `(group, strip, number, bucket)` request returns a detached chart tab to its
+    /// original strip when its window closes.
     chart_repin_request: Vec<(String, String, u32, moon_core::config::ChartBucket)>,
     /// ⧉ "apply to all" requests from detached chart windows, which cannot access group stacks.
     /// The group's `ChartTabs` consumes them. ONE queue for every popup that has the button, because
