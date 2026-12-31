@@ -6,6 +6,7 @@ use std::time::Instant;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use moon_core::config::presets::sections::bars::BarId;
 use moon_ui::{MoonPalette, v_flex};
 
 use super::Shell;
@@ -35,13 +36,7 @@ impl Shell {
         target: Option<&controls::MetricTarget>,
         cx: &App,
     ) -> (Option<moon_core::market::MarketLimits>, String) {
-        match target.map(|t| (t.core, t.market.as_deref())) {
-            Some((Some(core), Some(market))) => (
-                self.backend.read(cx).market_limits(core, market),
-                moon_core::symbol::resolve_quote(market),
-            ),
-            _ => (None, String::new()),
-        }
+        controls::toolbar::market_limits(self.backend.read(cx), target)
     }
 
     /// Build the CONTENT of the open trading-metric popup (TP/SL/leverage), or `None` when closed.
@@ -50,8 +45,12 @@ impl Shell {
     /// belongs to the anchored `MoonPopover` that `controls::toolbar` wraps around the matching
     /// metric button. That is the whole point of the arrangement: the popup follows its trigger by
     /// construction, so no layout term in the toolbar can desync it.
-    fn open_metric_content(&self, p: MoonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let open = self.open_metric_popup.clone()?;
+    pub(crate) fn open_metric_content(
+        &self,
+        p: MoonPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let open = self.open_metric_popup.as_ref()?;
         use controls::TradeMetric;
         let metric = open.metric;
         let extended = self.active_tp_extended(cx);
@@ -79,7 +78,7 @@ impl Shell {
         // would print one market's limit over another market's editor.
         let (limits, quote) = self.limits_for(Some(&open.target), cx);
         Some(controls::metric_popup_content(
-            &open,
+            open,
             limits,
             &quote,
             slider,
@@ -124,6 +123,7 @@ fn chrome_stubbed() -> bool {
 
 impl Render for Shell {
     /// Render the chrome and the live dock or the isolated draft scene for this window.
+    /// A native row may fold only its own editors. Visiting copies have their own mounts.
     ///
     /// Args:
     ///     window: Current OS window used for viewport state and input hooks.
@@ -216,39 +216,16 @@ impl Render for Shell {
         // Reconcile an orphaned metric popup before building content for the remaining open one.
         // The toolbar's `MoonPopover` owns the box and trigger-relative position. Keeping the metric
         // and content paired prevents the row from attaching one metric's editor to another button.
-        self.reconcile_metric_popup(cx);
+        self.reconcile_metric_popup(window, cx);
         self.reconcile_presets(cx);
-        let metric_popup = self
-            .open_metric_popup
-            .as_ref()
-            .map(|open| open.metric)
-            .zip(self.open_metric_content(p, cx));
-
-        // Exchange limits for the coin the row is trading NOW. Read once, here, through the same
-        // accessor the popup uses, so the row and the popover can never state different caps for
-        // one coin — an open popup still asks about the address it was SEEDED from, which is the
-        // one difference between them and a deliberate one.
-        //
-        // Resolved through `TradeMetric::Lev.target`, NOT through `main_chart_target` directly.
-        // That method is the one place that decides which (core, market) a leverage edit is
-        // addressed to: it supplies a scope-gated core and the chart supplies only the MARKET.
-        // In Auto mode those can be different exchanges, and in Overview the core is absent.
-        // Reading the row's cap from the chart's core would let the toolbar state exchange B's
-        // limit for an order that Apply then sends to core A. One identity for the readout, the
-        // popup, and the command.
-        let row_target = controls::TradeMetric::Lev.target(self.backend.read(cx), &self.group);
-        let (row_limits, toolbar_quote) = self.limits_for(row_target.as_ref(), cx);
-        #[cfg(test)]
-        let row_limits = row_limits.or_else(|| {
-            let target = row_target.as_ref()?;
-            let (core, market, limits) = cx
-                .try_global::<controls::toolbar::ToolbarProbe>()?
-                .limits
-                .get()?;
-            (target.core == Some(core) && target.market.as_deref() == Some(market))
-                .then_some(limits)
-        });
-        let toolbar_max_order = controls::MaxCeiling::of(row_limits);
+        // Enter and stale-target rejection can end an edit before this frame starts.
+        // The input entity outlives the trigger and therefore still owns its focus.
+        if self.size_edit.is_none() {
+            crate::hotkeys::release_field_focus(&self.size_input, window, cx);
+        }
+        if self.sell_edit.is_none() {
+            crate::hotkeys::release_field_focus(&self.sell_input, window, cx);
+        }
 
         // Auto Overview draws NO per-core header cluster at all — no gear, no manual-strategy
         // switch — so the popups those elements own lose the only thing that could close them:
@@ -287,9 +264,8 @@ impl Render for Shell {
             self.drain_core_settings_goto(window, cx);
         }
 
-        // Lite: what this window draws this frame, resolved once for the header, the toolbar and
-        // the ticker popup's offset alike. A popup whose trigger it no longer draws closes here,
-        // before its content is built, and hands focus back like the Overview case above.
+        // Resolve the shared rows once. Configuration changes settle their popups before layout.
+        // A mounted trigger also retires its own popup when folding or tab coverage removes it.
         let mut editing = super::editor::mount(self, window, cx);
         let mut lite = editing
             .as_ref()
@@ -309,66 +285,64 @@ impl Render for Shell {
             window.blur();
         }
 
-        // Build core-settings content only while the Shell-controlled `MoonPopover` is open; the
-        // popover itself anchors the content to its button.
-        let core_settings_content = self
-            .core_settings_open
-            .then(|| self.core_settings_popup_content(p, window, cx));
-
-        // Same rule for the quiet-mode popup: build its body only while it is up, since
-        // `MoonPopover` takes content eagerly and this runs on every header repaint.
-        let quiet_settings_content = self
-            .quiet_settings_open
-            .then(|| self.quiet_settings_content(p, cx));
-        // And for the Lite popup, whose previews are real controls and not free to build.
-        let lite_settings_content = self
-            .lite_settings_open
-            .then(|| self.lite_settings_content(p, window, cx));
-
         // Read the persisted header-ticker selection or its cached default without mutating Backend.
         let ticker_sel = self.backend.read(cx).header_ticker();
         let preset = self.header_preset(cx);
+        // The header can measure a trading control before the toolbar itself is requested.
+        let trading = (!chrome_stubbed()).then(|| {
+            let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
+            controls::toolbar::ToolbarInputs::for_window(
+                &self.backend,
+                &self.group,
+                window.window_handle(),
+                lite.stored(),
+                cx,
+            )
+        });
         let (steady, header_key) = if self.can_replay_regions(window, cx) {
             let steady = super::regions::steady_controls(&lite, window, cx);
-            let key = steady.zip(self.header_inputs(ticker_sel.as_ref(), preset.clone(), cx));
+            let key = steady.and_then(|shown| {
+                let inputs = self.header_inputs(ticker_sel.as_ref(), preset.clone(), cx)?;
+                let foreign = self.foreign_facts(BarId::Header, &lite, window, cx)?;
+                Some((shown, inputs, foreign))
+            });
             (steady, key)
         } else {
             (None, None)
         };
         // The header, toolbar and dock have their own timers.
         crate::diag::record_us(&crate::diag::SHELL_PRELUDE_US, prelude_us);
-        let (header, fit) = if chrome_stubbed() {
+        let (header, header_lines) = if chrome_stubbed() {
             (
                 div()
                     .w_full()
                     .h(px(design::header_height(cx)))
                     .into_any_element(),
-                terminal_chrome::HeaderFit::default(),
+                1,
             )
         } else {
             let slot = super::regions::region("terminal-header", header_key, window, cx);
             let owner = cx.entity();
             let header_lite = lite.clone();
+            let size_origins = controls::toolbar::header_origins(&header_lite, window, cx);
             let build = move |shell: &Shell, window: &mut Window, cx: &mut App| {
                 let _t = crate::diag::scope(&crate::diag::SHELL_HEADER_US);
                 terminal_chrome::header(
-                    &shell.group,
-                    shell.backend.clone(),
-                    shell.updater.clone(),
-                    owner,
-                    ticker_sel,
-                    preset,
-                    shell.header_workspace_mode_open,
-                    shell.header_core_selector_open,
-                    shell.header_market_open,
-                    core_settings_content,
-                    quiet_settings_content,
-                    lite_settings_content,
-                    &header_lite,
-                    shell.strat_slot_menu,
-                    shell.strat_slots_open,
-                    shell.header_strat_room(),
-                    chrome_width,
+                    terminal_chrome::Header {
+                        group: &shell.group,
+                        backend: &shell.backend,
+                        updater: &shell.updater,
+                        shell: owner,
+                        size_edit: shell.size_edit.as_ref().map(|(_, cell)| cell),
+                        size_origins,
+                        selected: ticker_sel,
+                        preset,
+                        lite: &header_lite,
+                        pin_gear: shell.header_places.pin_gear
+                            && header_lite.pinned(crate::chrome::lite::LiteControl::CoreGear),
+                        strat_room: shell.header_strat_room(),
+                        width: chrome_width,
+                    },
                     p,
                     window,
                     cx,
@@ -376,39 +350,27 @@ impl Render for Shell {
             };
             // Open overlays need this frame's geometry before we can reconcile
             // focus. Only a closed, unchanged header may defer measurement.
-            if let Some(needs) = self.header_needs.filter(|_| slot.stable) {
-                let fit = needs.fit(chrome_width, &lite, cx);
-                let height = design::header_height_px(cx) * if fit.stacked { 2. } else { 1. };
+            if self.header_needs.is_some() && slot.stable {
+                let lines = self.header_places.lines;
+                let height = design::header_height_px(cx) * lines as f32;
                 let shell = cx.entity();
                 let header = slot.show(
                     StyleRefinement::default().w_full().h(height).flex_none(),
                     move |window, cx| shell.update(cx, |shell, cx| build(shell, window, cx).0),
                 );
-                (header, fit)
+                (header, lines)
             } else {
-                let (header, needs, fit) = build(self, window, cx);
+                let (header, needs, lines) = build(self, window, cx);
                 self.header_needs = Some(needs);
+                self.header_places.lines = lines;
                 (
                     slot.show(StyleRefinement::default(), move |_, _| header),
-                    fit,
+                    lines,
                 )
             }
         };
-        // Pins are settled before measurement. If the badge step still had to go, dismiss
-        // its popovers now, before focus can be stranded on a removed trigger.
-        if self.quiet_settings_open && !fit.quiet {
-            self.set_quiet_settings_open(false, window, cx);
-            window.blur();
-        }
-        if (self.strat_slots_open || self.strat_slot_menu.is_some()) && !fit.manual {
-            self.set_strat_slots_open(false);
-            window.blur();
-        }
-        if self.header_market_open && !fit.badges {
-            self.header_market_open = false;
-            window.blur();
-        }
-        let (ticker_overlay, ticker_dismiss) = self.ticker_popup_layers(fit, p, window, cx);
+        // Any row can own the trigger. Its mount settles the popup when that copy disappears.
+        let (ticker_overlay, ticker_dismiss) = self.ticker_layers(p, window, cx);
 
         // Track Main activity with a window-level listener so movement over widgets, panels, and
         // the chart still counts even when they block the root hitbox. Record activity only for an
@@ -507,22 +469,30 @@ impl Render for Shell {
                 &self.group,
             ))
             .children(editing.as_ref().map(|screen| screen.strip(window, cx)))
-            .child(header)
+            .child(lite.editor_lane(BarId::Header, header.into_any_element()))
             .child({
                 if let Some(screen) = &editing {
                     screen.fit_scale(self, &lite, window, cx);
                 }
-                let toolbar = if chrome_stubbed() {
-                    div()
-                        .w_full()
-                        .h(px(design::toolbar_height(cx)))
-                        .into_any_element()
-                } else {
+                let toolbar = if let Some(inputs) = trading {
                     let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
-                    let inputs =
-                        controls::toolbar::ToolbarInputs::read(&self.backend, &self.group, cx);
-                    let size_edit = self.size_edit.map(|(_, ix)| ix);
-                    let sell_edit = self.sell_edit.as_ref().map(|(_, ix, _)| *ix);
+                    let size_edit = self
+                        .size_edit
+                        .as_ref()
+                        .filter(|(_, cell)| cell.place.is_none())
+                        .map(|(_, cell)| cell.index);
+                    let sell_edit = self
+                        .sell_edit
+                        .as_ref()
+                        .filter(|(_, cell, _)| {
+                            cell.place.is_none() || !lite.is_native(&BarId::Trading)
+                        })
+                        .map(|(_, cell, _)| cell.index);
+                    let metric_popup = self
+                        .open_metric_popup
+                        .as_ref()
+                        .filter(|open| open.place.is_none())
+                        .map(|open| open.metric);
                     let own_scale = self
                         .backend
                         .read(cx)
@@ -530,53 +500,51 @@ impl Render for Shell {
                         .owns_scale();
                     let key = steady
                         .filter(|_| {
-                            metric_popup.is_none() && size_edit.is_none() && sell_edit.is_none()
+                            self.open_metric_popup.is_none()
+                                && self.size_edit.is_none()
+                                && self.sell_edit.is_none()
                         })
-                        .map(|shown| {
-                            (
-                                shown,
-                                // An explicit zoom also reserves the fixed stop controls.
-                                own_scale,
-                                inputs.clone(),
-                                toolbar_max_order,
-                                toolbar_quote.clone(),
-                                moon_core::util::fmt::notation(),
-                            )
+                        .and_then(|shown| {
+                            let foreign = self.foreign_facts(BarId::Trading, &lite, window, cx)?;
+                            Some((shown, foreign, own_scale, inputs.clone()))
                         });
                     let backend = self.backend.clone();
                     let group = self.group.clone();
-                    let size_input = self.size_input.clone();
-                    let size_first = self.size_first.clone();
-                    let sell_input = self.sell_input.clone();
                     let shell = cx.entity();
                     super::regions::region("trade-toolbar", key, window, cx).show(
                         StyleRefinement::default()
                             .w_full()
                             .h(px(design::toolbar_height(cx)))
                             .flex_none(),
-                        move |_, cx| {
+                        move |window, cx| {
                             let _t = crate::diag::scope(&crate::diag::SHELL_TOOLBAR_US);
-                            controls::toolbar(
+                            let (row, folded) = controls::toolbar(
                                 inputs,
                                 &backend,
                                 &group,
-                                &size_first,
                                 size_edit,
-                                &size_input,
                                 sell_edit,
-                                &sell_input,
                                 &shell,
                                 metric_popup,
-                                toolbar_max_order,
-                                &toolbar_quote,
                                 chrome_width,
                                 own_scale,
                                 &lite,
+                                window,
                                 cx,
-                            )
-                            .into_any_element()
+                            );
+                            if folded != Default::default() {
+                                shell.update(cx, |this, cx| {
+                                    this.close_folded_editors(folded, window, cx)
+                                });
+                            }
+                            row.into_any_element()
                         },
                     )
+                } else {
+                    div()
+                        .w_full()
+                        .h(px(design::toolbar_height(cx)))
+                        .into_any_element()
                 };
                 let status = {
                     let _t = crate::diag::scope(&crate::diag::SHELL_STATUS_US);
@@ -618,7 +586,7 @@ impl Render for Shell {
                 root.children(crate::shell::editor::gate::shield(
                     self.backend.read(cx),
                     window,
-                    design::header_height_px(cx) * if fit.stacked { 2. } else { 1. },
+                    design::header_height_px(cx) * header_lines as f32,
                 ))
             })
             .children(

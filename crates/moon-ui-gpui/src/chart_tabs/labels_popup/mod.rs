@@ -350,8 +350,11 @@ pub(super) fn labels_popup_host<T: LabelsPopupHost>(
     this: &T,
     id_prefix: &'static str,
     trigger: impl IntoElement,
+    place: &super::placed::Placement,
     cx: &mut Context<T>,
 ) -> MoonPopover {
+    let visible = place.owns(this) && this.popup_shows(ChartPopup::Labels);
+    let place = place.clone();
     let open_entity = cx.entity();
     let mut popover = MoonPopover::new(SharedString::from(format!("{id_prefix}-popover")))
         .placement(MoonPopoverPlacement::BottomEnd)
@@ -366,14 +369,14 @@ pub(super) fn labels_popup_host<T: LabelsPopupHost>(
         // dismissal paths — and, because every popup on a host shares one slot, a press on any
         // neighbouring settings button, which is what keeps this one from staying up under it.
         .overlay_closable(false)
-        .open(this.popup_shows(ChartPopup::Labels))
+        .open(visible)
         .on_open_change(move |open, _window, app| {
-            open_entity.update(app, |this, cx| {
+            place.report(&open_entity, open, app, |this, cx| {
                 this.report_chart_popup(ChartPopup::Labels, open, cx)
             });
         })
         .trigger(trigger);
-    if !this.popup_shows(ChartPopup::Labels) {
+    if !visible {
         return popover;
     }
     let p = MoonPalette::active(cx);

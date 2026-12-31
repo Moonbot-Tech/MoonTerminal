@@ -169,3 +169,28 @@ fn both_wheel_handlers_consult_the_gate_rather_than_the_raw_delta() {
         "both preset strips must route native wheel events through wheel_step_dir"
     );
 }
+
+/// A detached active slot switches back to the main take profit, with no inline edit.
+#[test]
+fn the_detached_sell_hint_names_the_next_click_in_each_language() {
+    for language in moon_core::config::Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        let select = super::sell_hint(5, false, false);
+        let release = super::sell_hint(5, true, false);
+        assert!(
+            select.contains("S6") && release.contains("S6"),
+            "{language:?}: {select} {release}"
+        );
+        assert!(
+            release.contains("TP") && release.contains("Ctrl") && select.contains("Ctrl"),
+            "{language:?}: {release}"
+        );
+        assert!(
+            !select.contains("TP") && !release.contains("%{"),
+            "{language:?}"
+        );
+        if language.code() == "en" {
+            assert!(release.contains("main TP") && !select.contains("group window"));
+        }
+    }
+}

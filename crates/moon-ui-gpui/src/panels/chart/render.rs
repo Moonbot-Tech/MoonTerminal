@@ -100,7 +100,7 @@ impl ChartPanel {
 }
 
 impl Render for ChartPanel {
-    /// Render the live chart surface and its explicitly unscoped in-chart figure settings.
+    /// Render the live chart and unscoped figure settings. Only a covered pane close yields to the editor.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diag::bump(&crate::diag::CHART_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::CHART_RENDER_US);
@@ -656,7 +656,7 @@ impl Render for ChartPanel {
             .children(close_btns.into_iter().map(|(idx, right, top)| {
                 let entity = cx.entity();
                 let [x, y, w, h] = crate::design::chart_close_bounds(right, top, 1.0);
-                MoonButton::new(SharedString::from(format!("chart-close-{idx}")))
+                let close = MoonButton::new(SharedString::from(format!("chart-close-{idx}")))
                     // Make the close glyph brighter and heavier than the former muted
                     // text_muted@0.78 Ghost foreground. `text_segment` supplies full `text` color
                     // and weight 700; backdrop and hover still follow Ghost (transparent by
@@ -669,7 +669,8 @@ impl Render for ChartPanel {
                     .on_click(move |_, _w, app| {
                         entity.update(app, |this, cx| this.remove_pane(idx, cx));
                     })
-                    .render()
+                    .render();
+                crate::shell::editor::corner_control(close, cx)
             }))
             .children(pin_btns.into_iter().map(|(idx, pinned, left, top)| {
                 // Top-left pin button: filled circle means pinned; outline means unpinned.

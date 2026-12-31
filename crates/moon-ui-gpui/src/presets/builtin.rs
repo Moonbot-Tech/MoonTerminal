@@ -3,7 +3,7 @@
 use include_dir::{Dir, include_dir};
 use moon_core::config::presets::{
     Axis, BUILTIN_FULL_AUTO, Preset, PresetId, PresetMode, PresetNode, PresetTopology,
-    parse_local_preset,
+    allocate::need, parse_local_preset,
 };
 use std::sync::LazyLock;
 
@@ -47,13 +47,9 @@ pub(crate) fn find(mode: PresetMode, id: &PresetId) -> Option<&'static Preset> {
         .find(|preset| preset.mode == mode && preset.id == *id)
 }
 
-/// A reopened panel with no remembered place uses its ready MANUAL column. Own blocks
-/// have no built-in definition, so use the same natural width as the editor.
+/// A reopened panel uses its ready MANUAL column. Editor-only panels have no such
+/// column, so their natural width also serves as the fallback after detaching.
 pub(crate) fn column_width(name: &str) -> Option<f32> {
-    if let Some(kind) = moon_core::config::presets::ids::kind_of(name).filter(|kind| kind.is_own())
-    {
-        return moon_core::config::presets::allocate::need(kind).preferred[0];
-    }
     /// Carry down the nearest fixed column, since a height inside it is not a width.
     fn find(node: &PresetNode, name: &str, width: Option<f32>) -> Option<f32> {
         match node {
@@ -76,11 +72,14 @@ pub(crate) fn column_width(name: &str) -> Option<f32> {
             PresetNode::Empty => None,
         }
     }
-    BUILTINS.iter().find_map(|preset| {
-        let dock = preset.sections.get("manual_dock")?;
-        let tree: PresetTopology = serde_json::from_value(dock.clone()).ok()?;
-        find(&tree.center, name, None)
-    })
+    BUILTINS
+        .iter()
+        .find_map(|preset| {
+            let dock = preset.sections.get("manual_dock")?;
+            let tree: PresetTopology = serde_json::from_value(dock.clone()).ok()?;
+            find(&tree.center, name, None)
+        })
+        .or_else(|| need(moon_core::config::presets::ids::kind_of(name)?).preferred[0])
 }
 
 #[cfg(test)]

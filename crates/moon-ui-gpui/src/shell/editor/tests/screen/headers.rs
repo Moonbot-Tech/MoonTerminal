@@ -238,7 +238,7 @@ fn installed_panels_follow_their_own_title_switch() {
                     assert!(!other.show_dock_header(cx), "AUTO {name} copy");
                     assert_eq!(
                         panel.show_dock_header(cx),
-                        kind != BlockKind::BtcMini,
+                        !matches!(kind, BlockKind::BtcMini | BlockKind::Buttons),
                         "AUTO {name}"
                     );
                     s.backend.update(cx, |b, _| {

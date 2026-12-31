@@ -189,6 +189,7 @@ fn visible_drawing_button_can_enter_and_leave_a_silenced_mode() {
                     ..Default::default()
                 };
                 lite.controls.insert("chart.fig_tools".into(), false);
+                b.bar_cache.invalidate(GROUP);
                 b.layout.lite_by_group.insert(GROUP.into(), lite);
                 b.layout.lite_silence_by_group.insert(GROUP.into(), true);
             });

@@ -33,7 +33,7 @@
 //! number field asked for by name — and its state lives on the host beside the ⚙ popup's fields.
 
 use gpui::*;
-use moon_core::config::{BookKind, ChartBucket, ChartGraphicsCfg, TradeKind, book_width};
+use moon_core::config::{BookKind, ChartGraphicsCfg, TradeKind, book_width};
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonCheckbox, MoonInput, MoonInputEvent,
     MoonInputState, MoonPalette, MoonPopover, MoonPopoverPlacement, MoonSize, h_flex, v_flex,
@@ -184,6 +184,7 @@ pub(super) fn all_cores_toggle_button<T: GraphicsPopupHost>(
     entity: &Entity<T>,
     id: &str,
     active: bool,
+    place: super::placed::Placement,
 ) -> MoonButton {
     let entity = entity.clone();
     MoonButton::new(SharedString::from(id.to_string()))
@@ -197,6 +198,9 @@ pub(super) fn all_cores_toggle_button<T: GraphicsPopupHost>(
         })
         .selected(active)
         .on_click(move |_, _w, app| {
+            if !place.accepts(&entity, app) {
+                return;
+            }
             write_cfg(&entity, app, |c| {
                 c.history_all_cores = !c.history_all_cores;
             });
@@ -212,7 +216,7 @@ struct BookToggles<'a> {
     /// The width field; its state belongs to the host.
     width_input: &'a Entity<MoonInputState>,
     /// The tab spec the popup edits, so a colour picked after the target moved writes nowhere.
-    target: (u32, ChartBucket),
+    target: super::placed::Pending,
     /// The same default accent as the ladder text, including a live theme preview.
     ladder_highlight: [u8; 3],
 }
@@ -525,10 +529,10 @@ fn render_graphics_popup<T: GraphicsPopupHost>(
                     .child(t!("chart.graphics.ladder_big_color").to_string()),
             )
             .child(crate::controls::color_picker::ColorPicker::new(
-                format!("{id}-ladder-big-color-{target:?}"),
+                format!("{id}-ladder-big-color-{:?}", target.key),
                 cfg.ladder_big_color.unwrap_or(book.ladder_highlight),
                 move |color, app| {
-                    if entity.read(app).spec_key() == target {
+                    if target.accepts(&entity, app) {
                         write_cfg(&entity, app, |c| c.ladder_big_color = Some(color));
                     }
                 },
@@ -868,9 +872,14 @@ pub(super) fn graphics_popup_host<T: GraphicsPopupHost>(
     id_prefix: &'static str,
     trigger: impl IntoElement,
     window: &mut Window,
+    place: &super::placed::Placement,
     cx: &mut Context<T>,
 ) -> MoonPopover {
-    this.sync_book_width_field(window, cx);
+    let visible = place.owns(this) && this.popup_shows(ChartPopup::Graphics);
+    let place = place.clone();
+    if visible || !this.popup_shows(ChartPopup::Graphics) {
+        this.sync_book_width_field(window, cx);
+    }
     let open_entity = cx.entity();
     let mut popover = MoonPopover::new(SharedString::from(format!("{id_prefix}-popover")))
         // Anchored bottom-right of the button, as the candle popup beside it is: growing left
@@ -886,9 +895,9 @@ pub(super) fn graphics_popup_host<T: GraphicsPopupHost>(
         // the popup holds focus, and a press on a neighbouring settings button — they share one
         // slot — are the ways out.
         .overlay_closable(false)
-        .open(this.popup_shows(ChartPopup::Graphics))
+        .open(visible)
         .on_open_change(move |open, window, app| {
-            open_entity.update(app, |this, cx| match open {
+            place.report(&open_entity, open, app, |this, cx| match open {
                 true => {
                     this.seed_book_width_input(window, cx);
                     this.open_chart_popup(ChartPopup::Graphics, cx);
@@ -897,7 +906,7 @@ pub(super) fn graphics_popup_host<T: GraphicsPopupHost>(
             });
         })
         .trigger(trigger);
-    if !this.popup_shows(ChartPopup::Graphics) {
+    if !visible {
         return popover;
     }
     let p = MoonPalette::active(cx);
@@ -923,7 +932,7 @@ pub(super) fn graphics_popup_host<T: GraphicsPopupHost>(
         shown: snap.orderbook,
         zone: snap.show_zone,
         width_input: this.book_width_input(),
-        target: this.spec_key(),
+        target: super::placed::Pending::new(this),
         ladder_highlight,
     };
     popover = popover.content(

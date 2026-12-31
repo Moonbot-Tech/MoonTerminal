@@ -5,7 +5,7 @@ use crate::shell::editor::gate as input;
 use gpui::{Modifiers, MouseButton, MouseDownEvent, point, px};
 
 /// Drive the same entry and exit as a shell editor with no active text field.
-fn editing(t: &mut Terminal, root: AnyWindowHandle, start: bool) {
+pub(super) fn editing(t: &mut Terminal, root: AnyWindowHandle, start: bool) {
     root.update(&mut t.cx, |_, w, c| {
         if start {
             input::begin(&t.backend, w, c, None)

@@ -55,7 +55,7 @@ impl SectionGlue for Lite {
         serde_json::to_value(saved(&b.layout, &cx.group)).ok()
     }
 
-    /// Install the policy and visibility. The preset bounds once all placement adapters finish.
+    /// Invalidate the inherited projection. The switch bounds selections after all adapters run.
     fn apply(&self, value: &Value, cx: &mut PresetCx<'_, '_>) -> ApplyReport {
         if let Ok(lite) = serde_json::from_value::<LiteSectionPayload>(value.clone()) {
             cx.shell.backend.update(cx.app, |b, app| {
@@ -67,6 +67,7 @@ impl SectionGlue for Lite {
                 let changed = restore(&mut b.layout, &cx.group, lite, cx.inherit_lite);
                 b.layout_dirty |= changed || policy_changed;
                 if changed {
+                    b.bar_cache.invalidate(&cx.group);
                     crate::chrome::lite::publish_change(app);
                 }
             });

@@ -38,9 +38,8 @@ impl Tour {
 
 /// Every step of the newcomer's tour, first to last.
 ///
-/// The order follows the newcomer's first look at the window: how to get the hidden controls back,
-/// which workspace they are in, then the trading row left to right from picking a coin to the exit
-/// price, then the session switch and the three windows a newcomer opens first.
+/// Start with the preset picker and workspace mode, then visit the chart, trading
+/// controls and launchers that have a visible target in this workspace.
 pub(crate) const STEPS: [TourStep; 10] = [
     TourStep {
         target: TourTarget::Presets,

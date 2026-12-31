@@ -9,8 +9,7 @@
 //! moved its clocks reads correctly without an update or a restart.
 //!
 //! The city code is always drawn because it identifies WHICH city's rules drive the clock and is
-//! the only visible selection indicator while the picker is closed. Keeping both time and code
-//! present also gives the ticker's hand-summed popup offset a stable clock shape to measure.
+//! the only visible selection indicator while the picker is closed.
 //!
 //! The popover mounts its menu only while open, so a closed clock formats just its trigger.
 
@@ -103,10 +102,7 @@ fn selected_zone(backend: &Entity<Backend>, cx: &App) -> TimeZone {
 
 /// Gap between the time and the city code.
 ///
-/// Shared by [`header_clock`] and [`header_clock_width`] rather than written twice: the ticker
-/// popup is positioned by summing what sits between its trigger and the window edge, and the clock
-/// is part of that span, so a measurement that disagrees with what was drawn lands the popup
-/// off its trigger — with nothing to catch it at compile time.
+/// Shared by [`header_clock`] and [`header_clock_width`] so every row budgets the drawn gap.
 const CLOCK_GAP: f32 = 5.0;
 
 const CLOCK_TIME_WEIGHT: f32 = 600.0;
@@ -173,10 +169,7 @@ fn clock_parts(zone: &TimeZone, now: Timestamp, precision: ClockPrecision) -> (S
 
 /// Rendered width of the header clock, in the units the header lays its children out with.
 ///
-/// `shell::ticker` positions the rate ticker's popup by summing everything between the ticker and
-/// the window's right edge, and because the ticker sits to the left of the clock, the clock is part
-/// of that span. Reads [`clock_parts`] and the `CLOCK_*` constants, exactly so it cannot disagree
-/// with what [`header_clock`] draws.
+/// Every host uses the same [`clock_parts`] and spacing as [`header_clock`].
 ///
 /// Glyph advances only, no kerning (see `design::ui_text_width`) — a close estimate, not an exact
 /// measurement.
@@ -186,7 +179,7 @@ fn clock_parts(zone: &TimeZone, now: Timestamp, precision: ClockPrecision) -> (S
 ///     cx: Application context used to measure the active typography.
 ///
 /// Returns:
-///     Full `HH:MM:SS CODE` trigger width used by the main-header ticker offset.
+///     Full `HH:MM:SS CODE` trigger width used to fit a placement.
 pub(crate) fn header_clock_width(backend: &Entity<Backend>, cx: &App) -> f32 {
     let (time, code) = clock_parts(
         &selected_zone(backend, cx),

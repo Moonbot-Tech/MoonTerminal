@@ -26,8 +26,9 @@ feature — a row in the map, a new user word — a row in the dictionary.
    assets, trade_window, station, telegram and telegram_*; also common, general, errors, tables,
    dock, workspace, city, import, update, core_update, storage, security, sounds, trade_sounds,
    lines, horizontal_ray, tick_volume, coin_bl_places, moon_streamer, key_change (changing a
-   core's connection key), presets (the window preset picker), lite (the names of the controls a preset
-   shows or hides), exchange_books (the Exchange books panel), tour (the newcomer tour and the
+   core's connection key), presets (the window preset picker), editor (the preset editor and its
+   block settings), lite (control names), own_button (custom actions, targets and unavailable
+   buttons), exchange_books (the Exchange books panel), tour (the newcomer tour and the
    Screener's), backtest_* (the Tuner's Backtest page: tapes, sets, conditions, files, downloads)
    and tape_download (a tape download's entry in the status bar).
 2. The dictionary below — users' words that are not in the labels.
@@ -155,22 +156,23 @@ problem cores highlighted); a core can be shown in both modes or in one (Setting
 the core → Advanced → Visible in mode). When a newly added core makes a MANUAL group two active cores, the
 terminal offers to switch that group's window to AUTO.
 
-**Window presets**: the preset's name in the header, beside MANUAL/AUTO, opens the picker. A preset
-can hold the panel layout, the kinds of chart tabs (not their coins) and their look, table columns,
-detect cards and which controls are visible. Built in are Classic, Arbitrage and Scalping for MANUAL and Autopilot for AUTO; each
-window picks its own MANUAL preset, all AUTO windows share one. Changes are remembered under the
-preset in use, and Reset restores what the preset itself defines (the built-in ones leave table
-columns and detect cards alone); Save as… keeps the window as a preset of the user's own,
-Import and Export carry one in a file. Presets are also how three small panels get on screen: Coins
-(the coins of the chart core's exchange), BTC/ETH (a mini chart) and a one-line Detects strip. In
-MANUAL the "+" after the last bottom tab adds any ordinary panel the window does not show (Orders,
+**Window presets** open from the preset name beside MANUAL/AUTO in the header. A preset
+can hold the panel layout, chart tabs and their views, table columns, detect cards and visible
+controls. Each MANUAL window picks its own preset, including Classic, Arbitrage or Scalping.
+AUTO windows share one selection and start with Autopilot. The terminal remembers changes under
+the active preset. Reset restores what that preset defines. Built-in presets leave table columns
+and detect cards alone. Save as… creates a personal copy. Import and Export carry a preset in a
+file. Presets can also show Coins (the coins of the chart core's exchange), BTC/ETH (a mini
+chart) and a one-line Detects strip. In MANUAL the "+" after the last bottom tab adds any ordinary panel the window does not show (Orders,
 Assets, Report, Figures, News, Core status, Log), and a right click on such a tab removes it.
 
 **Preset editor** opens from Edit on the current preset or New preset in the picker. Start with
-the current window or an empty layout. Drag a block to split a slot or make a tab, add a copy
-for a second view, and use the side panel to change its settings. Cancel discards the draft.
-Done remembers changes to a built-in preset or updates a personal one. Save as creates a
-personal copy. In AUTO the core rail stays on the left.
+the current window or an empty layout. Drag a block to split a slot or make a tab, or add a copy
+for a second view. The library stores custom tiles and action buttons for reuse across presets.
+Arrange controls in rows or in a button panel. Windows lets you place additional windows on
+your monitors. Appearance sets a theme and scale for the preset.
+Cancel discards the draft. Done remembers changes to a built-in preset or updates a personal
+one. Save as creates a personal copy. In AUTO the core rail stays on the left.
 Drag its divider to set the width. The main chart can move or go, and every MANUAL block is
 available. Done updates all AUTO windows. Each keeps its own selected core and open tabs where
 they still exist.
@@ -193,12 +195,11 @@ the manual strategy (the MS toggle, its picker and quick buttons, its Buy/Sell p
 or the name of the hook that runs its exits), BTC rate and deltas, the clock with
 city picker (the whole terminal lives in the chosen zone), Sleep mode on a
 schedule. Second row — order size, leverage, MAX, SL/TP, sell
-percentages. Clusters with dividers; on a narrow window it compresses in a cascade. The
-section «Show in “<preset>”» of the preset picker hides the header, trading-bar, chart-strip and
-Detects-gear controls left unticked there and sets how many size and S buttons are shown (a brand-new
-profile starts in MANUAL on Classic, which hides none). The picker's Button tour replays the newcomer tour
-— up to ten steps beside the main controls, a control not on screen skipped — which starts by
-itself after the first-run connect wizard unless "Don't show again" is ticked.
+percentages. On narrow windows extra controls fold into More. Choose Edit in the preset picker
+to move or remove buttons, or bring them back from the side panel. Select the size or sell
+strip to change the number of buttons. A new profile opens in MANUAL on Classic.
+Button tour in the picker replays up to ten steps and skips controls outside the current view.
+The tour starts after the first-run connection wizard unless "Don't show again" is ticked.
 
 **Chart**: tick trail + candles with TF (the timeframes and the drawing tools are buttons in the
 chart header, in detached windows too; short of room the tools fold into one picker, then the

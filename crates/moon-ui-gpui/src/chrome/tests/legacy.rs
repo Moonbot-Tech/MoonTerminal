@@ -92,7 +92,7 @@ fn compare(layout: &WindowLayout, mode: PresetMode, sections: &Sections) {
         for state in hosts {
             assert_eq!(
                 bars::hotkey_silenced(&bars, layout.lite_silences(GROUP), key, slot, state),
-                Backend::hotkey_silenced(layout, GROUP, action),
+                Backend::layout_hotkey_silenced(layout, GROUP, action),
                 "{action:?} {choice:?}"
             );
         }

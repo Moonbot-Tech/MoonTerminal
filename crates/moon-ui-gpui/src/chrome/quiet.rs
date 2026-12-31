@@ -1,21 +1,7 @@
 //! Header quiet-mode ("sleep") cluster: the work/sleep toggle and the ⚙ that opens its settings.
 //!
-//! It stands between the rate ticker and the clock. That position has a cost: `shell::ticker`
-//! positions the ticker's popup by hand-summing everything that stands to the ticker's RIGHT, and
-//! this cluster is now part of that span. So the cluster renders at an EXPLICIT
-//! [`header_quiet_width`] rather than sizing to its content — measurement and layout are then the
-//! same number by construction, and no font or locale change can drift them apart.
-//!
-//! The toggle's label is the same word in both states for the same reason: a label that changed
-//! between "Work" and "Sleep" would resize the cluster on every click and slide the ticker popup
-//! with it. State is shown in COLOUR instead — label and switch both turn amber while asleep,
-//! which changes nothing about the geometry. Amber rather than the ordinary accent because this is
-//! a "something is switched off" state: sounds the operator normally relies on are being withheld,
-//! and that should read as a caution the moment the header is glanced at.
-//!
-//! The label is the component's own, coloured through `MoonToggle::label_color`. Its size is the
-//! control tier's and therefore follows UI zoom only, so it is measured with
-//! [`design::ui_text_width_zoomed`], not the font-scaled caption steps.
+//! Every host reserves the same fixed width for label, switch and gear. The label and switch
+//! turn amber while asleep so a state change does not move any neighbour.
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -25,7 +11,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use crate::panels::common::popup_gear_trigger;
-use crate::shell::Shell;
+use crate::shell::header::Place;
 use crate::{Backend, design};
 
 /// The toggle's fixed label, drawn in both states.
@@ -35,8 +21,7 @@ fn toggle_label() -> String {
 
 /// Rendered width of the whole cluster, in the units the header lays its children out with.
 ///
-/// The header renders the cluster AT this width and `shell::ticker` offsets its popup BY it, so the
-/// two cannot disagree. Glyph advances only, like `clock::header_clock_width`.
+/// Match the advances of the same label and track that the toggle renders.
 ///
 /// Args:
 ///     cx: Application context used to measure the active typography and UI scale.
@@ -58,7 +43,7 @@ pub(crate) fn header_quiet_width(cx: &App) -> f32 {
 ///
 /// Args:
 ///     backend: Shared authority for the quiet state and its persistence.
-///     shell: Header owner holding the settings popover's open state and editors.
+///     place: The specific toggle whose gear owns the settings popup.
 ///     content: Present exactly while the settings popover is open.
 ///     p: Active palette, supplying the amber that marks the sleeping state.
 ///     cx: Application context used to read state and scale metrics.
@@ -67,7 +52,7 @@ pub(crate) fn header_quiet_width(cx: &App) -> f32 {
 ///     The fixed-width toggle-plus-gear cluster.
 pub(crate) fn header_quiet_cluster(
     backend: &Entity<Backend>,
-    shell: Entity<Shell>,
+    place: Place,
     content: Option<AnyElement>,
     p: moon_ui::MoonPalette,
     cx: &App,
@@ -126,9 +111,21 @@ pub(crate) fn header_quiet_cluster(
             crate::shell::quiet_popup::CONTENT_W,
             content,
             // Control-tier icon-only gear: this cluster sits in the header row, not a dense strip.
-            popup_gear_trigger("header-quiet-gear", t!("quiet.gear_tip").to_string(), open),
+            div()
+                .when(place.disabled(), |gear| gear.opacity(0.5))
+                .child(popup_gear_trigger(
+                    "header-quiet-gear",
+                    if place.disabled() {
+                        t!("toolbar.edit_in_group").to_string()
+                    } else {
+                        t!("quiet.gear_tip").to_string()
+                    },
+                    open,
+                )),
             move |open, window, cx| {
-                shell.update(cx, |s, cx| s.set_quiet_settings_open(open, window, cx));
+                place.update(open, cx, |s, cx| {
+                    s.set_quiet_settings_open(open, window, cx)
+                });
             },
         ))
         .into_any_element()

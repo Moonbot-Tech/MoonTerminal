@@ -150,8 +150,102 @@ fn reach(v: &mut VisualTestContext, id: &'static str) {
     );
 }
 
-/// All choices stay in the scroll domain even at 547 by 303 content pixels. Disabled
-/// cards and the inherited slider must not edit the preset or steal a workspace command.
+/// First taking a shared thumb pins a choice even at the same percentage. A cancelled
+/// excursion must leave the abandoned redo and the previously remembered pick alone.
+#[test]
+fn shared_slider_takes_ownership_once_and_escape_restores_the_choice() {
+    run(
+        concat!(
+            module_path!(),
+            "::shared_slider_takes_ownership_once_and_escape_restores_the_choice"
+        ),
+        |t| {
+            let (editor, mut v) = enter(t, [2100., 1300.]);
+            click(&mut v, "moon-tab:2", 0.5);
+            t.settle();
+            take_sent_core_commands();
+            for cancel in [false, true] {
+                let track = bounds(&mut v, "editor-scale-slider");
+                let p = |x: f32| point(track.left() + track.size.width * x, track.center().y);
+                v.simulate_mouse_move(p(1. / 3.), None, Modifiers::none());
+                v.simulate_mouse_down(p(1. / 3.), LEFT, Modifiers::none());
+                t.settle();
+                assert_eq!(look(t, &editor), LookSection::new(None, Some(100)));
+                let end = if cancel { 0.1 } else { 0.5 };
+                for x in [0.85, 0.2, end] {
+                    v.simulate_mouse_move(p(x), LEFT, Modifiers::none());
+                    t.settle();
+                }
+                if cancel {
+                    v.simulate_keystrokes("escape");
+                    t.settle();
+                }
+                v.simulate_mouse_up(p(end), LEFT, Modifiers::none());
+                t.settle();
+                if !cancel {
+                    assert_eq!(look(t, &editor), LookSection::new(None, Some(125)));
+                    v.simulate_keystrokes("ctrl-z");
+                    t.settle();
+                }
+                assert_eq!(look(t, &editor), LookSection::default());
+                assert!(editor.read_with(&t.cx, |e, _| !e.record.draft.can_undo()
+                    && e.record.draft.can_redo()));
+                visible(t, t.window, UiThemeMode::Light, 1.);
+            }
+            click(&mut v, "editor-scale-source", 0.8);
+            t.settle();
+            assert_eq!(look(t, &editor), LookSection::new(None, Some(125)));
+            assert!(take_sent_core_commands().is_empty());
+        },
+    );
+}
+
+/// Traversal alone preserves inheritance. Activation, arrows and Undo use the same
+/// history as pointer edits and remain confined to the edited workspace.
+#[test]
+fn appearance_keyboard_chooses_dimmed_cards_and_moves_the_shared_thumb() {
+    run(
+        concat!(
+            module_path!(),
+            "::appearance_keyboard_chooses_dimmed_cards_and_moves_the_shared_thumb"
+        ),
+        |t| {
+            let (editor, mut v) = enter(t, [2100., 1300.]);
+            click(&mut v, "moon-tab:2", 0.5);
+            t.settle();
+            take_sent_core_commands();
+            let mut key = |t: &mut Terminal, keys: &str| {
+                v.simulate_keystrokes(keys);
+                t.settle();
+                look(t, &editor)
+            };
+            assert_eq!(key(t, "tab"), LookSection::default());
+            for mode in [
+                UiThemeMode::Light,
+                UiThemeMode::Graphite,
+                UiThemeMode::Dark,
+                UiThemeMode::Obsidian,
+            ] {
+                assert_eq!(key(t, "tab"), LookSection::default());
+                assert_eq!(key(t, "enter"), LookSection::new(Some(mode), None));
+                assert_eq!(key(t, "ctrl-z"), LookSection::default());
+            }
+            assert_eq!(key(t, "tab"), LookSection::default());
+            assert_eq!(key(t, "tab"), LookSection::default());
+            assert_eq!(key(t, "right"), LookSection::new(None, Some(105)));
+            assert_eq!(key(t, "ctrl-z"), LookSection::default());
+            assert_eq!(key(t, "left"), LookSection::new(None, Some(95)));
+            assert_eq!(key(t, "ctrl-z"), LookSection::default());
+            assert_eq!(key(t, "space"), LookSection::new(None, Some(100)));
+            assert_eq!(key(t, "shift-tab"), LookSection::new(None, Some(100)));
+            assert_eq!(key(t, "space"), LookSection::default());
+            assert!(take_sent_core_commands().is_empty());
+        },
+    );
+}
+
+/// At 547 by 303 content pixels every inherited choice still fits, commits in one
+/// step and returns to the common appearance on Undo without issuing a command.
 #[test]
 fn preset_look_minimum_window_in_every_language() {
     run(
@@ -190,9 +284,26 @@ fn preset_look_minimum_window_in_every_language() {
                     "editor-scale-value",
                 ] {
                     reach(&mut v, id);
-                    if id.contains("card-") || id.ends_with("slider") {
-                        click(&mut v, id, 0.65);
-                    }
+                    let expected = match id {
+                        "editor-theme-card-light" => {
+                            LookSection::new(Some(UiThemeMode::Light), None)
+                        }
+                        "editor-theme-card-graphite" => {
+                            LookSection::new(Some(UiThemeMode::Graphite), None)
+                        }
+                        "editor-theme-card-dark" => LookSection::new(Some(UiThemeMode::Dark), None),
+                        "editor-theme-card-obsidian" => {
+                            LookSection::new(Some(UiThemeMode::Obsidian), None)
+                        }
+                        "editor-scale-slider" => LookSection::new(None, Some(150)),
+                        _ => continue,
+                    };
+                    click(&mut v, id, 0.66);
+                    t.settle();
+                    assert_eq!(look(t, &editor), expected, "{lang:?} {id}");
+                    v.simulate_keystrokes("ctrl-z");
+                    t.settle();
+                    assert_eq!(look(t, &editor), LookSection::default());
                 }
                 assert_eq!(look(t, &editor), LookSection::default());
                 assert!(!editor.read_with(&t.cx, |e, _| e.record.draft.can_undo()));

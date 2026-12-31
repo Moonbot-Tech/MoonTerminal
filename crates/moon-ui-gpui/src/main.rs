@@ -300,6 +300,8 @@ struct Backend {
     detects_view_dirty: bool,
     /// Workspace selections and edits, saved alongside the live authorities.
     presets: moon_core::config::presets::PresetState,
+    /// Ordered controls resolved once per change, outside both the journal and editor previews.
+    bar_cache: backend::bars::BarCache,
     presets_dirty: bool,
     /// Only the first accepted snapshot after publishing a preset may defer dock writes.
     preset_switch_pending: bool,

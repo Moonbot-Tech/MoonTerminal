@@ -12,6 +12,7 @@ fn cannot_send(t: &Terminal, child: AnyWindowHandle, older: (AnyWindowHandle, En
     for handle in [t.window.into(), child] {
         VisualTestContext::from_window(handle, &t.cx).simulate_frame();
     }
+    rows::same_aim(t);
     for state in [shown(t, "Button"), child_face(t, child)] {
         assert!(state.reach.is_empty(), "{state:?}");
         disabled(state, "No chart");
@@ -20,6 +21,7 @@ fn cannot_send(t: &Terminal, child: AnyWindowHandle, older: (AnyWindowHandle, En
         assert!(!marked(b, older.0.window_id(), older.1));
     });
     HOVERED.set(Some(t.window.window_id()));
+    tap(t, "own-row-own.button");
     tap(t, BUTTON);
     let main_commands = take_sent_core_commands();
     assert!(main_commands.is_empty(), "{main_commands:?}");
@@ -37,7 +39,8 @@ fn replacing_the_rested_market_blocks_an_older_window_until_another_rest() {
             "::replacing_the_rested_market_blocks_an_older_window_until_another_rest"
         ),
         |t| {
-            let (child, _) = pair(t);
+            let (child, link) = pair(t);
+            rows::twins(t, link);
             let main = t.window.into();
             // An ordinary Main accepts table opens. The fixture starts with a fixed binding.
             t.backend.update(&mut t.cx, |b, c| {
@@ -102,7 +105,8 @@ fn coverage_holds_the_choice_until_the_same_pane_returns_or_its_host_closes() {
             "::coverage_holds_the_choice_until_the_same_pane_returns_or_its_host_closes"
         ),
         |t| {
-            let (child, _) = pair(t);
+            let (child, link) = pair(t);
+            rows::twins(t, link);
             let main = t.window.into();
             let b = rest(t, child);
             let a = rest(t, main);
@@ -141,7 +145,8 @@ fn changing_the_open_strip_tab_blocks_the_other_windows_rest() {
             "::changing_the_open_strip_tab_blocks_the_other_windows_rest"
         ),
         |t| {
-            let (child, _) = pair(t);
+            let (child, link) = pair(t);
+            rows::twins(t, link);
             let main = t.window.into();
             let older = rest(t, child);
             rest(t, main);

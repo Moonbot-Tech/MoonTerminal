@@ -388,12 +388,14 @@ maps:
     body:
       ru: В исходной раскладке график закреплён первым. В редакторе пресета его можно перенести,
         скопировать или убрать. Доступны все блоки MANUAL, включая стаканы, монеты и новости.
-        Ширину колонки ядер меняет разделитель. Откреплять вкладки и графики в AUTO нельзя.
+        Ширину колонки ядер меняет разделитель. В раскладке из редактора можно откреплять
+        панели и дополнительные вкладки графика. Главная вкладка остаётся в окне.
       en: The original layout pins the chart first. In the preset editor you can move, copy or
         remove it and add any MANUAL block, including exchange books, coins and news. Drag the
-        divider to resize the core rail. Tabs and charts cannot be detached in AUTO.
+        divider to resize the core rail. In a layout from the editor, you can detach panels
+        and additional chart tabs. Main stays in the window.
     src:
-      code: shell/workspace/editor.rs, shell/editor/dividers.rs
+      code: shell/workspace/editor.rs, shell/editor/dividers.rs, chart_tabs/windows.rs
   - id: chart
     n: 17
     title:
@@ -425,10 +427,10 @@ maps:
       ru: Нижняя поверхность ордеров
       en: Lower Orders surface
     body:
-      ru: Отдельная нижняя панель, не кандидат на стартовую вкладку режима AUTO. На первом запуске она
-        выше обычного на четыре строки таблицы. Открепить её из режима AUTO нельзя.
-      en: A separate lower panel, not a candidate for the AUTO start tab. On first run it is four
-        table rows taller than the previous seed. It cannot be detached from AUTO.
+      ru: Панель ордеров внизу нельзя выбрать стартовой вкладкой AUTO.
+        В раскладке из редактора пресетов её можно открепить в отдельное окно.
+      en: The lower Orders panel cannot be the AUTO start tab.
+        In a layout from the preset editor, you can detach it into a separate window.
     src:
       code: shell/workspace.rs — default_auto_workspace_topology
   - id: status

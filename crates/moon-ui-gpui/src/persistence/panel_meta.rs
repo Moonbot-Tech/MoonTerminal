@@ -10,7 +10,10 @@
 //! one map ensures that a panel cannot be localized on one surface and remain English on another.
 
 use gpui::SharedString;
-use moon_core::config::presets::ids::kind_of;
+use moon_core::config::presets::{
+    ids::{BlockKind, kind_of},
+    sections::blocks::BlockEntry,
+};
 use rust_i18n::t;
 
 /// Use the kind for shared presentation and registry policy, never for a placement key.
@@ -39,6 +42,7 @@ pub(crate) fn tab_label(name: &str) -> Option<SharedString> {
         "Button" => t!("dock.tab.button"),
         "DetectsStrip" => t!("dock.tab.detects_strip"),
         "ExchangeBooks" => t!("dock.tab.exchange_books"),
+        "Buttons" => t!("dock.tab.buttons"),
         _ => return None,
     };
     Some(SharedString::from(label.to_string()))
@@ -57,6 +61,20 @@ pub(crate) fn tab_label(name: &str) -> Option<SharedString> {
 /// owned `String` (the OS window title) runs once at window open.
 pub(crate) fn panel_title(name: &str) -> SharedString {
     tab_label(name).unwrap_or_else(|| SharedString::from(t!("dock.tab.generic").to_string()))
+}
+
+/// A custom button caption replaces the generic title, but never changes the dock key.
+/// Callers displaying private text during capture must cover their whole title cluster.
+pub(crate) fn instance_title(name: &str, entry: Option<&BlockEntry>) -> SharedString {
+    if kind_of(name) == Some(BlockKind::Buttons)
+        && let Some(label) = entry
+            .and_then(|e| e.label.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return crate::display_text::flatten_lines(label).into();
+    }
+    panel_title(name)
 }
 
 /// Dock panels share the Classic minimum until a panel declares a larger one.

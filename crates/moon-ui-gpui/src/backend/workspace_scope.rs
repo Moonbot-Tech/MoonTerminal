@@ -5,7 +5,7 @@ use moon_core::config::WorkspaceMode;
 use moon_core::session::CoreId;
 use moon_core::session::core_order::CoreOrder;
 
-/// Keep the same mode fallback while a tick borrows the trade settings for writing.
+/// Read the same mode while projecting controls and mutating disjoint trade settings.
 pub(super) fn group_mode(layout: &moon_core::config::WindowLayout, group: &str) -> WorkspaceMode {
     layout
         .workspace_mode_by_group

@@ -27,7 +27,8 @@ pub(super) use view::view;
 /// Freeze the track in native logical pixels at press. The scale changes on every tick,
 /// and in a narrow window the fitting pane itself can also move under the pointer.
 pub(in crate::shell::editor) struct ScaleDrag {
-    press: u16,
+    remembered: Option<u16>,
+    limited: bool,
     left: Pixels,
     width: Pixels,
     pub(super) center_y: Pixels,
@@ -44,15 +45,13 @@ impl ScaleDrag {
         cx: &mut Context<Screen>,
     ) {
         let editor = state.editor.read(cx);
-        let Some(press) = editor.record.draft.look().scale() else {
-            return;
-        };
         if editor.saving || !state.pane.appearance_open() || track.is_empty() {
             return;
         }
         window.blur();
         let drag = Self {
-            press,
+            remembered: state.pane.look.percent,
+            limited: editor.scale.limited,
             left: track.left() * window.content_zoom(),
             width: track.size.width * window.content_zoom(),
             center_y: track.center().y * window.content_zoom(),
@@ -81,15 +80,81 @@ impl ScaleDrag {
             .update(cx, |e, cx| sample(e, requested, limit, cx));
     }
 
-    /// Cancellation returns to the exact press, even if the new window limits are smaller.
-    pub(in crate::shell::editor) fn finish(self, state: &Screen, commit: bool, cx: &mut App) {
+    /// Restore the draft and the selector's last private choice when the drag is cancelled.
+    pub(in crate::shell::editor) fn finish(self, state: &mut Screen, commit: bool, cx: &mut App) {
+        if !commit {
+            state.pane.look.percent = self.remembered;
+        }
         state.editor.update(cx, |e, cx| {
-            if !commit {
-                sample(e, self.press, Some(scale::MAX), cx);
+            if commit {
+                let _ = e.end_resize(cx);
+            } else {
+                if e.record.draft.cancel_scale() {
+                    e.remember(cx);
+                }
+                e.report_limit(self.limited, cx);
             }
-            let _ = e.end_resize(cx);
         });
     }
+}
+
+/// Address the visible controls by role so a redraw after Undo keeps keyboard focus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Choice {
+    Source { theme: bool, common: UiThemeMode },
+    Theme(UiThemeMode),
+    Scale,
+}
+
+impl Choice {
+    /// Enter and Space activate the focused choice. Tab never changes inheritance.
+    pub(super) fn activate(self, state: &Screen, cx: &mut App) {
+        if !state.pane.appearance_open() {
+            return;
+        }
+        let current = state.editor.read(cx).record.draft.look();
+        match self {
+            Self::Source { theme, common } => {
+                let inherit = if theme {
+                    current.theme().is_none()
+                } else {
+                    current.scale().is_none()
+                };
+                toggle(state, theme, inherit, common, cx);
+            }
+            Self::Theme(mode) => state.editor.update(cx, |e, cx| {
+                if !e.saving && current.theme() != Some(mode) {
+                    let _ = e.apply(
+                        EditOp::Look(LookSection::new(Some(mode), current.scale())),
+                        cx,
+                    );
+                }
+            }),
+            Self::Scale => key_scale(state, 0, cx),
+        }
+    }
+}
+
+/// A key stroke is one complete gesture. Move to the adjacent grid point even
+/// when Settings supplies a percentage between two ticks.
+pub(super) fn key_scale(state: &Screen, direction: i8, cx: &mut App) {
+    if !state.pane.appearance_open() {
+        return;
+    }
+    state.editor.update(cx, |e, cx| {
+        if e.saving {
+            return;
+        }
+        let step = f32::from(scale::STEP);
+        let percent = preview_percent(e, e.record.draft.look(), cx);
+        let requested = match direction {
+            -1 => ((percent / step).ceil() - 1.) * step,
+            1 => ((percent / step).floor() + 1.) * step,
+            _ => percent,
+        };
+        sample(e, scale::snap(requested), e.scale.limit, cx);
+        let _ = e.end_resize(cx);
+    });
 }
 
 /// Keep the private picks while toggling inheritance during one editing session.
@@ -189,14 +254,11 @@ impl Pane {
 
 /// Live samples share the press frame. The final file check runs on release, like a divider.
 fn sample(e: &mut Editor, requested: u16, limit: Option<u16>, cx: &mut Context<Editor>) {
-    let Some(current) = e.record.draft.look().scale() else {
-        return;
-    };
     let Some(limit) = limit else {
         return e.report_limit(true, cx);
     };
     let next = requested.min(limit);
-    if current != next {
+    if e.record.draft.look().scale() != Some(next) {
         match e.record.draft.continue_scale(next, e.area) {
             Ok(()) => e.remember(cx),
             Err(error) => return e.refuse(error, cx),
@@ -206,13 +268,7 @@ fn sample(e: &mut Editor, requested: u16, limit: Option<u16>, cx: &mut Context<E
 }
 
 /// The two scope selectors work independently. Re-enabling a choice recalls the last pick.
-fn toggle(
-    state: &mut Screen,
-    theme: bool,
-    own: bool,
-    common: UiThemeMode,
-    cx: &mut Context<Screen>,
-) {
+fn toggle(state: &Screen, theme: bool, own: bool, common: UiThemeMode, cx: &mut App) {
     let controls = &state.pane.look;
     state.editor.update(cx, |e, cx| {
         if e.saving || !state.pane.appearance_open() {

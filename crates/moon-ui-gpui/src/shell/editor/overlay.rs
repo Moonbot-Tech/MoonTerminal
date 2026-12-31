@@ -73,6 +73,7 @@ pub(super) fn prepare(
         record,
         area,
         selected: Some(landing.name.clone()),
+        buttons: Default::default(),
         issue: None,
         scale: Default::default(),
         saving: false,
@@ -99,12 +100,12 @@ pub(super) fn prepare(
 }
 
 /// A rejected split has no landing. Show which side failed without advertising an accepted size.
-fn refused(proposal: &Proposal) -> Bounds<Pixels> {
+pub(super) fn refused(proposal: &Proposal) -> Bounds<Pixels> {
     let mut rect = proposal.fallback;
-    if let EditOp::Place {
-        target: Target::Window { side } | Target::Edge { side, .. },
-        ..
-    } = &proposal.op
+    if let EditOp::Place { target, .. }
+    | EditOp::PlaceButton { target, .. }
+    | EditOp::ButtonToBlock { target, .. } = &proposal.op
+        && let Target::Window { side } | Target::Edge { side, .. } = target
     {
         match side {
             Side::Left | Side::Right => {
@@ -125,14 +126,14 @@ fn refused(proposal: &Proposal) -> Bounds<Pixels> {
 }
 
 /// Clip at the window, flip above the pointer at the bottom, and keep the label readable.
-fn flyer_rect(
+pub(super) fn flyer_rect(
     position: Point<Pixels>,
-    height: f32,
+    desired: Size<Pixels>,
     viewport: Size<Pixels>,
     label: Option<Bounds<Pixels>>,
 ) -> Bounds<Pixels> {
-    let width = px(240.);
-    let height = px(height).min((viewport.height - px(12.)).max(px(0.)));
+    let width = desired.width.min((viewport.width - px(12.)).max(px(0.)));
+    let height = desired.height.min((viewport.height - px(12.)).max(px(0.)));
     let below = position.y + px(14.);
     let above = position.y - px(14.) - height;
     let ys = if viewport.height - position.y >= px(180.) {
@@ -143,42 +144,43 @@ fn flyer_rect(
     let x = position.x;
     let left = x - px(12.) - width;
     let right = x + px(12.);
-    let xs = [
-        right,
-        left,
-        label.map_or(right, |l| l.right() + px(9.)),
-        label.map_or(left, |l| l.left() - width - px(9.)),
-    ];
     let fit = |x: Pixels, y: Pixels| {
         let x = x.min(viewport.width - width - px(6.)).max(px(6.));
         let y = y.min(viewport.height - height - px(6.)).max(px(6.));
         Bounds::new(point(x, y), size(width, height))
     };
-    for y in ys {
-        for x in xs {
-            let rect = fit(x, y);
-            if label.is_none_or(|l| !l.intersects(&rect)) {
-                return rect;
+    let mut rect = fit(right, ys[0]);
+    let Some(l) = label else { return rect };
+    // A wide dimensions label can span both sides of the pointer. Try the short
+    // step above or below it before moving the flyer past either end of the label.
+    for y in [ys[0], ys[1], l.bottom() + px(9.), l.top() - height - px(9.)] {
+        for x in [right, left] {
+            let candidate = fit(x, y);
+            if !l.intersects(&candidate) {
+                return candidate;
             }
         }
     }
-    // A very short window can leave less than a full block either side of the label.
-    let mut rect = fit(right, ys[0]);
-    if let Some(l) = label {
-        let bottom = viewport.height - l.bottom() - px(15.);
-        let top = l.top() - px(15.);
-        rect.size.height = height.min(top.max(bottom).max(px(0.)));
-        rect.origin.y = if top >= bottom {
-            px(6.)
-        } else {
-            l.bottom() + px(9.)
-        };
+    for x in [l.right() + px(9.), l.left() - width - px(9.)] {
+        let candidate = fit(x, ys[0]);
+        if !l.intersects(&candidate) {
+            return candidate;
+        }
     }
+    // A very short window can leave less than a full block either side of the label.
+    let bottom = viewport.height - l.bottom() - px(15.);
+    let top = l.top() - px(15.);
+    rect.size.height = height.min(top.max(bottom).max(px(0.)));
+    rect.origin.y = if top >= bottom {
+        px(6.)
+    } else {
+        l.bottom() + px(9.)
+    };
     rect
 }
 
 /// A tab gets a light wash with its label in the strip. A split nearly covers the old panel.
-fn target(
+pub(super) fn target(
     state: &Screen,
     (surface, proposal): (Projection, &Proposal),
     name: &str,
@@ -186,10 +188,31 @@ fn target(
     viewport: Size<Pixels>,
     cx: &App,
 ) -> (Div, Option<Bounds<Pixels>>) {
+    let row = matches!(proposal.op, EditOp::ButtonToRow { .. });
+    if row
+        && proposal.result.is_ok()
+        && let Some(caret) = proposal.caret
+    {
+        return (
+            div().absolute().inset_0().child(
+                at(caret)
+                    .debug_selector(|| "editor-button-caret".into())
+                    .rounded(px(2.))
+                    .bg(rgb(p.accent)),
+            ),
+            Some(caret),
+        );
+    }
     let remove = matches!(proposal.op, EditOp::Remove(_));
     let tab = matches!(
         proposal.op,
         EditOp::Place {
+            target: Target::Tab { .. },
+            ..
+        } | EditOp::ButtonToBlock {
+            target: Target::Tab { .. },
+            ..
+        } | EditOp::PlaceButton {
             target: Target::Tab { .. },
             ..
         }
@@ -200,7 +223,9 @@ fn target(
         Ok(_) => proposal.fallback,
         Err(_) => refused(proposal),
     };
-    rect.origin += state.bounds.origin;
+    if !row {
+        rect.origin += state.bounds.origin;
+    }
     let color = if error.is_some() { p.red } else { p.accent };
     let light = tab && error.is_none();
     let mark = at(rect)
@@ -374,6 +399,11 @@ pub(super) fn paint(
     cx: &App,
 ) -> Option<AnyElement> {
     let state = screen.read(cx);
+    if let Some(super::drag::Gesture::Control(button)) = &state.gesture
+        && button.motion.moving
+    {
+        return Some(button.paint(state, p, window, cx));
+    }
     let Some(block) = state.block_drag() else {
         return dividers::readout(state, p, cx);
     };
@@ -386,7 +416,12 @@ pub(super) fn paint(
         || (div().absolute().inset_0(), None),
         |proposal| target(state, proposal, name, p, viewport, cx),
     );
-    let rect = flyer_rect(block.position, block.height, viewport, label);
+    let rect = flyer_rect(
+        block.position,
+        size(px(240.), px(block.height)),
+        viewport,
+        label,
+    );
     let mut content = div()
         .absolute()
         .left_0()

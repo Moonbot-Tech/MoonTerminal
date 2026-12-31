@@ -3,3 +3,4 @@
 mod golden;
 mod legacy;
 pub(crate) mod record;
+mod stored;

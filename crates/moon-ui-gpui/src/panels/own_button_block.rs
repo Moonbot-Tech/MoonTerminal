@@ -1,4 +1,4 @@
-//! The shared button face for a placed block, a library card or a future button row.
+//! The shared button face for a placed block, a library card or a button row.
 //! A preview receives no Target, so even keyboard activation cannot reach the live route.
 
 use gpui::{prelude::FluentBuilder, *};
@@ -41,20 +41,38 @@ impl Input {
     }
 }
 
+/// The release rechecks the exact address that produced the painted activation.
+#[derive(Clone)]
+pub(crate) enum Placement {
+    Panel {
+        block: BlockCx,
+        panel: EntityId,
+    },
+    Row {
+        group: String,
+        row: moon_core::config::presets::sections::bars::BarId,
+        place: String,
+    },
+}
+
 /// A capability belongs to a visible live instance, its original placement and its actual row.
 #[derive(Clone)]
 pub(crate) struct Target {
     pub backend: Entity<Backend>,
-    pub block: BlockCx,
+    pub placement: Placement,
     pub link: LibraryId,
-    pub panel: EntityId,
     pub input: Input,
 }
 
 impl Target {
     /// A selectable card takes focus on a mouse press and converts any Space release to
     /// a click. Keep this trading surface's keyboard and pointer gestures independent.
-    fn bind(self, face: Stateful<Div>, painted: Option<Activation>, accent: u32) -> Stateful<Div> {
+    pub(crate) fn bind(
+        self,
+        face: Stateful<Div>,
+        painted: Option<Activation>,
+        accent: u32,
+    ) -> Stateful<Div> {
         let input = self.input.clone();
         let link = self.link;
         let key = self.clone();
@@ -103,12 +121,18 @@ impl Target {
     /// A removal or a same-named replacement between draw and click cannot inherit a command.
     fn activate(&self, painted: &Activation, window: &mut Window, cx: &mut App) {
         let b = self.backend.read(cx);
-        if !self.block.is_preview()
-            && slots::visible(self.panel, cx)
-            && b.block(&self.block.group, &self.block.name)
-                .and_then(|entry| entry.library_id())
-                == Some(self.link)
-            && let Some(OwnBlock::Button(current)) = self.block.own(b)
+        let current = match &self.placement {
+            Placement::Panel { block, panel }
+                if !block.is_preview() && slots::visible(*panel, cx) =>
+            {
+                b.block(&block.group, &block.name)
+                    .and_then(|entry| entry.library_id())
+            }
+            Placement::Panel { .. } => None,
+            Placement::Row { group, row, place } => b.bars(group).link(row, place),
+        };
+        if current == Some(self.link)
+            && let Some(OwnBlock::Button(current)) = b.presets.library.get(self.link)
         {
             let current = current.clone();
             own_button::run(&current, painted.clone(), &self.backend, window, cx);

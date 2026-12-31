@@ -1,13 +1,14 @@
 //! Tabs the user adds with "+" and removes from the tab menu while MANUAL owns the dock.
 //!
-//! Both work on ordinary panels only, the ones with a place in the default bottom strip. A removed
-//! panel is parked beside the panels a preset hides, so adding it back resumes the same view.
+//! Only ordinary panels have a place in the default bottom strip. A custom button tab
+//! can be closed too, but never appears in the menu of panels to restore.
 
 use std::rc::Rc;
 
 use gpui::*;
 
 use moon_core::config::WorkspaceMode;
+use moon_core::config::presets::sections::bars::BarId;
 use moon_ui::{
     DockAddTabPredicate, DockArea, DockTopologyByName, DockTopologyNode, PanelState, PanelView,
 };
@@ -65,10 +66,11 @@ pub(super) fn strip_of<'a>(dock: &'a DockTopologyByName, name: &str) -> Option<&
         .find_map(|node| find(node, name))
 }
 
-/// Whether the tab menu may remove `name`: an ordinary MANUAL panel that leaves a tab behind.
+/// A MANUAL removal leaves a tab behind. Only user-created button panels lack a default home.
 pub(super) fn removable(mode: WorkspaceMode, name: &str, dock: &DockTopologyByName) -> bool {
     mode == WorkspaceMode::Classic
-        && home_ordered_names().contains(&base(name))
+        && (home_ordered_names().contains(&base(name))
+            || matches!(BarId::try_from(name.to_owned()), Ok(BarId::Panel(_))))
         && strip_of(dock, name).is_some_and(|strip| strip.len() > 1)
 }
 
@@ -190,13 +192,14 @@ impl Shell {
         let Some(state) = park_tab(&self.dock, &mut self.preset_hidden, name, window, cx) else {
             return;
         };
-        self.backend.update(cx, |backend, _| {
+        self.backend.update(cx, |backend, cx| {
             let stored = backend.dock_states.entry(self.group.clone()).or_default();
             stored.hidden.insert(name.to_owned(), state);
             backend.dock_dirty = true;
             if let Some(fit) = backend.manual_fits.get_mut(&self.group) {
                 fit.tab_removed(name);
             }
+            backend.remove_button_panel(&self.group, name, cx);
         });
     }
 

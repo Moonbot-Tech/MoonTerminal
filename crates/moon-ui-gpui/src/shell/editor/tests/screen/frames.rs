@@ -97,7 +97,7 @@ fn draft_label_and_lite_controls_follow_undo_without_an_idle_repaint() {
             "::draft_label_and_lite_controls_follow_undo_without_an_idle_repaint"
         ),
         |t| {
-            moon_core::util::time::pin_clock(fixtures::EPOCH_MS);
+            let _clock = fixtures::freeze_clock(0);
             let ed = attach(t, PresetMode::Manual, copies::row(&["Orders"]));
             let mut v = view(t);
             let label = |v: &mut VisualTestContext| rect(v, "header-preset-pill-label").size.width;

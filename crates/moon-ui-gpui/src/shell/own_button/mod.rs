@@ -55,3 +55,5 @@ impl<'a, K> Origin<'a, K> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::shell) use tests::rows;

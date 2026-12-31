@@ -13,7 +13,7 @@ workspace.mode.title: "Chế độ cửa sổ"
 workspace.mode.auto_description: "Mọi core: giao dịch, lệnh và trạng thái giao dịch tự động."
 workspace.mode.classic_description: "Một biểu đồ và giao dịch thủ công trên core đã chọn."
 workspace.mode.classic_tip: "Chế độ thủ công: bố cục theo từng máy chủ và sửa được, cửa sổ có thể tách"
-workspace.mode.auto_tip: "Không gian giao dịch tự động; bố cục dùng chung mọi máy chủ, không tách cửa sổ"
+workspace.mode.auto_tip: "AUTO dùng chung bố cục và cho phép tách bảng trong các mẫu tạo bằng trình chỉnh sửa."
 workspace.summary: "%{configured} core · sẵn sàng: %{ready} · sự cố: %{problem}"
 # The three segments of the rail summary, rendered separately so the problem count can carry its
 # own colour. `workspace.summary` above stays byte-identical and remains the tooltip / tour string.

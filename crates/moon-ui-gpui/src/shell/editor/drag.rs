@@ -3,14 +3,15 @@
 use gpui::*;
 use moon_core::config::presets::edit::windows::WindowRefusal;
 use moon_core::config::presets::{
-    PresetMode,
+    DockId, PresetMode,
     allocate::need,
-    edit::{EditOp, Landing, Refusal, Side, Source, Target},
-    ids::BlockKind,
+    edit::{EditOp, Landing, Refusal, Side, Source, Target, bars::BarOp},
+    ids::{BlockKind, kind_of},
+    sections::bars::{self, BarId},
 };
 
 use super::{
-    Screen,
+    Screen, buttons,
     dividers::Resize,
     float::{FrameGesture, Projection},
     gate,
@@ -21,6 +22,7 @@ use super::{
 /// Never infer a new source from the block under the pointer after a drag starts.
 pub(super) enum Gesture {
     Block(BlockDrag),
+    Control(Box<buttons::Drag>),
     Resize(Resize),
     Scale(pane::ScaleDrag),
     Button(String, Command),
@@ -59,7 +61,7 @@ pub(super) struct Proposal {
 
 impl BlockDrag {
     /// Preserve the source's native scale. A strip keeps its own height.
-    fn new(source: Source, start: Point<Pixels>, height: f32) -> Self {
+    pub(super) fn new(source: Source, start: Point<Pixels>, height: f32) -> Self {
         Self {
             source,
             start,
@@ -71,25 +73,74 @@ impl BlockDrag {
         }
     }
 
+    /// A carried control and a whole block use the same threshold in window coordinates.
+    pub(super) fn advance(&mut self, pos: Point<Pixels>) -> bool {
+        self.position = pos;
+        let delta = pos - self.start;
+        self.moving |= delta.x.abs().max(delta.y.abs()) >= px(4.);
+        self.moving
+    }
+
+    /// Keep a drop outside the editor from reusing a target left by the last sample.
+    pub(super) fn leave(&mut self) {
+        self.proposal = None;
+    }
+
     /// Moving between pixels of the same drop zone should not simulate an edit each time.
     fn sample(&mut self, state: &Screen, pos: Point<Pixels>, cx: &App) {
-        self.position = pos;
-        if !self.moving {
-            let delta = pos - self.start;
-            if delta.x.abs().max(delta.y.abs()) < px(4.) {
-                return;
-            }
-            self.moving = true;
+        if !self.advance(pos) {
+            return;
         }
-        let Some((op, fallback, caret)) = destination(state, &self.source, pos) else {
+        let button = match &self.source {
+            Source::New(BlockKind::Button) | Source::Library(BlockKind::Button, _) => true,
+            Source::Existing(name) => kind_of(name) == Some(BlockKind::Button),
+            _ => false,
+        };
+        let row = button.then(|| state.button_row(pos, None, cx)).flatten();
+        let drop = row
+            .map(|gap| {
+                (
+                    EditOp::ButtonToRow {
+                        source: self.source.clone(),
+                        row: gap.row,
+                        index: gap.index,
+                    },
+                    gap.lane,
+                    Some(gap.caret),
+                )
+            })
+            .or_else(|| destination(state, &self.source, pos));
+        let Some((op, fallback, caret)) = drop else {
             self.proposal = None;
             return;
         };
+        self.stage(state, op, fallback, caret, cx);
+    }
+
+    /// Use the same destination projection for moving a block, a panel member or an
+    /// individual row button. The terminal rows lie outside the dock's rectangle.
+    pub(super) fn stage(
+        &mut self,
+        state: &Screen,
+        op: EditOp,
+        fallback: Bounds<Pixels>,
+        caret: Option<Bounds<Pixels>>,
+        cx: &App,
+    ) {
         let draft = &state.editor.read(cx).record.draft;
-        let surface = if matches!(op, EditOp::Remove(_)) {
-            state.layout.dock(draft.focused_window())
-        } else {
-            state.layout.surface(pos - state.bounds.origin)
+        let surface = match &op {
+            EditOp::Remove(_) | EditOp::Bars(BarOp::Remove(_)) => {
+                state.layout.dock(draft.focused_window())
+            }
+            EditOp::ButtonToRow {
+                row: BarId::Header | BarId::Trading,
+                ..
+            }
+            | EditOp::Bars(BarOp::Place {
+                row: BarId::Header | BarId::Trading,
+                ..
+            }) => state.layout.dock(DockId::Main),
+            _ => state.layout.surface(self.position - state.bounds.origin),
         };
         let Some(surface) = surface.map(|s| s.projection) else {
             self.proposal = None;
@@ -149,7 +200,7 @@ impl BlockDrag {
     }
 
     /// Do not commit a stale highlight if geometry changed between the last move and release.
-    fn release(self, state: &Screen, cx: &mut App) {
+    pub(super) fn release(self, state: &Screen, cx: &mut App) {
         state.editor.update(cx, |e, cx| {
             if !self.moving {
                 match self.source {
@@ -175,12 +226,19 @@ impl BlockDrag {
                 .draft
                 .preview_for(surface.target, &proposal.op, surface.area);
             if let Err(why) = current {
-                e.refuse_window(why, cx);
+                if why != WindowRefusal::Edit(Refusal::Bars(bars::Refusal::SamePlace)) {
+                    e.refuse_window(why, cx);
+                }
             } else if current.as_ref().ok() == proposal.result.as_ref().ok()
                 && e.focus_surface(surface, cx)
             {
                 if matches!(proposal.op, EditOp::Remove(_)) {
                     let _ = e.apply(proposal.op.clone(), cx);
+                } else if matches!(
+                    proposal.op,
+                    EditOp::ButtonToRow { .. } | EditOp::PlaceButton { .. } | EditOp::Bars(_)
+                ) {
+                    e.put_button(proposal.op.clone(), cx);
                 } else {
                     e.place(proposal.op.clone(), cx);
                 }
@@ -244,11 +302,36 @@ pub(super) fn listen(screen: &Entity<Screen>) -> impl IntoElement {
     let screen = screen.downgrade();
     canvas(
         |_, _, _| (),
-        move |_, (), window, _| {
+        move |_, (), window, cx| {
+            if let Some(state) = screen.upgrade() {
+                state.read(cx).editor.read(cx).buttons.begin_frame();
+            }
+            let wheel = screen.clone();
+            window.on_mouse_event::<ScrollWheelEvent>(move |event, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = wheel.update(cx, |state, cx| {
+                        if state.enabled(window, cx)
+                            && state.editor.read(cx).buttons.wheel(event, window)
+                        {
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    });
+                }
+            });
             let down = screen.clone();
             window.on_mouse_event::<MouseDownEvent>(move |ev, phase, w, cx| {
                 if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
                     let _ = down.update(cx, |state, cx| state.press(ev.position, w, cx));
+                }
+            });
+            let exit = screen.clone();
+            window.on_mouse_event::<MouseExitEvent>(move |_, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = exit.update(cx, |state, cx| {
+                        let marks = state.editor.read(cx).buttons.clone();
+                        marks.hover_menu(None, cx);
+                    });
                 }
             });
             let sample = screen.clone();
@@ -291,6 +374,11 @@ impl Screen {
             return;
         }
         self.cancel_gesture(cx);
+        if self.press_button(pos, window, cx) {
+            self.adding_tab = None;
+            cx.notify();
+            return;
+        }
         let local = pos - self.bounds.origin;
         if self.adding_tab.is_some()
             && self
@@ -378,7 +466,10 @@ impl Screen {
 
     /// Suppress repaint on ordinary pointer movement within a single block.
     fn motion(&mut self, pos: Point<Pixels>, held: bool, w: &Window, cx: &mut Context<Self>) {
-        if !self.enabled(w, cx) {
+        let enabled = self.enabled(w, cx);
+        let marks = self.editor.read(cx).buttons.clone();
+        marks.hover_menu((enabled && !held).then_some(pos), cx);
+        if !enabled {
             return;
         }
         if self.gesture.is_some() {
@@ -404,6 +495,7 @@ impl Screen {
         };
         match &mut gesture {
             Gesture::Block(block) => block.sample(self, pos, cx),
+            Gesture::Control(button) => button.sample(self, pos, cx),
             Gesture::Resize(resize) => resize.sample(self, pos, cx),
             Gesture::Scale(slider) => slider.sample(self, pos, window, cx),
             Gesture::Reorder(row) => row.sample(pos),
@@ -423,6 +515,7 @@ impl Screen {
         self.carried = None;
         match self.gesture.take() {
             Some(Gesture::Block(block)) => block.release(self, cx),
+            Some(Gesture::Control(button)) => button.release(self, cx),
             Some(Gesture::Resize(resize)) => resize.finish(self, true, cx),
             Some(Gesture::Scale(slider)) => slider.finish(self, true, cx),
             Some(Gesture::Reorder(row)) => row.finish(&self.editor, cx),
@@ -486,6 +579,7 @@ impl Screen {
     /// Hide corner actions during any block move.
     pub(super) fn dragging_block(&self) -> bool {
         self.block_drag().is_some()
+            || matches!(&self.gesture, Some(Gesture::Control(drag)) if drag.motion.moving)
     }
 
     /// An existing entity must not be mounted a second time in its moving preview.
@@ -576,7 +670,7 @@ fn between(leaf: &Leaf, source: &Source, x: Pixels) -> Option<(Target, Bounds<Pi
 }
 
 /// Split edges, tab centres and the outer rim all feed the same core placement operation.
-fn destination(
+pub(super) fn destination(
     state: &Screen,
     source: &Source,
     pos: Point<Pixels>,

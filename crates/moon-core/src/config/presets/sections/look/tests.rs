@@ -246,6 +246,36 @@ fn preset_look_memory_follows_its_owner_through_reset_deletion_and_restart() {
     }
 }
 
+/// Inheriting 100% and choosing 100% have different effects after the next Settings change.
+#[test]
+fn preset_look_first_drag_owns_the_scale_and_cancellation_restores_inheritance() {
+    for mode in [PresetMode::Manual, PresetMode::Auto] {
+        let preset = user::snapshot("Example", mode, Sections::new()).unwrap();
+        let mut draft =
+            Draft::open(preset, &[], 37, Default::default(), Default::default()).unwrap();
+        draft.apply(EditOp::Add(BlockKind::Orders), AREA).unwrap();
+        assert!(draft.undo());
+        for percent in [100, 145, 50] {
+            draft.continue_scale(percent, AREA).unwrap();
+            assert_eq!(draft.look().scale(), Some(percent));
+        }
+        assert!(draft.cancel_scale());
+        assert_eq!(draft.look(), LookSection::default());
+        assert!(!draft.can_undo() && draft.can_redo());
+        assert!(draft.redo() && draft.undo());
+        for percent in [105, 150, 100] {
+            draft.continue_scale(percent, AREA).unwrap();
+        }
+        draft.end_resize().unwrap();
+        assert!(!draft.cancel_scale() && !draft.can_redo());
+        assert_eq!(draft.look().scale(), Some(100));
+        assert!(draft.undo() && !draft.can_undo());
+        assert_eq!(draft.look(), LookSection::default());
+        assert!(draft.redo());
+        assert_eq!(draft.look().scale(), Some(100));
+    }
+}
+
 /// A drag that comes home restores the old redo branch. A second press is independent.
 #[test]
 fn preset_look_slider_is_one_step_even_after_crossing_the_press() {

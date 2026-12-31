@@ -6,7 +6,7 @@ mod restore;
 mod transfer;
 
 pub(super) use edits::Edits;
-pub(super) use links::links as placements;
+pub(super) use links::{links as placements, row_links};
 pub use transfer::Transfer;
 
 use std::collections::{BTreeSet, HashMap, HashSet};

@@ -12,6 +12,7 @@ use crate::{
 use gpui::{EntityId, MouseButton};
 
 mod fallback;
+mod rows;
 
 const COPY: &str = "Button~copy";
 const CHILD_BUTTON: &str = "own-block-Button~copy";
@@ -301,8 +302,30 @@ fn a_detached_add_takes_the_mark_and_gives_it_back_on_close() {
             let mut view = VisualTestContext::from_window(handle, &t.cx);
             view.update(|w, _| w.refresh());
             view.simulate_frame();
+            rows::twins(t, id);
             let detached = rest(t, handle);
             assert_eq!(shown(t, "Button").reach, "XALPHA");
+            rows::same_aim(t);
+            rows::day(t);
+            t.backend.read_with(&t.cx, |b, cx| {
+                let stack = b.preset_windows.charts[&handle.window_id()]
+                    .panel
+                    .upgrade()
+                    .unwrap();
+                assert_eq!(stack.read(cx).candle_view().unwrap().tf_min, 1440);
+                assert_ne!(
+                    b.preset_charts[GROUP]
+                        .named("ChartTabs")
+                        .unwrap()
+                        .read(cx)
+                        .preset_view(cx)
+                        .main
+                        .unwrap()
+                        .candle_view
+                        .tf_min,
+                    1440
+                );
+            });
             t.backend.read_with(&t.cx, |b, _| {
                 assert!(marked(b, handle.window_id(), detached));
                 assert!(!marked(b, t.window.window_id(), first));

@@ -8,9 +8,8 @@ use moon_core_settings::{CoreConfigArea, CoreConfigRejection};
 use rust_i18n::t;
 
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonSegment, MoonButtonVariant,
-    MoonContextMenuWindowExt as _, MoonInputState, MoonMenuItem, MoonPalette, MoonText, MoonTheme,
-    MoonToggle, MoonToggleSize, MoonWindowExt as _, h_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonSegment, MoonButtonVariant, MoonMenuItem,
+    MoonPalette, MoonText, MoonTheme, MoonToggle, MoonToggleSize, MoonWindowExt as _, h_flex,
 };
 
 use super::DASH;
@@ -26,22 +25,42 @@ use moon_core::util::fmt;
 
 mod compose;
 mod cores;
+mod editors;
+mod faces;
 mod fit;
 mod launch;
-mod preview;
+mod ordered;
 mod strip;
 
 pub use compose::*;
 pub(crate) use cores::*;
+pub(in crate::controls) use editors::EditorHost;
+pub(crate) use editors::{PresetCell, PresetField, TradePlace};
+use faces::{Face, Faces};
+pub(crate) use faces::{PlacedSizes, draw_control, header_origins, header_sizes, stop_width};
 use fit::*;
 use launch::*;
-pub(crate) use preview::lite_preview;
 use strip::*;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::SCALE_PROBES;
+
+/// Read MAX and its currency at the seeded address. A moving chart must never
+/// substitute its limits for those of an open leverage editor.
+pub(crate) fn market_limits(
+    backend: &Backend,
+    target: Option<&super::MetricTarget>,
+) -> (Option<moon_core::market::MarketLimits>, String) {
+    match target.map(|t| (t.core, t.market.as_deref())) {
+        Some((Some(core), Some(market))) => (
+            backend.market_limits(core, market),
+            moon_core::symbol::resolve_quote(market),
+        ),
+        _ => (None, String::new()),
+    }
+}
 
 /// Smallest gap inside a section, in design units, while the gaps between sections can still give:
 /// less puts a caption against its value.

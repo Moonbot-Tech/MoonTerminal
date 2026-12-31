@@ -4,14 +4,12 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use super::{
-    AUTO_BARS, BARS, BarId, BarsSection, MAX_PANELS, PANEL, Refusal, derived, for_mode, ids,
-};
+use super::{AUTO_BARS, BARS, BarId, BarsSection, MAX_PANELS, Refusal, derived, for_mode, ids};
 use crate::config::presets::{PresetMode, SectionCodec, Sections, sections::windows};
 
 /// Unrelated dock blocks and malformed copy names never create a button row.
 pub(in crate::config::presets) fn panel_name(name: &str) -> bool {
-    ids::base_name(name) == Some(PANEL)
+    ids::kind_of(name) == Some(ids::BlockKind::Buttons)
 }
 
 /// A history delta can hold panel rows without repeating the dock section.
@@ -48,6 +46,8 @@ pub(in crate::config::presets) fn dock_panels(
     sections: &Sections,
     mode: PresetMode,
 ) -> Result<Vec<String>, String> {
+    #[cfg(test)]
+    super::PANEL_READS.set(super::PANEL_READS.get() + 1);
     let workspace = windows::WorkspaceDocks::read(sections, mode)?;
     Ok(workspace
         .iter()

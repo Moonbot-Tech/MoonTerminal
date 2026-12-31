@@ -3,8 +3,9 @@
 use super::header_row::COMPACT_PAD;
 use super::*;
 use moon_core::config::presets::edit::scale::ScaleRoom;
+use moon_core::config::presets::sections::bars::controls;
 
-/// One frame's visibility, shared with every popup whose anchor can disappear.
+/// One frame's original fit ladder for a window without a stored row.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HeaderFit {
     pub(crate) stacked: bool,
@@ -19,9 +20,44 @@ pub(crate) struct HeaderFit {
     pub(crate) quiet: bool,
 }
 
+/// The custom frame owns a trailing gap only when it draws the window controls.
+pub(super) fn window_controls_width(cx: &App) -> f32 {
+    if design::show_custom_window_controls() {
+        design::ui_value(
+            cx,
+            MoonWindowFrame::main("header-frame", 0.)
+                .show_controls(true)
+                .controls_width(),
+        )
+    } else {
+        0.
+    }
+}
+
+impl HeaderFit {
+    /// The original title bar lines up the picker with the end of the ticker before the
+    /// readouts are rounded for paint. A visiting ticker instead uses its own painted corner.
+    pub(super) fn ticker_corner(self, width: f32, clock: f32, cx: &App) -> Point<Pixels> {
+        let gap = design::ui_value(cx, design::CHROME_GAP);
+        let controls = window_controls_width(cx);
+        let mut right = design::ui_value(cx, design::HEADER_PAD_X);
+        if controls > 0. {
+            right += gap + controls;
+        }
+        let divider = gap * 2. + 1.;
+        if self.clock {
+            right += divider + clock;
+        }
+        if self.quiet {
+            right += divider + crate::chrome::quiet::header_quiet_width(cx);
+        }
+        point(px(width - right), design::header_height_px(cx))
+    }
+}
+
 /// Measure only passive faces, never an open popover or the changing strategy stretch.
 /// Max content includes the actual theme's text shaping, padding, borders and glyph slots.
-fn natural_width(
+pub(super) fn natural_width(
     id: &'static str,
     face: impl IntoElement,
     window: &mut Window,
@@ -108,6 +144,81 @@ fn gear_width(scoped: bool, window: &mut Window, cx: &mut App) -> f32 {
     }
 }
 
+/// The ordered header can trade its core, size and stop faces with the toolbar.
+/// Only the core and updater need another measurement at each candidate viewport.
+#[derive(PartialEq)]
+struct OrderedMinimum {
+    core: bool,
+    fixed: f32,
+}
+
+impl OrderedMinimum {
+    /// Reserve one face per mandatory action, matching the widest strip rule of the row.
+    fn read(
+        lite: &LiteView,
+        group: &str,
+        backend: &Entity<Backend>,
+        window: AnyWindowHandle,
+        cx: &App,
+    ) -> Option<Self> {
+        if lite.is_native(&BarId::Header) {
+            return None;
+        }
+        let items = lite.row(&BarId::Header);
+        let pad = design::ui_value(cx, COMPACT_PAD);
+        let visitors = placements::RowControls::default();
+        let mut fixed = 0.;
+        let mut core = false;
+        let mut required = std::collections::HashSet::from(controls::REQUIRED);
+        let sizes = placements::reserved_index(
+            controls::SIZES,
+            items.iter().map(|item| (item.key(), item.count())),
+        );
+        let mut more = false;
+        for (index, item) in items.iter().enumerate().filter(|(_, item)| item.shown()) {
+            let key = item.key();
+            if controls::PINNED.contains(&key) {
+                continue;
+            }
+            if (key == controls::SIZES && sizes != Some(index)) || !required.remove(key) {
+                more = true;
+            } else if key == controls::CORE {
+                core = true;
+            } else if let Some(width) =
+                visitors.fixed_width(item, &BarId::Header, group, window, backend, cx)
+            {
+                fixed += width + pad;
+            }
+        }
+        if more {
+            fixed += design::glyph_btn_w(cx).ceil() + pad;
+        }
+        Some(Self { core, fixed })
+    }
+
+    /// The compact header has one gap per control plus the brand and four outer gaps.
+    fn widths(
+        &self,
+        faces: FixedFaces,
+        core: AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> [f32; 2] {
+        let pad = design::ui_value(cx, COMPACT_PAD);
+        let mut fixed = self.fixed + natural_width("measure-mark", faces.brand, window, cx);
+        if self.core {
+            fixed += natural_width("measure-core", core, window, cx) + pad;
+        }
+        if let Some(update) = faces.update {
+            fixed += natural_width("measure-update", update, window, cx) + pad;
+        }
+        [
+            natural_width("measure-selectors", faces.selectors, window, cx),
+            fixed,
+        ]
+    }
+}
+
 /// All inputs to a candidate layout. A click can check them outside a drawing pass,
 /// where GPUI cannot lay out another view. Store only the visible core, not its menu.
 #[derive(PartialEq)]
@@ -116,6 +227,7 @@ pub(crate) struct ScaleProbe {
     mode: String,
     preset: String,
     core: CoreFace,
+    ordered: Option<OrderedMinimum>,
     trade_emu: Option<bool>,
     gear: bool,
     update: crate::update::UpdateState,
@@ -128,22 +240,25 @@ impl ScaleProbe {
     /// change can make the last measurement obsolete even at the same requested zoom.
     pub(crate) fn new(
         room: ScaleRoom,
-        b: &Backend,
+        (backend, window): (&Entity<Backend>, AnyWindowHandle),
         group: &str,
         name: &str,
         update: crate::update::UpdateState,
         lite: &LiteView,
         cx: &App,
     ) -> Self {
+        let b = backend.read(cx);
         let (overview, scoped_core) = header_scope(b, group);
         let (_, trade_emu) = scoped_readouts(b, scoped_core);
+        let ordered = OrderedMinimum::read(lite, group, backend, window, cx);
         Self {
             room,
             mode: mode_label(b.workspace_mode(group)),
             preset: name.to_owned(),
             core: CoreSelector::read(b, group, MoonPalette::active(cx)).face,
             trade_emu,
-            gear: !overview && lite.shows(LiteControl::CoreGear),
+            gear: ordered.is_none() && !overview && lite.shows(LiteControl::CoreGear),
+            ordered,
             update,
             locale: rust_i18n::locale().to_string(),
             fonts: [false, true]
@@ -165,7 +280,12 @@ impl ScaleProbe {
                 width,
                 cx,
             );
-            HeaderNeeds::minimum_width(faces.widths(COMPACT_PAD, window, cx), gear, cx)
+            let widths = if let Some(ordered) = &self.ordered {
+                ordered.widths(faces, self.core.render(width, p, cx), window, cx)
+            } else {
+                faces.widths(COMPACT_PAD, window, cx)
+            };
+            HeaderNeeds::minimum_width(widths, gear, cx)
         })
     }
 }
@@ -182,6 +302,8 @@ pub(crate) struct HeaderNeeds {
     pub(crate) balance: [f32; 2],
     pub(crate) ticker: [f32; 2],
     pub(crate) clock: f32,
+    /// Only the unedited header used the unrounded ambient widths as a popup inset.
+    pub(crate) ticker_corner: Option<Point<Pixels>>,
 }
 
 impl HeaderNeeds {
@@ -244,20 +366,7 @@ impl HeaderNeeds {
             balance,
             ticker: [price, deltas],
             clock: clock.ceil(),
-        }
-    }
-
-    /// The frame is fixed on both the compact and single-row headers.
-    fn controls_width(cx: &App) -> f32 {
-        if design::show_custom_window_controls() {
-            design::ui_value(
-                cx,
-                MoonWindowFrame::main("header-frame", 0.)
-                    .show_controls(true)
-                    .controls_width(),
-            )
-        } else {
-            0.
+            ticker_corner: None,
         }
     }
 
@@ -275,7 +384,7 @@ impl HeaderNeeds {
         } else {
             pad
         };
-        let top = selectors + Self::controls_width(cx) + leading + 3. * pad;
+        let top = selectors + window_controls_width(cx) + leading + 3. * pad;
         top.max(fixed + Self::visible_gear(gear, true, pad) + 4. * pad)
     }
 
@@ -283,7 +392,7 @@ impl HeaderNeeds {
     pub(crate) fn fit(self, width: f32, lite: &LiteView, cx: &App) -> HeaderFit {
         let gap = design::ui_value(cx, design::CHROME_GAP);
         let join = 1. + 2. * gap;
-        let controls = Self::controls_width(cx);
+        let controls = window_controls_width(cx);
         // Brand (with rule), selectors, rule, trading, stretch, edge. An update carries its
         // own gap in fixed. Reserve the platform inset even without custom window buttons.
         let gear = Self::visible_gear(self.gear, lite.shows(LiteControl::CoreGear), gap);

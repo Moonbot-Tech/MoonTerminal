@@ -22,6 +22,7 @@ const IDLE_CAPACITY: usize = 32;
 
 /// The queue keeps FIFO order among equal periods. No retained handle keeps a tile mounted.
 struct Pending {
+    queued_at: Instant,
     priority: (bool, u64),
     entry: WeakEntity<ReportRead>,
 }
@@ -50,13 +51,30 @@ impl Global for Reads {}
 type Query = Arc<dyn Fn(&Selection) -> ReadResult<Series> + Send + Sync>;
 
 impl Reads {
-    /// First paint outranks refresh. Within each class a short period outranks a long one.
-    fn enqueue(&mut self, state: &ReportRead, entry: WeakEntity<ReportRead>) {
+    /// Keep arrival order so a long-period refresh cannot starve behind newer short reads.
+    fn enqueue(&mut self, state: &ReportRead, entry: WeakEntity<ReportRead>, queued_at: Instant) {
         let priority = (state.result.data.data().is_some(), state.selection.span());
-        let index = self
-            .pending
-            .partition_point(|other| other.priority <= priority);
-        self.pending.insert(index, Pending { priority, entry });
+        self.pending.push_back(Pending {
+            queued_at,
+            priority,
+            entry,
+        });
+    }
+
+    /// Check the oldest request at admission, even when no new request arrived during
+    /// the last query. Until the cap, prefer first paints, shorter periods, then FIFO.
+    fn next_read(&mut self, now: Instant) -> Option<WeakEntity<ReportRead>> {
+        let oldest = self.pending.front()?;
+        let index = if now.saturating_duration_since(oldest.queued_at) >= MAX_PAUSE {
+            0
+        } else {
+            self.pending
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, job)| job.priority)?
+                .0
+        };
+        self.pending.remove(index).map(|job| job.entry)
     }
 
     /// Consume the previous result only for the same cores, period, day and valuation policy.
@@ -80,7 +98,7 @@ impl Reads {
             loop {
                 let Some(entry) = cx.update(|cx| {
                     let queue = cx.default_global::<Self>();
-                    let entry = queue.pending.pop_front().map(|job| job.entry);
+                    let entry = queue.next_read(executor.now());
                     queue.running = entry.is_some();
                     entry
                 }) else {
@@ -92,6 +110,7 @@ impl Reads {
                     entry.update(cx, |state, cx| {
                         let Some(daily) = state.visible_demand(cx) else {
                             state.admission = Admission::Hidden;
+                            state.waiting_since = None;
                             return None;
                         };
                         let mut selection = state.selection.clone();
@@ -155,6 +174,7 @@ pub(crate) struct ReportRead {
     retry: BusyRetryBudget,
     cancellation: ReadCancellation,
     next_start: Option<Instant>,
+    waiting_since: Option<Instant>,
     timer: Option<Task<()>>,
     admission: Admission,
     viewers: Vec<Weak<Demand>>,
@@ -220,7 +240,7 @@ impl ReportRead {
                 if state.admission != Admission::Queued {
                     state.read = Arc::new(read);
                     state.schedule(Duration::ZERO, cx);
-                    // Other visible subscribers also need the stale mark before the next tick.
+                    // Other subscribers may also need to track the new generation.
                     cx.notify();
                 }
             });
@@ -241,6 +261,7 @@ impl ReportRead {
                 retry: BusyRetryBudget::default(),
                 cancellation: ReadCancellation::new(),
                 next_start,
+                waiting_since: None,
                 timer: None,
                 admission: Admission::Idle,
                 viewers: Vec::new(),
@@ -303,9 +324,11 @@ impl ReportRead {
     /// measured from completion, so a long scan can never turn into a continuous one.
     fn schedule(&mut self, delay: Duration, cx: &mut Context<Self>) {
         let executor = cx.background_executor().clone();
-        let wait = self.next_start.map_or(delay, |at| {
-            delay.max(at.saturating_duration_since(executor.now()))
-        });
+        let now = executor.now();
+        self.waiting_since.get_or_insert(now);
+        let wait = self
+            .next_start
+            .map_or(delay, |at| delay.max(at.saturating_duration_since(now)));
         if wait.is_zero() {
             self.enqueue(cx);
             return;
@@ -323,7 +346,8 @@ impl ReportRead {
         self.timer = None;
         self.admission = Admission::Queued;
         let entry = cx.weak_entity();
-        cx.default_global::<Reads>().enqueue(self, entry);
+        let now = cx.background_executor().now();
+        cx.default_global::<Reads>().enqueue(self, entry, now);
         Reads::start(cx);
     }
 
@@ -338,6 +362,7 @@ impl ReportRead {
         cx: &mut Context<Self>,
     ) {
         self.admission = Admission::Idle;
+        self.waiting_since = None;
         let pause = elapsed
             .saturating_mul(10)
             .clamp(GENERATION_QUERY_INTERVAL, MAX_PAUSE);
@@ -365,6 +390,13 @@ impl ReportRead {
     /// A late line subscriber joins a pending read instead of creating a second queue entry.
     pub(crate) fn refreshing(&self) -> bool {
         self.admission == Admission::Queued || self.timer.is_some()
+    }
+
+    /// Keep the detail line stable during an ordinary refresh. The shared tile clock
+    /// checks this even when no additional writer event reaches the pending request.
+    pub(super) fn delayed(&self, now: Instant) -> bool {
+        self.waiting_since
+            .is_some_and(|start| now.saturating_duration_since(start) > GENERATION_QUERY_INTERVAL)
     }
 
     /// Never present the previous selection's money while a new request is pending.

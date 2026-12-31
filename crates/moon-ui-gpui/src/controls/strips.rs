@@ -10,9 +10,11 @@ use moon_ui::{
     MoonSegmentedControl,
 };
 use rust_i18n::t;
+use std::cell::Cell;
 
 use super::fmt::{fmt_sell_pct, scroll_dy, wheel_step};
-use crate::{Backend, design, shell::Shell};
+use super::toolbar::{EditorHost, PresetField};
+use crate::{Backend, design};
 
 /// Base floor for a preset cell's fitted width.
 const MIN_CELL_W: f32 = 34.0;
@@ -138,11 +140,54 @@ pub(super) fn size_slots(
     start..start + count
 }
 
+/// One immutable origin for all width probes. Only the winning layout can advance it.
+#[derive(Default, Clone, Copy)]
+pub(super) struct SizeFocus {
+    first: usize,
+    selected: usize,
+    editing: Option<usize>,
+}
+
+impl SizeFocus {
+    /// A width probe starts with no previous origin or editor.
+    pub(super) fn selected(selected: usize, editing: Option<usize>) -> Self {
+        Self {
+            first: 0,
+            selected,
+            editing,
+        }
+    }
+
+    /// Read the last mounted interval once, before any alternative width is measured.
+    pub(super) fn at(
+        first: &Entity<Cell<usize>>,
+        selected: usize,
+        editing: Option<usize>,
+        cx: &App,
+    ) -> Self {
+        Self {
+            first: first.read(cx).get(),
+            selected,
+            editing,
+        }
+    }
+
+    /// Keep a placement's interval in its owning view, even when the widget moves into More.
+    pub(super) fn origin(
+        place: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Cell<usize>> {
+        window.use_keyed_state(place, cx, |_, _| Cell::new(0))
+    }
+}
+
 /// Preset items fitted by MoonUI before the toolbar computes its row budget.
 ///
 /// Rendering and budgeting consume the same resolved items, so Terminal does not mirror segment
-/// padding, gaps, selected text weight, truncation, or pixel rounding. The size strip keeps
-/// the same addresses while the selected amount and inline editor remain visible.
+/// padding, gaps, selected text weight, truncation, or pixel rounding. A shortened size
+/// strip can start after B1 so its selected slot remains visible.
+#[derive(Clone)]
 pub(super) struct FittedCells {
     items: [MoonSegmentItem; 6],
     /// One mapping for measurement, rendering, tooltips and input. Slot numbers never change.
@@ -165,7 +210,7 @@ impl FittedCells {
         Self::fit_density(cx, labels, count, MoonSegmentDensity::Regular)
     }
 
-    /// Fit the preset labels at one segment density.
+    /// Fit the requested prefix at one segment density.
     ///
     /// Density is applied before [`MoonSegmentItem::fit_width`], so the resolved width includes
     /// the chrome the control will draw.
@@ -195,6 +240,35 @@ impl FittedCells {
         }
     }
 
+    /// A menu may be narrower than the six minimum cells. Split only between whole
+    /// segments and retain the absolute index for the tooltip, edit, wheel and click.
+    pub(super) fn lines(&self, room: f32) -> Vec<Self> {
+        let mut cells = self.clone();
+        let mut rows = Vec::new();
+        let mut start = self.slots.start;
+        let mut width = 0.;
+        for index in self.slots.clone() {
+            let item = self.items[index].resolved_width().min(room);
+            cells.items[index] = self.items[index].clone().width(item);
+            if index > start && width + item > room {
+                rows.push(Self {
+                    slots: start..index,
+                    ..cells.clone()
+                });
+                start = index;
+                width = 0.;
+            }
+            width += item;
+        }
+        if start < self.slots.end {
+            rows.push(Self {
+                slots: start..self.slots.end,
+                ..cells
+            });
+        }
+        rows
+    }
+
     /// Keep the fitted widths and draw fewer leading cells.
     ///
     /// Dropping the tail does not measure again: the cells were fitted once for this density.
@@ -212,20 +286,29 @@ impl FittedCells {
         }
     }
 
-    /// Select the visible cells after this contraction has set their count.
-    pub(super) fn for_size(
-        mut self,
-        first: usize,
-        selected: usize,
-        editing: Option<usize>,
-    ) -> Self {
-        self.slots = size_slots(first, self.count(), selected, editing);
-        self
+    /// Slide over the full fitted set. The requested count limits how many cells, not which ones.
+    pub(super) fn for_size(&self, count: usize, focus: SizeFocus) -> Self {
+        let mut cells = self.with_count(count);
+        let limit = self.count();
+        cells.slots = size_slots(
+            focus.first.min(limit - cells.count()),
+            cells.count(),
+            focus.selected.min(limit.saturating_sub(1)),
+            focus.editing.filter(|slot| *slot < limit),
+        );
+        cells
     }
 
-    /// An empty row has no new address to remember.
-    pub(super) fn first_slot(&self) -> Option<usize> {
-        self.slots.clone().next()
+    /// A completely folded strip has no new first visible slot to remember.
+    pub(super) fn remember(&self, start: &Entity<Cell<usize>>, cx: &App) {
+        if !self.slots.is_empty() {
+            start.read(cx).set(self.slots.start);
+        }
+    }
+
+    /// An editor can live in the middle or at either end of the visible interval.
+    pub(super) fn contains(&self, slot: usize) -> bool {
+        self.slots.contains(&slot)
     }
 
     /// Both the caption and its F-key tooltip name the real slot, even in a one-cell strip.
@@ -233,21 +316,21 @@ impl FittedCells {
         &self,
         sel: usize,
         interactive: bool,
+        attached: bool,
     ) -> impl Iterator<Item = MoonSegmentItem> + '_ {
-        let unit = super::toolbar::SIZE_UNIT;
         self.slots.clone().map(move |index| {
             self.items[index]
                 .clone()
                 .selected(sel == index)
                 .disabled(!interactive)
-                .tooltip(t!("toolbar.size_hint", n = index + 1, unit = unit).to_string())
+                .tooltip(size_hint(index, attached))
         })
     }
 
     /// How many cells are drawn.
     ///
     /// Returns:
-    ///     The drawn range length, `0..=6`.
+    ///     The visible interval length, `0..=6`.
     pub(super) fn count(&self) -> usize {
         self.slots.len()
     }
@@ -305,48 +388,94 @@ pub(super) fn preset_group<'a>(
     (owner == *shown).then_some(group)
 }
 
+/// A shortcut or a preset switch may have removed the clicked cell since this frame was painted.
+fn placed_group<'a>(
+    target: Option<&'a (String, Option<CoreId>)>,
+    backend: &Backend,
+    place: Option<&super::toolbar::TradePlace>,
+    index: usize,
+    sell: bool,
+) -> Option<&'a str> {
+    let group = preset_group(target, backend, sell)?;
+    super::toolbar::TradePlace::accepts_cell(place, backend, group, index, sell).then_some(group)
+}
+
+/// A detached strip has a working selector and wheel but no inline input.
+fn size_hint(index: usize, attached: bool) -> String {
+    let n = index + 1;
+    if attached {
+        t!("toolbar.size_hint", n = n, unit = super::toolbar::SIZE_UNIT).to_string()
+    } else {
+        t!("toolbar.detached_slot_hint", slot = format!("B{n}")).to_string()
+    }
+}
+
+/// A second press on the active fixed sell returns to the main take profit.
+fn sell_hint(index: usize, selected: bool, attached: bool) -> String {
+    let n = index + 1;
+    if attached {
+        t!("toolbar.sell_hint", n = n).to_string()
+    } else if selected {
+        t!("toolbar.detached_main_tp_hint", n = n).to_string()
+    } else {
+        t!("toolbar.detached_slot_hint", slot = format!("S{n}")).to_string()
+    }
+}
+
 /// Build the order-size preset strip.
 ///
 /// Single click selects and persists a preset, double click requests inline editing, and
-/// Ctrl+wheel changes the value by its order of magnitude.
+/// Ctrl+wheel changes the value by its order of magnitude. All gestures use the original
+/// slot number even when a narrow strip starts after B1.
 ///
 /// Args:
 ///     cells: MoonUI-fitted preset cells used by both rendering and toolbar budgeting.
+///     allowed: Which absolute slots the current preset still accepts.
 ///     sel: Selected zero-based preset index.
-///     edit_ix: Zero-based cell to replace with the inline editor.
-///     input: Shared editor state.
+///     editing: A cell and field, only on the placement being edited.
 ///     backend: Application state receiving edits.
 ///     target: Group and optional private owner shown in this frame. None disables the strip.
-///     shell: The window that owns the editor.
+///     editor: The owner and identity of this strip.
 ///
 /// Returns:
 ///     The configured segmented control.
 pub(super) fn size_strip(
     cells: &FittedCells,
+    allowed: [bool; 6],
     sel: usize,
-    edit_ix: Option<usize>,
-    input: &Entity<MoonInputState>,
+    editing: Option<(usize, Entity<MoonInputState>)>,
     backend: Entity<Backend>,
     target: Option<(String, Option<CoreId>)>,
-    shell: Entity<Shell>,
+    editor: EditorHost,
 ) -> impl IntoElement {
     let interactive = target.is_some();
-    let items = cells.size_items(sel, interactive);
+    let attached = editor.shell.is_some();
+    let items = cells.size_items(sel, interactive, attached);
 
     let click_backend = backend.clone();
     let click_target = target.clone();
     let click_slots = cells.slots.clone();
     let wheel_slots = cells.slots.clone();
-    let mut segment = MoonSegmentedControl::new("toolbar-size-presets")
-        .accent(MoonAccent::Amber)
-        .density(cells.density)
-        .items(items)
+    let scroll_place = editor.place.clone();
+    let strip = preset_segment(
+        "toolbar-size-presets",
+        MoonAccent::Amber,
+        cells,
+        allowed,
+        items,
+    );
+    let mut segment = strip
         .on_click(move |cell, event, window, app| {
             let Some(index) = click_slots.clone().nth(cell) else {
                 return;
             };
-            let Some(group) = preset_group(click_target.as_ref(), click_backend.read(app), false)
-            else {
+            let Some(group) = placed_group(
+                click_target.as_ref(),
+                click_backend.read(app),
+                editor.place.as_ref(),
+                index,
+                false,
+            ) else {
                 return;
             };
             match size_click_action(index, event.click_count()) {
@@ -355,9 +484,7 @@ pub(super) fn size_strip(
                     backend.order_size_rev = backend.order_size_rev.wrapping_add(1);
                     cx.notify();
                 }),
-                SizeClickAction::Edit(index) => {
-                    shell.update(app, |s, cx| s.open_preset_edit(index, false, window, cx))
-                }
+                SizeClickAction::Edit(index) => editor.edit(index, false, window, app),
             }
         })
         .on_scroll(move |cell, event, _, app| {
@@ -367,7 +494,13 @@ pub(super) fn size_strip(
             let Some(up) = wheel_step_dir(event.modifiers, event.delta) else {
                 return;
             };
-            let Some(group) = preset_group(target.as_ref(), backend.read(app), false) else {
+            let Some(group) = placed_group(
+                target.as_ref(),
+                backend.read(app),
+                scroll_place.as_ref(),
+                index,
+                false,
+            ) else {
                 return;
             };
             backend.update(app, |backend, cx| {
@@ -386,16 +519,20 @@ pub(super) fn size_strip(
             });
         });
 
-    if let Some(cell) = edit_ix.and_then(|index| cells.slots.clone().position(|slot| slot == index))
+    if let Some((index, input)) =
+        editing.filter(|(index, _)| cells.contains(*index) && allowed[*index])
     {
         segment = segment.replace_item(
-            cell,
-            MoonInput::new("toolbar-size-edit")
-                .state(input)
-                .size(design::INPUT_SIZE),
+            index - cells.slots.start,
+            PresetField::wrap(
+                MoonInput::new("toolbar-size-edit")
+                    .state(&input)
+                    .size(design::INPUT_SIZE),
+            ),
         );
     }
-    crate::problem_report::covers::covered_cell(segment.render())
+    let content = crate::problem_report::covers::covered_cell(segment.render());
+    explain_disabled(cells, content, interactive, allowed, "B")
 }
 
 /// Build the fixed-sell preset strip beside the main take-profit button.
@@ -406,45 +543,61 @@ pub(super) fn size_strip(
 ///
 /// Args:
 ///     cells: MoonUI-fitted preset cells used by both rendering and toolbar budgeting.
+///     allowed: Which absolute slots the current preset still accepts.
 ///     sel_slot: Selected one-based fixed-sell slot.
-///     edit_ix: Zero-based cell to replace with the inline editor.
-///     input: Shared editor state.
+///     editing: A cell and field, only on the placement being edited.
 ///     backend: Application state receiving edits.
 ///     target: Group and optional private owner shown in this frame. None disables the strip.
-///     shell: The window that owns the editor.
+///     editor: The owner and identity of this strip.
 ///
 /// Returns:
 ///     The configured segmented control.
 pub(super) fn sell_strip(
     cells: &FittedCells,
+    allowed: [bool; 6],
     sel_slot: Option<usize>,
-    edit_ix: Option<usize>,
-    input: &Entity<MoonInputState>,
+    editing: Option<(usize, Entity<MoonInputState>)>,
     backend: Entity<Backend>,
     target: Option<(String, Option<CoreId>)>,
-    shell: Entity<Shell>,
+    editor: EditorHost,
 ) -> impl IntoElement {
     let interactive = target.is_some();
-    let items = (0..cells.count()).map(|index| {
+    let attached = editor.shell.is_some();
+    let items = cells.slots.clone().map(|index| {
         let mut item = cells.items[index]
             .clone()
             .selected(sel_slot == Some(index + 1))
             .disabled(!interactive);
         if interactive {
-            item = item.tooltip(t!("toolbar.sell_hint", n = index + 1).to_string());
+            item = item.tooltip(sell_hint(index, sel_slot == Some(index + 1), attached));
         }
         item
     });
 
     let click_backend = backend.clone();
     let click_target = target.clone();
-    let mut segment = MoonSegmentedControl::new("toolbar-sell-presets")
-        .accent(MoonAccent::Blue)
-        .density(cells.density)
-        .items(items)
-        .on_click(move |index, event, window, app| {
-            let Some(group) = preset_group(click_target.as_ref(), click_backend.read(app), true)
-            else {
+    let scroll_place = editor.place.clone();
+    let click_slots = cells.slots.clone();
+    let wheel_slots = cells.slots.clone();
+    let strip = preset_segment(
+        "toolbar-sell-presets",
+        MoonAccent::Blue,
+        cells,
+        allowed,
+        items,
+    );
+    let mut segment = strip
+        .on_click(move |cell, event, window, app| {
+            let Some(index) = click_slots.clone().nth(cell) else {
+                return;
+            };
+            let Some(group) = placed_group(
+                click_target.as_ref(),
+                click_backend.read(app),
+                editor.place.as_ref(),
+                index,
+                true,
+            ) else {
                 return;
             };
             let action = sell_click_action(index, sel_slot, event.click_count());
@@ -454,14 +607,23 @@ pub(super) fn sell_strip(
                 cx.notify();
             });
             if let SellClickAction::Edit(index) = action {
-                shell.update(app, |s, cx| s.open_preset_edit(index, true, window, cx));
+                editor.edit(index, true, window, app);
             }
         })
-        .on_scroll(move |index, event, _, app| {
+        .on_scroll(move |cell, event, _, app| {
+            let Some(index) = wheel_slots.clone().nth(cell) else {
+                return;
+            };
             let Some(up) = wheel_step_dir(event.modifiers, event.delta) else {
                 return;
             };
-            let Some(group) = preset_group(target.as_ref(), backend.read(app), true) else {
+            let Some(group) = placed_group(
+                target.as_ref(),
+                backend.read(app),
+                scroll_place.as_ref(),
+                index,
+                true,
+            ) else {
                 return;
             };
             backend.update(app, |backend, cx| {
@@ -485,18 +647,85 @@ pub(super) fn sell_strip(
             });
         });
 
-    if let Some(index) = edit_ix.filter(|index| interactive && *index < cells.count()) {
+    if let Some((index, input)) =
+        editing.filter(|(index, _)| interactive && cells.contains(*index) && allowed[*index])
+    {
         segment = segment.replace_item(
-            index,
-            crate::problem_report::covers::covered_input(
-                input,
+            index - cells.slots.start,
+            PresetField::wrap(crate::problem_report::covers::covered_input(
+                &input,
                 MoonInput::new("toolbar-sell-edit")
-                    .state(input)
+                    .state(&input)
                     .size(design::INPUT_SIZE),
-            ),
+            )),
         );
     }
-    segment.render()
+    explain_disabled(
+        cells,
+        segment.render().into_any_element(),
+        interactive,
+        allowed,
+        "S",
+    )
+}
+
+/// MoonUI disables the built-in tooltip along with the cell's handlers. Put only
+/// the reason above a denied cell, using its fitted width, even on a wrapped line.
+/// An unavailable trading target already has its own explanation on the caption.
+fn explain_disabled(
+    cells: &FittedCells,
+    content: AnyElement,
+    interactive: bool,
+    allowed: [bool; 6],
+    kind: &'static str,
+) -> AnyElement {
+    if !interactive || cells.slots.clone().all(|i| allowed[i]) {
+        return content;
+    }
+    let mut strip = moon_ui::h_flex().flex_none().relative().child(content);
+    let mut offset = 0.;
+    for i in cells.slots.clone() {
+        let width = cells.items[i].resolved_width();
+        if !allowed[i] {
+            let reason = t!("toolbar.slot_silenced", slot = format!("{kind}{}", i + 1)).to_string();
+            strip = strip.child(
+                div()
+                    .id((kind, i))
+                    .absolute()
+                    .left(px(offset))
+                    .top_0()
+                    .w(px(width))
+                    .h_full()
+                    .cursor_default()
+                    .tooltip(crate::panels::common::text_tooltip(reason)),
+            );
+        }
+        offset += width;
+    }
+    strip.into_any_element()
+}
+
+/// Build the mounted strip from the fitted cells, after width probes have been discarded.
+fn preset_segment(
+    id: &'static str,
+    accent: MoonAccent,
+    cells: &FittedCells,
+    allowed: [bool; 6],
+    items: impl Iterator<Item = MoonSegmentItem>,
+) -> MoonSegmentedControl {
+    let items = items.zip(cells.slots.clone()).map(|(item, index)| {
+        if allowed[index] {
+            item
+        } else {
+            item.disabled(true)
+        }
+    });
+    #[cfg(test)]
+    let items = super::toolbar::ToolbarProbe::observe_items(id, cells.slots.clone(), items);
+    MoonSegmentedControl::new(id)
+        .accent(accent)
+        .density(cells.density)
+        .items(items)
 }
 
 /// Test-only reads. They stay below the wheel handlers: a source test cuts the file at the

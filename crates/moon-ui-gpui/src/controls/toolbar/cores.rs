@@ -38,7 +38,7 @@ pub(crate) fn chart_display_core(
         .or(remembered)
 }
 
-/// Resolve [`chart_display_core`] against live backend state.
+/// Resolve the displayed order values even when the AUTO rail is on Overview.
 ///
 /// Reads `hovered_chart` through [`crate::panels::ChartPanel::active_target`] rather than
 /// `target_at_cursor`: the latter answers `None` the instant the pointer leaves the hovered pane,
@@ -89,7 +89,7 @@ pub(super) fn own_trade_toggle(
     roles: bool,
 ) -> Option<AnyElement> {
     let core = core?;
-    let toggle_backend = backend.clone();
+    let toggle_backend = backend.downgrade();
     let tip = if on {
         "toolbar.own_trade_on"
     } else {
@@ -108,7 +108,7 @@ pub(super) fn own_trade_toggle(
                     })
                     .on_change(move |checked: &bool, _w, app| {
                         let on = *checked;
-                        toggle_backend.update(app, |b, cx| {
+                        let _ = toggle_backend.update(app, |b, cx| {
                             b.set_core_own_trade(core, on);
                             cx.notify();
                         });
@@ -176,7 +176,7 @@ pub(crate) fn core_config_rejection_caption(
     ))
 }
 
-/// Resolve the core whose manual-strategy state governs the toolbar and any open metric popup.
+/// Follow the order's strategy on the hovered chart, including in AUTO Overview.
 pub(crate) fn effective_manual_strategy_core(
     backend: &Entity<Backend>,
     group: &str,

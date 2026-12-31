@@ -1,5 +1,6 @@
 //! A reversible editor over a portable preset and a window-local projection.
 
+mod button_rows;
 mod own;
 
 use super::super::{
@@ -16,7 +17,9 @@ use super::super::{
 };
 use super::{
     Area, Changes, Divider, EditError, EditOp, EditView, Landing, NodePath, Refusal, Source,
-    WindowOp, WindowRefusal, changes, fold,
+    WindowOp, WindowRefusal,
+    bars::BarOp,
+    changes, fold,
     history::{Delta, Frame, HISTORY, Journal, check_detached},
     ops::{self, Layout},
     place, view,
@@ -95,6 +98,13 @@ impl Gesture {
     }
 }
 
+/// Only consecutive keystrokes in this field may replace the latest history step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Rename {
+    Preset,
+    Panel(String),
+}
+
 /// A draft belongs to one workspace and never writes through to its preset.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "Journal")]
@@ -108,13 +118,16 @@ pub struct Draft {
     #[serde(skip)]
     gesture: Option<Gesture>,
     #[serde(skip)]
-    renaming: bool,
+    renaming: Option<Rename>,
     /// Opening a window is navigation and must neither dirty the preset nor enter undo.
     #[serde(skip)]
     focus: DockId,
     /// Divider gaps can differ between the live main area and a scaled window preview.
     #[serde(skip)]
     main_area: Option<Area>,
+    /// The UI owns newcomer defaults and the window fallback. Neither is portable preset data.
+    #[serde(skip)]
+    bar_defaults: button_rows::Defaults,
 }
 
 impl TryFrom<Journal> for Draft {
@@ -129,9 +142,10 @@ impl TryFrom<Journal> for Draft {
             original: visible(&j.start.sections)?,
             journal: j,
             gesture: None,
-            renaming: false,
+            renaming: None,
             focus: DockId::Main,
             main_area: None,
+            bar_defaults: Default::default(),
         })
     }
 }
@@ -186,12 +200,14 @@ impl Draft {
             return;
         };
         let value = (original != name).then(|| name.to_owned());
-        self.renaming = self.journal.rename(value, self.renaming || suggestion) && !suggestion;
+        let continuing = self.renaming == Some(Rename::Preset) || suggestion;
+        self.renaming =
+            (self.journal.rename(value, continuing) && !suggestion).then_some(Rename::Preset);
     }
 
     /// Refocusing the input starts another Undo step even when no block changed.
     pub fn finish_rename(&mut self) {
-        self.renaming = false;
+        self.renaming = None;
     }
 
     /// The original label can be localized, so only a user-provided override lives here.
@@ -244,9 +260,10 @@ impl Draft {
             original: view.clone(),
             view,
             gesture: None,
-            renaming: false,
+            renaming: None,
             focus: DockId::Main,
             main_area: None,
+            bar_defaults: Default::default(),
         })
     }
 
@@ -415,7 +432,9 @@ impl Draft {
     /// Supply the same reserved name to the dock and the panel row in a single draft step.
     pub fn issue_button_panel(&self) -> String {
         let names = self.journal.reserved();
-        super::super::ids::issue_name(bars::PANEL, self.journal.seed, &|name| names.contains(name))
+        super::super::ids::issue(BlockKind::Buttons, self.journal.seed, &|name| {
+            names.contains(name)
+        })
     }
 
     /// The scene can read appearance without materializing any live save patch.
@@ -479,6 +498,27 @@ impl Draft {
         op: &EditOp,
         area: Area,
     ) -> Result<Landing, WindowRefusal> {
+        if let EditOp::ButtonToRow { source, row, index } = op {
+            return self
+                .button_slot(source, row, *index, area)
+                .map_err(Into::into);
+        }
+        // Moving an individual button has no dock projection. Borrow the original
+        // sections instead of copying block, window and library history per pointer sample.
+        if let EditOp::Bars(
+            button @ (BarOp::Place { .. } | BarOp::Remove(_) | BarOp::SetCount { .. }),
+        ) = op
+        {
+            if !area.valid() {
+                return Err(Refusal::Invalid.into());
+            }
+            let selection = self.edit_rows(&self.journal.current.sections, button, None, None)?;
+            return Ok(Landing {
+                name: selection.map(|p| p.0).unwrap_or_default(),
+                rect: [0., 0., area.size[0], area.size[1]],
+                tab: None,
+            });
+        }
         self.simulate(target, op, area, None, None)
             .map(|s| s.landing)
     }
@@ -539,8 +579,34 @@ impl Draft {
         if self.focus == DockId::Main {
             self.main_area = Some(area);
         }
+        let rename = self.panel_rename(op);
+        if rename.is_some() && self.renaming == rename {
+            // Rebase this keystroke on the first one without consuming another bounded slot.
+            if let Some(previous) = self.journal.undo.pop_back() {
+                previous.apply(&mut self.journal.current);
+                if self.journal.current.sections == step.frame.sections {
+                    self.finish_rename();
+                    self.install(step.view);
+                    return Ok(step.landing);
+                }
+            }
+        }
         self.accept(step.frame, step.view);
+        self.renaming = rename;
         Ok(step.landing)
+    }
+
+    /// Keep a header toggle or an edit of a different panel independently undoable.
+    fn panel_rename(&self, op: EditOp) -> Option<Rename> {
+        let EditOp::SetBlock { name, entry } = op else {
+            return None;
+        };
+        let old = self.view.blocks.entries.get(&name);
+        (bars::panel_name(&name)
+            && old.and_then(|b| b.label.as_ref()) != entry.label.as_ref()
+            && old.and_then(|b| b.header) == entry.header
+            && old.and_then(|b| b.settings.as_ref()) == entry.settings.as_ref())
+        .then_some(Rename::Panel(name))
     }
 
     /// Only accepted edits consume a generation or discard the old redo branch.
@@ -615,11 +681,25 @@ impl Draft {
         self.sample_gesture(&op, area)
     }
 
-    /// Preview each accepted tick while keeping just the delta back to the press.
+    /// Roll back the complete press, including inheritance and the former redo branch.
+    /// No numerical slider tick represents a shared appearance.
+    pub fn cancel_scale(&mut self) -> bool {
+        let Some(mut gesture) = self.gesture.take_if(|g| g.split.is_none()) else {
+            return false;
+        };
+        if gesture.redo.is_none() {
+            return false;
+        }
+        gesture.restore(&mut self.journal, &mut self.view);
+        true
+    }
+
+    /// The first accepted tick takes ownership, even at the current shared percentage.
+    /// Preview subsequent ticks while keeping just the delta back to the press.
     /// The caller ends the gesture with the same release as a divider.
     pub fn continue_scale(&mut self, percent: u16, area: Area) -> Result<(), Refusal> {
         let current = self.look();
-        if current.scale().is_none() || !super::scale::valid(percent) {
+        if !super::scale::valid(percent) {
             return Err(Refusal::Invalid);
         }
         if current.scale() == Some(percent) {
@@ -700,6 +780,16 @@ impl Draft {
         let j = &self.journal;
         let mode = j.start.mode;
         let commit = issue.is_some();
+        #[cfg(test)]
+        if !commit {
+            super::tests::DOCK_PREVIEWS.set(super::tests::DOCK_PREVIEWS.get() + 1);
+        }
+        let target = match op {
+            EditOp::Place { target, .. } | EditOp::PlaceButton { target, .. } => Some(target),
+            _ => None,
+        };
+        let panel = self.panel_gesture(op);
+        let op = panel.as_ref().unwrap_or(op);
         let resize = matches!(op, EditOp::Resize { .. });
         let (base, before) = match &self.gesture {
             Some(g) if commit && (resize || matches!(op, EditOp::Look(_))) => (&g.press, &g.view),
@@ -729,6 +819,8 @@ impl Draft {
                             LookSection::key(mode),
                         ]
                         .contains(&k.as_str())
+                            || (matches!(op, EditOp::Bars(_))
+                                && k.as_str() == bars::for_mode(mode).key())
                     })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect()
@@ -743,7 +835,60 @@ impl Draft {
         let mut placed = false;
         let mut fresh = false;
         let mut lengths = None;
+        // A button can cross the dock boundary. Stage both halves on this frame and let the
+        // ordinary dock operation handle placement, minimum size and source removal.
+        let conversion = match op {
+            EditOp::ButtonToRow { source, row, index } => Some(EditOp::Bars(self.button_to_row(
+                source,
+                row,
+                *index,
+                &mut frame,
+                library.ok_or(Refusal::Invalid)?,
+            )?)),
+            EditOp::ButtonToBlock { place, target } => {
+                Some(self.button_to_block(place, target, &mut frame)?)
+            }
+            _ => None,
+        };
+        let pull = match op {
+            EditOp::ButtonToRow {
+                source: Source::Existing(name),
+                ..
+            } => Some(EditOp::Remove(name.clone())),
+            _ => None,
+        };
+        let op = conversion.as_ref().unwrap_or(op);
+        // Fill a newly issued panel before the dock reconciliation could create an empty
+        // row at this same address. Neither part can escape this frame on a refusal.
+        let selection = if let EditOp::Bars(button) = op {
+            self.edit_rows(&base.sections, button, Some(&mut frame), library)?
+        } else {
+            None
+        };
+        let op = pull.as_ref().unwrap_or(op);
         let block = match op {
+            EditOp::Bars(
+                button @ (BarOp::CreatePanel { name, .. } | BarOp::DuplicatePanel { name, .. }),
+            ) => {
+                if panel.is_none() && name != &self.issue_button_panel() {
+                    return Err(Refusal::Bars(bars::Refusal::InvalidPanel).into());
+                }
+                view.check_space(&j.detached)?;
+                let source = match button {
+                    BarOp::DuplicatePanel { source, .. } => {
+                        if let Some(entry) = view.blocks.entries.get(source).cloned() {
+                            view.blocks.entries.insert(name.clone(), entry);
+                        }
+                        Some(Source::Copy(source.clone()))
+                    }
+                    _ => None,
+                };
+                let name =
+                    view.place_issued(focus, name.clone(), source.as_ref(), target, layout)?;
+                placed = true;
+                fresh = true;
+                Some(name)
+            }
             EditOp::Place { .. } | EditOp::Duplicate(_) | EditOp::Add(_) | EditOp::Link(..) => {
                 let (source, target) = match op {
                     EditOp::Place { source, target } => (source.clone(), Some(target)),
@@ -778,10 +923,6 @@ impl Draft {
                     } else if matches!(source, Source::Library(k, _) if !k.is_own()) {
                         return Err(Refusal::Invalid.into());
                     }
-                    frame.identity.added.insert(
-                        name.clone(),
-                        j.generation.checked_add(1).ok_or(Refusal::Limit)?,
-                    );
                 }
                 if let (Source::Copy(_), Some(issue)) = (&source, issue) {
                     changes::copy_sets(
@@ -799,13 +940,43 @@ impl Draft {
                 changes::resolve_sets(j, before, &mut view, name, issue)?;
                 Some(name.clone())
             }
-            EditOp::Remove(name) => {
-                let dock = view.dock_for(focus).ok_or(Refusal::Invalid)?;
-                rect = place::landing(&dock.center, name, layout)?.rect;
+            EditOp::Remove(name) | EditOp::Bars(BarOp::RemovePanel(name)) => {
+                let origin = if pull.is_some() {
+                    view.owner_of(name).ok_or(Refusal::UnknownBlock)?
+                } else {
+                    focus
+                };
+                if pull.is_none() {
+                    let dock = view.dock_for(origin).ok_or(Refusal::Invalid)?;
+                    rect = place::landing(&dock.center, name, layout)?.rect;
+                }
                 removed.clone_from(name);
-                view.remove(focus, name)?;
+                view.remove(origin, name)?;
                 frame.identity.added.remove(name);
                 None
+            }
+            EditOp::Bars(_) => {
+                // Re-encoding the view would mark a legacy dock as edited merely for
+                // changing a button. Validate the row without touching dock geometry.
+                if commit {
+                    self.restore_original(&mut frame, &mut view);
+                    if matches!(op, EditOp::Bars(BarOp::Remove(_))) {
+                        frame.identity.library.discard_unplaced(&frame.sections);
+                    }
+                    j.check(&frame.sections)?;
+                } else {
+                    view::validate_changes(mode, &base.sections, &frame.sections)?;
+                }
+                let name = selection.map(|p| p.0).unwrap_or_default();
+                return Ok(Step {
+                    frame,
+                    view,
+                    landing: Landing {
+                        name,
+                        rect,
+                        tab: None,
+                    },
+                });
             }
             EditOp::RailWidth(width) => {
                 if focus != DockId::Main {
@@ -841,6 +1012,10 @@ impl Draft {
                 }
                 None
             }
+            // panel_gesture has normalized a targeted button into one CreatePanel.
+            EditOp::PlaceButton { .. }
+            | EditOp::ButtonToRow { .. }
+            | EditOp::ButtonToBlock { .. } => return Err(Refusal::Invalid.into()),
             EditOp::Replace(reset) => {
                 frame.sections.clone_from(reset);
                 frame.identity = super::history::Identity {
@@ -852,6 +1027,12 @@ impl Draft {
                 None
             }
         };
+        if let Some(name) = block.as_ref().filter(|_| fresh) {
+            frame.identity.added.insert(
+                name.clone(),
+                j.generation.checked_add(1).ok_or(Refusal::Limit)?,
+            );
+        }
         let reset = matches!(op, EditOp::Replace(_));
         let sections_only = reset || matches!(op, EditOp::Look(_));
         if !sections_only {
@@ -902,7 +1083,9 @@ impl Draft {
         if reset {
             view::preserve_capture(mode, &mut frame.sections, self.start());
         }
-        if commit && (reset || matches!(op, EditOp::Remove(_))) {
+        if commit
+            && (reset || matches!(op, EditOp::Remove(_) | EditOp::Bars(BarOp::RemovePanel(_))))
+        {
             frame.identity.library.discard_unplaced(&frame.sections);
         }
         let mut saved = j
@@ -911,7 +1094,6 @@ impl Draft {
         if !j.missing.is_empty() && commit {
             let retained = EditView::visible(mode, &frame.sections, &[])
                 .map_err(|_| Refusal::Invalid)?
-                .dock
                 .panel_names();
             frame
                 .identity
@@ -955,6 +1137,11 @@ impl Draft {
                     held: frame.lengths(focus),
                 },
             )?,
+            None if pull.is_some() => Landing {
+                name: selection.ok_or(Refusal::Invalid)?.0,
+                rect: [0., 0., area.size[0], area.size[1]],
+                tab: None,
+            },
             None => Landing {
                 name: removed,
                 rect,

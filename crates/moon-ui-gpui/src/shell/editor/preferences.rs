@@ -3,14 +3,17 @@
 mod tables;
 pub(super) use tables::Tables;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 use moon_core::config::{
-    DetectViewCfg, WindowLayout,
+    DetectViewCfg,
     presets::{
+        SectionCodec,
         edit::Draft,
         ids::BlockKind,
+        library::LibraryId,
         sections::{
+            bars::{self, EffectiveRows},
             chart_view::{ChartViews, KindView},
             columns::ColumnsSection,
             lite::LiteSectionPayload,
@@ -21,7 +24,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::Editor;
-use crate::{Backend, chrome::lite::LiteView, persistence::chart_persist::ChartTabSpec};
+use crate::{
+    Backend, backend::bars::BarLayout, chrome::lite::LiteView,
+    persistence::chart_persist::ChartTabSpec,
+};
 
 /// Keep the original value alongside its projection. Undo and Reset may change just one section.
 #[derive(Default)]
@@ -42,11 +48,34 @@ impl<T> Section<T> {
 }
 
 /// Resolve the same visibility choices for the live preview and a save between renders.
-pub(super) fn draft_lite(group: &str, raw: Option<&Value>) -> Option<LiteView> {
+pub(super) fn draft_lite(
+    draft: &Draft,
+    layout: &moon_core::config::WindowLayout,
+    group: &str,
+) -> LiteView {
+    let key = bars::for_mode(draft.preset().mode).key();
+    stored(key, draft.section(key), draft)
+        .or_else(|| inherited(draft.section("lite")))
+        .unwrap_or_else(|| LiteView::for_group(layout, group))
+}
+
+/// A derive marker deliberately returns to the captured visibility policy.
+fn stored(key: &str, raw: Option<&Value>, draft: &Draft) -> Option<LiteView> {
+    let mut rows = decode(raw.filter(|v| !bars::is_marker(key, v)))?;
+    draft.filter_buttons(&mut rows);
+    Some(LiteView::from_rows(Rc::new(BarLayout::new(
+        EffectiveRows { rows, stored: true },
+        0,
+    ))))
+}
+
+/// Decode a legacy choice without publishing a change to the live layout.
+fn inherited(raw: Option<&Value>) -> Option<LiteView> {
     let settings: LiteSectionPayload = decode(raw)?;
-    let mut local = WindowLayout::default();
-    local.lite_by_group.insert(group.to_owned(), settings.cfg);
-    Some(LiteView::for_group(&local, group))
+    Some(LiteView::from_rows(Rc::new(BarLayout::inherited(
+        Some(&settings.cfg),
+        0,
+    ))))
 }
 
 /// An absent section follows the group's live card settings in both editor surfaces.
@@ -94,6 +123,8 @@ fn presentation(spec: &ChartTabSpec) -> impl PartialEq + '_ {
 #[derive(Default)]
 pub(super) struct Preferences {
     lite: Section<Option<LiteView>>,
+    rows: Section<Option<LiteView>>,
+    removed: BTreeSet<LibraryId>,
     columns: Section<ColumnsSection>,
     charts: Section<Rc<ChartViews>>,
     displayed: RefCell<Option<DisplayedChart>>,
@@ -110,11 +141,24 @@ fn decode<T: DeserializeOwned>(value: Option<&Value>) -> Option<T> {
 
 impl Preferences {
     /// A draft change may replace the active tab without changing the legacy chart section.
-    pub fn refresh(&mut self, editor: &Editor) {
+    pub fn refresh(&mut self, editor: &Editor, cx: &gpui::App) {
         *self.displayed.get_mut() = None;
         let draft = &editor.record.draft;
-        self.lite
-            .refresh(draft, "lite", |raw| draft_lite(&editor.group, raw));
+        self.lite.refresh(draft, "lite", inherited);
+        if self.lite.value.is_none() {
+            self.lite.value = Some(LiteView::for_group(
+                &editor.backend.read(cx).layout,
+                &editor.group,
+            ));
+        }
+        let key = bars::for_mode(editor.mode).key();
+        // A peer deletion changes which links resolve without changing this draft's raw history.
+        if &self.removed != draft.removed_definitions() {
+            self.removed.clone_from(draft.removed_definitions());
+            self.rows.source = None;
+            self.rows.value = None;
+        }
+        self.rows.refresh(draft, key, |raw| stored(key, raw, draft));
         self.columns
             .refresh(draft, "columns", |raw| decode(raw).unwrap_or_default());
         self.charts.refresh(draft, "chart_view", |raw| {
@@ -125,7 +169,7 @@ impl Preferences {
 
     /// The shell adds transient highlights to a separate copy.
     pub fn lite(&self) -> Option<LiteView> {
-        self.lite.value.clone()
+        self.rows.value.clone().or_else(|| self.lite.value.clone())
     }
 
     /// Read the edited preset's legacy table choices.

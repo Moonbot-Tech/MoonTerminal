@@ -5,6 +5,7 @@ mod changes;
 mod draft;
 mod fold;
 mod history;
+mod hosts;
 mod ops;
 mod place;
 pub mod scale;

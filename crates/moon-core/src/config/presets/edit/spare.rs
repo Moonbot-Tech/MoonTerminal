@@ -17,6 +17,8 @@ pub struct WindowFacts {
     pub auto_overview: bool,
     pub detached_charts: bool,
     pub has_size_core: bool,
+    pub has_trade_mode: bool,
+    pub has_market: bool,
 }
 
 /// Disabled hosts return an existing placement. A missing key has no placement to move.
@@ -33,6 +35,7 @@ pub enum Reason {
     OverviewOnly,
     NoDetachedCharts,
     NoSizeCore,
+    CoreData,
     ChartBehindTab,
     DetectsBehindTab,
     PanelBehindTab,
@@ -45,12 +48,14 @@ pub struct Inventory<'a> {
     pub unseen: BTreeMap<Reason, Vec<&'a Item>>,
 }
 
-/// A core-specific face remains core-specific after a move to a different strip.
-fn unavailable(key: &str, facts: WindowFacts) -> Option<Reason> {
+/// A chart can supply order values in Overview without exposing its private settings switch.
+pub fn unavailable(key: &str, facts: WindowFacts) -> Option<Reason> {
     match key {
-        MARKET | TRADE_MODE | GEAR | BALANCE | STRATEGY if facts.auto_overview => {
+        MARKET | TRADE_MODE | GEAR | BALANCE | STRATEGY | OWN_TRADE if facts.auto_overview => {
             Some(Reason::OneCore)
         }
+        MARKET if !facts.has_market => Some(Reason::CoreData),
+        TRADE_MODE if !facts.has_trade_mode => Some(Reason::CoreData),
         ALL_CORES if !facts.auto_overview => Some(Reason::OverviewOnly),
         GATHER if !facts.detached_charts => Some(Reason::NoDetachedCharts),
         OWN_TRADE if !facts.has_size_core => Some(Reason::NoSizeCore),
@@ -75,10 +80,14 @@ pub fn list<'a>(
         };
         let status = row.state(state);
         for item in items {
-            if home(item.key()).is_none() {
+            if item.library_id().is_none() && home(item.key()).is_none() {
                 continue;
             }
             placed.insert(item.key());
+            if item.count() == Some(0) {
+                result.outside.push(Spare::RowOff(item));
+                continue;
+            }
             let reason = match status {
                 RowState::Off => {
                     result.outside.push(Spare::RowOff(item));

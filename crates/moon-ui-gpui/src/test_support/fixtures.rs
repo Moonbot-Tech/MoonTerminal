@@ -12,6 +12,16 @@ use moon_core::session::CoreStore;
 /// Fixed minute-aligned origin for bars and the comparison clock of time-sensitive probes.
 pub(crate) const EPOCH_MS: i64 = 1_700_000_040_000;
 
+/// Keep the wall-clock key stable while GPUI advances its own timers and paints the probes.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn freeze_clock(elapsed_ms: i64) -> moon_core::util::time::FrozenClock {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let ms = u64::try_from(EPOCH_MS + elapsed_ms).expect("fixture time after the Unix epoch");
+    moon_core::util::time::freeze_clock(Some(UNIX_EPOCH + Duration::from_millis(ms)))
+}
+
 /// The feed's strategy-kind ordinal for MoonShot.
 const MOONSHOT_KIND: u8 = 6;
 

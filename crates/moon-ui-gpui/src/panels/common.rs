@@ -1148,15 +1148,25 @@ impl RenderGate {
         self.active
     }
 
+    /// A caller with an exact change predicate already knows whether work is needed.
+    /// Use the executor's monotonic clock so the retry and the throttle share a time base.
+    pub(crate) fn wait_for_change(&mut self, now: Instant) -> Option<Duration> {
+        if let Some(last) = self.last_notify_at {
+            let remaining =
+                Duration::from_millis(250).saturating_sub(now.saturating_duration_since(last));
+            if !remaining.is_zero() {
+                return Some(remaining);
+            }
+        }
+        self.last_notify_at = Some(now);
+        None
+    }
+
     /// Separates data work from clock repainting, retaining one catch-up while hidden.
     pub(crate) fn step(&mut self, sig: u64, now_ms: f64) -> GateStep {
         let sec = (now_ms as u64) / 1000;
         let changed = sig != self.last_sig || sec != self.last_sec;
-        let now = Instant::now();
-        let due = self
-            .last_notify_at
-            .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(250));
-        if changed && due {
+        if changed && self.wait_for_change(Instant::now()).is_none() {
             let step = if sig != self.last_sig {
                 GateStep::Rebuild
             } else {
@@ -1164,7 +1174,6 @@ impl RenderGate {
             };
             self.last_sig = sig;
             self.last_sec = sec;
-            self.last_notify_at = Some(now);
             if self.active {
                 step
             } else {

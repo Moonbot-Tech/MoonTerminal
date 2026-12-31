@@ -99,6 +99,7 @@ pub(super) const PROVEN_PANELS: &[&str] = &[
     "Button",
     "Coins",
     "ExchangeBooks",
+    "Buttons",
     "ChartTabs",
     "Detects",
     "DetectsStrip",

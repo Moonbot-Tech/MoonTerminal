@@ -744,7 +744,7 @@ pub(super) struct EmptyFrame {
 ///     cx: Stack context.
 ///
 /// Returns:
-///     The whole screen, ready for the size probe the caller wraps it in.
+///     The empty screen, with its gear yielding to overlapping editor actions.
 pub(super) fn empty_screen(
     stack: &mut MainChartStack,
     frame: EmptyFrame,
@@ -759,7 +759,8 @@ pub(super) fn empty_screen(
         form,
         width,
     } = frame;
-    let settings = stack.empty_settings(window, palette, cx);
+    let settings =
+        crate::shell::editor::corner_control(stack.empty_settings(window, palette, cx), cx);
     // Scoped by group like every other identity in this stack: two group windows are two empty
     // screens, and a shared id would give the narrow form's scroll one position for both.
     let frame_id = SharedString::from(format!("main-empty-frame-{}", stack.group));

@@ -224,6 +224,7 @@ fn carry(t: &mut Terminal, scene: &Previews, mut draft: Draft, kind: K) -> (Prev
             },
             area: AREA,
             selected: Some(name.clone()),
+            buttons: Default::default(),
             issue: None,
             scale: Default::default(),
             saving: false,

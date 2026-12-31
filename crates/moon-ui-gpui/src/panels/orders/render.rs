@@ -168,7 +168,7 @@ pub(super) fn footer_head(head: &str, p: MoonPalette, cx: &App) -> Div {
 }
 
 impl Render for OrdersPanel {
-    /// Render the Orders panel: the control bar, the order table and the footer.
+    /// Render Orders with a toolbar that keeps its geometry under the editor's corner actions.
     ///
     /// The root fills itself with `table_body` and draws solid rules between the three bands.
     /// Under the Facet skin it paints no fill, so the dock's surface shows through, and the rules
@@ -217,9 +217,18 @@ impl Render for OrdersPanel {
             .items_center()
             .px_2()
             .py_1()
-            .child(self.source_combo(&cores, cx))
-            .child(self.kind_combo(cx))
-            .child(self.origin_combo(cx))
+            .child(crate::shell::editor::corner_control(
+                self.source_combo(&cores, cx),
+                cx,
+            ))
+            .child(crate::shell::editor::corner_control(
+                self.kind_combo(cx),
+                cx,
+            ))
+            .child(crate::shell::editor::corner_control(
+                self.origin_combo(cx),
+                cx,
+            ))
             // Sized as the Alerts and Report coin fields are; at a narrow panel it shrinks toward a
             // floor that still shows a few letters rather than pushing the menus off the bar.
             .child(
@@ -275,14 +284,20 @@ impl Render for OrdersPanel {
                 h_flex()
                     .ml_auto()
                     .gap_2()
-                    .child(self.columns_menu(cx))
-                    .child(self.sort_menu(cx)),
+                    .child(crate::shell::editor::corner_control(
+                        self.columns_menu(cx),
+                        cx,
+                    ))
+                    .child(crate::shell::editor::corner_control(self.sort_menu(cx), cx)),
             )
         } else {
             controls
                 .child(div().flex_1())
-                .child(self.columns_menu(cx))
-                .child(self.sort_menu(cx))
+                .child(crate::shell::editor::corner_control(
+                    self.columns_menu(cx),
+                    cx,
+                ))
+                .child(crate::shell::editor::corner_control(self.sort_menu(cx), cx))
         };
 
         // Virtualized table using the reference HTML geometry.

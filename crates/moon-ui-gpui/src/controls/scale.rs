@@ -138,12 +138,11 @@ fn scale_dropdown(
 
 /// Builds the main window's chart-tab-strip scale dropdown beside the layout-settings button.
 ///
-/// Applies the selection ONLY to the active Main, AddToChart, or Custom tab without changing other
-/// tabs or windows.
+/// The caller binds the menu to the tab that painted the trigger and checks it on selection.
 pub(crate) fn scale_dropdown_for_tabs(
     cx: &App,
     scale: Option<f32>,
-    tabs: Entity<crate::chart_tabs::ChartTabs>,
+    on_pick: impl Fn(Option<f32>, &mut App) + Clone + 'static,
     p: MoonPalette,
 ) -> AnyElement {
     scale_dropdown(
@@ -154,18 +153,12 @@ pub(crate) fn scale_dropdown_for_tabs(
         "scale-tab",
         MoonSize::Xs.into(),
         p,
-        move |pct, cx| {
-            tabs.update(cx, |t, tcx| t.pick_active_scale(pct, tcx));
-        },
+        on_pick,
     )
     .into_any_element()
 }
 
-/// The chart-tab strip's scale dropdown as a picture, for the Lite popup's preview.
-///
-/// The strip's own builder with the same ids and size; a pick does nothing, and the popup's
-/// shield keeps the menu from opening anyway. The face shows Auto: the value is per chart tab,
-/// and the popup belongs to the header, not to a tab.
+/// Show an inert Auto face where a scale control has no current chart to edit.
 pub(crate) fn scale_dropdown_preview(cx: &App, p: MoonPalette) -> AnyElement {
     scale_dropdown(
         cx,
@@ -225,7 +218,7 @@ pub(crate) fn scale_dropdown_for_trade_window(
 pub(crate) fn scale_dropdown_for_add_stack(
     cx: &App,
     scale: Option<f32>,
-    host: Entity<crate::chart_tabs::DetachedChartHost>,
+    on_pick: impl Fn(Option<f32>, &mut App) + Clone + 'static,
     p: MoonPalette,
 ) -> AnyElement {
     scale_dropdown(
@@ -236,9 +229,7 @@ pub(crate) fn scale_dropdown_for_add_stack(
         "scale-stack",
         MoonSize::Xs.into(),
         p,
-        move |pct, cx| {
-            host.update(cx, |window, cx| window.pick_scale(pct, cx));
-        },
+        on_pick,
     )
     .into_any_element()
 }

@@ -123,6 +123,8 @@ dock.coins.exchange: "%{exchange} (núcleo del gráfico)"
 # BTC mini panel and the one-line Detects strip.
 dock.tab.btc_mini: "BTC/ETH"
 dock.tab.detects_strip: "Detecciones (franja)"
+dock.tab.buttons: "Panel de botones"
+dock.buttons.empty: "Vacío"
 dock.btc_mini.empty: "No hay %{coin} en los núcleos conectados"
 dock.btc_mini.ticks: "Ticks 2 h"
 dock.btc_mini.reference: "trazos — precio hace 24 h"

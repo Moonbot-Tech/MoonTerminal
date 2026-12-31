@@ -7,6 +7,7 @@ use moon_core::config::{
 };
 use uuid::Uuid;
 
+mod buttons;
 mod displays;
 mod workspace;
 
@@ -31,6 +32,16 @@ fn child() -> PresetWindow {
 
 /// Keep the main window separate from the drag source even on the first frame.
 fn desk(t: &mut Terminal, child: PresetWindow) -> Entity<Editor> {
+    desktop(t, child, &["Orders", "Log"], Sections::new())
+}
+
+/// Share the desktop geometry with row and corner tests while varying their real panel contents.
+fn desktop(
+    t: &mut Terminal,
+    child: PresetWindow,
+    main: &[&str],
+    mut sections: Sections,
+) -> Entity<Editor> {
     let set = WindowsSection {
         main: Some(GeomRect {
             x: 40,
@@ -42,12 +53,8 @@ fn desk(t: &mut Terminal, child: PresetWindow) -> Entity<Editor> {
         }),
         windows: vec![child],
     };
-    with_entries(
-        t,
-        PresetMode::Manual,
-        copies::row(&["Orders", "Log"]),
-        Sections::from([("windows".into(), json!(set))]),
-    )
+    sections.insert("windows".into(), json!(set));
+    with_entries(t, PresetMode::Manual, copies::row(main), sections)
 }
 
 /// A delayed UI action must address its stable identity, even after an undo.
@@ -248,7 +255,8 @@ fn invalid_window_input_reports_a_geometry_problem_and_preserves_the_field() {
     );
 }
 
-/// The display field stays attached to the selected row even at the narrowest pane.
+/// Keep the display field attached to the selected row. Its expanded menu must
+/// give every label the same left edge and side padding even at the narrowest pane.
 #[test]
 fn the_labelled_monitor_choice_precedes_add_in_each_locale() {
     run(
@@ -273,6 +281,15 @@ fn the_labelled_monitor_choice_precedes_add_in_each_locale() {
                 assert!(label.top() >= rect(&mut v, "editor-win-row-1").bottom());
                 assert!(label.bottom() <= field.top());
                 assert!(label.size.height > px(0.) && field.size.width <= px(260.));
+                click(&mut v, "editor-win-monitor");
+                t.settle();
+                let row = rect(&mut v, "editor-win-display-1");
+                let text = rect(&mut v, "editor-option-editor-win-display-1");
+                assert_eq!(text.left(), row.left() + px(10.), "{language:?}");
+                assert_eq!(text.right(), row.right() - px(10.), "{language:?}");
+                click(&mut v, "editor-win-monitor");
+                t.settle();
+                assert!(v.debug_bounds("editor-win-display-1").is_none());
             }
         },
     );

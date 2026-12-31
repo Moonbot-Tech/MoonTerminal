@@ -1,4 +1,4 @@
-//! The appearance page stays in the common theme, including the disabled card captions.
+//! The appearance page stays in the common theme, including the inherited card captions.
 
 use gpui::{prelude::FluentBuilder, *};
 use moon_ui::{
@@ -8,15 +8,15 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::{
-    EditOp, LookSection, MoonPalette, ScaleDrag, Screen, THEMES, UiThemeMode, card_palette,
-    preview_percent, toggle,
+    Choice, MoonPalette, ScaleDrag, Screen, THEMES, UiThemeMode, card_palette, preview_percent,
+    toggle,
 };
 use crate::{design, settings::theme_card_meta};
 
 /// The track and its percentage share the last row of the page.
 pub(super) const TRACK_HEIGHT: f32 = 22.;
 
-/// Match the two section headers while keeping the body and disabled choices legible.
+/// Match the two section headers while keeping the body and inherited choices legible.
 fn heading(label: String, cx: &App) -> Div {
     div()
         .mb(design::ui_px(cx, 8.))
@@ -44,7 +44,7 @@ fn selector(
     width: f32,
     common: UiThemeMode,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let (id, labels) = if theme {
         (
             "editor-theme-source",
@@ -80,7 +80,7 @@ fn selector(
     });
     let target = screen.downgrade();
     let inset = design::ui_px(cx, 1.);
-    div()
+    let body = div()
         .w_full()
         .flex_none()
         .relative()
@@ -118,7 +118,11 @@ fn selector(
                         target.update(cx, |state, cx| toggle(state, theme, index == 1, common, cx));
                 })
                 .render_with_theme(selector_palette(p), MoonTheme::active_tokens(cx)),
-        )
+        );
+    screen
+        .read(cx)
+        .pane
+        .look_target(Choice::Source { theme, common }, body, p)
 }
 
 /// The first mark previews the theme's accent even when the workspace inherits its theme.
@@ -183,7 +187,7 @@ fn card_ink(p: MoonPalette, enabled: bool) -> u32 {
     }
 }
 
-/// An inherited card is deliberately noninteractive, with only the miniature dimmed.
+/// Keep the inherited miniature dimmed while leaving a direct choice available.
 /// MoonSelectableCard's full disabled opacity would also halve the caption's contrast.
 fn card(
     screen: &Entity<Screen>,
@@ -192,26 +196,17 @@ fn card(
     enabled: bool,
     p: MoonPalette,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let (id, label) = theme_card_meta(mode);
     let id = format!("editor-{id}");
     let caption = t!(label).to_string();
     let mut button = MoonSelectableCard::new(id.clone()).selected(current == mode);
-    if enabled {
+    let choice = Choice::Theme(mode);
+    if !screen.read(cx).editor.read(cx).saving {
         let target = screen.downgrade();
-        button = button.on_click(move |_, _, cx| {
-            let _ = target.update(cx, |state, cx| {
-                if !state.pane.appearance_open() {
-                    return;
-                }
-                state.editor.update(cx, |e, cx| {
-                    let old = e.record.draft.look();
-                    if !e.saving && old.theme().is_some() && old.theme() != Some(mode) {
-                        let _ =
-                            e.apply(EditOp::Look(LookSection::new(Some(mode), old.scale())), cx);
-                    }
-                });
-            });
+        button = button.on_click(move |_, w, cx| {
+            w.blur();
+            let _ = target.update(cx, |state, cx| choice.activate(state, cx));
         });
     }
     let body = v_flex()
@@ -229,11 +224,12 @@ fn card(
                 .font_weight(FontWeight::MEDIUM)
                 .child(caption),
         );
-    div()
+    let control = div()
         .flex_1()
         .min_w_0()
         .debug_selector(move || id.clone())
-        .child(button.child(body))
+        .child(button.child(body));
+    screen.read(cx).pane.look_target(choice, control, p)
 }
 
 /// Capture the slider's real hit area. The pane delegates moves and release to the
@@ -271,7 +267,7 @@ pub(in crate::shell::editor::pane) fn view(
     let value = editor.record.draft.look();
     let common = design::window_look::palette_mode(p);
     let enabled = value.theme().is_some() && !editor.saving;
-    let zoom_enabled = value.scale().is_some() && !editor.saving;
+    let zoom_enabled = !editor.saving;
     let percent = preview_percent(editor, value, cx);
     let gap = design::ui_px(cx, 8.);
     let cards = THEMES.chunks(2).map(|row| {
@@ -341,17 +337,21 @@ pub(in crate::shell::editor::pane) fn view(
                 .flex_none()
                 .gap(gap)
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .debug_selector(|| "editor-scale-slider".into())
-                        .when(zoom_enabled, |d| capture_track(d, screen))
-                        .child(
-                            MoonSlider::new(&state.pane.look.slider)
-                                .id("editor-scale")
-                                .height(design::ui_value(cx, TRACK_HEIGHT))
-                                .disabled(!zoom_enabled),
-                        ),
+                    state.pane.look_target(
+                        Choice::Scale,
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "editor-scale-slider".into())
+                            .when(zoom_enabled, |d| capture_track(d, screen))
+                            .child(
+                                MoonSlider::new(&state.pane.look.slider)
+                                    .id("editor-scale")
+                                    .height(design::ui_value(cx, TRACK_HEIGHT))
+                                    .disabled(value.scale().is_none() || !zoom_enabled),
+                            ),
+                        p,
+                    ),
                 )
                 .child(
                     div()

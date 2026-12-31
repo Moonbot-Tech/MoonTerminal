@@ -90,6 +90,9 @@ fn check_wide(t: &Terminal, frame: &Frame, section: LiteSection, auto: bool) {
                     .iter()
                     .any(|(group, _)| group == GROUP),
                 has_size_core: size_core.is_some(),
+                // The fixture seeds both the base currency and the complete settings.
+                has_market: true,
+                has_trade_mode: true,
             },
         )
     });

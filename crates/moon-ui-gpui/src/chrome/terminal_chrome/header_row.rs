@@ -26,8 +26,10 @@ impl HeaderRow {
         p: MoonPalette,
         cx: &App,
     ) -> AnyElement {
+        // Only edited lists keep controls beyond the updater in the compact layout.
+        let mut tail = self.ambient;
         let edge = design::chrome_section(cx)
-            .children(self.ambient)
+            .when(!compact, |edge| edge.children(std::mem::take(&mut tail)))
             .when(!design::show_custom_window_controls(), |this| {
                 this.debug_selector(|| "window-controls".into())
             })
@@ -97,7 +99,8 @@ impl HeaderRow {
                 .child(self.brand)
                 .child(self.trading.gap(gap))
                 .child(self.room)
-                .children(self.update);
+                .children(self.update)
+                .children(tail);
             moon_ui::v_flex()
                 .w_full()
                 .flex_none()

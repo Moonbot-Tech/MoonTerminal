@@ -3,17 +3,30 @@
 use super::*;
 use crate::window::detached::DetachedWindow;
 
-/// The News body is public, so only the group name should change.
+/// Exercise both a public News body and the private caption of a named button panel.
 pub(super) fn panel(
+    name: &'static str,
     backend: gpui::Entity<crate::Backend>,
     suffix: char,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyView {
     let group = format!("GROUP_{suffix}");
-    let name = "News";
-    let panel = registry::find(name).expect("registered News panel");
+    let panel = registry::find(name).expect("registered test panel");
     backend.update(cx, |b, _| {
+        if name == "Buttons" {
+            b.layout
+                .workspace_mode_by_group
+                .insert(group.clone(), moon_core::config::WorkspaceMode::Classic);
+            b.presets
+                .group_mut(&group)
+                .live_manual
+                .blocks
+                .entries
+                .entry(name.into())
+                .or_default()
+                .label = Some(format!("PANEL_{suffix}"));
+        }
         b.detached_panel_windows.insert(
             (group.clone(), name.into()),
             window.window_handle().downcast().unwrap(),

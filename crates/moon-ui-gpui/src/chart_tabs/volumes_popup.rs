@@ -147,7 +147,7 @@ fn render_volumes_popup<T: GraphicsPopupHost>(
     id: &str,
     entity: Entity<T>,
     cfg: ChartGraphicsCfg,
-    target: (u32, moon_core::config::ChartBucket),
+    target: super::placed::Pending,
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
@@ -345,10 +345,10 @@ fn render_volumes_popup<T: GraphicsPopupHost>(
                     .child(t!("chart.graphics.candle_volume_scale").to_string()),
             )
             .child(crate::controls::color_picker::ColorPicker::new(
-                format!("{id}-volume-scale-{target:?}"),
+                format!("{id}-volume-scale-{:?}", target.key),
                 cfg.candle_volume_scale,
                 move |color, app| {
-                    if entity.read(app).spec_key() == target {
+                    if target.accepts(&entity, app) {
                         write_cfg(&entity, app, |c| c.candle_volume_scale = color);
                     }
                 },
@@ -647,8 +647,11 @@ pub(super) fn volumes_popup_host<T: GraphicsPopupHost>(
     this: &T,
     id_prefix: &'static str,
     trigger: impl IntoElement,
+    place: &super::placed::Placement,
     cx: &mut Context<T>,
 ) -> MoonPopover {
+    let visible = place.owns(this) && this.popup_shows(ChartPopup::Volumes);
+    let place = place.clone();
     let open_entity = cx.entity();
     let mut popover = MoonPopover::new(SharedString::from(format!("{id_prefix}-popover")))
         .placement(MoonPopoverPlacement::BottomEnd)
@@ -661,14 +664,14 @@ pub(super) fn volumes_popup_host<T: GraphicsPopupHost>(
         // docs-internal/FORK_BUGS.md): the ✕, the toolbar button and a press on a neighbouring
         // settings button — every popup on a host shares one slot — are the ways out.
         .overlay_closable(false)
-        .open(this.popup_shows(ChartPopup::Volumes))
+        .open(visible)
         .on_open_change(move |open, _window, app| {
-            open_entity.update(app, |this, cx| {
+            place.report(&open_entity, open, app, |this, cx| {
                 this.report_chart_popup(ChartPopup::Volumes, open, cx)
             });
         })
         .trigger(trigger);
-    if !this.popup_shows(ChartPopup::Volumes) {
+    if !visible {
         return popover;
     }
     let p = MoonPalette::active(cx);
@@ -686,7 +689,7 @@ pub(super) fn volumes_popup_host<T: GraphicsPopupHost>(
         id_prefix,
         entity,
         cfg,
-        this.spec_key(),
+        super::placed::Pending::new(this),
         p,
         cx,
     )));

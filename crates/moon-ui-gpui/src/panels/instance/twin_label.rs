@@ -146,7 +146,8 @@ pub(crate) fn title(group: &str, name: &str, app: &App) -> Option<SharedString> 
                 .map(|s| s.name.clone())
         },
     )?;
-    Some(format!("{} · {suffix}", panel_meta::panel_title(name)).into())
+    let title = panel_meta::instance_title(name, b.block(group, name));
+    Some(format!("{title} · {suffix}").into())
 }
 
 /// Ordered, human-readable differences. None represents the kind's ordinary choice.
@@ -294,6 +295,10 @@ pub(crate) fn distinguish<'a>(
     let equal = earlier.iter().filter(|c| **c == choice).count();
     if equal > 0 {
         return Some((equal + 1).to_string());
+    }
+    // The label already replaces this kind's title. Only exact twins need a suffix.
+    if kind == BlockKind::Buttons {
+        return None;
     }
     // Prefer a difference from the bare panel, then disambiguate further twins
     // sharing that value by the first lower-priority setting that separates them.

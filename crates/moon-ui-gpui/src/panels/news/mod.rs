@@ -697,7 +697,7 @@ impl NewsView {
     /// so the colour picker cannot live there). The trigger is the SAME `MoonButton` the coin dropdown
     /// emits, so the pills match; the body has a show-all/hide-all header, a "no tags" toggle, and one
     /// row per tag (catalog + loaded items) with a visibility checkbox and a LOCAL colour picker.
-    fn tags_popover(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tags_popover(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let entity = cx.entity();
         let settings = self.backend.read(cx).news_tag_settings.clone();
         let active = settings.any_filter();
@@ -1159,7 +1159,7 @@ impl Render for NewsView {
     ///     cx: View context used to read the backend and wire the controls.
     ///
     /// Returns:
-    ///     The complete News panel element tree.
+    ///     The News feed with its filters reserving their width beneath editor actions.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Render, "news")
             .with_window(|| window.window_handle().window_id().as_u64());
@@ -1197,8 +1197,14 @@ impl Render for NewsView {
             .items_center()
             .px_2()
             .py_1()
-            .child(self.coins_dropdown(cx))
-            .child(self.tags_popover(cx))
+            .child(crate::shell::editor::corner_control(
+                self.coins_dropdown(cx),
+                cx,
+            ))
+            .child(crate::shell::editor::corner_control(
+                self.tags_popover(cx),
+                cx,
+            ))
             .child(
                 MoonCheckbox::new("news-translate")
                     .label(t!("news.translate").to_string())

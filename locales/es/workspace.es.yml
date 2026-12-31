@@ -13,7 +13,7 @@ workspace.mode.title: "Modo de ventana"
 workspace.mode.auto_description: "Todos los núcleos: trades, órdenes y estado del autotrading."
 workspace.mode.classic_description: "Un gráfico y trading manual en el núcleo elegido."
 workspace.mode.classic_tip: "Modo manual: el diseño es propio de cada servidor y editable, y las ventanas se pueden separar"
-workspace.mode.auto_tip: "Espacio de autotrading; el diseño se comparte entre servidores y no permite separar ventanas"
+workspace.mode.auto_tip: "AUTO comparte el diseño y permite separar paneles en los preajustes creados en el editor."
 workspace.summary: "Núcleos: %{configured} · listos: %{ready} · problemas: %{problem}"
 # The three segments of the rail summary, rendered separately so the problem count can carry its
 # own colour. `workspace.summary` above stays byte-identical and remains the tooltip / tour string.

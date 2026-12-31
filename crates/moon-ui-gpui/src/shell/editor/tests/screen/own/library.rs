@@ -36,9 +36,18 @@ fn keyboard_places_new_and_linked_cards_inside_the_editor_lock() {
             );
             press(&mut v, "editor-back");
             t.settle();
-            // The new Tile is the last provisional card. The saved button precedes it.
-            v.simulate_keystrokes("shift-tab");
-            t.settle();
+            // The shelf follows the cards. Reach the new provisional tile in display order,
+            // then move backwards to the saved command immediately before it.
+            for id in [
+                "editor-card-Tile",
+                "editor-card-Button",
+                "editor-own-card-0",
+                "editor-own-card-1",
+            ] {
+                v.simulate_keystrokes("tab");
+                t.settle();
+                inside(rect(&mut v, "editor-page"), rect(&mut v, id));
+            }
             v.simulate_keystrokes("shift-tab");
             t.settle();
             inside(
@@ -190,6 +199,143 @@ fn split_choice_and_caption_follow_the_settings_preview() {
             press(&mut v, "editor-action-9");
             t.settle();
             assert!(v.debug_bounds("editor-command-Split Order X (8)").is_some());
+        },
+    );
+}
+
+/// Measure the caption boxes themselves, then click beyond the end of the short label.
+#[test]
+fn the_back_button_and_action_list_start_on_the_left_in_the_light_inspector() {
+    run_in(
+        concat!(
+            module_path!(),
+            "::the_back_button_and_action_list_start_on_the_left_in_the_light_inspector"
+        ),
+        "ru",
+        |t| {
+            let mut v = view(t);
+            v.update(|w, app| {
+                moon_ui::MoonTheme::install_config(
+                    crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.),
+                    app,
+                );
+                w.set_content_zoom(1., app);
+            });
+            let ed = attach(t, PresetMode::Manual, copies::row(&[]));
+            press(&mut v, "editor-card-Button");
+            t.settle();
+            let list = rect(&mut v, "editor-actions");
+            let back = rect(&mut v, "editor-back");
+            assert!(
+                (back.left() - list.left()).abs() <= px(1.),
+                "{back:?} {list:?}"
+            );
+            assert!(back.right() < list.right() - px(20.), "{back:?} {list:?}");
+            let group = rect(&mut v, "editor-action-group-0");
+            for (row, label) in [
+                ("editor-action-0", "editor-option-own-action-0"),
+                ("editor-action-1", "editor-option-own-action-1"),
+            ] {
+                let item = rect(&mut v, row);
+                let text = rect(&mut v, label);
+                inside(list, item);
+                inside(item, text);
+                assert_eq!(item.size.height, px(26.));
+                assert_eq!(text.left(), item.left() + px(8.));
+                assert_eq!(text.right(), item.right() - px(8.));
+                assert_eq!(group.left(), text.left());
+            }
+            let first = rect(&mut v, "editor-action-0");
+            v.simulate_click(
+                point(first.right() - px(12.), first.center().y),
+                Modifiers::none(),
+            );
+            t.settle();
+            let OwnBlock::Button(button) = placed(t, &ed, "Button").1 else {
+                unreachable!()
+            };
+            assert_eq!(button.action, Some(ButtonAction::Key(KeySlot::CancelBuy)));
+            press(&mut v, "editor-back");
+            t.settle();
+            assert!(v.debug_bounds("editor-card-Button").is_some());
+        },
+    );
+}
+
+/// Drop against a lower tab strip whose existing width leaves only the draggable
+/// minimum. The new block can borrow room from the flexible chart beside the stack.
+#[test]
+fn new_own_columns_preview_the_width_of_every_default_translation() {
+    use moon_core::config::presets::Axis;
+    run_in(
+        concat!(
+            module_path!(),
+            "::new_own_columns_preview_the_width_of_every_default_translation"
+        ),
+        "ru",
+        |t| {
+            let mut v = view(t);
+            let mut tree = copies::row(&["Log", "ChartTabs"]);
+            let PresetNode::Split { children, .. } = &mut tree.center else {
+                unreachable!()
+            };
+            children[0] = (
+                PresetNode::Split {
+                    axis: Axis::Vertical,
+                    fixed_px: Some(318.),
+                    children: vec![
+                        (copies::row(&["Log"]).center, None),
+                        (
+                            PresetNode::Tabs {
+                                panels: vec!["Orders".into(), "Report".into()],
+                                active: Some("Orders".into()),
+                            },
+                            Some(0.45),
+                        ),
+                    ],
+                },
+                Some(0.),
+            );
+            let ed = attach(t, PresetMode::Manual, tree);
+            for (card, block, button) in [
+                ("editor-card-Button", "editor-block-Button", true),
+                ("editor-card-Tile", "editor-block-Tile", false),
+            ] {
+                let page = rect(&mut v, "editor-page");
+                reach(&mut v, page, card);
+                let start = rect(&mut v, card).center();
+                let at = rect(&mut v, "editor-block-Orders");
+                let to = point(at.right() - px(25.), at.center().y);
+                drag(&mut v, start, to);
+                let preview = rect(&mut v, "editor-highlight");
+                v.simulate_mouse_up(to, LEFT, Modifiers::none());
+                t.settle();
+                let actual = rect(&mut v, block);
+                assert_eq!(preview, actual, "{card}");
+                let neighbor = rect(&mut v, "editor-block-Orders");
+                assert!(neighbor.right() < actual.left());
+                assert!(actual.size.width <= neighbor.size.width + px(1.));
+                v.update(|_, cx| {
+                    for lang in Language::ALL {
+                        let locale = lang.code();
+                        let width = if button {
+                            let label = rust_i18n::t!("own_button.choose", locale = locale);
+                            crate::design::ui_text_width_zoomed(cx, &label, 13., 600., false) + 12.
+                        } else {
+                            let label =
+                                rust_i18n::t!("profit_monitor.column.profit", locale = locale);
+                            crate::design::ui_caption_text_width(cx, &label, 500.) + 24.
+                        };
+                        assert!(
+                            actual.size.width >= px(width.ceil()),
+                            "{card} {locale}: {width} {actual:?}"
+                        );
+                    }
+                });
+                ed.update(&mut t.cx, |e, cx| e.undo(cx));
+                t.settle();
+                assert_eq!(rect(&mut v, "editor-block-Orders"), at);
+            }
         },
     );
 }

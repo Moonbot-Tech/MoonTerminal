@@ -13,7 +13,7 @@ workspace.mode.title: "Pencere modu"
 workspace.mode.auto_description: "Tüm çekirdekler: işlemler, emirler ve oto işlem durumu."
 workspace.mode.classic_description: "Seçili çekirdekte tek grafik ve manuel işlem."
 workspace.mode.classic_tip: "Manuel mod: yerleşim her sunucuya özeldir ve düzenlenebilir, pencereler ayrılabilir"
-workspace.mode.auto_tip: "Otomatik işlem çalışma alanı; yerleşim tüm sunucularda ortaktır, pencere ayırma kapalıdır"
+workspace.mode.auto_tip: "AUTO ortak yerleşim kullanır ve düzenleyicide oluşturulan ön ayarlarda paneller ayrılabilir."
 workspace.summary: "Çekirdek: %{configured} · hazır: %{ready} · sorun: %{problem}"
 # The three segments of the rail summary, rendered separately so the problem count can carry its
 # own colour. `workspace.summary` above stays byte-identical and remains the tooltip / tour string.

@@ -4,7 +4,10 @@ mod button;
 mod tile;
 
 use gpui::*;
-use moon_core::config::presets::library::{Button, LibraryId, OwnBlock, Tile};
+use moon_core::config::presets::{
+    library::{Button, LibraryId, OwnBlock, Tile},
+    sections::bars::PlaceId,
+};
 use moon_ui::{MoonInput, MoonInputEvent, MoonInputState};
 use rust_i18n::t;
 
@@ -14,7 +17,15 @@ use crate::{design, panels::common::text_tooltip, problem_report::covers, shell:
 /// A delayed callback must use the current definition, never a clone captured before another edit.
 fn entry<'a>(e: &'a Editor, name: &str, cx: &'a App) -> Option<(LibraryId, &'a OwnBlock)> {
     let draft = &e.record.draft;
-    let id = draft.view().blocks.entries.get(name)?.library_id()?;
+    let id = if let Some(place) = name.strip_prefix(form::ROW_PREFIX) {
+        e.rows(cx)
+            .placements()
+            .find(&PlaceId(place.into()))?
+            .1
+            .library_id()?
+    } else {
+        draft.view().blocks.entries.get(name)?.library_id()?
+    };
     Some((id, draft.own(&e.backend.read(cx).presets.library, id)?))
 }
 

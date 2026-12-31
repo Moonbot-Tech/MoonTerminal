@@ -7,8 +7,9 @@ use moon_core::config::presets::{PresetName, codec};
 /// No preset or legacy visibility override may strand the operator in one mode.
 #[test]
 fn factory_picker_is_always_visible() {
-    use crate::chrome::lite::{LiteControl, LiteView, stored_hides};
+    use crate::chrome::lite::{LiteControl, LiteView};
     use moon_core::config::WindowLayout;
+    use moon_core::config::presets::sections::bars::BarId;
     for preset in BUILTINS.iter() {
         let lite: LiteSectionPayload =
             serde_json::from_value(preset.sections["lite"].clone()).expect("lite");
@@ -21,12 +22,17 @@ fn factory_picker_is_always_visible() {
             }
             let mut layout = WindowLayout::default();
             layout.lite_by_group.insert("A".into(), cfg);
-            assert!(
-                LiteView::for_group(&layout, "A").shows(control),
-                "{}",
+            let view = LiteView::for_group(&layout, "A");
+            assert!(view.shows(control), "{}", preset.id.0);
+            assert_eq!(
+                view.row(&BarId::Header)
+                    .iter()
+                    .filter(|item| item.key() == control.key() && item.shown())
+                    .count(),
+                1,
+                "{} must retain one workspace switch in the inherited header",
                 preset.id.0
             );
-            assert!(!stored_hides(layout.lite_for("A"), control));
         }
     }
 }

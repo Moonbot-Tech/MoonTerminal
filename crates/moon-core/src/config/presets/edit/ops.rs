@@ -58,6 +58,24 @@ pub enum Source {
 /// A single reversible edit. Divider coordinates refer to the workspace origin.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditOp {
+    /// Ordered placements and their optional dock panel form one reversible step.
+    Bars(super::bars::BarOp),
+    /// Convert a library card or dock button into a row member without an intermediate history step.
+    ButtonToRow {
+        source: Source,
+        row: super::super::sections::bars::BarId,
+        index: usize,
+    },
+    /// A custom row member carried to the workspace resumes its standalone button form.
+    ButtonToBlock {
+        place: super::super::sections::bars::PlaceId,
+        target: Target,
+    },
+    /// Create a panel at the indicated edge or tab and put the carried control in it atomically.
+    PlaceButton {
+        source: super::bars::Source,
+        target: Target,
+    },
     Place {
         source: Source,
         target: Target,
@@ -98,6 +116,7 @@ pub struct Landing {
 /// Typed feedback shared by drag highlights and committed gestures.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Refusal {
+    Bars(super::bars::Refusal),
     NoRoom { need: [f32; 2], have: [f32; 2] },
     SmallestSize,
     SamePlace,

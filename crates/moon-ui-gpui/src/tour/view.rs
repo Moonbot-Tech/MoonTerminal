@@ -103,11 +103,16 @@ fn card(
         .gap(design::ui_px(cx, BUTTON_GAP))
         .when(ordinal > 1, |row| {
             row.child(
-                MoonButton::new("tour-back")
-                    .label(t!("tour.back").to_string())
-                    .variant(MoonButtonVariant::Soft)
-                    .on_click(|_, window, cx| super::go(Dir::Back, window, cx))
-                    .render(),
+                div()
+                    .flex_none()
+                    .debug_selector(|| "tour-back".into())
+                    .child(
+                        MoonButton::new("tour-back")
+                            .label(t!("tour.back").to_string())
+                            .variant(MoonButtonVariant::Soft)
+                            .on_click(|_, window, cx| super::go(Dir::Back, window, cx))
+                            .render(),
+                    ),
             )
         })
         .child(div().flex_1())
@@ -119,18 +124,24 @@ fn card(
                 .render(),
         )
         .child(
-            MoonButton::new("tour-next")
-                .label(if last {
-                    t!("tour.done").to_string()
-                } else {
-                    t!("tour.next").to_string()
-                })
-                .variant(MoonButtonVariant::Solid)
-                .on_click(|_, window, cx| super::go(Dir::Forward, window, cx))
-                .render(),
+            div()
+                .flex_none()
+                .debug_selector(|| "tour-next".into())
+                .child(
+                    MoonButton::new("tour-next")
+                        .label(if last {
+                            t!("tour.done").to_string()
+                        } else {
+                            t!("tour.next").to_string()
+                        })
+                        .variant(MoonButtonVariant::Solid)
+                        .on_click(|_, window, cx| super::go(Dir::Forward, window, cx))
+                        .render(),
+                ),
         );
     v_flex()
         .id("tour-card")
+        .debug_selector(|| format!("tour-progress-{ordinal}-{total}"))
         .w_full()
         .gap(design::ui_px(cx, ROW_GAP))
         .child(

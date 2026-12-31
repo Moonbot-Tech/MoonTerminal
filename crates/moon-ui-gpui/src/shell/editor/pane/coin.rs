@@ -4,7 +4,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui::{App, Context, InteractiveElement, ParentElement, Styled, div};
 use moon_core::config::presets::sections::blocks::CoinRef;
-use moon_ui::{MoonButton, MoonInput};
+use moon_ui::MoonInput;
 use rust_i18n::t;
 
 use super::form::{self, Form};
@@ -116,15 +116,13 @@ pub(super) fn field(
         let change = change.clone();
         form.add(crate::problem_report::covers::covered_if(
             fixed_only,
-            MoonButton::new(("editor-market-choice", i))
-                .full_width()
-                .small()
-                .ghost()
-                .selected(value == coin)
-                .disabled(form.editor.saving)
-                .label(form.button_text(&label, false))
-                .tooltip(label)
-                .on_click(move |_, w, cx| {
+            form::choice_row(
+                ("editor-market-choice", i),
+                label,
+                value == coin,
+                form.editor.saving,
+                form.cx,
+                move |_, w, cx| {
                     w.blur();
                     let _ = weak.update(cx, |s, cx| {
                         s.pane.dismiss();
@@ -133,7 +131,8 @@ pub(super) fn field(
                         });
                         cx.notify();
                     });
-                }),
+                },
+            ),
         ));
     }
     if searching && matches.rows.is_empty() {

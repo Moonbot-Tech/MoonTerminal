@@ -292,25 +292,26 @@ fn monitors(
             list = list.child(
                 div()
                     .w_full()
+                    .text_left()
                     .debug_selector(move || format!("editor-win-display-{n}"))
-                    .child(
-                        MoonButton::new(("editor-win-display", n))
-                            .small()
-                            .ghost()
-                            .full_width()
-                            .selected(Some(n) == current)
-                            .label(format!("{name} · {} × {}", pixels.work.2, pixels.work.3))
-                            .on_click(move |_, w, c| {
-                                w.blur();
-                                let _ = owner.update(c, |s, c| {
-                                    s.pane.dismiss();
-                                    if s.desk.selected == target && current != Some(n) {
-                                        s.move_to(target, monitor, [r.x, r.y], c);
-                                    }
-                                    c.notify();
-                                });
-                            }),
-                    ),
+                    .child(super::super::form::choice_row_with_inset(
+                        ("editor-win-display", n),
+                        format!("{name} · {} × {}", pixels.work.2, pixels.work.3),
+                        Some(n) == current,
+                        disabled,
+                        10.,
+                        cx,
+                        move |_, w, c| {
+                            w.blur();
+                            let _ = owner.update(c, |s, c| {
+                                s.pane.dismiss();
+                                if s.desk.selected == target && current != Some(n) {
+                                    s.move_to(target, monitor, [r.x, r.y], c);
+                                }
+                                c.notify();
+                            });
+                        },
+                    )),
             );
         }
     }

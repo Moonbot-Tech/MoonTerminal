@@ -2,7 +2,8 @@
 
 use super::{Button, Library, LibraryId, OwnBlock};
 use crate::config::presets::{
-    Draft, PresetId, PresetMode, PresetState, PresetTopology, Sections, WindowsSection,
+    Draft, LiveWorkspace, PresetId, PresetMode, PresetState, PresetTopology, Sections,
+    WindowsSection,
     ids::{BlockKind, kind_of},
     sections::blocks::{BlockEntry, BlocksSection},
 };
@@ -13,8 +14,42 @@ use std::collections::HashSet;
 /// Both layers may contain references, including a local AUTO override.
 pub(super) const LAYERS: [&str; 2] = ["blocks", "auto_blocks"];
 
-/// Avoid decoding unrelated tables and charts in every preset while counting uses.
+/// Row names are intrinsic to each mode. They can exist even without a marked dock.
+pub(super) const ROWS: [&str; 2] = ["bars", "auto_bars"];
+
+/// Each validated own button in a section contributes one link, including a folded one.
+/// Unknown control keys can never grant access to a command.
+pub(in crate::config::presets) fn row_links(
+    value: &Value,
+) -> impl Iterator<Item = (&str, BlockKind, LibraryId)> {
+    value
+        .as_object()
+        .into_iter()
+        .flat_map(|rows| rows.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|item| {
+            if item.get("kind")?.as_str()? != "button" {
+                return None;
+            }
+            let id = LibraryId::deserialize(item.get("library")?).ok()?;
+            Some((item.get("place")?.as_str()?, BlockKind::Button, id))
+        })
+}
+
+/// Stored links need neither a complete dock nor a library decode.
 pub(in crate::config::presets) fn links(
+    sections: &Sections,
+) -> impl Iterator<Item = (&str, BlockKind, LibraryId)> {
+    block_links(sections).chain(
+        ROWS.iter()
+            .filter_map(move |key| sections.get(*key))
+            .flat_map(row_links),
+    )
+}
+
+/// Avoid decoding unrelated tables and charts in every preset while counting uses.
+pub(super) fn block_links(
     sections: &Sections,
 ) -> impl Iterator<Item = (&str, BlockKind, LibraryId)> {
     LAYERS
@@ -52,7 +87,7 @@ impl Library {
         if self.deleted.is_empty() {
             return;
         }
-        for key in LAYERS {
+        for key in LAYERS.into_iter().chain(ROWS) {
             if let Some(value) = defaults.get(key) {
                 memory.entry(key.into()).or_insert_with(|| value.clone());
             }
@@ -77,6 +112,19 @@ impl Library {
     pub(super) fn remove_names(sections: &mut Sections, names: &HashSet<String>) {
         if names.is_empty() {
             return;
+        }
+        for key in ROWS {
+            if let Some(rows) = sections.get_mut(key).and_then(Value::as_object_mut) {
+                for items in rows.values_mut().filter_map(Value::as_array_mut) {
+                    items.retain(|item| {
+                        item.get("kind").and_then(Value::as_str) != Some("button")
+                            || !item
+                                .get("place")
+                                .and_then(Value::as_str)
+                                .is_some_and(|id| names.contains(id))
+                    });
+                }
+            }
         }
         let prune = |dock: &mut PresetTopology| {
             if dock.engine.is_none() || !dock.panel_names().iter().any(|name| names.contains(name))
@@ -125,6 +173,15 @@ impl Library {
     }
 }
 
+/// A live reference can be held by a row on an otherwise unmarked legacy desktop.
+fn live_links(live: &LiveWorkspace) -> impl Iterator<Item = LibraryId> + '_ {
+    live.blocks
+        .entries
+        .values()
+        .filter_map(BlockEntry::library_id)
+        .chain(live.bars.iter().flat_map(|rows| rows.buttons()))
+}
+
 impl PresetState {
     /// Include stored definitions, overrides and personal baselines from all groups and modes.
     fn library_sources(&self) -> impl Iterator<Item = (&PresetId, &Sections)> {
@@ -149,15 +206,24 @@ impl PresetState {
                     .values()
                     .any(|entry| entry.library_id().is_some_and(|id| library.removed(id)))
         };
+        let stale_row = |live: &LiveWorkspace| {
+            !library.deleted.is_empty()
+                && live
+                    .bars
+                    .iter()
+                    .flat_map(|rows| rows.buttons())
+                    .any(|id| library.removed(id))
+        };
         let mut changed = false;
         let mut auto = stale(&self.live_auto.blocks);
         for group in self.groups.values_mut() {
             auto |= stale(&group.live_auto.blocks);
-            let manual = group.live_manual.engine.is_some() && stale(&group.live_manual.blocks);
+            let manual = stale_row(&group.live_manual)
+                || (group.live_manual.engine.is_some() && stale(&group.live_manual.blocks));
             changed |= group.prune_manual != manual;
             group.prune_manual = manual;
         }
-        auto &= self.live_auto.engine.is_some();
+        auto = (auto && self.live_auto.engine.is_some()) || stale_row(&self.live_auto);
         changed |= self.prune_auto != auto;
         self.prune_auto = auto;
         changed
@@ -213,24 +279,26 @@ impl PresetState {
                 unused.remove(&id);
             }
         }
-        let mut keep = |blocks: &BlocksSection| {
-            for id in blocks.entries.values().filter_map(BlockEntry::library_id) {
+        let mut keep = |live: &LiveWorkspace| {
+            for id in live_links(live) {
                 unused.remove(&id);
             }
         };
         if !self.pending_auto_apply {
-            keep(&self.live_auto.blocks);
+            keep(&self.live_auto);
         }
         for group in self.groups.values() {
             if !group.pending_manual_apply {
-                keep(&group.live_manual.blocks);
+                keep(&group.live_manual);
             }
             if !self.pending_auto_apply {
-                keep(&group.live_auto.blocks);
+                keep(&group.live_auto);
             }
         }
         for item in self.drafts.iter() {
-            keep(&item.record.draft.view().blocks);
+            for id in item.record.draft.placements() {
+                unused.remove(&id);
+            }
         }
         if !unused.is_empty() {
             let library = std::sync::Arc::make_mut(&mut self.library);
@@ -242,30 +310,25 @@ impl PresetState {
     /// Count a preset once across its definition, memories and open or kept draft in either mode.
     pub fn library_owners(&self, id: LibraryId) -> HashSet<&PresetId> {
         let mut presets = HashSet::new();
-        let contains = |blocks: &BlocksSection| {
-            blocks
-                .entries
-                .values()
-                .any(|entry| entry.library_id() == Some(id))
-        };
+        let contains = |live: &LiveWorkspace| live_links(live).any(|link| link == id);
         for (key, sections) in self.library_sources() {
             if links(sections).any(|(_, _, candidate)| candidate == id) {
                 presets.insert(key);
             }
         }
         for group in self.groups.values() {
-            if contains(&group.live_manual.blocks) {
+            if contains(&group.live_manual) {
                 presets.insert(&group.active_manual);
             }
-            if contains(&group.live_auto.blocks) {
+            if contains(&group.live_auto) {
                 presets.insert(&self.active_auto);
             }
         }
-        if contains(&self.live_auto.blocks) {
+        if contains(&self.live_auto) {
             presets.insert(&self.active_auto);
         }
         for item in self.drafts.iter() {
-            if contains(&item.record.draft.view().blocks) {
+            if item.record.draft.placements().any(|link| link == id) {
                 presets.insert(&item.preset().id);
             }
         }
@@ -277,15 +340,7 @@ impl PresetState {
         let mut presets = self.library_owners(id);
         if let Some(draft) = current {
             presets.remove(&draft.preset().id);
-            presets.len()
-                + usize::from(
-                    draft
-                        .view()
-                        .blocks
-                        .entries
-                        .values()
-                        .any(|entry| entry.library_id() == Some(id)),
-                )
+            presets.len() + usize::from(draft.placements().any(|link| link == id))
         } else {
             presets.len()
         }

@@ -20,7 +20,8 @@
 use gpui::*;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonSegment, MoonButtonSize, MoonButtonVariant,
-    MoonDropdown, MoonMenuItem, MoonMenuSize, MoonPalette, MoonSize, MoonTheme, h_flex,
+    MoonDropdown, MoonMenuItem, MoonMenuSize, MoonPalette, MoonPopover, MoonPopoverPlacement,
+    MoonSize, MoonTheme, h_flex,
 };
 
 use moon_core::figures::FigureTool;
@@ -58,7 +59,7 @@ const MENU_LABEL_WEIGHT: f32 = 600.0;
 /// How the tools are drawn, widest first; the row they stand in decides
 /// ([`super::strip_fit::StripFold`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FigForm {
+pub(crate) enum FigForm {
     /// A button per tool.
     Buttons,
     /// The dropdown, naming the tool in hand.
@@ -336,13 +337,13 @@ fn fig_tool_menu_width(cx: &App) -> f32 {
 ///     prefix: The host's element-id prefix.
 ///     state: What is in hand.
 ///     named: Whether the face carries the entry's name beside its mark.
-///     backend: Its owner, updated by a pick.
+///     choose: Validates the live placement before changing drawing mode.
 ///     cx: Application context.
 fn dropdown(
     prefix: &str,
     state: FigState,
     named: bool,
-    backend: &Entity<Backend>,
+    choose: impl Fn(FigPick, &mut App) + Clone + 'static,
     cx: &App,
 ) -> AnyElement {
     let current = state.current();
@@ -357,13 +358,13 @@ fn dropdown(
             items.push(MoonMenuItem::separator());
         }
         items.extend(group.into_iter().map(|pick| {
-            let backend = backend.clone();
+            let choose = choose.clone();
             MoonMenuItem::with_key(
                 SharedString::new_static(pick.key()),
                 SharedString::from(pick.label()),
             )
             .checked(current == pick)
-            .on_click(move |_, _, app| pick.take(&backend, app))
+            .on_click(move |_, _, app| choose(pick, app))
         }));
     }
     MoonDropdown::new(SharedString::from(format!("{prefix}fig-tool")))
@@ -389,12 +390,17 @@ fn dropdown(
 /// Args:
 ///     prefix: The host's element-id prefix.
 ///     state: What is in hand.
-///     backend: Its owner, updated by a pick.
+///     choose: Validates the live placement before changing drawing mode.
 ///     cx: Application context.
 ///
 /// Returns:
 ///     The buttons with a short rule between two groups.
-fn buttons(prefix: &str, state: FigState, backend: &Entity<Backend>, cx: &App) -> Vec<AnyElement> {
+fn buttons(
+    prefix: &str,
+    state: FigState,
+    choose: impl Fn(FigPick, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Vec<AnyElement> {
     let p = MoonPalette::active(cx);
     let width = design::ui_value(cx, TOOL_W);
     let mut out = Vec::new();
@@ -404,12 +410,12 @@ fn buttons(prefix: &str, state: FigState, backend: &Entity<Backend>, cx: &App) -
         }
         out.extend(group.into_iter().map(|pick| {
             let lit = state.current() == pick;
-            let backend = backend.clone();
+            let choose = choose.clone();
             let button = MoonButton::new(SharedString::from(format!(
                 "{prefix}fig-tool-{}",
                 pick.key()
             )));
-            match pick.icon() {
+            let button = match pick.icon() {
                 Some(icon) => button.leading_icon(MoonButtonIconSlot::new(icon)),
                 None => button
                     .segment(MoonButtonSegment::new(pick.glyph()).font_size(design::BODY_TEXT)),
@@ -424,9 +430,12 @@ fn buttons(prefix: &str, state: FigState, backend: &Entity<Backend>, cx: &App) -
             })
             .selected(lit)
             .tooltip(state.tip(pick))
-            .on_click(move |_, _, app| pick.take(&backend, app))
+            .on_click(move |_, _, app| choose(pick, app))
             .render()
-            .into_any_element()
+            .into_any_element();
+            #[cfg(test)]
+            let button = super::tests::cut_paint::trace(button, pick == FigPick::Cut, lit);
+            button
         }));
     }
     out
@@ -475,14 +484,14 @@ fn cluster(
     state: FigState,
     form: FigForm,
     settings: AnyElement,
-    backend: &Entity<Backend>,
+    choose: impl Fn(FigPick, &mut App) + Clone + 'static,
     cx: &App,
 ) -> AnyElement {
     let tools = match form {
-        FigForm::Buttons => buttons(prefix, state, backend, cx),
+        FigForm::Buttons => buttons(prefix, state, choose, cx),
         FigForm::Picker | FigForm::Mark => {
             let named = form == FigForm::Picker;
-            vec![dropdown(prefix, state, named, backend, cx)]
+            vec![dropdown(prefix, state, named, choose, cx)]
         }
     };
     h_flex()
@@ -495,7 +504,7 @@ fn cluster(
 }
 
 /// Rendered width of the cluster in the form `form` names, for the row's budget.
-pub(super) fn fig_tools_width(form: FigForm, cx: &App) -> f32 {
+pub(crate) fn fig_tools_width(form: FigForm, cx: &App) -> f32 {
     let gap = design::ui_value(cx, TOOL_GAP);
     let dropdown = |field| design::font_w(cx, field) + gap + design::glyph_btn_w(cx);
     match form {
@@ -512,8 +521,7 @@ pub(super) fn fig_tools_width(form: FigForm, cx: &App) -> f32 {
         + (buttons + rules - 1) as f32 * gap
 }
 
-/// The drawing cluster as the docked strip draws it, for the Lite popup's preview; its ⚙ opens
-/// nothing.
+/// The inactive drawing cluster shown when the destination has no selected chart.
 ///
 /// Args:
 ///     backend: Owner of the drawing state.
@@ -527,7 +535,7 @@ pub(super) fn fig_tools_preview(backend: &Entity<Backend>, form: FigForm, cx: &A
     let settings = settings_button("", state, form, false, cx)
         .render()
         .into_any_element();
-    cluster("", state, form, settings, backend, cx)
+    cluster("", state, form, settings, |_, _| {}, cx)
 }
 
 /// Render the drawing cluster of a chart host's header.
@@ -541,62 +549,55 @@ pub(super) fn render_fig_tools<H: LayoutPopupHost>(
     host: &H,
     prefix: &'static str,
     form: FigForm,
+    place: super::placed::Placement,
     cx: &mut Context<H>,
 ) -> AnyElement {
     let state = FigState::read(host.backend().read(cx));
-    // The hanging defaults panel is painted by the host after its dismiss layer, so it hit-tests
-    // above it; see `render_fig_style_panel`.
-    let open = host.popup_shows(ChartPopup::FigStyle) && state.armed_tool().is_some();
-    let settings =
-        div()
-            .relative()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                settings_button(prefix, state, form, open, cx)
-                    .on_click(cx.listener(|this, _, _w, cx| {
-                        this.toggle_chart_popup(ChartPopup::FigStyle, cx)
-                    }))
-                    .render(),
-            )
-            .into_any_element();
-    cluster(prefix, state, form, settings, host.backend(), cx)
-}
-
-/// Hanging tool-defaults panel, painted after the host's dismiss layers.
-///
-/// Args:
-///     host: The chart host.
-///     top: Bottom edge of the host's header, where the panel hangs from.
-///     cx: Host context.
-///
-/// Returns:
-///     The panel, or `None` while it is closed or no tool is in hand.
-pub(super) fn render_fig_style_panel<H: LayoutPopupHost>(
-    host: &H,
-    top: Pixels,
-    cx: &mut Context<H>,
-) -> Option<AnyElement> {
-    let tool = FigState::read(host.backend().read(cx)).armed_tool()?;
-    if !host.popup_shows(ChartPopup::FigStyle) {
-        return None;
+    let tool = state.armed_tool();
+    let open = place.owns(host) && host.popup_shows(ChartPopup::FigStyle) && tool.is_some();
+    let view = cx.entity();
+    let pick_place = place.clone();
+    let pick_view = view.downgrade();
+    let choose = move |pick: FigPick, app: &mut App| {
+        if let Some(view) = pick_view.upgrade().filter(|v| pick_place.accepts(v, app)) {
+            let backend = view.read(app).backend().clone();
+            pick.take(&backend, app);
+        }
+    };
+    // Keep the tool defaults between the More menu and their own colour picker in
+    // MoonUI's popup tree. The chart body still dismisses the editor on a missed press.
+    let mut settings =
+        MoonPopover::new(SharedString::from(format!("{prefix}fig-settings-popover")))
+            .placement(MoonPopoverPlacement::BottomEnd)
+            .width(design::font_w(cx, 232.))
+            .offset(0., 2.)
+            .disabled(tool.is_none())
+            .close_on_content_click(false)
+            .overlay_closable(false)
+            .open(open)
+            .on_open_change(move |open, _, app| {
+                place.report(&view, open, app, |this, cx| {
+                    this.report_chart_popup(ChartPopup::FigStyle, open, cx);
+                });
+            })
+            .trigger(
+                div()
+                    .debug_selector(|| "chart-style-gear".into())
+                    .child(settings_button(prefix, state, form, open, cx).render()),
+            );
+    if open
+        && let Some(tool) = tool
+        && let Some(content) = crate::figstyle::render_tool_defaults(
+            host.backend(),
+            tool,
+            crate::figstyle::WorkspaceAuthority::Unscoped,
+            None,
+            cx,
+        )
+    {
+        settings = settings.content(content);
     }
-    let panel = crate::figstyle::render_tool_defaults(
-        host.backend(),
-        tool,
-        crate::figstyle::WorkspaceAuthority::Unscoped,
-        None,
-        cx,
-    )?;
-    Some(
-        div()
-            .absolute()
-            .top(top)
-            .right(design::ui_px(cx, 6.0))
-            .w(design::font_w_px(cx, 232.0))
-            .h(px(0.0))
-            .child(panel)
-            .into_any_element(),
-    )
+    cluster(prefix, state, form, settings.into_any_element(), choose, cx)
 }
 
 /// Follow a change of what is in hand, made anywhere: by the other host, a hotkey, Escape.

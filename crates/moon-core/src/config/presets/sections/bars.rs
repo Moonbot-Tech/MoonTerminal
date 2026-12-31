@@ -19,9 +19,13 @@ use crate::config::LiteCfg;
 use crate::config::lite::{
     SELL_BUTTONS_MAX, SELL_BUTTONS_MIN, SIZE_BUTTONS_MAX, SIZE_BUTTONS_MIN, lite_limits,
 };
-use crate::config::presets::{PresetMode, SectionCodec, SectionScope, Sections, ids};
+use crate::config::presets::{
+    PresetMode, SectionCodec, SectionScope, Sections, ids, library::LibraryId,
+};
 
 pub use controls::ControlKey;
+/// Synthetic painter discriminator only. A plain control key never grants a library link.
+pub const OWN_BUTTON: &str = "own.button";
 use controls::{
     CANDLES, DETECTS_GEAR, FIGURES, LOGO, MODE, PINNED, PRESET, REQUIRED, SELLS, SIZES, STRATEGY,
     TIMEFRAMES, WINDOW_BUTTONS, catalog, home,
@@ -29,9 +33,9 @@ use controls::{
 
 /// A reader that understands only Lite cannot restore an edited row.
 pub(in crate::config::presets) const FORMAT: u32 = 4;
-pub(in crate::config::presets) const PANEL: &str = "Buttons";
 const DERIVE: &str = "derive";
-const MAX_PLACEMENTS: usize = 512;
+/// The editor reports the exact same limit enforced by import and every placement gesture.
+pub const MAX_PLACEMENTS: usize = 512;
 const MAX_PANELS: usize = 64;
 
 /// The caller combines all hosts of a strip. A covered tab is still part of the window.
@@ -128,30 +132,45 @@ pub enum Item {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         count: Option<usize>,
     },
+    /// The local library alone supplies the action, label and target.
+    Button { place: PlaceId, library: LibraryId },
 }
 
 impl Item {
     /// The stable instance selected by a gesture, independently of its neighbours.
     pub fn place(&self) -> &PlaceId {
-        let Self::Control { place, .. } = self;
-        place
+        match self {
+            Self::Control { place, .. } | Self::Button { place, .. } => place,
+        }
     }
 
     /// Retain the original spelling even for a control from a newer build.
     pub fn key(&self) -> &str {
-        let Self::Control { key, .. } = self;
-        key
+        match self {
+            Self::Control { key, .. } => key,
+            Self::Button { .. } => OWN_BUTTON,
+        }
+    }
+
+    /// The discriminator can occur as an unknown control key. Only the typed variant has an id.
+    pub fn library_id(&self) -> Option<LibraryId> {
+        match self {
+            Self::Button { library, .. } => Some(*library),
+            Self::Control { .. } => None,
+        }
     }
 
     /// Only order sizes and fixed sells address a prefix of numbered slots.
     pub fn count(&self) -> Option<usize> {
-        let Self::Control { count, .. } = self;
-        *count
+        match self {
+            Self::Control { count, .. } => *count,
+            Self::Button { .. } => None,
+        }
     }
 
     /// A zero-length sell strip remains selectable in the editor.
     pub fn shown(&self) -> bool {
-        home(self.key()).is_some() && self.count() != Some(0)
+        self.library_id().is_some() || (home(self.key()).is_some() && self.count() != Some(0))
     }
 
     /// Use the same rules for a gesture, a restored history and an imported file.
@@ -160,6 +179,16 @@ impl Item {
         let place = self.place().as_str();
         if !super::valid_identifier(key) || !super::valid_identifier(place) {
             return Err(Refusal::InvalidPlace);
+        }
+        if let Self::Button { library, .. } = self {
+            if !library.valid() || ids::base_name(place) != Some(OWN_BUTTON) {
+                return Err(Refusal::InvalidPlace);
+            }
+            return if *bar == BarId::Detects {
+                Err(Refusal::DetectsGearOnly)
+            } else {
+                Ok(())
+            };
         }
         let Some(origin) = home(key) else {
             // An unknown key is inert. Its count and placement stay opaque until export.
@@ -189,7 +218,7 @@ impl Item {
 }
 
 /// Reasons for refusing a broken file or an edit that would produce one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
     AlwaysVisible,
     HeaderOrTradingOnly,
@@ -251,6 +280,18 @@ impl BarsSection {
         self.0.get(id).map(Vec::as_slice)
     }
 
+    /// Clone a live projection without dormant secondary panels. The persisted rows
+    /// and the editor still include every placement, so reopening a window is lossless.
+    pub fn for_open_panels(&self, closed: &HashSet<String>) -> Self {
+        Self(
+            self.0
+                .iter()
+                .filter(|(row, _)| !matches!(row, BarId::Panel(name) if closed.contains(name)))
+                .map(|(row, items)| (row.clone(), items.clone()))
+                .collect(),
+        )
+    }
+
     /// Traverse in row and placement order, including disabled hosts.
     pub fn items(&self) -> impl Iterator<Item = (&BarId, &Item)> {
         self.0
@@ -261,6 +302,11 @@ impl BarsSection {
     /// Resolve the exact placement even if it is behind an overflow button.
     pub fn find(&self, id: &PlaceId) -> Option<(&BarId, &Item)> {
         self.items().find(|(_, item)| item.place() == id)
+    }
+
+    /// A library can be used exclusively in a folded or temporarily hidden row.
+    pub fn buttons(&self) -> impl Iterator<Item = LibraryId> + '_ {
+        self.items().filter_map(|(_, item)| item.library_id())
     }
 
     /// Count all rows together before probing for copy ids or admitting an external file.
@@ -319,8 +365,11 @@ impl BarsSection {
         key: &str,
         seed: u64,
     ) -> Result<PlaceId, Refusal> {
-        let row = home(key).ok_or(Refusal::UnknownControl)?;
-        let base = PlaceId::base(&row, key);
+        let base = if key == OWN_BUTTON {
+            OWN_BUTTON.to_owned()
+        } else {
+            PlaceId::base(&home(key).ok_or(Refusal::UnknownControl)?, key)
+        };
         let duplicate = self.items().any(|(_, item)| item.key() == key);
         Ok(PlaceId(ids::issue_name(&base, seed, &|id| {
             (id == base && duplicate) || self.items().any(|(_, item)| item.place().as_str() == id)
@@ -368,28 +417,53 @@ pub fn effective(
     fallback: Option<&LiteCfg>,
     lite_default: &dyn Fn(ControlKey) -> bool,
 ) -> Result<EffectiveRows, String> {
+    for_panels(
+        sections,
+        mode,
+        fallback,
+        lite_default,
+        &dock_panels(sections, mode)?,
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Count actual dock decodes even on previews that create no history frame.
+    pub(in crate::config::presets) static PANEL_READS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+/// A draft already has the admitted dock projection. A pointer sample only needs the
+/// selected row section or its Lite fallback, with the same panel reconciliation as a file.
+pub(in crate::config::presets) fn for_panels(
+    sections: &Sections,
+    mode: PresetMode,
+    fallback: Option<&LiteCfg>,
+    lite_default: &dyn Fn(ControlKey) -> bool,
+    panels: &[String],
+) -> Result<EffectiveRows, String> {
     let codec = for_mode(mode);
-    if let Some(rows) = sections.get(codec.key()).filter(|v| !derived(v)) {
-        let mut rows = super::decode(codec, rows, mode)?;
-        reconcile(&mut rows, &dock_panels(sections, mode)?).map_err(|error| error.to_string())?;
-        return Ok(EffectiveRows { rows, stored: true });
-    }
-    let lite = sections
-        .get(LITE.key())
-        .map(|v| super::decode::<LiteSectionPayload>(&LITE, v, mode))
-        .transpose()?;
-    let cfg = lite.as_ref().map(|l| &l.cfg).or(fallback);
+    let (mut rows, stored) = if let Some(rows) = sections.get(codec.key()).filter(|v| !derived(v)) {
+        (super::decode(codec, rows, mode)?, true)
+    } else {
+        let lite = sections
+            .get(LITE.key())
+            .map(|v| super::decode::<LiteSectionPayload>(&LITE, v, mode))
+            .transpose()?;
+        let cfg = lite.as_ref().map(|l| &l.cfg).or(fallback);
+        (from_lite(cfg, lite_default), false)
+    };
+    reconcile(&mut rows, panels).map_err(|error| error.to_string())?;
+    Ok(EffectiveRows { rows, stored })
+}
+
+/// Resolve an already selected window's Lite choice without decoding a preset or a dock.
+pub fn from_lite(cfg: Option<&LiteCfg>, lite_default: &dyn Fn(ControlKey) -> bool) -> BarsSection {
     let (sizes, sells) = lite_limits(cfg).unwrap_or((SIZE_BUTTONS_MAX, SELL_BUTTONS_MAX));
-    let mut rows = derive(
+    derive(
         &|key| cfg.is_none_or(|cfg| !cfg.on || cfg.shows(key, lite_default(key))),
         sizes,
         sells,
-    );
-    reconcile(&mut rows, &dock_panels(sections, mode)?).map_err(|error| error.to_string())?;
-    Ok(EffectiveRows {
-        rows,
-        stored: false,
-    })
+    )
 }
 
 /// A disabled strip contributes no slots or shortcuts. A covered tab can be brought forward.
@@ -465,7 +539,7 @@ pub fn collapse(section: &BarsSection, derived: &BarsSection) -> Value {
 }
 
 /// Other sections can legitimately contain the same string as data.
-pub(in crate::config::presets) fn is_marker(key: &str, value: &Value) -> bool {
+pub fn is_marker(key: &str, value: &Value) -> bool {
     (key == BARS.key() || key == AUTO_BARS.key()) && derived(value)
 }
 
@@ -512,7 +586,16 @@ impl SectionCodec for BarsCodec {
 
     /// A synthetic reset target never forces an upgrade.
     fn format(&self, value: &Value) -> u32 {
-        if derived(value) { 1 } else { FORMAT }
+        if derived(value) {
+            1
+        } else if crate::config::presets::library::row_links(value)
+            .next()
+            .is_some()
+        {
+            crate::config::presets::format::OWN_FORMAT
+        } else {
+            FORMAT
+        }
     }
 
     /// Reject a malformed row atomically, before the window changes its selection.

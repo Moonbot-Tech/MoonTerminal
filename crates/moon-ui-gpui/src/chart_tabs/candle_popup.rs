@@ -205,7 +205,7 @@ fn timeframe_width(label: &str, cx: &App) -> f32 {
 }
 
 /// Rendered width of the whole row, for the header's budget.
-pub(super) fn timeframes_width(cx: &App) -> f32 {
+pub(crate) fn timeframes_width(cx: &App) -> f32 {
     tf_choices(CandleViewCfg::default())
         .map(|(label, _)| timeframe_width(&label, cx))
         .sum()
@@ -221,17 +221,21 @@ pub(super) fn timeframes_width(cx: &App) -> f32 {
 pub(super) fn render_timeframes<T: CandlePopupHost>(
     this: &T,
     id: &'static str,
+    place: super::placed::Placement,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let entity = cx.entity();
     timeframe_row(id, this.candle_view_current(cx), cx)
-        .on_click(move |ix, _, _, app| pick_tf(&entity, app, ix))
+        .on_click(move |ix, _, _, app| {
+            if place.accepts(&entity, app) {
+                pick_tf(&entity, app, ix);
+            }
+        })
         .render()
         .into_any_element()
 }
 
-/// The timeframe buttons for the Lite popup's preview. They show the main chart's default: the
-/// value is per chart tab, and that popup belongs to the window header, not to a tab.
+/// Without a selected tab, draw the inactive timeframe buttons using the main chart defaults.
 pub(super) fn timeframes_preview(backend: &Entity<crate::Backend>, cx: &App) -> AnyElement {
     let cfg = backend
         .read(cx)
@@ -524,8 +528,11 @@ pub(super) fn candle_popup_host<T: CandlePopupHost>(
     this: &T,
     id_prefix: &'static str,
     trigger: impl IntoElement,
+    place: &super::placed::Placement,
     cx: &mut Context<T>,
 ) -> MoonPopover {
+    let visible = place.owns(this) && this.popup_shows(ChartPopup::Candle);
+    let place = place.clone();
     let open_entity = cx.entity();
     let mut popover = MoonPopover::new(SharedString::from(format!("{id_prefix}-popover")))
         // Anchored bottom-right of the button: growing left keeps the wide popup inside the
@@ -533,14 +540,14 @@ pub(super) fn candle_popup_host<T: CandlePopupHost>(
         .placement(MoonPopoverPlacement::BottomEnd)
         .content_width(f32::from(content_width(cx)))
         .close_on_content_click(false)
-        .open(this.popup_shows(ChartPopup::Candle))
+        .open(visible)
         .on_open_change(move |open, _window, app| {
-            open_entity.update(app, |this, cx| {
+            place.report(&open_entity, open, app, |this, cx| {
                 this.report_chart_popup(ChartPopup::Candle, open, cx)
             });
         })
         .trigger(trigger);
-    if !this.popup_shows(ChartPopup::Candle) {
+    if !visible {
         return popover;
     }
     let p = MoonPalette::active(cx);

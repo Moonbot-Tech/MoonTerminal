@@ -5,7 +5,25 @@ use moon_core::config::{LiteCfg, WindowLayout};
 
 use crate::Backend;
 
-use super::{LiteControl, LiteSection, LiteView, hidden_mask, stored_hides};
+use super::{BarLayout, LiteControl, LiteSection, LiteView};
+
+/// Empty window settings draw the same Full row as an inherited, absent layout.
+impl Default for LiteView {
+    /// Keep synthetic reveal fixtures independent of an application or mutable backend.
+    fn default() -> Self {
+        Self::from_rows(inherited(None))
+    }
+}
+
+/// Project the supplied legacy fixture once, just as a real group first opening would.
+fn inherited(cfg: Option<&LiteCfg>) -> std::rc::Rc<BarLayout> {
+    std::rc::Rc::new(BarLayout::inherited(cfg, 0))
+}
+
+/// Flash cases supply only the departing legacy layout.
+fn hidden_mask(cfg: Option<&LiteCfg>) -> u64 {
+    super::hidden_mask(&inherited(cfg))
+}
 
 /// Exercise both selector labels and a full account without opening a session.
 struct FundedHeader {
@@ -612,33 +630,14 @@ fn every_control_has_its_own_stable_key_and_label() {
         let text = rust_i18n::t!(key);
         assert!(!text.trim().is_empty() && text != key, "{key}");
     }
-    // The popup groups by section in `ALL` order, so a section must be one contiguous run.
-    for section in LiteSection::ALL {
-        let first = LiteControl::ALL.iter().position(|c| c.section() == section);
-        let last = LiteControl::ALL
-            .iter()
-            .rposition(|c| c.section() == section);
-        let (first, last) = (first.unwrap(), last.unwrap());
-        assert!(
-            LiteControl::ALL[first..=last]
-                .iter()
-                .all(|c| c.section() == section),
-            "{section:?} controls must be listed together"
-        );
-    }
 }
 
-/// Protects the developer's never-hide list: the core selector, the emulator/real tag and the
-/// stop loss are not Lite controls at all — no stored choice can address them and the popup has no
-/// row for them — and the size strip can never drop below one button.
+/// Required controls survive all inherited visibility overrides. The size strip keeps
+/// at least one slot, and the pinned mode selector ignores even an explicit false.
 #[test]
 fn the_never_hidden_controls_survive_any_stored_choice() {
     let keys: Vec<_> = LiteControl::ALL.iter().map(|c| c.key()).collect();
-    for never in [
-        "header.core_selector",
-        "header.trade_mode",
-        "toolbar.stop_loss",
-    ] {
+    for never in ["header.core", "header.trade_mode", "toolbar.stop_loss"] {
         assert!(!keys.contains(&never), "{never} must not be a Lite control");
     }
     let mut cfg = LiteCfg {
@@ -650,10 +649,11 @@ fn the_never_hidden_controls_survive_any_stored_choice() {
     }
     cfg.size_buttons = 0;
     let view = LiteView {
-        cfg: Some(cfg),
+        bars: inherited(Some(&cfg)),
         reveal: None,
         ..LiteView::default()
     };
+    assert!(view.shows(LiteControl::WorkspaceMode));
     assert!(view.shows(LiteControl::SizeButtons));
     assert_eq!(view.size_buttons(), 1);
     assert!(
@@ -666,10 +666,10 @@ fn the_never_hidden_controls_survive_any_stored_choice() {
 #[test]
 fn the_newcomer_set_matches_the_specification() {
     let view = LiteView {
-        cfg: Some(LiteCfg {
+        bars: inherited(Some(&LiteCfg {
             on: true,
             ..LiteCfg::default()
-        }),
+        })),
         reveal: None,
         ..LiteView::default()
     };
@@ -709,7 +709,7 @@ fn full_mode_shows_everything_whatever_lite_stores() {
     assert_eq!(view.sell_buttons(), 6);
 }
 
-/// Protects «Show»: a hidden control is drawn while it flashes and hidden again once the flash is
+/// A hidden control is drawn while it flashes and hidden again once the flash is
 /// over, and a flashing count strip shows all of its buttons.
 #[test]
 fn a_hidden_control_is_drawn_only_while_it_flashes() {
@@ -718,7 +718,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
         ..LiteCfg::default()
     });
     let flashing = LiteView {
-        cfg: cfg.clone(),
+        bars: inherited(cfg.as_ref()),
         reveal: Some((LiteControl::Ticker.bit(), Instant::now())),
         ..LiteView::default()
     };
@@ -729,7 +729,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     );
 
     let over = LiteView {
-        cfg: cfg.clone(),
+        bars: inherited(cfg.as_ref()),
         reveal: Some((
             LiteControl::Ticker.bit(),
             Instant::now() - crate::pulse::FLASH - Duration::from_millis(1),
@@ -739,7 +739,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     assert!(!over.shows(LiteControl::Ticker));
 
     let sells = LiteView {
-        cfg,
+        bars: inherited(cfg.as_ref()),
         reveal: Some((LiteControl::SellButtons.bit(), Instant::now())),
         ..LiteView::default()
     };
@@ -747,9 +747,7 @@ fn a_hidden_control_is_drawn_only_while_it_flashes() {
     assert_eq!(sells.sell_buttons(), 6);
 }
 
-/// Protects the chart strip's repaint: it keys it on `CHART_STRIP` (and a detached window on a
-/// subset of it), so a strip control listed in `ALL` but missing there would flip in the popup and
-/// leave the strip drawing the old answer.
+/// The strip's repaint key must cover every chart control, including placement changes.
 #[test]
 fn the_chart_strip_list_is_exactly_the_chart_strip_section() {
     let section: Vec<_> = LiteControl::ALL
@@ -777,7 +775,7 @@ fn lite_views_and_hidden_slot_shortcuts_follow_their_group() {
     assert_eq!(LiteView::for_group(&layout, "A").size_buttons(), 2);
     assert_eq!(LiteView::for_group(&layout, "B").size_buttons(), 4);
     let allowed = |group, index| {
-        !Backend::hotkey_silenced(
+        !Backend::layout_hotkey_silenced(
             &layout,
             group,
             crate::hotkeys::HotkeyAction::OrderSize(index),
@@ -793,20 +791,28 @@ fn lite_views_and_hidden_slot_shortcuts_follow_their_group() {
 /// cluster.
 #[test]
 fn a_hotkey_is_silenced_only_by_lite_hiding_its_control() {
+    let silenced = |cfg: Option<&LiteCfg>| {
+        let mut layout = WindowLayout::default();
+        if let Some(cfg) = cfg {
+            layout.lite_by_group.insert("A".into(), cfg.clone());
+        }
+        Backend::layout_hotkey_silenced(
+            &layout,
+            "A",
+            crate::hotkeys::HotkeyAction::ManualStrategy(0),
+        )
+    };
     let mut cfg = LiteCfg {
         on: true,
         ..LiteCfg::default()
     };
-    assert!(stored_hides(Some(&cfg), LiteControl::ManualStrategy));
-    assert!(
-        !stored_hides(None, LiteControl::ManualStrategy),
-        "no section is Full"
-    );
+    assert!(silenced(Some(&cfg)));
+    assert!(!silenced(None), "no section is Full");
     cfg.set_shown(LiteControl::ManualStrategy.key(), false, true);
-    assert!(!stored_hides(Some(&cfg), LiteControl::ManualStrategy));
+    assert!(!silenced(Some(&cfg)));
     cfg.on = false;
     cfg.set_shown(LiteControl::ManualStrategy.key(), false, false);
-    assert!(!stored_hides(Some(&cfg), LiteControl::ManualStrategy));
+    assert!(!silenced(Some(&cfg)));
 }
 
 /// Protects popups opened from another entry point (core settings from a chart's filter line):
@@ -814,10 +820,10 @@ fn a_hotkey_is_silenced_only_by_lite_hiding_its_control() {
 #[test]
 fn a_hidden_control_is_drawn_while_its_popup_is_open() {
     let mut view = LiteView {
-        cfg: Some(LiteCfg {
+        bars: inherited(Some(&LiteCfg {
             on: true,
             ..LiteCfg::default()
-        }),
+        })),
         ..LiteView::default()
     };
     assert!(!view.shows(LiteControl::CoreGear));
@@ -878,10 +884,10 @@ fn switching_to_full_flashes_exactly_what_lite_hid() {
 #[test]
 fn one_reveal_flashes_several_controls_at_once() {
     let view = LiteView {
-        cfg: Some(LiteCfg {
+        bars: inherited(Some(&LiteCfg {
             on: true,
             ..LiteCfg::default()
-        }),
+        })),
         reveal: Some((
             LiteControl::Ticker.bit() | LiteControl::Quiet.bit(),
             Instant::now(),

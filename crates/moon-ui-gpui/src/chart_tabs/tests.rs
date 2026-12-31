@@ -9,7 +9,19 @@ use moon_core::config::{ChartBucket, WorkspaceMode};
 use moon_core::market::MarketLabel;
 use moon_core::session::CoreId;
 
+pub(crate) mod cut_paint;
 pub(crate) mod desktop;
+
+/// Read both settings from the receiving stack after a press on a relocated chart control.
+pub(crate) fn active_axis_and_scale(
+    tabs: &super::ChartTabs,
+    cx: &gpui::App,
+) -> (bool, Option<f32>) {
+    (
+        tabs.active_time_axis_visible(cx),
+        tabs.active_scale_value(cx),
+    )
+}
 
 /// A duplicated tab number is legal across buckets. Even the last overflow item must be reachable.
 #[test]
@@ -376,28 +388,11 @@ fn prune_coin_selection_drops_markets_outside_the_new_scope() {
     );
 }
 
-/// The body of the `let button = |id, popup| { ... };` closure both chart hosts build their popup
-/// buttons through, so a host assertion reads only what the buttons are made of.
-fn host_button_closure(source: &str) -> &str {
-    source
-        .split("let button = |id, popup| {")
-        .nth(1)
-        .and_then(|tail| tail.split("};").next())
-        .expect("a chart host must build its popup buttons through the `button` closure")
-}
-
 /// Every chart settings button's tooltip, docked and detached, must reuse its popup's title key.
 /// (Auto figures and Volumes carry a dedicated `*.tip` wording by design and are only routing-checked.)
 ///
-/// The popup buttons share one table, `lite::strip_button_face`, and both hosts build them through
-/// a `button` closure that takes the tooltip from it. So the invariant is three links: the table's
-/// key equals the title its popup renders, each host's closure takes its tooltip from the table
-/// (never a literal), and each host still routes every popup through that closure. Layout is not in
-/// the table and keeps its key inline on both hosts.
-///
-/// Breakage: changing a `strip_button_face` key (or a popup's `popup_title` key) without the other,
-/// putting a `t!("...")` literal into a host's `button` closure, or building one button beside the
-/// closure with its own tooltip lets the hover wording drift from the window title in some locale.
+/// Follow both strips to the common builder. A literal tooltip, a lost host id, or a button
+/// bypassing the shared table must fail even when the popup's own title remains translated.
 #[test]
 fn chart_settings_tooltips_reuse_popup_title_keys() {
     use super::lite::strip_button_face;
@@ -405,6 +400,15 @@ fn chart_settings_tooltips_reuse_popup_title_keys() {
 
     let strip = include_str!("strip.rs");
     let detached = include_str!("detached_host/render.rs");
+    let buttons = include_str!("placed/buttons.rs");
+    let compact: String = buttons.split_whitespace().collect();
+    for (host, source) in [("Docked", strip), ("Detached", detached)] {
+        assert!(
+            source.contains("strip_fit::Row {") && source.contains(&format!("Owner::{host}(")),
+            "the {host} strip must dispatch the list with its own owner"
+        );
+    }
+    assert!(include_str!("placed.rs").contains("buttons::popup("));
 
     // Table-driven buttons whose tooltip is the popup's own title: control, the popup source that
     // renders the title, and the key it renders.
@@ -452,40 +456,32 @@ fn chart_settings_tooltips_reuse_popup_title_keys() {
         ("ChartAutoFigures", "auto-figures-settings", "AutoFigures"),
         ("ChartVolumes", "volumes-settings", "Volumes"),
     ];
-    for (source, prefix) in [(strip, "chart"), (detached, "detached")] {
+    let closure = compact
+        .split_once("letbutton=|id,popup|")
+        .expect("shared tooltip builder")
+        .1
+        .split_once("letpopup=matchcontrol{")
+        .expect("a popup dispatch after the button builder")
+        .0;
+    assert!(
+        compact.contains("strip_button_face(control)")
+            && closure.contains("strip_icon_button(id,icon,t!(tip).to_string(),shown(popup)")
+            && !closure.contains("t!(\"")
+    );
+    for (control, id, popup) in routed {
+        let start = format!("LiteControl::{control}=>");
+        let arm = compact
+            .split_once(&start)
+            .unwrap_or_else(|| panic!("no arm for {control}"))
+            .1
+            .split("LiteControl::")
+            .next()
+            .unwrap();
+        let route = format!("button(ids(\"chart-{id}\",\"detached-{id}\"),ChartPopup::{popup}");
         assert!(
-            source.contains("strip_button_face(control) else"),
-            "the {prefix} host must read its buttons' face from strip_button_face"
+            arm.replace(",)", ")").contains(&route),
+            "{control} lost its tooltip, popup or a host id: {arm}"
         );
-        // The loop's control list: a control dropped from it leaves its arm below as dead code and
-        // the button silently gone.
-        let looped = source
-            .split("for control in [")
-            .nth(1)
-            .and_then(|tail| tail.split("] {").next())
-            .unwrap_or_else(|| panic!("the {prefix} host has no popup button loop"));
-        let closure = host_button_closure(source);
-        assert!(
-            closure.contains("t!(tip)") && !closure.contains("t!(\""),
-            "the {prefix} host's button closure must take its tooltip from the table's key"
-        );
-        for (control, id, popup) in routed {
-            // The `match control` arm, up to the next arm: the button built there must be this
-            // control's own, or its tooltip (from `control`) and open state (from `popup`) part ways.
-            assert!(
-                looped.contains(&format!("LiteControl::{control},")),
-                "the {prefix} host's button loop no longer lists {control}"
-            );
-            let arm = source
-                .split(&format!("LiteControl::{control} =>"))
-                .nth(1)
-                .and_then(|tail| tail.split("LiteControl::").next())
-                .unwrap_or_else(|| panic!("the {prefix} host has no match arm for {control}"));
-            assert!(
-                arm.contains(&format!("button(\"{prefix}-{id}\", ChartPopup::{popup})")),
-                "the {prefix} host's {control} arm must build {prefix}-{id} through the button closure"
-            );
-        }
     }
 
     // Layout is not table-driven: its inline key must equal its popup's title on both hosts.
@@ -493,20 +489,19 @@ fn chart_settings_tooltips_reuse_popup_title_keys() {
         include_str!("layout_popup.rs").contains("popup_title(t!(\"chart.layout.title\")"),
         "the layout popup no longer renders chart.layout.title as its title"
     );
-    for (source, button_id) in [
-        (strip, "chart-layout-settings"),
-        (detached, "detached-layout-settings"),
-    ] {
-        let button = source
-            .split(button_id)
-            .nth(1)
-            .and_then(|tail| tail.split("self.popup_shows").next())
-            .unwrap_or_else(|| panic!("missing chart toolbar button {button_id}"));
-        assert!(
-            button.contains("t!(\"chart.layout.title\")"),
-            "{button_id} must use chart.layout.title for its tooltip"
-        );
-    }
+    let layout = compact
+        .split_once("control==LiteControl::ChartLayout")
+        .unwrap()
+        .1
+        .split_once("strip_button_face")
+        .unwrap()
+        .0;
+    assert!(
+        layout.contains("\"chart-layout-settings\"")
+            && layout.contains("\"detached-layout-settings\"")
+            && layout.contains("t!(\"chart.layout.title\")")
+            && layout.contains("shown(ChartPopup::Layout)")
+    );
 }
 
 /// Closing the layout popup must commit its name through the same host path as Enter and blur.

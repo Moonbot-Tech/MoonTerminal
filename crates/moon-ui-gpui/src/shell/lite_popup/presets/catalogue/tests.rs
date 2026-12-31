@@ -21,13 +21,12 @@ struct Popup {
 }
 
 impl Render for Popup {
-    /// Include the collapsed controls so a short catalogue can overlap its next sibling.
+    /// Use the same heading and scrollable catalogue as the header picker.
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = w.viewport_size();
         let width = picker::content_limit(viewport.width.into(), cx);
         let outer = lite_popup::popup_width(viewport.width.into(), cx);
         let p = MoonPalette::active(cx);
-        let active = self.rows.iter().find(|row| row.active).unwrap();
         let body = picker::body(cx)
             .id("lite-settings-popup")
             .w_full()
@@ -36,7 +35,7 @@ impl Render for Popup {
             .track_scroll(&self.picker.popup)
             .child(picker::heading(
                 t!("presets.title").to_string(),
-                "header-lite-close",
+                "header-preset-close",
                 |_, _, _| {},
                 p,
                 cx,
@@ -49,14 +48,6 @@ impl Render for Popup {
                 picker::Room::new(width, w),
                 p,
                 cx,
-            ))
-            .child(lite_popup::controls_section(
-                active.name.clone(),
-                &lite_popup::editable(Default::default()),
-                p,
-                w,
-                cx,
-                |body, _| body,
             ));
         crate::chrome::terminal_chrome::header_gear_popover(
             "header-presets",
@@ -175,14 +166,10 @@ fn check_layout(v: &mut VisualTestContext, scroll: &ScrollHandle, own: bool, edi
             assert!(item.left() >= previous.right() || item.top() >= previous.bottom());
         }
     }
-    let controls = bounds(v, "preset-controls-heading");
+    // The final line of actions is also the end of the scrollable picker.
     let last = footer.iter().map(|item| item.bottom()).max().unwrap();
-    assert!((controls.top() - last - px(8.)).abs() <= px(1.));
     let extent = scroll.bounds().bottom() + scroll.max_offset().y;
-    assert!(
-        (extent - controls.bottom()).abs() <= px(2.),
-        "{extent:?} vs {controls:?}"
-    );
+    assert!((extent - last).abs() <= px(2.), "{extent:?} vs {last:?}");
     let popup = bounds(v, "header-presets-popover:popup");
     let padding = scroll.bounds().top() - popup.top();
     assert!((popup.bottom() - scroll.bounds().bottom() - padding).abs() <= px(1.));
@@ -228,7 +215,12 @@ fn preset_rows_fit_their_visible_lines(cx: &mut gpui::TestAppContext) {
         let mut wrapped = false;
         for language in Language::ALL {
             let _locale = crate::test_locale::force(language.code());
-            for (width, height) in [(1280., 1000.), (inline, 1000.), (narrow, 500.)] {
+            for (width, height) in [
+                (1280., 1000.),
+                (inline, 1000.),
+                (narrow, 500.),
+                (narrow, 360.),
+            ] {
                 for (own, edited) in [(false, true), (false, false), (true, true)] {
                     let rows = catalogue_rows(own, edited);
                     let mut picker = Picker::default();
@@ -260,7 +252,21 @@ fn preset_rows_fit_their_visible_lines(cx: &mut gpui::TestAppContext) {
                         wrapped |= bounds(&mut v, "preset-edited").top()
                             >= bounds(&mut v, "preset-edit").bottom();
                     }
-                    assert_eq!(scroll.max_offset().y > px(0.), width == narrow);
+                    // With only presets in this picker some translations now fit at 500.
+                    // Check both sides of the actual height limit, including a forced scroll.
+                    let footer = bounds(&mut v, "lite-tour");
+                    let room = px(height - 84.);
+                    let content = footer.bottom() - scroll.bounds().top();
+                    let overflow = scroll.max_offset().y;
+                    assert!(
+                        (overflow - (content - room).max(px(0.))).abs() <= px(2.),
+                        "{language:?} at {height} content {content:?} room {room:?} scroll {overflow:?}"
+                    );
+                    if height == 360. {
+                        assert!(overflow > px(0.));
+                    } else if height == 1000. {
+                        assert_eq!(overflow, px(0.));
+                    }
                     v.update(|w, _| w.remove_window());
                 }
             }

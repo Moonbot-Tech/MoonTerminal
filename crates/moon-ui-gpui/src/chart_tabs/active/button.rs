@@ -2,8 +2,8 @@
 
 use gpui::{AnyWindowHandle, App, Context, EntityId, WindowId};
 
-use super::{ActiveChart, ActiveChartChanged};
-use crate::{Backend, shell::editor::gate};
+use super::{ActiveChart, ActiveChartChanged, registered_strips};
+use crate::Backend;
 
 /// Keep the native handle with the pane. A detached stack can have the same name as its lender.
 #[derive(Clone, Copy)]
@@ -54,52 +54,27 @@ impl Choice<'_> {
 }
 
 impl Backend {
+    /// A strip may publish before its surface registers, or remain alive after close.
+    pub(super) fn owns_chart_strip(&self, group: &str, id: WindowId) -> bool {
+        Some(id) == self.group_window_id(group)
+            || self
+                .preset_windows
+                .live
+                .get(&id)
+                .is_some_and(|host| host.binding.group == group && host.current(self))
+    }
+
     /// Resolve only from snapshots. This runs inside both chart and button renders.
     fn chart_choice(&self, group: &str) -> Choice<'_> {
         let Some(hosts) = self.preset_charts.get(group) else {
             return Choice::default();
         };
         let main = self.group_window_id(group);
-        // A covered strip still owns a rest. Only removing or parking the strip
-        // (or losing its native window) releases that choice to an older window.
-        let docked = hosts.live().filter_map(|(name, state)| {
-            let window = state.window?;
-            let id = window.window_id();
-            let registered = Some(id) == main
-                || self
-                    .preset_windows
-                    .live
-                    .get(&id)
-                    .is_some_and(|host| host.binding.group == group);
-            let panes = if state.visible {
-                state.panes.as_slice()
-            } else {
-                &[]
-            };
-            registered.then_some((window, name, panes))
-        });
-        let detached = self
-            .detached_chart_windows
-            .iter()
-            .filter_map(|(g, handle)| {
-                if g != group {
-                    return None;
-                }
-                let stack = self.preset_windows.charts.get(&handle.window_id())?;
-                Some((
-                    (*handle).into(),
-                    stack.address.host.as_str(),
-                    stack.panes.as_slice(),
-                ))
-            });
-
         let mut choice = Choice::default();
         let mut first = None;
         let mut newest = None;
-        for (window, name, panes) in docked.chain(detached) {
-            if gate::is_edited(self, window) {
-                continue;
-            }
+        for (window, name, strip) in registered_strips(self, group) {
+            let panes = strip.panes();
             if let Some(chart) = panes.first() {
                 choice.multiple |= first.is_some() || panes.len() > 1;
                 first.get_or_insert(ButtonChart { window, chart });

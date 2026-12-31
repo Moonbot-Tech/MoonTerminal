@@ -14,7 +14,6 @@ use moon_core::config::{
         },
     },
 };
-use moon_ui::MoonButton;
 use rust_i18n::t;
 
 use super::{
@@ -142,15 +141,13 @@ pub(super) fn cores(form: &mut Form<'_>, current: TableCores) {
                 .debug_selector(|| format!("editor-core-{i}"))
                 .child(form::covered(
                     core_cover(&key),
-                    MoonButton::new(("editor-core", i))
-                        .full_width()
-                        .small()
-                        .ghost()
-                        .label(form.button_text(&label, false))
-                        .tooltip(label)
-                        .selected(selected)
-                        .disabled(form.editor.saving)
-                        .on_click(move |_, w, cx| {
+                    form::choice_row(
+                        ("editor-core", i),
+                        label,
+                        selected,
+                        form.editor.saving,
+                        form.cx,
+                        move |_, w, cx| {
                             w.blur();
                             form::update(&editor, &name, cx, |e, n, cx| {
                                 if kind_of(n) == Some(BlockKind::Tile) {
@@ -164,7 +161,8 @@ pub(super) fn cores(form: &mut Form<'_>, current: TableCores) {
                                     edit(e, n, |t| choose_core(&mut t.cores, &key), cx)
                                 }
                             });
-                        }),
+                        },
+                    ),
                 )),
         );
     }

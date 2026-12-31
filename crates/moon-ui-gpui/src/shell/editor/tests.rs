@@ -19,6 +19,9 @@ pub(super) struct TestPhysical(
 impl gpui::Global for TestPhysical {}
 
 thread_local! {
+    /// This test records the final paint bounds of guarded controls on one isolated host.
+    pub(super) static CORNERS: std::cell::RefCell<Option<Vec<gpui::Bounds<gpui::Pixels>>>> =
+        const { std::cell::RefCell::new(None) };
     /// Counts are local to the fixture's dedicated visual thread.
     pub(super) static DECODE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

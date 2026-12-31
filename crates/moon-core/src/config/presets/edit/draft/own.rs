@@ -32,6 +32,13 @@ impl Draft {
         Ok(())
     }
 
+    /// Count placements in the displayed frame, excluding peer deletions masked until Undo.
+    pub(in crate::config::presets) fn placements(&self) -> impl Iterator<Item = LibraryId> + '_ {
+        placements(&self.journal.current.sections)
+            .map(|(_, _, id)| id)
+            .filter(|id| !self.journal.missing.contains(id))
+    }
+
     /// Borrow the effective library in display order, including unplaced and provisional rows.
     pub fn own_entries<'a>(
         &'a self,

@@ -277,7 +277,7 @@ fn caption_clicks_remain_independent_of_the_shared_guard() {
     );
 }
 
-/// F and S slots are indexed differently. Exercise each choice and its actual write owner.
+/// Exercise the key and button against the same sparse grants. Adjacent slots stay silent.
 #[test]
 fn order_slots_and_drawing_modes_match_keys_without_unmuting_hidden_keys() {
     terminal(
@@ -287,6 +287,7 @@ fn order_slots_and_drawing_modes_match_keys_without_unmuting_hidden_keys() {
         ),
         |t| {
             t.backend.update(&mut t.cx, |b, _| {
+                b.bar_cache.invalidate(GROUP);
                 b.layout.lite_by_group.insert(
                     GROUP.into(),
                     LiteCfg {
@@ -320,6 +321,7 @@ fn order_slots_and_drawing_modes_match_keys_without_unmuting_hidden_keys() {
                 });
             }
             t.backend.update(&mut t.cx, |b, _| {
+                b.bar_cache.invalidate(GROUP);
                 b.layout.lite_by_group.insert(
                     GROUP.into(),
                     LiteCfg {
@@ -333,8 +335,21 @@ fn order_slots_and_drawing_modes_match_keys_without_unmuting_hidden_keys() {
                 b.set_own_button_slots(GROUP, [K::OrderSize(4), K::SellPreset(4)].into_iter());
                 b.bound_lite_selection();
             });
-            for slot in [K::OrderSize(4), K::SellPreset(4)] {
+            for (slot, hidden) in [
+                (K::OrderSize(4), K::OrderSize(3)),
+                (K::SellPreset(4), K::SellPreset(3)),
+            ] {
+                press(t, hidden, true);
+                assert!(!face(t, &button(hidden)).pressed);
                 press(t, slot, true);
+                assert!(face(t, &button(slot)).pressed, "key {slot:?}");
+                press(t, hidden, true);
+                assert!(
+                    face(t, &button(slot)).pressed,
+                    "hidden neighbour {hidden:?}"
+                );
+                press(t, K::OrderSize(0), true);
+                press(t, K::SellPreset(0), true);
                 assert!(!face(t, &button(slot)).pressed);
                 press(t, slot, false);
                 t.backend.update(&mut t.cx, |b, _| {

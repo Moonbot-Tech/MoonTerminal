@@ -196,6 +196,63 @@ fn candidate_zoom_prices_its_own_captions() {
     );
 }
 
+/// A custom scale prices each mandatory control in the row where it now lives.
+#[test]
+fn moved_sizes_and_stops_fit_the_header_before_and_after_done() {
+    use moon_core::config::presets::{
+        edit::bars::{BarOp, Source},
+        sections::bars::{BarId, PlaceId},
+    };
+    run(
+        concat!(
+            module_path!(),
+            "::moved_sizes_and_stops_fit_the_header_before_and_after_done"
+        ),
+        |t| {
+            let (editor, mut v) = offered(t);
+            v.simulate_resize(size(px(620.), px(1300.)));
+            t.settle();
+            for (key, row, index) in [
+                ("header.core", BarId::Trading, 0),
+                ("trading.size_buttons", BarId::Header, 3),
+                ("trading.stop_loss", BarId::Header, 4),
+            ] {
+                edit(
+                    t,
+                    EditOp::Bars(BarOp::Place {
+                        source: Source::Move(PlaceId(key.into())),
+                        row,
+                        index,
+                    }),
+                );
+            }
+            t.settle();
+            click(&mut v, "editor-scale-slider", 0.99);
+            t.settle();
+            let scale = look(t, &editor).scale().expect("explicit zoom");
+            let check = |v: &mut VisualTestContext| {
+                let sizes = bounds(v, "header-place:trading.size_buttons");
+                let stop = bounds(v, "header-place:trading.stop_loss");
+                let update = bounds(v, "terminal-update");
+                let core = bounds(v, "trade-place:header.core");
+                let (zoom, right) = v.update(|w, _| (w.content_zoom(), w.viewport_size().width));
+                assert_eq!(zoom, scale as f32 / 100.);
+                // Odd and even physical heights can put their centres half a pixel apart.
+                assert!((sizes.center().y - stop.center().y).abs() * zoom <= px(0.501));
+                assert!((sizes.center().y - update.center().y).abs() <= px(1.));
+                assert!(sizes.right() <= stop.left() && stop.right() <= update.left());
+                assert!(core.top() >= sizes.bottom() && core.left() >= px(0.));
+                assert!(core.right() <= right && update.right() <= right);
+            };
+            check(&mut v);
+            t.with_shell(save);
+            let _ = load(t);
+            t.settle();
+            check(&mut v);
+        },
+    );
+}
+
 /// Strip failures have their own lifetime and must never suppress or replace this explanation.
 #[test]
 fn scale_refusal_survives_write_and_name_errors() {

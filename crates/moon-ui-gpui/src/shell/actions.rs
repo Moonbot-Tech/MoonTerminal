@@ -69,23 +69,37 @@ impl Shell {
     /// be mounted before the select-all action can reach it.
     pub(crate) fn open_preset_edit(
         &mut self,
-        ix: usize,
+        cell: impl Into<crate::controls::toolbar::PresetCell>,
         sell: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut cell = cell.into();
+        let ix = cell.index;
         let b = self.backend.read(cx);
         let group = &self.group;
+        if !crate::controls::toolbar::TradePlace::accepts_cell(
+            cell.place.as_ref(),
+            b,
+            group,
+            ix,
+            sell,
+        ) {
+            return;
+        }
         let (input, text) = if sell {
             let Some(target) = crate::controls::TradeMetric::Tp.target(b, group) else {
                 return;
             };
             let text = sell_editor_text(b.write_aligned_group_exit(group), ix);
-            self.sell_edit = Some((target, ix, text.clone()));
+            self.sell_edit = Some((target, cell, text.clone()));
             (&self.sell_input, text)
         } else {
             let value = b.write_aligned_order_sizes(group).0[ix];
-            self.size_edit = Some((b.size_owner(group), ix));
+            if cell.place.is_none() {
+                cell.native_sizes = Some(b.bars(group).toolbar_slots.0);
+            }
+            self.size_edit = Some((b.size_owner(group), cell));
             (&self.size_input, value.to_string())
         };
         self.pending_preset_selection = Some(input.clone());
@@ -96,27 +110,72 @@ impl Shell {
         cx.notify();
     }
 
-    /// A moving mark cannot interrupt a focused editor. A disabled or reassigned private
-    /// generation must still close it before a write could fall through to the group.
+    /// Keep a focused editor through a chart hover, but never through removal of its
+    /// owning placement or a reassigned private generation.
     pub(super) fn reconcile_presets(&mut self, cx: &App) {
         let b = self.backend.read(cx);
-        if self.size_edit.is_some_and(|(owner, _)| {
-            owner != b.size_owner(&self.group)
-                && (!b
-                    .preset_charts
-                    .get(&self.group)
-                    .is_some_and(|h| h.live().nth(1).is_some())
-                    || owner.is_some_and(|core| {
-                        !b.workspace_action_allows_core(Some(&self.group), core)
-                            || b.manual().manual_write_core(owner) != owner
-                    }))
+        let lost = |cell: &crate::controls::toolbar::PresetCell, sell| {
+            !crate::controls::toolbar::TradePlace::accepts_cell(
+                cell.place.as_ref(),
+                b,
+                &self.group,
+                cell.index,
+                sell,
+            )
+        };
+        if self.size_edit.as_ref().is_some_and(|(owner, cell)| {
+            let owner = *owner;
+            lost(cell, false)
+                || cell.native_sizes.is_some_and(|before| {
+                    let now = b.bars(&self.group).toolbar_slots.0;
+                    now < before && cell.index >= now
+                })
+                || (owner.is_some() && b.is_auto_overview_scope(&self.group))
+                || owner != b.size_owner(&self.group)
+                    && (!b
+                        .preset_charts
+                        .get(&self.group)
+                        .is_some_and(|h| h.live().nth(1).is_some())
+                        || owner.is_some_and(|core| {
+                            !b.workspace_action_allows_core(Some(&self.group), core)
+                                || b.manual().manual_write_core(owner) != owner
+                        }))
         }) {
             self.size_edit = None;
         }
-        if self.sell_edit.as_ref().is_some_and(|(target, ..)| {
-            !target.is_live(crate::controls::TradeMetric::Tp, b, &self.group)
+        if self.sell_edit.as_ref().is_some_and(|(target, cell, _)| {
+            lost(cell, true) || !target.is_live(crate::controls::TradeMetric::Tp, b, &self.group)
         }) {
             self.sell_edit = None;
+        }
+    }
+
+    /// Cancel before releasing focus. In particular a synthetic blur from folding S6
+    /// must never submit the old field to a newly selected owner.
+    pub(super) fn close_folded_editors(
+        &mut self,
+        folded: crate::controls::toolbar::FoldedEditors,
+        window: &mut Window,
+        cx: &App,
+    ) {
+        if folded.size {
+            self.size_edit = None;
+            crate::hotkeys::release_field_focus(&self.size_input, window, cx);
+        }
+        if folded.sell {
+            self.sell_edit = None;
+            crate::hotkeys::release_field_focus(&self.sell_input, window, cx);
+        }
+        if folded.metric
+            && let Some(open) = self.open_metric_popup.take()
+        {
+            use crate::controls::TradeMetric;
+            let input = match open.metric {
+                TradeMetric::Tp => &self.tp_input,
+                TradeMetric::Sl => &self.sl_input,
+                TradeMetric::Lev => &self.lev_input,
+            };
+            crate::hotkeys::release_field_focus(input, window, cx);
         }
     }
 

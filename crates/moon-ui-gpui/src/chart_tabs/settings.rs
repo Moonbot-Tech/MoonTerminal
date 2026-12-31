@@ -36,7 +36,7 @@ impl ChartTabs {
 
     /// Return the active tab's persistence key: Main is `(0, Shared)`; AddToChart and Custom use
     /// `(num, bucket)`. Persistence still skips Custom tabs; see `persist_active`.
-    pub(super) fn active_stack_key(&self) -> (u32, ChartBucket) {
+    pub(crate) fn active_stack_key(&self) -> (u32, ChartBucket) {
         match &self.active {
             Tab::Main => (0, ChartBucket::Shared),
             Tab::Add(n, b) | Tab::Custom(n, b) => (*n, b.clone()),
@@ -377,6 +377,16 @@ impl LayoutPopupHost for ChartTabs {
     /// A popup edits the active tab, which can differ from the preset's selection.
     fn block_view(&self, cx: &App) -> moon_core::config::presets::sections::chart_view::KindView {
         self.view_for_stack(self.active_stack().as_ref(), cx)
+    }
+
+    /// Identify the particular copy whose button owns the open popup.
+    fn placement(&self) -> Option<&super::placed::Placement> {
+        self.placement.as_ref()
+    }
+
+    /// Retire the last trigger when it leaves this window's element tree.
+    fn set_placement(&mut self, place: Option<super::placed::Placement>) {
+        self.placement = place;
     }
 
     fn popup_slot(&self) -> super::popup_slot::PopupSlot {

@@ -15,6 +15,7 @@ use super::{copies, terminal::Terminal};
 use crate::test_support::{HOVERED, fixtures};
 
 mod attachment;
+mod buttons;
 mod content;
 mod gate;
 mod owners;

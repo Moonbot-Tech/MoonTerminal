@@ -270,7 +270,7 @@ impl Reader {
                 {
                     if result.refresh_error.is_some() {
                         warning = Some(t!("editor.tile.refresh").to_string());
-                    } else if state.refreshing() {
+                    } else if state.delayed(cx.background_executor().now()) {
                         warning = Some(t!("core_update.summary.updating").to_string());
                     }
                     if tile.view == TileView::NumberAndLine {
@@ -290,9 +290,8 @@ impl Reader {
         };
         let number = match number {
             Err(why) => {
-                let reason = labels::gap(why, face.backend.read(cx), &face.group, tile);
                 return Display {
-                    detail: format!("{reason} · {detail}"),
+                    detail: labels::gap(why, face.backend.read(cx), &face.group, tile, &detail),
                     ..Display::default()
                 };
             }

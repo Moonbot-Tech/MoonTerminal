@@ -3,6 +3,11 @@
 use super::fit_header_core_trigger;
 use moon_core::config::WorkspaceMode;
 
+thread_local! {
+    /// Simulate a changing last price when the fixture has no exchange connection.
+    pub(crate) static TEST_QUOTE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
 /// `terminal_chrome.rs:fit_header_core_trigger` must add chrome to the fitted label width, not the
 /// maximum label budget. Replacing `label_w` with `max_label_w` recreates the large empty tail for
 /// ordinary server names while still passing the overflow cap.
@@ -73,20 +78,26 @@ fn ticker_price_keeps_its_digits_and_real_currency() {
     );
 }
 
-/// The preview's hit shield must expose the full currency and the stale marker.
+/// The compact header must expose the full currency and stale marker on hover.
 #[test]
-fn preview_balance_keeps_the_total_and_status() {
+fn compact_balance_keeps_the_total_and_status() {
     crate::test_locale::warm();
     let _locale = crate::test_locale::force("en");
     let total = 123_456_789_012.34;
     let value =
-        super::preview::balance_preview_text(Some((super::BalanceState::Stale, 7654.32, total)));
+        super::balance_text(Some((super::BalanceState::Stale, 7654.32, total)), false).tooltip;
     assert!(value.contains(&format!(
         "{} / {} USDT",
         super::fmt::usd_grouped(7654.32),
         super::fmt::usd_grouped(total)
     )));
-    assert!(value.ends_with(&rust_i18n::t!("assets.balance_stale").to_string()));
+    assert!(
+        value
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with(&rust_i18n::t!("assets.balance_stale").to_string())
+    );
 }
 
 /// `terminal_chrome.rs` must keep stale header callbacks passive in Auto and revalidate ticker

@@ -323,6 +323,8 @@ impl Shell {
     /// Clear every piece of gear-popup state in one place, so no path can close it halfway.
     pub(super) fn close_core_settings_popup(&mut self) {
         self.core_settings_open = false;
+        self.header_places.focus_blacklist = false;
+        self.header_places.pin_gear = false;
         self.core_settings_target = None;
         self.core_settings_armed = None;
         self.core_settings_draft = None;
@@ -480,14 +482,26 @@ impl Shell {
                 self.set_core_settings_open(true, window, cx);
                 self.set_core_settings_tab(CoreSettingsTab::General, cx);
                 self.core_settings_bl_expanded = true;
+                // A replayed panel paints its gear without mounting it again. Give all
+                // visible hosts one fresh draw before lending the header a fallback.
+                self.header_places.focus_blacklist = true;
                 let weak = cx.weak_entity();
-                window.defer(cx, move |window, app| {
-                    if let Some(shell) = weak.upgrade()
-                        && let Some(input) =
-                            shell.read(app).core_settings_editors.input(BLACKLIST_FIELD)
+                window.on_next_frame(move |window, app| {
+                    if !weak
+                        .upgrade()
+                        .is_some_and(|s| s.read(app).header_places.needs_gear())
                     {
-                        input.update(app, |state, cx| state.focus(window, cx));
+                        return;
                     }
+                    window.refresh();
+                    window.on_next_frame(move |_, app| {
+                        let _ = weak.update(app, |shell, cx| {
+                            if shell.header_places.needs_gear() {
+                                shell.header_places.pin_gear = true;
+                                cx.notify();
+                            }
+                        });
+                    });
                 });
                 self.core_settings_bl_highlight = Some(CoinHighlight {
                     coin: reveal.coin,
@@ -593,6 +607,26 @@ impl Shell {
             window.request_animation_frame();
         }
         let widgets = self.core_settings_widgets(window, cx);
+        // The popover first restores its own focus scope. Focus the actual editor after
+        // that handoff, only if the original field still belongs to this open popup.
+        if self.header_places.focus_blacklist
+            && let Some(field) = self.core_settings_editors.input(BLACKLIST_FIELD)
+        {
+            self.header_places.focus_blacklist = false;
+            let weak = cx.weak_entity();
+            let id = field.entity_id();
+            window.on_next_frame(move |window, app| {
+                let Some(shell) = weak.upgrade() else { return };
+                let s = shell.read(app);
+                if s.core_settings_bl_expanded
+                    && s.core_settings_tab == CoreSettingsTab::General
+                    && let Some(input) = s.core_settings_editors.input(BLACKLIST_FIELD)
+                    && input.entity_id() == id
+                {
+                    input.update(app, |state, cx| state.focus(window, cx));
+                }
+            });
+        }
         let view = cx.entity();
         let cancel_view = view.clone();
         let toggle_view = view.clone();

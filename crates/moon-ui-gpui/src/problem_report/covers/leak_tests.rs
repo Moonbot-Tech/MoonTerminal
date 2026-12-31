@@ -45,6 +45,7 @@ const DOCK_FIXTURES: &[&str] = &[
     "Button",
     "Coins",
     "ExchangeBooks",
+    "Buttons",
 ];
 
 /// ChartTabs is exercised by the full Shell scene, these two by their live content builders.
@@ -285,7 +286,10 @@ fn panel(name: &'static str, scale: f32, suffix: char) -> Draw {
             "Wallet" | "Position" => "Assets",
             "TradeWindow" => return Surface::Hosted(trade::window(backend, suffix, window, cx)),
             "DetachedPanel" => {
-                return Surface::Hosted(detached::panel(backend, suffix, window, cx));
+                return Surface::Hosted(detached::panel("News", backend, suffix, window, cx));
+            }
+            "Buttons" => {
+                return Surface::Hosted(detached::panel(name, backend, suffix, window, cx));
             }
             "DetachedChart" => {
                 return Surface::Hosted(crate::chart_tabs::DetachedChartHost::report_fixture(
@@ -682,6 +686,7 @@ fn assert_fixture(name: &str, scale: f32, here: &Draw, private: &[&Glyph]) {
         "Trade" => &["CORE_"],
         "TradeWindow" => &["CORE_", "RULE_", ".25 USDT"],
         "DetachedPanel" => &["GROUP_"],
+        "Buttons" => &["GROUP_", "PANEL_"],
         "DetachedChart" => &["TAB_"],
         "problems" => &["HOST_", "Paging", "CORE_"],
         _ => &["CORE_"],

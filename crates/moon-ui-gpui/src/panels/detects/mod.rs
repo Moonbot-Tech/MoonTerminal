@@ -23,8 +23,8 @@
 
 mod cards;
 mod crowd;
+mod gear;
 mod popup;
-pub(crate) use popup::lite_gear_preview;
 mod rules;
 mod selection;
 mod snapshots;
@@ -244,11 +244,13 @@ pub struct DetectsPanel {
     /// Dropping or covering a preview cancels its pending countdown immediately.
     preview_timer: Option<gpui::Task<()>>,
     focus: FocusHandle,
-    /// The popup always edits the active card size.
-    popup_open: bool,
+    /// Last measured inner width, used only when the band has several placements.
+    gear_width: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+    /// The active gear belongs to its keyed placement. Removing that placement releases it.
+    open_gear: Option<WeakEntity<bool>>,
     /// The group window that docks this panel: Lite's reveal is aimed at a window, and the Lite
     /// observer has none in hand. Known from construction, so a panel that has never been drawn
-    /// (behind another tab) still arms its flash when «Show» brings it forward.
+    /// (behind another tab) still observes a change of preset.
     window: AnyWindowHandle,
     /// Lite repaint bookkeeping for the gear (`chrome::lite::LiteHost`).
     lite: crate::chrome::lite::LiteHost,
@@ -280,7 +282,7 @@ impl DetectsPanel {
     /// Args:
     ///     backend: Shared terminal state and workspace authority.
     ///     group: Window group whose detection feeds are continuously ingested.
-    ///     window: The group window that docks the panel, which Lite's «Show» aims its flash at.
+    ///     window: The group window that owns this panel's toolbar.
     ///     cx: Panel context used to register data, workspace, and settings observers.
     ///
     /// Returns:
@@ -325,9 +327,9 @@ impl DetectsPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let group = block.group.clone();
-        crate::shell::editor::gate::on_begin(&block, &backend, window, cx, |this, _| {
-            this.popup_open = false;
-        });
+        if !strip && !block.is_preview() {
+            gear::register(cx);
+        }
         let initial_sig = detects_sig(backend.read(cx), &group);
         cx.observe(&backend, |this, backend, cx| {
             if this.block.is_preview() && this.strip_gate.defer_if_inactive() {
@@ -421,7 +423,8 @@ impl DetectsPanel {
             prune_timer_armed: false,
             preview_timer: None,
             focus: cx.focus_handle(),
-            popup_open: false,
+            gear_width: Default::default(),
+            open_gear: None,
             window,
             lite: crate::chrome::lite::LiteHost::default(),
             w_slider,
@@ -436,8 +439,7 @@ impl DetectsPanel {
             strip,
             strip_gate: crate::panels::RenderGate::default(),
         };
-        // Lite: the toolbar gear follows the group's Lite choice and flashes when «Show»
-        // points at it in this panel's window. Repaints only when the gear's own answer changed.
+        // Repaint only when this window's gear changes visibility or starts a reveal.
         cx.observe_global::<crate::chrome::lite::LiteBus>(|this, cx| {
             let (backend, window) = (this.backend.clone(), this.window);
             crate::chrome::lite::LiteHost::on_bus(
@@ -856,7 +858,7 @@ impl Panel for DetectsPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group(self.panel_name(), &self.group)
     }
-    /// A preview has no background delivery obligations. Catch up from the rings on reveal.
+    /// Covered feeds keep serving remote gear placements. Previews only catch up on reveal.
     fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
         crate::panels::instance::live::set_active(active, cx);
         if self.block.is_preview() {
@@ -953,25 +955,13 @@ impl Render for DetectsPanel {
         let now = now_unix_ms();
         let (mode, marker, feed_cores, available_cores) = self.scope_facts(self.backend.read(cx));
 
-        // Place the gear-triggered configuration toolbar and divider above the feed. The band
-        // holds nothing but the gear, so Lite hiding the gear drops the band and its rule with it,
-        // and closes the popup it owned: a trigger that is not drawn can no longer close it.
-        let lite = crate::chrome::lite::LiteView::resolve(
-            self.backend.read(cx),
-            &self.group,
-            _window.window_handle(),
-            cx,
-        );
-        let gear_shown = lite.shows(crate::chrome::lite::LiteControl::DetectsGear);
-        if self.popup_open && !gear_shown {
-            self.popup_open = false;
-        }
-        if self.popup_open {
-            self.seed_sliders(&cfg, _window, cx);
-        }
-        let toolbar = gear_shown.then(|| popup::toolbar(self, &cfg, &lite, p, cx));
+        // A moved gear remains usable elsewhere without leaving an empty toolbar above the cards.
+        let toolbar = popup::toolbar(self, _window, p, cx);
+        let gear_shown = toolbar.is_some();
         #[cfg(test)]
-        let toolbar = toolbar.map(crate::chrome::tests::record::detects);
+        let toolbar = toolbar
+            .map(tests::native::observe)
+            .map(crate::chrome::tests::record::detects);
         let divider = gear_shown.then(|| {
             crate::design::panel_rule(
                 cx,

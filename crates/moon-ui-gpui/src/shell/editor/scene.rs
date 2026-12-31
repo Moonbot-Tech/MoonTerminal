@@ -89,7 +89,7 @@ pub(in crate::shell) fn mount(
         #[cfg(test)]
         super::tests::SYNCS.with(|n| n.set(n.get() + 1));
         screen.update(cx, |state, cx| {
-            state.preferences.refresh(editor.read(cx));
+            state.preferences.refresh(editor.read(cx), cx);
             state.previews = Some(previews);
             state.dirty = false;
         });
@@ -140,7 +140,7 @@ impl Mounted {
 
     /// Resolve only the draft's visibility preferences, without installing them in the backend.
     pub(in crate::shell) fn lite(&self, cx: &App) -> Option<LiteView> {
-        self.screen.read(cx).preferences.lite()
+        self.screen.read(cx).draft_rows(cx)
     }
 
     /// The lock consumes preview input during capture. Inspect editor gestures before it runs.
@@ -216,7 +216,10 @@ impl Mounted {
                     .relative()
                     .flex_none()
                     .w_full()
-                    .child(toolbar)
+                    .child(self.screen.read(cx).editor.read(cx).buttons.lane(
+                        moon_core::config::presets::sections::bars::BarId::Trading,
+                        toolbar,
+                    ))
                     .child(shield()),
             )
             .child(row)
@@ -326,6 +329,106 @@ fn surface(screen: Entity<Screen>, p: MoonPalette) -> Div {
 /// A scoped render context. Outside the scene even a chart of the same host draws its own tabs.
 struct Drawing(WeakEntity<Screen>);
 impl Global for Drawing {}
+
+/// The native coin strip folds inside one slot. Reserve its far edge on every
+/// editor frame, just like dock tabs, so its overflow never jumps on hover.
+pub(crate) fn coin_row_width(name: &str, window: &Window, cx: &App) -> Option<Pixels> {
+    let screen = cx.try_global::<Drawing>()?.0.upgrade()?;
+    let state = screen.read(cx);
+    if state.editor.read(cx).window != window.window_handle() {
+        return None;
+    }
+    let leaf = state
+        .layout
+        .leaves
+        .iter()
+        .find(|l| l.name == name && l.tabs.is_empty() && l.overflow.is_none())?;
+    Some(leaf.quick()?.left() - leaf.rect.left() - px(4.))
+}
+
+/// Only preview controls need a paint guard. Leave the live panel's element tree intact.
+pub(crate) fn corner_control(control: impl IntoElement, cx: &App) -> AnyElement {
+    let control = control.into_any_element();
+    if cx.try_global::<Drawing>().is_some() {
+        use crate::chrome::controls::ObserveBounds;
+        Corner.track(control)
+    } else {
+        control
+    }
+}
+
+/// Preserve each control's own flex and absolute geometry. A table menu can wrap to
+/// a second line, and only the top-right pane of a chart grid can be under Quick.
+struct Corner;
+
+impl crate::chrome::controls::ObserveBounds for Corner {
+    /// Compare the visible part in scene coordinates, including dock headers and scroll offsets.
+    fn visible(&self, bounds: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
+        let Some(screen) = cx
+            .try_global::<Drawing>()
+            .and_then(|drawing| drawing.0.upgrade())
+        else {
+            return true;
+        };
+        let state = screen.read(cx);
+        if state.editor.read(cx).window != window.window_handle() {
+            return true;
+        }
+        let mut local = bounds.intersect(&window.content_mask().bounds);
+        local.origin -= state.bounds.origin;
+        let Some(surface) = state.layout.surface(local.center()) else {
+            return true;
+        };
+        !state.layout.leaves[surface.leaves.clone()]
+            .iter()
+            .any(|leaf| {
+                leaf.focused(state, cx)
+                    && leaf
+                        .quick()
+                        .is_some_and(|actions| !local.intersect(&actions).is_empty())
+            })
+    }
+
+    /// The headless fixture compares real painted faces before, during and after selection.
+    fn record(&self, _bounds: Bounds<Pixels>, _: &mut Window, _: &mut App) {
+        #[cfg(test)]
+        super::tests::CORNERS.with_borrow_mut(|frame| {
+            if let Some(frame) = frame {
+                frame.push(_bounds);
+            }
+        });
+    }
+}
+
+/// Chart and Detects previews share the draft only inside this window's scene prepaint.
+/// Detached and peer windows retain their live layouts for the entire edit.
+pub(crate) fn drawing_lite(window: AnyWindowHandle, cx: &App) -> Option<LiteView> {
+    let screen = cx.try_global::<Drawing>()?.0.upgrade()?;
+    let state = screen.read(cx);
+    if state.editor.read(cx).window != window {
+        return None;
+    }
+    state.draft_rows(cx)
+}
+
+impl Screen {
+    /// The face and its matching shelf chip identify the same moving placement.
+    pub(super) fn moving_button(
+        &self,
+    ) -> Option<&moon_core::config::presets::sections::bars::PlaceId> {
+        match &self.gesture {
+            Some(drag::Gesture::Control(d)) => d.moving_place(),
+            _ => None,
+        }
+    }
+
+    /// Only this scene gets placement marks. The picker's preview keeps the live behaviour.
+    pub(super) fn draft_rows(&self, cx: &App) -> Option<LiteView> {
+        let mut rows = self.preferences.lite()?;
+        rows.editor = Some(self.editor.read(cx).buttons.carrying(self.moving_button()));
+        Some(rows)
+    }
+}
 
 /// Substitute the editor's controls inside the chart's actual tab slot, leaving its toolbar intact.
 pub(crate) fn chart_strip(name: &str, window: &Window, cx: &App) -> Option<AnyElement> {
@@ -497,6 +600,7 @@ pub(super) struct Leaf {
     pub tabs: Vec<Tab>,
     pub overflow: Option<Bounds<Pixels>>,
     pub chart: Vec<pane::chart::Control>,
+    quick_top: f32,
 }
 
 /// Buttons in the upper corner apply to the visible member, never to the strip.
@@ -579,7 +683,17 @@ impl Layout {
                         } else {
                             (vec![], None)
                         };
+                        // The native row changes height with typography. Only a bare chart with
+                        // a visible strip needs to reserve it above the editor actions.
+                        let has_strip = !matches!(entry.and_then(|e| e.settings.as_ref()),
+                            Some(moon_core::config::presets::sections::blocks::BlockSettings::Chart(chart)) if chart.strip == Some(false));
+                        let quick_top = if tabs.is_empty() && overflow.is_none() && kind_of(active) == Some(BlockKind::Chart) && has_strip {
+                            design::tab_strip_h_value(cx) + 3.
+                        } else {
+                            3.
+                        };
                         Some(Leaf {
+                            quick_top,
                             scale: projection.scale,
                             rect,
                             path: slot.path,
@@ -612,7 +726,11 @@ impl Layout {
         let mut scene = div().relative().size_full().overflow_hidden();
         for surface in &self.surfaces {
             let projection = surface.projection;
-            scene = scene.children(projection.chrome(state, p, cx));
+            scene = scene.children(
+                projection
+                    .chrome(state, p, cx)
+                    .map(|chrome| state.editor.read(cx).buttons.floating(chrome)),
+            );
             if surface.leaves.is_empty() {
                 scene = scene.child(
                     at(projection.body)
@@ -688,9 +806,12 @@ pub(super) fn title(editor: &Editor, name: &str, names: &[String], cx: &App) -> 
                 .map(|s| s.name.clone())
         },
     );
-    let title = panel_meta::panel_title(name);
+    let title = panel_meta::instance_title(name, entries.get(name));
     if let Some(word) = word {
         return crate::display_text::flatten_lines(&format!("{title} · {word}")).into();
+    }
+    if kind_of(name) == Some(BlockKind::Buttons) {
+        return title;
     }
     entries
         .get(name)
@@ -797,13 +918,20 @@ impl Leaf {
             && pt.y < self.rect.top() + px(TAB_HEIGHT).min(self.rect.size.height * 0.4)
     }
 
+    /// Hover and selection share one predicate for the outline and any obscured controls.
+    fn focused(&self, state: &Screen, cx: &App) -> bool {
+        (state.editor.read(cx).selected.as_ref() == Some(&self.name)
+            || state.hover.as_ref() == Some(&self.name))
+            && !state.dragging_block()
+    }
+
     /// Place the corner below the chart's tab controls unless the dock already has a title.
     pub fn quick(&self) -> Option<Bounds<Pixels>> {
-        let top = if kind_of(&self.name) != Some(BlockKind::Chart) || !self.tabs.is_empty() {
-            3.
-        } else {
-            33.
-        };
+        // Every pixel of a button row belongs to its controls. The inspector still has both actions.
+        if kind_of(&self.name) == Some(BlockKind::Buttons) {
+            return None;
+        }
+        let top = self.quick_top;
         if self.rect.size.width < px(130.)
             || self.rect.size.height < px(top + 24.)
             || self.scale < 0.7
@@ -825,7 +953,6 @@ impl Leaf {
         cx: &App,
     ) -> AnyElement {
         let selected = state.editor.read(cx).selected.as_ref() == Some(&self.name);
-        let hovered = state.hover.as_ref() == Some(&self.name);
         let moving = state.moving(&self.name);
         let mut root = at(self.rect)
             .debug_selector(|| format!("editor-block-{}", self.name))
@@ -946,7 +1073,7 @@ impl Leaf {
                     .child(shield()),
             );
         }
-        let focused = (selected || hovered) && !state.dragging_block();
+        let focused = self.focused(state, cx);
         if focused && let Some(mut actions) = self.quick() {
             actions.origin -= self.rect.origin;
             layer = layer.child(

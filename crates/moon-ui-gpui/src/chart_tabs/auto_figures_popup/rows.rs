@@ -326,10 +326,8 @@ fn edit_row<T: FigureSetHost>(entity: &Entity<T>, window: &mut Window, app: &mut
         let host = entity.read(app);
         (host.figure_backend().clone(), host.figure_set(app))
     };
-    let reopen = entity.clone();
-    let opened = open_auto_figure_row_editor(&backend, set, ix, window, app, move |app| {
-        reopen.update(app, |this, cx| this.resume_auto_figures_popup(cx));
-    });
+    let reopen = entity.read(app).after_editor(entity.clone());
+    let opened = open_auto_figure_row_editor(&backend, set, ix, window, app, reopen);
     if opened {
         entity.update(app, |this, cx| this.suspend_auto_figures_popup(cx));
     }
@@ -346,9 +344,7 @@ fn new_row<T: FigureSetHost>(
         let host = entity.read(app);
         (host.figure_backend().clone(), host.figure_set(app))
     };
-    let reopen = entity.clone();
-    open_new_auto_figure_row(&backend, set, detector, window, app, move |app| {
-        reopen.update(app, |this, cx| this.resume_auto_figures_popup(cx));
-    });
+    let reopen = entity.read(app).after_editor(entity.clone());
+    open_new_auto_figure_row(&backend, set, detector, window, app, reopen);
     entity.update(app, |this, cx| this.suspend_auto_figures_popup(cx));
 }

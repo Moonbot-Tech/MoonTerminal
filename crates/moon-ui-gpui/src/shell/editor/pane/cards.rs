@@ -15,6 +15,7 @@ fn group(kind: Kind) -> usize {
         Kind::Orders | Kind::Assets | Kind::Figures => 1,
         Kind::Report | Kind::CoreStatus | Kind::Log => 2,
         Kind::Coins | Kind::Detects | Kind::DetectsStrip | Kind::News => 3,
+        Kind::Buttons => 1,
         Kind::Tile | Kind::Button => 4,
     }
 }
@@ -124,6 +125,10 @@ pub(super) fn library(screen: &Entity<Screen>, width: f32, p: MoonPalette, cx: &
                 );
         }
         list = list.child(section);
+    }
+    if let Some(shelf) = super::spare::list(screen, &query, width, p, cx) {
+        any = true;
+        list = list.child(shelf);
     }
     list.when(!any, |d| {
         d.child(
@@ -419,6 +424,20 @@ fn draw(kind: Kind, rect: Bounds<Pixels>, p: MoonPalette, window: &mut Window) {
             if kind == Kind::Report {
                 bar(0., 43., 130., 9., p.head_row, 1.);
                 bar(88., 46., 34., 3., p.green, 1.);
+            }
+        }
+        Kind::Buttons => {
+            for x in [8., 48., 88.] {
+                window.paint_quad(
+                    fill(tile(x, 17., 34., 18.), rgb(p.border_soft)).corner_radii(px(4. * scale)),
+                );
+                window.paint_quad(
+                    fill(tile(x + 1., 18., 32., 16.), rgb(p.head_row)).corner_radii(px(3. * scale)),
+                );
+                window.paint_quad(
+                    fill(tile(x + 9., 25., 16., 2.4), rgb(p.text_muted))
+                        .corner_radii(px(1.2 * scale)),
+                );
             }
         }
     }

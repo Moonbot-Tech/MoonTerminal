@@ -506,6 +506,7 @@ pub(crate) fn new_backend(
         ui_session: UiSessionState::default(),
         detects_view,
         presets,
+        bar_cache: Default::default(),
         presets_dirty,
         preset_switch_pending: false,
         preset_charts: Default::default(),
