@@ -16,6 +16,7 @@ struct Header {
     kind: Option<Kind>,
     colon: bool,
     counter: bool,
+    compact: bool,
     spaced_file: bool,
     assignment: bool,
 }
@@ -63,29 +64,20 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
     result
 }
 
-/// Interval volumes are public. For a bare volume or turnover use the nearest
-/// diagnostic on the same line, bounding the lookback on dense records.
-pub(super) fn market_volume(name: &str, before: &str) -> bool {
-    if ["24vol", "hvol", "VolK"]
-        .iter()
-        .any(|field| field.eq_ignore_ascii_case(name))
-    {
-        return true;
-    }
-    if !name.eq_ignore_ascii_case("vol") && !name.eq_ignore_ascii_case("turnover") {
-        return false;
-    }
-    before[before.floor_char_boundary(before.len().saturating_sub(160))..]
-        .rsplit(['\r', '\n'])
-        .next()
-        .unwrap_or_default()
-        .rsplit(|c: char| !c.is_ascii_alphanumeric())
+/// Update the nearest diagnostic only over the gap since the last volume.
+/// A long signal can contain many readings, but each byte is visited at most once.
+fn market_context(gap: &str, previous: bool) -> bool {
+    let (line, previous) = gap
+        .rsplit_once(['\r', '\n'])
+        .map_or((gap, previous), |(_, line)| (line, false));
+    line.rsplit(|c: char| !c.is_ascii_alphanumeric())
         .find_map(|s| match s {
-            "OrderCheck" | "order" | "Order" | "Balance" | "Position" => Some(false),
-            "Signal" | "signal" | "SpreadDetection" | "Detected" | "candle" => Some(true),
+            "OrderCheck" | "order" | "Order" | "Balance" | "Position" | "connect" => Some(false),
+            "Signal" | "signal" | "SpreadDetection" | "Detected" | "candle" | "MoonStrike"
+            | "DetectTime" => Some(true),
             _ => None,
         })
-        .unwrap_or(false)
+        .unwrap_or(previous)
 }
 
 /// Read escaped and indexed names without decoding the contents of the record.
@@ -94,7 +86,9 @@ fn headers<'a>(
     hidden: &'a HashMap<usize, Kind>,
 ) -> impl Iterator<Item = Header> + 'a {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|[\x00\x02])(?:\\*["'])?\]?[ \t]*[=:＝：(>][ \t]*"#)
+        fixed(
+            r#"(?:[\p{L}_][\p{L}\p{N}_.-]*|(?i:24vol)|[\x00\x02])(?:\\*["'])?\]?[ \t]*[=:＝：(>][ \t]*"#,
+        )
     });
     static ALIAS: LazyLock<Regex> =
         LazyLock::new(|| fixed(&format!("^{}", super::vocabulary::PLACEHOLDER)));
@@ -121,9 +115,7 @@ fn headers<'a>(
         let spaced = colon && head.len() < m.len() && !quoted;
         let kind = if name.starts_with([MASK, UNIT]) {
             hidden.get(&m.start()).copied()
-        } else if (spaced && name.eq_ignore_ascii_case("srv"))
-            || (name.eq_ignore_ascii_case("vol") && market_volume(name, before))
-        {
+        } else if spaced && name.eq_ignore_ascii_case("srv") {
             None
         } else if name.eq_ignore_ascii_case("order")
             && before
@@ -158,6 +150,12 @@ fn headers<'a>(
             },
             kind,
             colon,
+            // A quote on the left alone can start a JSON string containing a host.
+            compact: colon
+                && head.len() == m.len()
+                && !head[..head.len() - sep.len_utf8()]
+                    .trim_end()
+                    .ends_with(['"', '\'']),
             counter: colon
                 && super::vocabulary::COUNTERS.contains(&name.to_ascii_lowercase().as_str()),
             spaced_file: spaced && matches!(name.to_lowercase().as_str(), "file" | "файл"),
@@ -224,12 +222,18 @@ fn enclosure(value: &str) -> Option<(usize, usize)> {
 fn wire_scalar(rest: &str, kind: Kind) -> Option<std::ops::Range<usize>> {
     static NUMBER: LazyLock<Regex> =
         LazyLock::new(|| fixed(&format!("^{}", super::shapes::NUMBER)));
-    let scalar = rest.trim_start_matches('\\');
+    // Ordinary sums already consume their entire Debug enclosure.
+    let inner = if kind == Kind::Sum {
+        rest
+    } else {
+        rest.strip_prefix("Some(").unwrap_or(rest)
+    };
+    let scalar = inner.trim_start_matches('\\');
     let quoted = scalar.starts_with(['"', '\'']);
     if !quoted && kind == Kind::Sum {
         return None;
     }
-    let value = if quoted { &scalar[1..] } else { rest };
+    let value = if quoted { &scalar[1..] } else { inner };
     let len = if kind == Kind::ClientOrder {
         let len = value
             .bytes()
@@ -253,6 +257,23 @@ fn wire_scalar(rest: &str, kind: Kind) -> Option<std::ops::Range<usize>> {
     complete.then_some(start..start + len)
 }
 
+/// Protect only a single public number from the later currency pass. Leave
+/// dotted addresses, port-like integers and nonnumeric values for inspection.
+fn market_number(rest: &str, compact: bool) -> Option<std::ops::Range<usize>> {
+    static DECIMAL: LazyLock<Regex> = LazyLock::new(|| fixed(r"^[0-9]+(?:[.,][0-9]+)?"));
+    let value = rest.trim_start_matches(['\\', '"', '\'']);
+    let number = DECIMAL.find(value)?;
+    let tail = &value[number.end()..];
+    if compact && !number.as_str().contains(['.', ','])
+        || !tail.is_empty()
+            && !tail.starts_with(|c: char| c.is_whitespace() || "$€₽£¥%\"',;)}]".contains(c))
+    {
+        return None;
+    }
+    let start = rest.len() - value.len();
+    Some(start..start + number.end())
+}
+
 /// Yield disjoint private spans. A comma can separate the two halves of a private name,
 /// so a following colon needs a recognized heading to end the field.
 fn spans<'a>(
@@ -262,20 +283,36 @@ fn spans<'a>(
 ) -> impl Iterator<Item = (Kind, std::ops::Range<usize>)> + 'a {
     let keys = known.is_none();
     let mut fields = headers(text, hidden).peekable();
+    let mut previous_volume = 0;
+    let mut market = false;
     std::iter::from_fn(move || {
         while let Some(h) = fields.next() {
-            let Some(kind) = h.kind else { continue };
+            let Some(mut kind) = h.kind else { continue };
             if keys != (kind == Kind::Key) {
                 continue;
             }
             let mut from = h.from;
             let mut end = from;
+            if matches!(kind, Kind::Volume | Kind::MarketVolume) {
+                market = market_context(&text[previous_volume..h.start], market);
+                previous_volume = h.from;
+                if market || kind == Kind::MarketVolume {
+                    if let Some(range) = market_number(&text[from..], h.compact && !market) {
+                        return Some((Kind::MarketVolume, from + range.start..from + range.end));
+                    }
+                    continue;
+                }
+                kind = Kind::Sum;
+            }
             if matches!(
                 kind,
                 Kind::ClientOrder | Kind::OrderSize | Kind::Remainder | Kind::Sum
             ) {
                 let rest = &text[from..];
-                let scalar = rest.trim_start_matches(['\\', '"', '\'']);
+                let scalar = rest
+                    .strip_prefix("Some(")
+                    .unwrap_or(rest)
+                    .trim_start_matches(['\\', '"', '\'']);
                 if scalar.starts_with(LABEL) || scalar.starts_with("<сумма>") {
                     continue;
                 }
@@ -540,7 +577,13 @@ impl Cleaner {
                     Kind::Path => "<путь>".into(),
                     Kind::Id => "<id>".into(),
                     Kind::ClientOrder => self.known.history.order_alias(raw),
-                    Kind::Sum | Kind::OrderSize | Kind::Remainder => "<сумма>".into(),
+                    Kind::MarketVolume => {
+                        out.hide(span, raw);
+                        continue;
+                    }
+                    Kind::Volume | Kind::Sum | Kind::OrderSize | Kind::Remainder => {
+                        "<сумма>".into()
+                    }
                     Kind::Key => continue,
                 };
                 out.hide(span, &alias);

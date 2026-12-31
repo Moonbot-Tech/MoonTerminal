@@ -84,7 +84,16 @@ fn explicit_name<'a>(tail: &'a str, known: &Known) -> &'a str {
     &segment[..end]
 }
 
-/// Protect wire ids from later name lookups and mask even truncated strategy names.
+/// The exchange error writer wraps a method in the same delimiters as a strategy.
+fn api_tag(tail: &str) -> Option<&str> {
+    let method = tail.strip_prefix("<WS_API/")?;
+    let rest = super::vocabulary::ORDER_METHODS
+        .iter()
+        .find_map(|op| method.strip_prefix(op)?.strip_prefix('>'))?;
+    Some(&tail[..tail.len() - rest.len()])
+}
+
+/// Protect wire ids and complete API tags and mask even truncated strategy names.
 pub(super) fn hide(record: &mut Record, source: Source, known: &Known, core: Option<u64>) {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| fixed(&format!("^{PLACEHOLDER}")));
     record.edit(|text, out| {
@@ -101,6 +110,10 @@ pub(super) fn hide(record: &mut Record, source: Source, known: &Known, core: Opt
             let prefix = &text[..start];
             let explicit = strategy_prefix(prefix);
             let id = source != Source::Own && worker_id(prefix);
+            if let Some(tag) = api_tag(tail).filter(|_| !id && !explicit) {
+                out.hide(start..start + tag.len(), tag);
+                continue;
+            }
             if (!explicit && !id && (source == Source::Own || tail.starts_with("< ")))
                 || MARKER.is_match(tail)
             {

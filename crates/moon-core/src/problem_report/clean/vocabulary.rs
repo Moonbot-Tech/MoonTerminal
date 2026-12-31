@@ -15,6 +15,8 @@ pub(super) enum Kind {
     Sum,
     OrderSize,
     Remainder,
+    Volume,
+    MarketVolume,
 }
 
 /// Field names are split into lower-case components before looking up their class.
@@ -54,7 +56,9 @@ pub(super) fn kind(part: &str) -> Option<Kind> {
 /// Match complete names so interval volumes and price fields cannot inherit the rule.
 pub(super) fn trade_field(name: &str) -> Option<Kind> {
     Some(match name {
-        "vol" | "actual_q" | "actualq" | "ws_q" | "wsq" | "ws_btc" | "wsbtc" | "t_btc" | "tbtc"
+        "vol" | "turnover" => Kind::Volume,
+        "24vol" | "hvol" | "vol_k" | "volk" | "strike_vol" | "strikevol" => Kind::MarketVolume,
+        "actual_q" | "actualq" | "ws_q" | "wsq" | "ws_btc" | "wsbtc" | "t_btc" | "tbtc"
         | "btcvol" | "btc_vol" | "total_btc" | "totalbtc" | "order_vol" | "position_vol"
         | "order_volume" | "position_volume" | "ordersize" | "orderqty" | "executedqty"
         | "positionamt" | "filledqty" | "availablebalance" | "walletbalance" | "execvalue"

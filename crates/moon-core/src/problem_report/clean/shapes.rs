@@ -141,10 +141,10 @@ fn paths(record: &mut Record) {
 fn price_field(name: &str, rest: &str) -> bool {
     static PRICE: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r"(?i)^(?:rate|(?:min\.|max\.|last|cur|use|best|buy|sell|fast|trade|weighted)?(?:price|ask|bid))$",
+            r"(?i)^(?:min\.|max\.|last|cur|use|best|buy|sell|fast|trade|weighted)?(?:price|ask|bid)$",
         )
     });
-    if name.eq_ignore_ascii_case("Avg.Price") {
+    if name.eq_ignore_ascii_case("Avg.Price") || name.eq_ignore_ascii_case("rate") {
         let separator = rest.trim_start_matches(['\\', '"', '\'', ' ', '\t']);
         let Some(tail) = separator.strip_prefix([':', '=']) else {
             return false;
@@ -170,7 +170,7 @@ fn price_field(name: &str, rest: &str) -> bool {
 /// diagnostics are public. A port, path or longer domain invalidates either.
 fn exchange_diagnostic(host: &str, before: &str, after: &str) -> bool {
     if after.starts_with(['/', '?', '#', '.', '-'])
-        || after.starts_with('\\') && !after.starts_with("\\\"")
+        || after.starts_with('\\') && !after.trim_start_matches('\\').starts_with('"')
     {
         return false;
     }
@@ -215,7 +215,6 @@ fn hosts(record: &mut Record) {
                 }
                 let name = host.split(':').next().unwrap_or(host);
                 if price_field(name, &text[m.start() + name.len()..])
-                    || super::fields::market_volume(name, &text[..m.start()])
                     || (name.eq_ignore_ascii_case("rq") && host.ends_with(":0"))
                     || text[m.end()..].starts_with('%')
                         && super::fields::classify(name) == Some(Kind::Sum)
@@ -543,19 +542,6 @@ fn minute_interval(after: &str) -> bool {
     )
 }
 
-/// A public market volume stays public when the detector appends its currency.
-fn market_reading(before: &str) -> bool {
-    let Some(head) = before
-        .trim_end_matches([' ', '\t', '"', '\''])
-        .strip_suffix([':', '='])
-    else {
-        return false;
-    };
-    let head = head.trim_end_matches([' ', '\t', '"', '\'']);
-    let name = head.rsplit(|c| !word(c)).next().unwrap_or_default();
-    super::fields::market_volume(name, &head[..head.len() - name.len()])
-}
-
 /// Hide monetary quantities while retaining market pairs and minute candle intervals.
 fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
     // Consume a clock as a whole so its seconds cannot absorb an adjacent amount.
@@ -629,11 +615,6 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
             let (len, monetary) = chain(&text[amount..], &text[amount..end], coins, false, prose);
             scanned = amount + len;
             if monetary {
-                if market_reading(before)
-                    && !text[end..scanned].contains(|c: char| c.is_ascii_digit())
-                {
-                    continue;
-                }
                 let end = scanned;
                 if !text[amount..end].contains(char::is_whitespace)
                     && coins.contains(&text[amount..end].to_ascii_uppercase())

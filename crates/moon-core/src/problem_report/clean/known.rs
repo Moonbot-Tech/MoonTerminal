@@ -102,7 +102,13 @@ fn header_kind(name: &str, key: &str, tail: &str) -> Option<Kind> {
     class.filter(|&class| {
         matches!(
             class,
-            Kind::Key | Kind::Sum | Kind::OrderSize | Kind::Remainder
+            Kind::Key
+                | Kind::Sum
+                | Kind::OrderSize
+                | Kind::Remainder
+                | Kind::ClientOrder
+                | Kind::Volume
+                | Kind::MarketVolume
         ) || kind(key).is_some()
     })
 }

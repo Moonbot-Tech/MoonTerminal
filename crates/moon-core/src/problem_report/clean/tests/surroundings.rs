@@ -40,6 +40,8 @@ fn order_report_diagnostic_hosts() {
     for method in ["order.place", "order.modify", "order.create", "order.amend"] {
         for line in [
             format!("Prepare WS_API {method}"),
+            format!("<WS_API/{method}> Timing: 42 ms"),
+            format!(r#"{{\\\"op\\\":\\\"{method}\\\"}}"#),
             format!(r#"{{"op":"{method}","price":"0.593"}}"#),
             format!("{method}: Orders_17"),
             format!("{method}: wsAPI ws"),
@@ -64,6 +66,9 @@ fn order_report_diagnostic_hosts() {
         "server-a:8543",
         "order.place:8543",
         "Avg.Price:8543",
+        "rate:8543",
+        "hvol:8543",
+        "VolK:8543",
         "order.place/private",
         "wss://order.amend",
         "private.api.bybit.com",

@@ -2,6 +2,62 @@
 
 use super::*;
 
+/// A detector's volume can follow long descriptions, span multiple fields or
+/// share its label with a private name. A subsequent order starts a new context.
+#[test]
+fn order_report_volume_context() {
+    let mut names = values();
+    names.coins.push("BTC".into());
+    let mut cleaner = Cleaner::new(names.clone()).unwrap();
+    let long = format!(
+        "Signal XALPHA {} Vol: 12.7 USD turnover: 5234 USD",
+        "detail ".repeat(40)
+    );
+    for input in [
+        &long[..],
+        "MoonStrike LastBID: 0.0201 StrikeVol: 0.351 BTC",
+        "DetectTime: 12:00:00 Depth: 3.2 Vol: 1420.52$",
+    ] {
+        check(&mut cleaner, input, input, &[]);
+    }
+    check(
+        &mut cleaner,
+        "Signal Vol: 45 OrderCheck: turnover:8345 vol: 454",
+        "Signal Vol: 45 OrderCheck: turnover:<сумма> vol: <сумма>",
+        &["8345", "454"],
+    );
+    // The reduction cap equals the placed size when an order is reduced.
+    check(
+        &mut cleaner,
+        "Buy order reduced: 187$ => 67$ (Vol: 67$)",
+        "Buy order reduced: <сумма> => <сумма> (Vol: <сумма>)",
+        &["187", "67"],
+    );
+    names
+        .panel_labels
+        .extend(["Vol", "clientOrderId"].map(str::to_owned));
+    cleaner.refresh(names).unwrap();
+    let row = cleaner.log(
+        "Signal Vol: 1.7 USD clientOrderId: AbcDefGhIjk1LmNoPq2Rs3\n",
+        Source::Core,
+    );
+    assert_eq!(row.dropped, 0);
+    assert!(row.text.contains("1.7 USD"), "{}", row.text);
+    assert!(row.text.contains("<ордер 1>"), "{}", row.text);
+}
+
+/// Debug wrappers must neither expose a balance nor send a client id to the token check.
+#[test]
+fn order_report_wrapped_scalars() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    check(
+        &mut cleaner,
+        r#"free: Some(5.5) cID: Some("AbcDefGhIjk1LmNoPq2Rs3")"#,
+        r#"free: Some(<сумма>) cID: Some("<ордер 1>")"#,
+        &["5.5", "AbcDef"],
+    );
+}
+
 /// A numeric order field must hide the entire size without swallowing a following rate.
 #[test]
 fn order_report_sizes_and_rates() {
