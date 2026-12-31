@@ -450,10 +450,88 @@ fn session_regression_active_row_offers_edit_and_new() {
             assert!(edit.left() >= gpui::px(0.) && edit.right() <= gpui::px(1094.));
             visual.simulate_click(new.center(), gpui::Modifiers::none());
             visual.run_until_parked();
-            visual.update(|w, c| {
-                let root = w.root::<moon_ui::Root>().flatten().expect("menu owner");
-                assert!(root.read(c).has_active_context_menu());
-            });
+            assert!(visual.debug_bounds(NEW_MENU).is_some());
+        },
+    );
+}
+
+const NEW_MENU: &str = "preset-new:menu";
+
+/// Open the menu in a drawn window. Returns the bounds of the picker and of one menu row.
+fn open_new_menu(
+    visual: &mut gpui::VisualTestContext,
+    row: &'static str,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    visual.update(|w, c| {
+        let _ = w.draw(c);
+    });
+    let new = visual.debug_bounds("preset-new").expect("new preset");
+    visual.simulate_click(new.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    (
+        visual
+            .debug_bounds("preset-picker-body")
+            .expect("open picker"),
+        visual.debug_bounds(row).expect("menu row"),
+    )
+}
+
+/// The menu hangs over the picker and past its right edge. As the Root's context menu it lay below
+/// the picker, which took the press; with the picker closing on outside presses, one on the
+/// overhanging part closed it before the pick landed.
+#[test]
+fn new_preset_menu_takes_presses_over_and_outside_the_picker() {
+    run(
+        concat!(
+            module_path!(),
+            "::new_preset_menu_takes_presses_over_and_outside_the_picker"
+        ),
+        |t| {
+            for outside in [false, true] {
+                t.act(|s, w, c| s.set_preset_picker_open(true, w, c));
+                let mut visual = gpui::VisualTestContext::from_window(t.window.into(), &t.cx);
+                let (picker, row) = open_new_menu(&mut visual, "preset-new:menu:item:1");
+                assert!(
+                    row.left() < picker.right() && row.right() > picker.right() + gpui::px(12.)
+                );
+                let x = if outside {
+                    row.right() - gpui::px(3.)
+                } else {
+                    row.left() + gpui::px(3.)
+                };
+                let at = gpui::point(x, row.center().y);
+                visual.simulate_click(at, gpui::Modifiers::none());
+                visual.run_until_parked();
+                t.act(|s, w, c| {
+                    assert!(s.editing.is_some(), "outside the picker: {outside}");
+                    assert!(!s.preset_picker_open && !s.new_preset_menu_open());
+                    crate::shell::editor::session::cancel(s, w, c);
+                });
+            }
+        },
+    );
+}
+
+/// One press outside dismisses the menu alone, the next one the picker.
+#[test]
+fn a_press_outside_closes_the_new_preset_menu_before_the_picker() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_press_outside_closes_the_new_preset_menu_before_the_picker"
+        ),
+        |t| {
+            let mut visual = gpui::VisualTestContext::from_window(t.window.into(), &t.cx);
+            open_new_menu(&mut visual, "preset-new:menu:item:0");
+            let far = gpui::point(gpui::px(1080.), gpui::px(590.));
+            for open in [true, false] {
+                visual.simulate_click(far, gpui::Modifiers::none());
+                visual.run_until_parked();
+                t.with_shell(|s, _, _| {
+                    assert!(!s.new_preset_menu_open());
+                    assert_eq!(s.preset_picker_open, open);
+                });
+            }
         },
     );
 }

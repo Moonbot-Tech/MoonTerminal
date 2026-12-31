@@ -742,6 +742,7 @@ pub(crate) fn header_preset_picker(
 ) -> AnyElement {
     let open = content.is_some();
     let content_width = crate::shell::lite_popup::popup_width(width, cx) - 14.;
+    let menu_open = shell.read(cx).new_preset_menu_open();
     crate::chrome::terminal_chrome::header_gear_popover(
         "header-presets",
         MoonPopoverPlacement::BottomStart,
@@ -755,6 +756,7 @@ pub(crate) fn header_preset_picker(
     .chrome(MoonPopoverChrome::Picker)
     .content_width(content_width)
     .close_on_content_click(false)
+    .overlay_closable(!menu_open)
     .into_any_element()
 }
 
