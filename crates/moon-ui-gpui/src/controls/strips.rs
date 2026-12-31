@@ -541,6 +541,7 @@ pub(super) fn size_strip(
     let pressed = tracking.clone();
     let clicked = tracking.clone();
     let exit = tracking.clone();
+    let motion = tracking.clone();
     let last = cells.count().saturating_sub(1);
     let scroll_place = editor.place.clone();
     let strip = preset_segment(
@@ -640,10 +641,16 @@ pub(super) fn size_strip(
                     .set(tail.map(|slot| (last, slot)));
             }
         })
+        // A window exit on X11 or Wayland clears the hold without changing
+        // GPUI's element hover. The first move back can land on the same cell.
+        .on_mouse_move(move |event, _, cx| {
+            let held = &motion.read(cx).held;
+            if held.get().is_none() && event.pressed_button.is_none() && !cx.has_active_drag() {
+                held.set(tail);
+            }
+        })
         .on_hover(move |inside, _, cx| {
-            if *inside {
-                tracking.read(cx).held.set(tail);
-            } else {
+            if !inside {
                 SizeTracking::leave(&tracking, cx);
             }
         })
