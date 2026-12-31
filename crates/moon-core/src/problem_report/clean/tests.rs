@@ -48,6 +48,24 @@ fn order_report_client_ids() {
     assert_eq!(fresh.quote(&format!("cID:{second}")), "cID:<ордер 1>");
 }
 
+/// Checking the entire key loses dotted rows. Substring matches would admit unrelated secrets.
+#[test]
+fn dotted_client_order_fields() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let id = "AbcDefGhIjk1LmNoPq2Rs3";
+    let input = format!("order.clientOrderId={id} done\norder.cID: {id} failed\n");
+    let log = cleaner.log(&input, Source::Core);
+    assert_eq!(
+        log.text,
+        "order.clientOrderId=<ордер 1> done\norder.cID: <ордер 1> failed\n"
+    );
+    assert_eq!(cleaner.log(&log.text, Source::Core), log);
+    for key in ["order.otherCID", "order.clientOrderIdExtra"] {
+        let log = cleaner.log(&format!("{key}={id}\n"), Source::Core);
+        assert_eq!(log.dropped, 1, "{key}");
+    }
+}
+
 /// A client-id field must not authorize the rest of the line or a lookalike key.
 #[test]
 fn order_report_unrelated_secrets() {

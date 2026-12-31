@@ -23,13 +23,13 @@ struct Header {
 
 /// Classify the last dotted component, recognizing credential parts even within compound names.
 pub(super) fn classify(name: &str) -> Option<Kind> {
+    let name = name.rsplit('.').next()?;
     if super::vocabulary::CLIENT_ORDER_FIELDS
         .iter()
         .any(|field| field.eq_ignore_ascii_case(name))
     {
         return Some(Kind::ClientOrder);
     }
-    let name = name.rsplit('.').next()?;
     let mut parts = String::new();
     let mut lower = false;
     for c in name.chars() {
