@@ -22,7 +22,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
    ai_access (the AI access page: AI applications on this computer, the choice between it and the
    Station), station_mcp (the Station's part of it: HTTPS setup, per-core AI permissions, consent and the
    change log), auto_figures (the chart's auto figures: the row popup and the row editor;
-   `auto_figures_chart` — their captions, hover card and line menu on the chart), dialogs, crowd,
+   `auto_figures_chart` — their captions, hover card and line menu on the chart), chart_cut (the
+   tool that cuts a live chart piece), dialogs, crowd,
    assets, trade_window, station, telegram and telegram_*; also common, general, errors, tables,
    dock, workspace, city, import, update, core_update, storage, security, sounds, trade_sounds,
    lines, horizontal_ray, tick_volume, coin_bl_places, moon_streamer, key_change (changing a

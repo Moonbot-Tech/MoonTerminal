@@ -20,7 +20,7 @@ Current factories:
   Strategies, Assets and Report a problem.
 - `detached_panel_window_options` - preset windows and detached non-chart panels from
   `panels/registry.rs` (`Orders`, `Assets`, `Report`, `Alerts`, `News`, `CoreStatus`, `Log`,
-  `BtcMini`, `Coins`, `ExchangeBooks`).
+  `BtcMini`, `Tile`, `Button`, `Buttons`, `Coins`, `ExchangeBooks`).
 - `detached_chart_window_options` - detached chart windows; deliberately
   independent of the main/group window.
 - `debug_window_options` - debug/perf/chart diagnostic windows.
@@ -146,7 +146,8 @@ of height. The saved eligible group tab is activated after the preset is install
 when no valid preference exists. The first user reorder/split/resize replaces the preset with the
 shared topology for every Auto window; Classic topology is neither read nor changed.
 
-On Auto entry, the full Classic named layout remains local Shell runtime state. Each docked
+On Auto entry, the full Classic named layout remains local Shell runtime state. A layout marked
+by the editor may name any Classic panel. For an unmarked one each docked
 Classic-only panel is removed before the shared topology is applied, so it does not
 appear even when a stale valid `auto_dock.json` names it; Shell keeps the exact docked
 identities in `Shell::classic_only_panels`. Returning to Classic supplies those identities while
