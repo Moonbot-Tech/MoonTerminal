@@ -69,6 +69,7 @@ editor.button_deleted: "Кнопка удалена · Затронуто пре
 editor.tile_changed: "Плитка изменена · Затронуто пресетов · %{count}"
 editor.tile_deleted: "Плитка удалена · Затронуто пресетов · %{count}"
 editor.import_own: "Своих блоков · %{count}"
+editor.import_trading: "Торговые кнопки: %{commands}"
 editor.export_rows: "Экспорт «%{name}» · Всего блоков %{blocks} · Кнопок %{buttons}"
 editor.export_own: "Экспорт «%{name}» · Всего блоков %{blocks} · Своих %{count} · Кнопок %{buttons} · Подписи входят в файл"
 

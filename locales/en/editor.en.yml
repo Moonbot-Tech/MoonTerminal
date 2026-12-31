@@ -69,6 +69,7 @@ editor.button_deleted: "Button deleted · Presets affected · %{count}"
 editor.tile_changed: "Tile changed · Presets affected · %{count}"
 editor.tile_deleted: "Tile deleted · Presets affected · %{count}"
 editor.import_own: "Custom blocks · %{count}"
+editor.import_trading: "Trading buttons: %{commands}"
 editor.export_rows: "Exported “%{name}” · Blocks %{blocks} · Buttons %{buttons}"
 editor.export_own: "Exported “%{name}” · Blocks %{blocks} · Custom %{count} · Buttons %{buttons} · Captions included"
 
