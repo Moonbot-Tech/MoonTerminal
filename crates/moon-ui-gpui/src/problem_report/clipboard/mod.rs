@@ -5,11 +5,32 @@ use std::{path::Path, process::Command};
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::{clear_if_ours, copy, still_ours};
+pub use win::{clear_if_ours, copy, sequence, still_ours};
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{clear_if_ours, copy, still_ours};
+pub use mac::{clear_if_ours, copy, sequence, still_ours};
+
+/// Check whole path components without probing foreign files or depending on old files surviving.
+#[cfg(any(windows, target_os = "macos"))]
+fn in_reports(path: &Path, reports: &Path) -> bool {
+    let mut parts = path.components();
+    for expected in reports.components() {
+        let Some(actual) = parts.next() else {
+            return false;
+        };
+        if actual == expected {
+            continue;
+        }
+        #[cfg(windows)]
+        if win::same_component(actual, expected) {
+            continue;
+        }
+        return false;
+    }
+    parts.as_path().file_name().is_some()
+        && parts.all(|part| matches!(part, std::path::Component::Normal(_)))
+}
 
 /// The UI may retry a busy clipboard. All other failures must leave the copy action available.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -241,7 +241,7 @@ fn exchange_diagnostic(host: &str, before: &str, after: &str) -> bool {
         })
 }
 
-/// A domain before an equals sign is public only when it names a recognized field.
+/// Dotted keys and client order fields can also use a colon before their masked value.
 fn hosts(record: &mut Record) {
     static HOST: LazyLock<Regex> = LazyLock::new(|| {
         fixed(r"(?i-u)<addr>|(?:[a-z0-9-]+\.)+[a-z]{2,}(?::[0-9]+)?|[a-z][a-z0-9_-]*:[0-9]{1,5}")
@@ -276,7 +276,10 @@ fn hosts(record: &mut Record) {
                     if (!assignment && EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
                         || (assignment && super::fields::classify(name).is_some())
                         || (tail.starts_with([':', '：'])
-                            && super::fields::classify(name) == Some(Kind::Key))
+                            && matches!(
+                                super::fields::classify(name),
+                                Some(Kind::Key | Kind::ClientOrder)
+                            ))
                     {
                         continue;
                     }

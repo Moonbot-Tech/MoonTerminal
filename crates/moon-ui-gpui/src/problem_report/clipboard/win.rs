@@ -1,19 +1,25 @@
 //! CF_HDROP file lists and the corresponding clipboard ownership receipt.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{os::windows::ffi::OsStrExt as _, path::Path, time::Duration};
+use std::{
+    ffi::OsString,
+    os::windows::ffi::{OsStrExt as _, OsStringExt as _},
+    path::Path,
+    time::Duration,
+};
 
 use windows::Win32::{
     Foundation::HWND,
     System::{
         DataExchange::{
-            EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
+            EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+            RegisterClipboardFormatW,
         },
         Ole::{CF_HDROP, DROPEFFECT_COPY},
         Threading::GetCurrentThreadId,
     },
     UI::{
-        Shell::{CFSTR_PREFERREDDROPEFFECT, DROPFILES},
+        Shell::{CFSTR_PREFERREDDROPEFFECT, DROPFILES, DragQueryFileW, HDROP},
         WindowsAndMessaging::GetWindowThreadProcessId,
     },
 };
@@ -40,17 +46,69 @@ fn drop_files(paths: &[&Path]) -> Result<Vec<u8>, CopyError> {
     Ok(bytes)
 }
 
-/// Try once per retirement tick. Do not hold up the new writer when the clipboard is busy.
-pub fn clear_if_ours(number: u32) {
-    if !still_ours(number) || unsafe { OpenClipboard(None) }.is_err() {
-        return;
+/// Compare Windows path spellings without following links or contacting a clipboard-supplied share.
+pub(super) fn same_component(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    use std::path::{Component, Prefix};
+    match (a, b) {
+        (Component::Prefix(a), Component::Prefix(b)) => match (a.kind(), b.kind()) {
+            (
+                Prefix::Disk(x) | Prefix::VerbatimDisk(x),
+                Prefix::Disk(y) | Prefix::VerbatimDisk(y),
+            ) => x.eq_ignore_ascii_case(&y),
+            (
+                Prefix::UNC(s, x) | Prefix::VerbatimUNC(s, x),
+                Prefix::UNC(t, y) | Prefix::VerbatimUNC(t, y),
+            ) => s.eq_ignore_ascii_case(t) && x.eq_ignore_ascii_case(y),
+            _ => false,
+        },
+        (Component::Normal(a), Component::Normal(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    }
+}
+
+/// Read the complete list while the clipboard is open. An unreadable entry vetoes the clear.
+fn report_files(reports: &Path) -> bool {
+    // SAFETY: the caller holds the clipboard open for the lifetime of the borrowed drop handle.
+    unsafe {
+        let Ok(data) = GetClipboardData(CF_HDROP.0.into()) else {
+            return false;
+        };
+        let drop = HDROP(data.0);
+        let count = DragQueryFileW(drop, u32::MAX, None);
+        if count == 0 {
+            return false;
+        }
+        (0..count).all(|index| {
+            let len = DragQueryFileW(drop, index, None);
+            // Bound the allocation by the Windows extended path limit.
+            if !(1..=32_767).contains(&len) {
+                return false;
+            }
+            let mut file = vec![0u16; len as usize + 1];
+            DragQueryFileW(drop, index, Some(&mut file)) == len
+                && super::in_reports(
+                    Path::new(&OsString::from_wide(&file[..len as usize])),
+                    reports,
+                )
+        })
+    }
+}
+
+/// Finish on a changed or foreign list. Retry a busy clipboard only for the original sequence.
+pub fn clear_if_ours(number: u32, reports: Option<&Path>) -> bool {
+    if !still_ours(number) {
+        return true;
+    }
+    if unsafe { OpenClipboard(None) }.is_err() {
+        return false;
     }
     let _guard = ClipboardGuard;
-    // A foreign copy may have landed between the first check and acquisition.
-    if still_ours(number) {
-        // SAFETY: the guard holds the open clipboard until this function returns.
-        let _ = unsafe { EmptyClipboard() };
+    if !still_ours(number) || reports.is_some_and(|root| !report_files(root)) {
+        return true;
     }
+    // SAFETY: the guard excludes other writers from the recheck through the clear.
+    // Rendering CF_HDROP on demand can advance the sequence without replacing the list.
+    unsafe { EmptyClipboard() }.is_ok()
 }
 
 /// Retry only acquisition. Once open, close exactly once and keep the receipt only on full success.
@@ -115,14 +173,19 @@ pub fn copy(handle: isize, paths: &[&Path], valid: &AtomicBool) -> Result<u32, C
             || hand_over(effect, format).is_ok(),
             || hand_over(files, CF_HDROP.0.into()).is_ok(),
         ),
-        || unsafe { GetClipboardSequenceNumber() },
+        sequence,
         |guard| guard.close().is_ok(),
     )
 }
 
+/// Snapshot the sequence at the press so a delayed cleanup cannot erase a newer publication.
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 /// Compare the receipt without opening or reading the clipboard.
 pub fn still_ours(number: u32) -> bool {
-    number != 0 && number == unsafe { GetClipboardSequenceNumber() }
+    number != 0 && number == sequence()
 }
 
 #[cfg(test)]
