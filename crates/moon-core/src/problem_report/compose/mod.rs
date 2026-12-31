@@ -6,9 +6,11 @@ mod format;
 mod group;
 mod header;
 mod history;
+mod lines;
 mod notes;
 mod orders;
 mod origin;
+mod reply;
 mod system;
 
 use super::{
@@ -69,8 +71,12 @@ impl Report {
     }
 }
 
-/// Adapt the collector's complete TSV record (without LF) to the cleaner's framed input.
+/// The collector normally supplies one complete TSV row. Preserve record boundaries
+/// and all-or-nothing refusal for a multiline input.
 pub fn clean_record(cleaner: &mut Cleaner, source: logs::Source, line: &str) -> Option<String> {
+    if !line.contains(['\n', '\r']) {
+        return cleaner.log_row(line, source.into());
+    }
     let mut result = cleaner.log(&format!("{line}\n"), clean::Source::from(source));
     if result.dropped != 0 {
         return None;

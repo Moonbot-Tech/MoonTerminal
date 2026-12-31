@@ -21,10 +21,55 @@ pub(super) fn hide(record: &mut Record, known: &Known, code: bool, prose: bool) 
         results(record);
     }
     sums(record, &known.coins, prose);
+    if !code {
+        // Labelled and currency-only amounts now occupy the same single slot.
+        percentages(record, &known.coins);
+    }
+}
+
+/// A result can follow an amount, including in brackets. Match the sign with the value,
+/// before the ordinary quantity pass consumes quotes or a Debug enclosure.
+pub(super) fn percentages(record: &mut Record, coins: &HashSet<String>) {
+    static PCT_FIELD: LazyLock<Regex> = LazyLock::new(|| fixed(r"(?i-u)%|pct|percent"));
+    static HEADING: LazyLock<Regex> =
+        LazyLock::new(|| fixed(r"(?i)pnl|profit|roe|loss|result|прибыль|профит|убыток|результат"));
+    static RESULT: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(concat!(
+            r#"(?i)(?:\b|_)(?:(?:[a-z]+)?(?:pnl|profit|roe)|loss|прибыль|профит|убыток|(?:deal|trade|order|position)[ _-]?result|результат (?:сделки|ордера|позиции))"#,
+            r#"(?P<pct>[ _-]?(?:pct|percent))?\b["']?[ \t]*[:=]?[ \t]*["']?(?:Some\()?"#,
+            r#"(?:[\x00\x01][ \t]*(?:(?P<unit>[\p{L}]+)[ \t]+)?[,;/:=]?[ \t]*)?"#,
+            r#"[(\[]?[ \t]*(?P<value>[+−-]?[0-9]+(?:[.,][0-9]+)?(?:[eE][+-]?[0-9]+)?(?:[ \t]*%)?)"#
+        ))
+    });
+    record.edit(|text, out| {
+        if !PCT_FIELD.is_match(text) || !HEADING.is_match(text) {
+            return;
+        }
+        for found in RESULT.captures_iter(text) {
+            // A lower-case ticker can remain after a masked amount in a quote.
+            if found
+                .name("unit")
+                .is_some_and(|unit| !coins.contains(&unit.as_str().to_uppercase()))
+            {
+                continue;
+            }
+            let value = found.name("value").expect("result reading");
+            if !value.as_str().ends_with('%') && found.name("pct").is_none() {
+                continue;
+            }
+            let heading = text[..value.start()].trim_end_matches(|c: char| !c.is_alphabetic());
+            static PUBLIC: LazyLock<Regex> = LazyLock::new(|| {
+                fixed(r"(?i)(?:take|stop|trailing|тейк|стоп|трейлинг|packet|network)[ _-]*(?:profit|loss|профит|убыток)(?:[ _-]?(?:pct|percent))?$")
+            });
+            if PUBLIC.is_match(heading) {
+                continue;
+            }
+            out.percent(value.range());
+        }
+    });
 }
 
 /// Aggregate performance labels are private even when the value is a percentage.
-/// A single order's PnL percentage and unlabelled market prices remain useful evidence.
 fn results(record: &mut Record) {
     static RESULT: LazyLock<Regex> = LazyLock::new(|| {
         fixed(concat!(
@@ -346,7 +391,10 @@ fn keys(record: &mut Record) {
                 let mixed = token.len() >= 24
                     && token.bytes().any(|b| b.is_ascii_digit())
                     && token.bytes().any(|b| b.is_ascii_alphabetic());
-                ((hex || mixed) && !diagnostic(token, &text[..start])).then_some((start, hex))
+                ((hex || mixed)
+                    && !diagnostic(token, &text[..start])
+                    && !super::leftovers::subscription(token, &text[start + token.len()..]))
+                .then_some((start, hex))
             }) else {
                 continue;
             };
@@ -494,7 +542,7 @@ fn chain(
     (end, monetary)
 }
 
-/// Skip public percentages under a monetary heading, stopping at the next field.
+/// A public level or a masked result may precede the amount under a monetary heading.
 pub(super) fn quantity(value: &str, coins: &HashSet<String>) -> Option<std::ops::Range<usize>> {
     static FOLLOWING: LazyLock<Regex> = LazyLock::new(|| fixed(NUMBER));
     if value.starts_with("<сумма>") {
@@ -507,7 +555,11 @@ pub(super) fn quantity(value: &str, coins: &HashSet<String>) -> Option<std::ops:
         return Some(0..0);
     }
     let mut numbers = FOLLOWING.find_iter(value).peekable();
-    if numbers.peek()?.start() != 0 {
+    if value.starts_with(super::record::PERCENT) {
+        if numbers.peek().is_none() || value[1..].trim_start().starts_with("<сумма>") {
+            return Some(0..0);
+        }
+    } else if numbers.peek()?.start() != 0 {
         return None;
     }
     for number in numbers {

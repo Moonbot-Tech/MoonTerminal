@@ -11,8 +11,43 @@ use std::fs;
 
 const AT: i64 = 1_704_196_800_000;
 
-/// Write the incident day's 58 files. The busiest file is 700 kB, the fleet totals 7.8 MB.
-fn populate(full: bool) {
+/// Keep the saturated and tiny controls independent of the order traffic sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Traffic {
+    Full,
+    Tiny,
+    Orders,
+}
+
+/// Two exchange replies and thirteen embedded clocks per sixteen rows. Three adjacent
+/// attempts at each step share their message, while intervening diagnostics are unique.
+fn order_message(n: i64) -> String {
+    let order = 7000000 + n / 16;
+    let prefix = format!("XALPHAUSDT<Short> : [1] ({order})");
+    match n % 16 {
+        0..=2 => format!(
+            "{prefix} Prepare WS_API order.cancelReplace price: 0.041350 OrderCheck: vol: 5000.00 ActualQ: 5000.00"
+        ),
+        3 => format!(
+            r#"WS_API {n} => {{"id":{n},"status":200,"result":{{"symbol":"XALPHAUSDT","orderId":{order},"price":"0.041350","origQty":"5000","executedQty":"0","status":"NEW","timeInForce":"GTC","type":"LIMIT","side":"SELL","transactTime":1704196800000}},"rateLimits":[]}}"#
+        ),
+        4..=6 => format!(
+            "{prefix} order replaced ! price: 0.041350 LastBID: 0.041250 ID: {order} side: SELL"
+        ),
+        7 => format!(
+            r#"==> {{"code":"00000","msg":"success","requestTime":1704196800000,"data":{{"symbol":"XALPHAUSDT","orderId":"{order}","price":"0.041350","state":"live","size":"5000","side":"sell","orderType":"limit","force":"gtc","cTime":"1704196800000"}}}}"#
+        ),
+        8..=10 => format!(
+            "{prefix} CancelReplace result: Done ID: {order} price: 0.041350 Avg.Price: 0.041350 side: SELL"
+        ),
+        _ => format!(
+            "{prefix} WS_API update {n} price: 0.041350 LastBID: 0.041250 Spread: 0.23% delay: {n} ms"
+        ),
+    }
+}
+
+/// Write the incident day's 58 files. The saturated control totals 7.8 MB.
+fn populate(traffic: Traffic) {
     use std::fmt::Write as _;
     let dir = paths::logs_dir();
     fs::create_dir_all(&dir).unwrap();
@@ -31,7 +66,8 @@ fn populate(full: bool) {
             name
         };
         let rows = match uid {
-            _ if !full => 10,
+            _ if traffic == Traffic::Tiny => 10,
+            _ if traffic == Traffic::Orders => 256,
             0 => 3500,
             1..=23 => 1300,
             24 => 650,
@@ -39,6 +75,18 @@ fn populate(full: bool) {
         };
         let mut data = String::new();
         for n in 0..rows {
+            if traffic == Traffic::Orders {
+                let at = AT - logs::WINDOW_MS + 1000 + n * 7000;
+                let time = applog::split_unix_ms(at).1;
+                let message = order_message(n);
+                if n % 16 < 13 {
+                    let inner = applog::split_unix_ms(at - 119).1;
+                    writeln!(data, "{time}\tINFO\t\t{inner}  {message}").unwrap();
+                } else {
+                    writeln!(data, "{time}\tINFO\t\t{message}").unwrap();
+                }
+                continue;
+            }
             let time = applog::split_unix_ms(AT - 10_000 + n).1;
             let msg = format!(
                 "{time}\tINFO\tfeed\tcore {uid} «{label}» tick {n} price=12.34 quantity=10 market XALPHAUSDT received packet from 192.0.2.1:8080 обновление данных {uid} order_id=12345678"
@@ -55,8 +103,8 @@ fn populate(full: bool) {
 }
 
 /// Keep real cleaner and preview callbacks on the same thread, timing their disjoint work.
-fn profile(backend: &gpui::Entity<crate::Backend>, cx: &mut App, full: bool) {
-    populate(full);
+fn profile(backend: &gpui::Entity<crate::Backend>, cx: &mut App, traffic: Traffic) {
+    populate(traffic);
     let start = Instant::now();
     let press = Press {
         at: AT,
@@ -168,14 +216,17 @@ fn profile(backend: &gpui::Entity<crate::Backend>, cx: &mut App, full: bool) {
         .filter(|b| b.notes.middle.is_some())
         .count();
     eprintln!(
-        "full={full} first={first:?} read={read:?} clean_and_fit={clean:?} preview={preview:?} compose={compose:?} png={encoding:?} save={save:?} ready={ready:?} lines={count} cut={cut} bytes={} sha256={:x}",
+        "{traffic:?} first={first:?} read={read:?} clean_and_fit={clean:?} preview={preview:?} compose={compose:?} png={encoding:?} save={save:?} ready={ready:?} rows={count} cut={cut} lines={} bytes={} sha256={:x}",
+        std::str::from_utf8(&bytes).unwrap().lines().count(),
         bytes.len(),
         Sha256::digest(&bytes)
     );
     assert_eq!(saved.pictures.len(), 1);
     // Machine, release and time-zone fields vary across hosts. Compare the actual
     // files against a base run from this machine instead of baking in a host hash.
-    if let Some(base) = std::env::var_os("MOON_REPORT_FLEET_BASE") {
+    if traffic != Traffic::Orders
+        && let Some(base) = std::env::var_os("MOON_REPORT_FLEET_BASE")
+    {
         let relative = saved.text.strip_prefix(paths::reports_dir()).unwrap();
         let reference = fs::read(std::path::PathBuf::from(base).join(relative)).unwrap();
         assert_eq!(bytes.len(), reference.len(), "report length changed");
@@ -186,7 +237,19 @@ fn profile(backend: &gpui::Entity<crate::Backend>, cx: &mut App, full: bool) {
         );
     }
     assert_eq!(bytes, draft.preview.unwrap().text.as_bytes());
-    assert_eq!(cut > 0, full);
+    assert_eq!(cut > 0, traffic == Traffic::Full);
+    if traffic == Traffic::Orders {
+        let report = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(report.matches("==== ЛОГ ").count(), 58);
+        assert_eq!(report.matches(" => ").count(), 58 * 16);
+        assert_eq!(report.matches("==> ").count(), 58 * 16);
+        assert!(
+            draft
+                .logs
+                .iter()
+                .all(|block| block.notes.cleaner_drops == 0)
+        );
+    }
     assert!(draft.logs.iter().all(|block| !block.records.is_empty()));
     assert!(!std::str::from_utf8(&bytes).unwrap().contains("192.0.2.1"));
 }
@@ -202,8 +265,9 @@ fn fleet() {
         applog::set_file_logging(true, 1);
         let mut run = runs::RunOwner::open("fixture", AT - logs::WINDOW_MS).unwrap();
         run.checkpoint(AT, Some(AT), None, true, 0).unwrap();
-        app.update(|cx| profile(&backend, cx, true));
-        app.update(|cx| profile(&backend, cx, false));
+        app.update(|cx| profile(&backend, cx, Traffic::Full));
+        app.update(|cx| profile(&backend, cx, Traffic::Tiny));
+        app.update(|cx| profile(&backend, cx, Traffic::Orders));
         app.quit();
     });
 }

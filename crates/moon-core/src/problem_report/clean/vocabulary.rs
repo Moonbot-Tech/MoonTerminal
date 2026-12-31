@@ -88,7 +88,7 @@ pub(super) const ORDINARY_UNITS: &[&str] = &[
 ];
 
 /// Report aliases and sink markers that angle brackets cannot turn into strategies.
-pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+|ордер [0-9]+)>";
+pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|процент|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+|ордер [0-9]+)>";
 
 /// Only an entire client-id header can give an opaque token an order number.
 pub(super) const CLIENT_ORDER_FIELDS: &[&str] = &[

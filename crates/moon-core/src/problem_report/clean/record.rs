@@ -9,7 +9,8 @@ use regex::Regex;
 pub(super) const MASK: char = '\0';
 pub(super) const LABEL: char = '\x01';
 pub(super) const UNIT: char = '\x02';
-const SLOTS: [char; 3] = [MASK, LABEL, UNIT];
+pub(super) const PERCENT: char = '\x03';
+const SLOTS: [char; 4] = [MASK, LABEL, UNIT, PERCENT];
 
 /// The slots in the working text and the aliases in reading order always correspond.
 #[derive(Default)]
@@ -33,6 +34,14 @@ impl Record {
                 r"(?:\x1b\[|\u009b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]",
             )
         });
+        // Most wire replies are plain ASCII. They cannot contain invisible Unicode
+        // formatting, and only the four reserved slots and ESC need normalization.
+        if input.is_ascii() && !input.bytes().any(|b| b <= PERCENT as u8 || b == 0x1b) {
+            return Self {
+                text: input.to_owned(),
+                saved: Vec::new(),
+            };
+        }
         let mut text = input.replace(SLOTS, "�");
         text.retain(|c| !crate::venue::is_invisible_format(c));
         if text.contains(['\x1b', '\u{9b}']) {
@@ -115,6 +124,11 @@ impl Edits<'_> {
     /// Keep a structured label distinct from a name matched in free text.
     pub fn label(&mut self, span: Range<usize>, alias: &str) {
         self.put(span, alias, LABEL);
+    }
+
+    /// A result percentage can precede a second, monetary reading in the same field.
+    pub fn percent(&mut self, span: Range<usize>) {
+        self.put(span, "<процент>", PERCENT);
     }
 
     /// Skip matches swallowed by a preceding variable-width replacement.

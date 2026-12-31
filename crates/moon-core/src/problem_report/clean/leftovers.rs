@@ -6,6 +6,17 @@ use regex::Regex;
 
 use super::{fixed, record::Record, shapes::diagnostic, word};
 
+/// Only numbered, successful order subscriptions have this exact diagnostic spelling.
+pub(super) fn subscription(value: &str, tail: &str) -> bool {
+    value.strip_prefix("SubscribeOrders_").is_some_and(|id| {
+        !id.is_empty()
+            && id.bytes().all(|b| b.is_ascii_digit())
+            && tail
+                .strip_prefix(": OK")
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    })
+}
+
 /// Omit a log record if any part of an equals-separated run still resembles a secret.
 pub(super) fn hide(record: &mut Record) -> bool {
     static HINT: LazyLock<Regex> = LazyLock::new(|| {
@@ -38,6 +49,7 @@ pub(super) fn hide(record: &mut Record) -> bool {
             if let Some((start, _)) = super::shapes::token_parts(m).find(|&(start, value)| {
                 value.len() >= 16
                     && !diagnostic(value, &text[..start])
+                    && !subscription(value, &text[start + value.len()..])
                     && value.bytes().any(|b| b.is_ascii_lowercase())
                     && value.bytes().any(|b| b.is_ascii_uppercase())
                     && value.bytes().any(|b| b.is_ascii_digit())

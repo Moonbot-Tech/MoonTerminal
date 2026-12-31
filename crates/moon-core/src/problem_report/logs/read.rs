@@ -10,9 +10,14 @@ const BLOCK: usize = 64 * 1024;
 const MAX_SCAN: u64 = 128 * 1024 * 1024;
 const MAX_LINE: u64 = 8 * 1024 * 1024;
 
-/// Milliseconds since midnight in the dated writer's fixed-width clock.
+/// Require a tab immediately after the dated writer's clock.
 fn millis(line: &[u8]) -> Option<i64> {
-    let [a, b, b':', c, d, b':', e, f, b'.', g, h, i, b'\t', ..] = line else {
+    (line.get(12) == Some(&b'\t')).then(|| clock_ms(&line[..12]))?
+}
+
+/// Milliseconds since midnight for either a dated writer stamp or a core message stamp.
+pub(in crate::problem_report) fn clock_ms(clock: &[u8]) -> Option<i64> {
+    let [a, b, b':', c, d, b':', e, f, b'.', g, h, i] = clock else {
         return None;
     };
     let digit = |v: &u8| v.is_ascii_digit().then(|| i64::from(*v - b'0'));

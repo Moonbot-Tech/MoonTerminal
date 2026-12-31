@@ -58,4 +58,5 @@ NATIVE CRASH: code=0xC0000005 at instruction 0x00007FF6A1BA4F2C (moonterminal+0x
 
 
 ==== ЛОГ терминал, 10:49:40 .. 11:19:40 UTC ====
-11:17:58.004  INFO  moonterminal::startup  started
+Строки без уровня — INFO.
+11:17:58.004  moonterminal::startup  started

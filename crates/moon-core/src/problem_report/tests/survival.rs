@@ -403,7 +403,7 @@ fn no_configured_secret_survives() {
     assert!(found.is_empty(), "survivors: {found:?}");
 }
 
-/// Exactly 3 MB on disk across five actual sources, including cleaned labels and amounts.
+/// Exactly 3 MB on disk across five actual sources. Each source repeats a single message.
 #[test]
 #[ignore = "disk to report timing"]
 fn three_mb_from_disk() {
@@ -438,6 +438,7 @@ fn three_mb_from_disk() {
     );
     assert_eq!(report.sections.len(), 6);
     assert!(!report.text.contains("2749.61"));
-    assert!((2_000_000..=3_000_000).contains(&report.text.len()));
+    assert!(report.text.len() < 30_000);
+    assert!(report.text.matches("[x").count() >= 5);
     assert!(report.text.contains("выброшено"));
 }

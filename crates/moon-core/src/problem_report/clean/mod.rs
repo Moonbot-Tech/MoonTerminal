@@ -180,6 +180,12 @@ impl Cleaner {
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
+    /// The collector has already framed a complete row. Avoid adding a newline, searching
+    /// for the same boundary again and copying the cleaned row into another buffer.
+    pub(super) fn log_row(&mut self, line: &str, source: Source) -> Option<String> {
+        self.clean(Record::new(line), Some(source), false, false)
+    }
+
     /// Group continuations with their timestamp. Discard a torn last record before exporting it.
     pub fn log(&mut self, text: &str, source: Source) -> Cleaned {
         static HEADER: LazyLock<Regex> = LazyLock::new(|| {
@@ -204,7 +210,7 @@ impl Cleaner {
                 continue;
             };
             let body = line.strip_suffix('\r').unwrap_or(line);
-            if let Some(clean) = self.clean(Record::new(body), Some(source), false, false) {
+            if let Some(clean) = self.log_row(body, source) {
                 result.text.push_str(&clean);
                 result.text.push_str(&record[body.len()..]);
             } else {
@@ -227,7 +233,7 @@ impl Cleaner {
         let mut record = Record::new(text);
         record.edit(|text, out| {
             for alias in ALIASES.find_iter(text) {
-                if alias.as_str() == "<сумма>" {
+                if matches!(alias.as_str(), "<сумма>" | "<процент>") {
                     // This is a complete scalar, even before a price or another field.
                     out.label(alias.range(), alias.as_str());
                 } else {
@@ -253,6 +259,7 @@ impl Cleaner {
         };
         let core = self.labels(&mut record, source_core, prose);
         if !code {
+            shapes::percentages(&mut record, &self.known.coins);
             angles::hide(
                 &mut record,
                 source.unwrap_or(Source::Own),
