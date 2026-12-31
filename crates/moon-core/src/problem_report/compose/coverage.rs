@@ -570,31 +570,35 @@ fn body(
     (title, text)
 }
 
-/// Keep tabs when expanding them would consume bytes reserved for protected log records.
+/// Both spacing modes explain the omitted INFO level at the first retained row block.
 pub(super) fn append(
     report: &mut Report,
     input: &ReportInput,
     cleaner: &mut Cleaner,
     blocks: &[LogBlock],
 ) {
+    let first_rows = blocks.iter().position(|b| !b.records.is_empty());
     let bodies: Vec<_> = blocks
         .iter()
-        .filter(|b| {
+        .enumerate()
+        .filter(|(_, b)| {
             !b.records.is_empty() || b.notes.middle.is_some() || b.notes.protected.is_some()
         })
-        .enumerate()
-        .map(|(i, b)| (b, body(input, b, cleaner, true, i == 0)))
+        .map(|(i, b)| {
+            let first = Some(i) == first_rows;
+            (b, first, body(input, b, cleaner, true, first))
+        })
         .collect();
     let expanded = bodies
         .iter()
-        .map(|(_, (_, text))| text.len() + "\n\n\n".len())
+        .map(|(_, _, (_, text))| text.len() + "\n\n\n".len())
         .sum::<usize>();
     let expand = expanded <= LIMIT.saturating_sub(report.text.len());
-    for (i, (block, expanded)) in bodies.into_iter().enumerate() {
+    for (block, first, expanded) in bodies {
         let (title, text) = if expand {
             expanded
         } else {
-            body(input, block, cleaner, false, i == 0)
+            body(input, block, cleaner, false, first)
         };
         if !report.append(&title, &text) {
             break;

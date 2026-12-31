@@ -215,6 +215,27 @@ fn core_block(uid: u64) -> LogBlock {
     }
 }
 
+/// A leading omission must not consume the level explanation needed by the first real row.
+#[test]
+fn info_note_follows_omission_only_blocks() {
+    let mut gap = core_block(1);
+    gap.records.clear();
+    gap.state = CoverageState::Cut;
+    gap.notes.middle = Some(Omission {
+        lines: 1,
+        from_ms: CLICK,
+        to_ms: CLICK,
+    });
+    let mut rows = core_block(2);
+    rows.records[0].text = "10:00:01.000\tINFO\t\tready".into();
+    let note = "Строки без уровня — INFO.";
+    assert!(!text(&input(), std::slice::from_ref(&gap)).contains(note));
+    let report = text(&input(), &[gap, rows, core_block(3)]);
+    assert_eq!(report.matches(note).count(), 1);
+    let (_, logs) = report.split_once("==== ЛОГ ядро 2,").unwrap();
+    assert!(logs.contains("====\nСтроки без уровня — INFO.\n10:00:01.000  ready"));
+}
+
 /// Neither a row from another launch nor a lost facts page proves link history.
 #[test]
 fn previous_links_require_the_matching_page() {
