@@ -2,6 +2,99 @@
 
 use super::*;
 
+/// A numeric order field must hide the entire size without swallowing a following rate.
+#[test]
+fn order_report_sizes_and_rates() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for (input, expected) in [
+        (
+            "XALPHA<Short> : [1] (2004) OrderCheck: vol: 5000.00 ActualQ: 5000.00 BTCvol: 111.50 TotalBTC: 111.50 -- vols: wsQ: 5000.00 wsBTC: 111.50 tBTC: 111.50",
+            "XALPHA<Short> : [1] (2004) OrderCheck: vol: <сумма> ActualQ: <сумма> BTCvol: <сумма> TotalBTC: <сумма> -- vols: wsQ: <сумма> wsBTC: <сумма> tBTC: <сумма>",
+        ),
+        (
+            "XALPHA<Short> : [1] (2004) *** SELL order DONE ! *** Quantity: 5000.00 Sum: 111.50 Delta: 1.50 wsQ:5000.00 wsBTC: 111.50 rQ: 0.00000000",
+            "XALPHA<Short> : [1] (2004) *** SELL order DONE ! *** Quantity: <сумма> Sum: <сумма> Delta: 1.50 wsQ:<сумма> wsBTC: <сумма> rQ: 0.00000000",
+        ),
+        (
+            "USDT-XALPHA CancelReplace order: 5000.00 USDT-XALPHA rate: 0.02233 ID: 34415973794",
+            "USDT-XALPHA CancelReplace order: <сумма> USDT-XALPHA rate: 0.02233 ID: 34415973794",
+        ),
+        (
+            "XALPHA Buy order: 5000.5 XALPHA rate: 0.02095 ID: 1522470063393751040",
+            "XALPHA Buy order: <сумма> XALPHA rate: 0.02095 ID: 1522470063393751040",
+        ),
+        (
+            "XALPHA Sell order: 5000 XALPHA rate: 0.02233 rQ: 2.50",
+            "XALPHA Sell order: <сумма> XALPHA rate: 0.02233 rQ: <сумма>",
+        ),
+    ] {
+        check(&mut cleaner, input, expected, &["5000", "111.50"]);
+        assert_eq!(cleaner.quote(&input.replace("5000", "8374")), expected);
+    }
+}
+
+/// Quoted numbers must not consume later JSON properties or hide public readings.
+#[test]
+fn order_report_json_amounts() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for field in [
+        "vol",
+        "ActualQ",
+        "BTCvol",
+        "TotalBTC",
+        "wsQ",
+        "wsBTC",
+        "tBTC",
+        "rQ",
+        "Quantity",
+        "Sum",
+        "orderQty",
+        "executedQty",
+        "cumExecQty",
+        "positionAmt",
+        "filledSize",
+        "availableBalance",
+        "quoteOrderQty",
+        "commission",
+        "buyOrder",
+        "cancelReplaceOrder",
+        "free",
+        "locked",
+    ] {
+        for amount in ["987.65", "\"987.65\""] {
+            let input = format!(r#"{{"{field}":{amount},"price":"0.02233","rate":1.25}}"#);
+            let result = cleaner.log(&format!("{input}\n"), Source::Core);
+            assert_eq!(result.dropped, 0);
+            assert!(!result.text.contains("987"), "{input} -> {}", result.text);
+            assert!(result.text.contains("<сумма>"), "{}", result.text);
+            assert_eq!(cleaner.log(&result.text, Source::Core), result);
+            assert!(
+                result.text.contains(r#""price":"0.02233","rate":1.25"#),
+                "{}",
+                result.text
+            );
+        }
+    }
+    for line in [
+        "Signal XALPHA 24vol: 8500 hvol: 430 VolK: 2.7 Drop: 4.2% turnover: 8345",
+        "Signal XALPHA 24vol: 8500 USDT hvol:430 VolK:2.7 turnover: 8345 USD",
+        "SpreadDetection: TD: 4% Vol: 7.3 k Trades: 2",
+        "MM Detected: 10:11:12 Vol: 237 O: 31",
+        "Last candle: XALPHA 5m vol: 723",
+        "order: 48190 not found",
+        "rQ:0.0000",
+        r#"{"rQ":"0.0000","price":3.4}"#,
+    ] {
+        check(&mut cleaner, line, line, &[]);
+    }
+    let mut names = values();
+    names.panel_labels.push("ActualQ".into());
+    let mut cleaner = Cleaner::new(names).unwrap();
+    let line = cleaner.quote("OrderCheck:vol:987.65 ActualQ: 847.52 price=1.5");
+    assert_eq!(line.matches("<сумма>").count(), 2, "{line}");
+    assert!(line.ends_with("price=1.5"));
+}
+
 /// Check whole outputs and the absence of private fragments, even after a second pass.
 fn check(cleaner: &mut Cleaner, input: &str, expected: &str, private: &[&str]) {
     let prose = cleaner.words(input);

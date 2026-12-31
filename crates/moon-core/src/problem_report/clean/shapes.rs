@@ -170,6 +170,8 @@ fn hosts(record: &mut Record) {
                 }
                 let name = host.split(':').next().unwrap_or(host);
                 if price_field(name, &text[m.start() + name.len()..])
+                    || super::fields::market_volume(name, &text[..m.start()])
+                    || (name.eq_ignore_ascii_case("rq") && host.ends_with(":0"))
                     || text[m.end()..].starts_with('%')
                         && super::fields::classify(name) == Some(Kind::Sum)
                 {
@@ -363,6 +365,7 @@ fn unit_end(after: &str, coins: &HashSet<String>, labelled: bool, prose: bool) -
         let tail = &candidate[unit.end()..];
         let unit = unit.as_str();
         if !tail.starts_with(word)
+            && !(tail.starts_with(':') && COUNTERS.contains(&unit.to_ascii_lowercase().as_str()))
             && (!labelled || !tail.starts_with('='))
             && (currency(unit)
                 || unit_case(unit, coins, prose) && coins.contains(&unit.to_uppercase())
@@ -492,6 +495,19 @@ fn minute_interval(after: &str) -> bool {
     )
 }
 
+/// A public market volume stays public when the detector appends its currency.
+fn market_reading(before: &str) -> bool {
+    let Some(head) = before
+        .trim_end_matches([' ', '\t', '"', '\''])
+        .strip_suffix([':', '='])
+    else {
+        return false;
+    };
+    let head = head.trim_end_matches([' ', '\t', '"', '\'']);
+    let name = head.rsplit(|c| !word(c)).next().unwrap_or_default();
+    super::fields::market_volume(name, &head[..head.len() - name.len()])
+}
+
 /// Hide monetary quantities while retaining market pairs and minute candle intervals.
 fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
     // Consume a clock as a whole so its seconds cannot absorb an adjacent amount.
@@ -565,6 +581,11 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
             let (len, monetary) = chain(&text[amount..], &text[amount..end], coins, false, prose);
             scanned = amount + len;
             if monetary {
+                if market_reading(before)
+                    && !text[end..scanned].contains(|c: char| c.is_ascii_digit())
+                {
+                    continue;
+                }
                 let end = scanned;
                 if !text[amount..end].contains(char::is_whitespace)
                     && coins.contains(&text[amount..end].to_ascii_uppercase())

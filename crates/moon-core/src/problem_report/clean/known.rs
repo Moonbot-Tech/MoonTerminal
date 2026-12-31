@@ -93,13 +93,18 @@ pub(super) fn compile(pattern: String) -> Result<Option<Regex>, &'static str> {
         .map_err(|_| "report vocabulary exceeds regex limits")
 }
 
-/// A custom heading followed by a colon introduces prose unless it names credentials.
+/// A custom heading cannot turn a credential or a trade amount into public prose.
 fn header_kind(name: &str, key: &str, tail: &str) -> Option<Kind> {
     let class = super::fields::classify(name);
     if tail.starts_with(['=', '＝']) {
         return class.or(Some(Kind::Name));
     }
-    class.filter(|&class| class == Kind::Key || kind(key).is_some())
+    class.filter(|&class| {
+        matches!(
+            class,
+            Kind::Key | Kind::Sum | Kind::OrderSize | Kind::Remainder
+        ) || kind(key).is_some()
+    })
 }
 
 /// Normalize the caller's spelling in the same way as the record being searched.

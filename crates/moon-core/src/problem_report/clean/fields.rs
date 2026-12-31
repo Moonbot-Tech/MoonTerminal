@@ -35,6 +35,9 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
     if matches!(parts.as_str(), "market_name" | "coin_name") {
         return None;
     }
+    if let Some(kind) = super::vocabulary::trade_field(&parts) {
+        return Some(kind);
+    }
     if super::vocabulary::TURNOVER.contains(&parts.as_str()) {
         return Some(Kind::Sum);
     }
@@ -52,6 +55,31 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
         }
     }
     result
+}
+
+/// Interval volumes are public. For a bare volume or turnover use the nearest
+/// diagnostic on the same line, bounding the lookback on dense records.
+pub(super) fn market_volume(name: &str, before: &str) -> bool {
+    if ["24vol", "hvol", "VolK"]
+        .iter()
+        .any(|field| field.eq_ignore_ascii_case(name))
+    {
+        return true;
+    }
+    if !name.eq_ignore_ascii_case("vol") && !name.eq_ignore_ascii_case("turnover") {
+        return false;
+    }
+    before[before.floor_char_boundary(before.len().saturating_sub(160))..]
+        .rsplit(['\r', '\n'])
+        .next()
+        .unwrap_or_default()
+        .rsplit(|c: char| !c.is_ascii_alphanumeric())
+        .find_map(|s| match s {
+            "OrderCheck" | "order" | "Order" | "Balance" | "Position" => Some(false),
+            "Signal" | "signal" | "SpreadDetection" | "Detected" | "candle" => Some(true),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// Read escaped and indexed names without decoding the contents of the record.
@@ -76,11 +104,9 @@ fn headers<'a>(
         let head = m.as_str().trim_end();
         let sep = head.chars().next_back()?;
         let colon = matches!(sep, ':' | '：');
-        if before
-            .chars()
-            .next_back()
-            .is_some_and(|c| word(c) || ":./\\".contains(c))
-            || (colon && text[m.end()..].starts_with(':'))
+        if before.chars().next_back().is_some_and(|c| {
+            word(c) || "./\\".contains(c) || c == ':' && !before.ends_with("OrderCheck:")
+        }) || (colon && text[m.end()..].starts_with(':'))
         {
             return None;
         }
@@ -89,8 +115,22 @@ fn headers<'a>(
         let spaced = colon && head.len() < m.len() && !quoted;
         let kind = if name.starts_with([MASK, UNIT]) {
             hidden.get(&m.start()).copied()
-        } else if spaced && name.eq_ignore_ascii_case("srv") {
+        } else if (spaced && name.eq_ignore_ascii_case("srv"))
+            || (name.eq_ignore_ascii_case("vol") && market_volume(name, before))
+        {
             None
+        } else if name.eq_ignore_ascii_case("order")
+            && before
+                .trim_end_matches([' ', '\t'])
+                .rsplit(|c| !word(c))
+                .next()
+                .is_some_and(|action| {
+                    ["Buy", "Sell", "CancelReplace"]
+                        .iter()
+                        .any(|a| action.eq_ignore_ascii_case(a))
+                })
+        {
+            Some(Kind::OrderSize)
         } else {
             classify(name)
         };
@@ -173,6 +213,28 @@ fn enclosure(value: &str) -> Option<(usize, usize)> {
     (quote.is_some() || !stack.is_empty()).then_some((0, value.len()))
 }
 
+/// Bound a wire scalar independently of the next field. Order sizes precede
+/// market pairs, and quoted JSON numbers can precede unrelated properties.
+fn scalar_amount(rest: &str, kind: Kind) -> Option<std::ops::Range<usize>> {
+    static NUMBER: LazyLock<Regex> =
+        LazyLock::new(|| fixed(&format!("^{}", super::shapes::NUMBER)));
+    let scalar = rest.trim_start_matches('\\');
+    let quoted = scalar.starts_with(['"', '\'']);
+    if !quoted && kind == Kind::Sum {
+        return None;
+    }
+    let value = if quoted { &scalar[1..] } else { rest };
+    let number = NUMBER.find(value)?;
+    let tail = &value[number.end()..];
+    let complete = if quoted {
+        tail.trim_start_matches('\\').starts_with(['"', '\''])
+    } else {
+        tail.is_empty() || tail.starts_with(|c: char| c.is_whitespace() || ",;]}".contains(c))
+    };
+    let start = rest.len() - value.len();
+    complete.then_some(start..start + number.len())
+}
+
 /// Yield disjoint private spans. A comma can separate the two halves of a private name,
 /// so a following colon needs a recognized heading to end the field.
 fn spans<'a>(
@@ -190,18 +252,40 @@ fn spans<'a>(
             }
             let mut from = h.from;
             let mut end = from;
-            let quantity = known.filter(|_| kind == Kind::Sum).and_then(|k| {
-                // An uppercase unit can itself precede a colon and look like a heading.
-                let limit = fields.peek().map_or(text.len(), |next| {
-                    if next.colon && next.kind.is_none() && !next.counter {
-                        next.from
-                    } else {
-                        next.start
+            if matches!(kind, Kind::OrderSize | Kind::Remainder | Kind::Sum) {
+                let rest = &text[from..];
+                let scalar = rest.trim_start_matches(['\\', '"', '\'']);
+                if scalar.starts_with(LABEL) || scalar.starts_with("<сумма>") {
+                    continue;
+                }
+                if let Some(range) = scalar_amount(rest, kind) {
+                    if kind == Kind::Remainder
+                        && rest[range.clone()]
+                            .bytes()
+                            .all(|b| matches!(b, b'0' | b'.' | b','))
+                    {
+                        continue;
                     }
+                    return Some((Kind::Sum, from + range.start..from + range.end));
+                }
+                if kind == Kind::OrderSize {
+                    continue;
+                }
+            }
+            let quantity = known
+                .filter(|_| matches!(kind, Kind::Sum | Kind::Remainder))
+                .and_then(|k| {
+                    // An uppercase unit can itself precede a colon and look like a heading.
+                    let limit = fields.peek().map_or(text.len(), |next| {
+                        if next.colon && next.kind.is_none() && !next.counter {
+                            next.from
+                        } else {
+                            next.start
+                        }
+                    });
+                    let value = text.get(from..limit)?.split(['\r', '\n']).next()?;
+                    super::shapes::quantity(value, &k.coins)
                 });
-                let value = text.get(from..limit)?.split(['\r', '\n']).next()?;
-                super::shapes::quantity(value, &k.coins)
-            });
             let closed = if let Some(range) = quantity {
                 end += range.end;
                 from += range.start;
@@ -434,7 +518,7 @@ impl Cleaner {
                     Kind::Address => "<адрес>".into(),
                     Kind::Path => "<путь>".into(),
                     Kind::Id => "<id>".into(),
-                    Kind::Sum => "<сумма>".into(),
+                    Kind::Sum | Kind::OrderSize | Kind::Remainder => "<сумма>".into(),
                     Kind::Key => continue,
                 };
                 out.hide(span, &alias);

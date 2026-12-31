@@ -12,6 +12,8 @@ pub(super) enum Kind {
     Path,
     Id,
     Sum,
+    OrderSize,
+    Remainder,
 }
 
 /// Field names are split into lower-case components before looking up their class.
@@ -38,9 +40,29 @@ pub(super) fn kind(part: &str) -> Option<Kind> {
         }
         "path" | "dir" | "folder" | "file" | "путь" | "папка" | "файл" => Kind::Path,
         "chat" | "user" | "username" | "usr" | "чат" => Kind::Id,
-        "size" | "qty" | "amount" | "usd" | "usdt" | "balance" | "equity" | "pnl" | "profit"
-        | "margin" | "notional" | "total" | "value" | "tp" | "размер" | "баланс" | "сумма"
-        | "прибыль" | "объём" => Kind::Sum,
+        "size" | "qty" | "quantity" | "amount" | "amt" | "sum" | "commission" | "fee" | "usd"
+        | "usdt" | "balance" | "equity" | "pnl" | "profit" | "margin" | "notional" | "total"
+        | "value" | "tp" | "размер" | "баланс" | "сумма" | "прибыль" | "объём" => {
+            Kind::Sum
+        }
+        _ => return None,
+    })
+}
+
+/// Wire abbreviations combine a source or total with a quantity or quote currency.
+/// Match complete names so interval volumes and price fields cannot inherit the rule.
+pub(super) fn trade_field(name: &str) -> Option<Kind> {
+    Some(match name {
+        "vol" | "actual_q" | "actualq" | "ws_q" | "wsq" | "ws_btc" | "wsbtc" | "t_btc" | "tbtc"
+        | "btcvol" | "btc_vol" | "total_btc" | "totalbtc" | "order_vol" | "position_vol"
+        | "order_volume" | "position_volume" | "ordersize" | "orderqty" | "executedqty"
+        | "positionamt" | "filledqty" | "availablebalance" | "walletbalance" | "execvalue"
+        | "cumexecvalue" | "cumexecqty" | "quoteorderqty" => Kind::Sum,
+        "filled" | "executed" | "leaves" | "remaining" | "free" | "locked" | "available" => {
+            Kind::OrderSize
+        }
+        "r_q" | "rq" => Kind::Remainder,
+        "buy_order" | "sell_order" | "cancel_replace_order" => Kind::OrderSize,
         _ => return None,
     })
 }

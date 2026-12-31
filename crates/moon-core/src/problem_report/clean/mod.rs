@@ -218,7 +218,12 @@ impl Cleaner {
         let mut record = Record::new(text);
         record.edit(|text, out| {
             for alias in ALIASES.find_iter(text) {
-                out.hide(alias.range(), alias.as_str());
+                if alias.as_str() == "<сумма>" {
+                    // This is a complete scalar, even before a price or another field.
+                    out.label(alias.range(), alias.as_str());
+                } else {
+                    out.hide(alias.range(), alias.as_str());
+                }
             }
         });
         self.clean(record, Some(source), false, false)
