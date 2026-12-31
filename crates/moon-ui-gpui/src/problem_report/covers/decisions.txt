@@ -739,7 +739,6 @@ shell/lite_popup/presets/catalogue.rs catalogue .child(title tracked-popover
 shell/lite_popup/presets/catalogue.rs editor .child(title tracked-popover
 shell/lite_popup/presets/catalogue.rs editor input tracked-popover
 shell/lite_popup/presets/catalogue.rs new_preset keyed-item public-action
-shell/lite_popup/presets/catalogue.rs new_preset menu public-action
 shell/lite_popup/presets/catalogue.rs warning .child(title tracked-popover
 shell/quiet_popup.rs quiet_bypass_group input tracked-popover
 shell/quiet_popup.rs quiet_checkbox .label(label tracked-popover
