@@ -119,6 +119,8 @@ impl RowKey {
 pub(in crate::shell) struct Picker {
     pub(in crate::shell) retry: Option<session::Retry>,
     pub(super) editor: Option<Entity<MoonInputState>>,
+    /// The New preset menu is open. The picker outlives presses outside it until this clears.
+    new_menu: bool,
     error: Option<Problem>,
     pub(in crate::shell) notices: Notices,
     cached: Option<(RowKey, Vec<Row>)>,
@@ -162,6 +164,7 @@ impl Picker {
     pub(in crate::shell) fn close_editor(&mut self) {
         self.invalidate();
         self.editor = None;
+        self.new_menu = false;
         self.error = None;
         self.fresh = None;
         self.reveal.set(true);
@@ -285,7 +288,11 @@ pub(super) fn rows(
 pub(super) enum Action {
     Select(PresetId),
     Edit,
-    New { empty: bool },
+    New {
+        empty: bool,
+    },
+    /// The New preset menu opened or closed.
+    NewMenu(bool),
     Delete(PresetId),
     Reset(PresetId),
     SaveAs,
@@ -437,6 +444,10 @@ impl Shell {
             );
             self.picker.cached = Some((key, list));
         }
+        if blocked {
+            // The disabled button draws no menu and never reports it closed.
+            self.picker.new_menu = false;
+        }
         let list = self.picker.rows_for(key).unwrap_or_default();
         let shell = cx.entity().downgrade();
         let send = Rc::new(move |action, w: &mut Window, c: &mut App| {
@@ -467,6 +478,12 @@ impl Shell {
             p,
             cx,
         )
+    }
+
+    /// The header keeps the picker open while a press may still land on this menu, part of which
+    /// lies outside the picker.
+    pub(crate) fn new_preset_menu_open(&self) -> bool {
+        self.picker.new_menu
     }
 
     /// Use the same projected extents and detached names before following another window's edit.
@@ -516,6 +533,12 @@ impl Shell {
 
     /// Recheck live ownership and order guards before dispatching a validated action.
     fn preset_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        // Not a picker action: no guard applies to it, and a refusal on show stays there.
+        if let Action::NewMenu(open) = action {
+            self.picker.new_menu = open;
+            cx.notify();
+            return;
+        }
         let b = self.backend.read(cx);
         let mode = self.applied_workspace_mode.into();
         let active = b.presets.active(&self.group, mode);
@@ -543,6 +566,7 @@ impl Shell {
         match action {
             Action::Edit => session::open(self, Entry::Current, window, cx),
             Action::New { empty } => session::open(self, Entry::New { empty }, window, cx),
+            Action::NewMenu(_) => {}
             Action::Select(id) => {
                 if self.switch_preset(mode, &id, window, cx) {
                     self.picker.close_editor();
@@ -716,17 +740,17 @@ impl Shell {
             self.editor_problem(None, cx);
             return;
         };
-        self.finish_import((id, name), mode, titles, unavailable, 0, cx);
+        self.finish_import((id, name), mode, titles, unavailable, (0, Vec::new()), cx);
     }
 
-    /// Keep a completed import in its own mode without switching the current workspace.
+    /// Only a committed import announces the trading commands added to the library.
     fn finish_import(
         &mut self,
         (id, name): (PresetId, String),
         mode: PresetMode,
         titles: Vec<String>,
         unavailable: Vec<String>,
-        own: usize,
+        (own, commands): (usize, Vec<String>),
         cx: &mut Context<Self>,
     ) {
         let mode = match mode {
@@ -747,6 +771,10 @@ impl Shell {
         if !unavailable.is_empty() {
             text.push_str(" · ");
             text.push_str(&t!("presets.skipped", names = unavailable.join(", ")));
+        }
+        if !commands.is_empty() {
+            text.push('\n');
+            text.push_str(&t!("editor.import_trading", commands = commands.join(", ")));
         }
         self.picker.close_editor();
         self.picker.fresh = Some(id);

@@ -263,8 +263,7 @@ impl ScaleProbe {
             ordered,
             update,
             locale: rust_i18n::locale().to_string(),
-            fonts: [false, true]
-                .map(|mono| design::text_metrics_key_zoomed(cx, design::BODY_TEXT, 500., mono)),
+            fonts: crate::chrome::measurement_fonts(cx),
         }
     }
 

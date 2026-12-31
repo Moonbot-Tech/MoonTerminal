@@ -10,6 +10,59 @@ use moon_ui::MoonPalette;
 use rust_i18n::t;
 use std::time::Duration;
 
+impl Face {
+    /// Paint settled report ratios and a public coin change without starting a reader.
+    pub(crate) fn ratio_fixture(second: bool, cx: &gpui::App) -> gpui::AnyElement {
+        use moon_core::config::presets::library::{ReportMetric, TilePeriod};
+        let report = |metric| Figure::Report {
+            metric,
+            period: TilePeriod::Days7,
+        };
+        let figures = [
+            (
+                report(ReportMetric::WinRate),
+                Unit::Percent,
+                if second { 91.5 } else { 4.5 },
+            ),
+            (
+                report(ReportMetric::ProfitFactor),
+                Unit::Ratio,
+                if second { 12.63 } else { 0.32 },
+            ),
+            (
+                Figure::CoinChange {
+                    coin: "XALPHA".into(),
+                    period: CoinPeriod::Hour1,
+                },
+                Unit::Percent,
+                6.75,
+            ),
+        ];
+        let mut row = moon_ui::h_flex();
+        for (i, (figure, unit, value)) in figures.into_iter().enumerate() {
+            let tile = Tile {
+                figure,
+                ..Default::default()
+            };
+            for card in [None, Some(230.)] {
+                let display = Display {
+                    number: Some(Number::new(value, unit).unwrap()),
+                    detail: String::new(),
+                    points: Some(vec![Some(1.), Some(value), Some(5.)]),
+                };
+                let id = format!("ratio-{i}-{}", card.is_some());
+                row = row.child(div().w(px(230.)).h(px(140.)).child(display.draw(
+                    id.into(),
+                    &tile,
+                    card,
+                    cx,
+                )));
+            }
+        }
+        row.into_any_element()
+    }
+}
+
 /// Use the actual container layout, without a database read or any fabricated market activity.
 struct Example(Option<f64>);
 

@@ -69,6 +69,7 @@ editor.button_deleted: "Botón eliminado · Preajustes afectados · %{count}"
 editor.tile_changed: "Mosaico modificado · Preajustes afectados · %{count}"
 editor.tile_deleted: "Mosaico eliminado · Preajustes afectados · %{count}"
 editor.import_own: "Bloques propios · %{count}"
+editor.import_trading: "Botones de trading: %{commands}"
 editor.export_rows: "Se exportó «%{name}» · Bloques %{blocks} · Botones %{buttons}"
 editor.export_own: "Se exportó «%{name}» · Bloques %{blocks} · Propios %{count} · Botones %{buttons} · Incluye etiquetas"
 

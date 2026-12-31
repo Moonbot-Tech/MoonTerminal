@@ -134,6 +134,7 @@ impl RenderState {
                     )
                 ) {
                     entry.text = super::report::SLOT.into();
+                    entry.sign = None;
                 }
             }
             labels

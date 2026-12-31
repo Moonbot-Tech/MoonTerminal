@@ -136,7 +136,7 @@ fn panic_tracks_order_lines_and_debounces_across_both_inputs() {
                 label: Some("Exit".into()),
                 ..panic.clone()
             };
-            assert_eq!(face(t, &custom).text(), "Exit · XALPHA");
+            assert_eq!(face(t, &custom).text(), "Exit · Stop Panic · XALPHA");
             assert_eq!(
                 face(t, &custom).tooltip,
                 "Exit · Stop Panic · XALPHA · CORE_A"
@@ -160,6 +160,26 @@ fn panic_tracks_order_lines_and_debounces_across_both_inputs() {
                 b.tick_panic_local();
             });
             assert!(!face(t, &panic).pressed);
+        },
+    );
+}
+
+/// A pre-existing caption must not reorder the command in the face or its tooltip.
+#[test]
+fn legacy_caption_controls_are_invisible_to_the_face_and_tip() {
+    terminal(
+        concat!(
+            module_path!(),
+            "::legacy_caption_controls_are_invisible_to_the_face_and_tip"
+        ),
+        |t| {
+            let mut custom = button(K::PanicSell);
+            custom.label = Some("Can\u{202e}cel\u{200b} Buy".into());
+            let state = face(t, &custom);
+            assert_eq!(state.caption, "Cancel Buy");
+            assert_eq!(state.tooltip, "Cancel Buy · Panic Sell · XALPHA · CORE_A");
+            custom.label = Some("\u{200b} \u{202e}".into());
+            assert_eq!(face(t, &custom).text(), "Panic Sell · XALPHA");
         },
     );
 }

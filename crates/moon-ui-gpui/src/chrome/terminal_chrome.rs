@@ -84,6 +84,7 @@ pub(super) struct Native<'a> {
     /// An inherited row already knows which forms it will mount.
     pub fit: Option<HeaderFit>,
     pub strategy_rooms: Vec<f32>,
+    pub brand: f32,
     pub core: f32,
     pub update: f32,
     pub room: Option<f32>,
@@ -144,7 +145,8 @@ pub fn header(
         edited,
     };
     let clock = crate::chrome::clock::header_clock_width(backend, cx);
-    let (mut needs, core, update) = widths.measure(labels, account, &ticker, clock, window, cx);
+    let (mut needs, brand, core, update) =
+        widths.measure(labels, account, &ticker, clock, window, cx);
     needs.manual = manual;
     let native = Native {
         width,
@@ -154,6 +156,7 @@ pub fn header(
         needs,
         fit: (!edited).then(|| needs.fit(width, lite, cx)),
         strategy_rooms,
+        brand,
         core,
         update,
         room: (!edited).then_some(strat_room).flatten(),

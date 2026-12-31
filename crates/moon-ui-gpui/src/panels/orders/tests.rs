@@ -7,6 +7,19 @@ use std::time::Instant;
 use moon_core::feed::OrderRow;
 
 impl super::OrdersPanel {
+    /// Change only the published percentage, leaving the public prices and fill identical.
+    pub(crate) fn set_return_fixture(&mut self, pct: Option<f64>) {
+        // A missing strategy also paints an en dash. Only the return can be absent here.
+        self.view.columns = OrdCol::Fill.bit() | OrdCol::PnlPct.bit();
+        let mut entry = OrderEntry::new(
+            1,
+            "CORE_A".into(),
+            crate::test_support::fixtures::order_row(0, &[]).into(),
+        );
+        entry.pnl_pct = pct;
+        self.cached_entries = std::rc::Rc::new(vec![entry]);
+    }
+
     /// Inspect the keys used by the row painter, independently of saved preferences.
     pub(crate) fn painted_keys(&self) -> Vec<&str> {
         self.view

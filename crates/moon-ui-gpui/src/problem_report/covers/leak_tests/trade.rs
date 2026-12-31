@@ -1,10 +1,10 @@
-//! A real card with two exit fills, fixed prices and public percentages.
+//! A real card with two exit fills, private returns and public fill shares.
 
 use moon_chart::trade_marks::ExitFill;
 use moon_core::db::{ChartTradeRecord, QuoteCurrency};
 
 /// The same replicated record can be opened as a card and in a dedicated window.
-fn record(qty: f64) -> ChartTradeRecord {
+fn record(qty: f64, pct: f64) -> ChartTradeRecord {
     ChartTradeRecord {
         core_uid: 7,
         record_id: 1,
@@ -24,7 +24,7 @@ fn record(qty: f64) -> ChartTradeRecord {
         emulator: false,
         profit: Some(qty * 2.),
         quote: Some(QuoteCurrency::usdt()),
-        profit_pct: Some(10.),
+        profit_pct: Some(pct),
         report_uid: Some(10),
         strategy_id: None,
     }
@@ -34,10 +34,11 @@ fn record(qty: f64) -> ChartTradeRecord {
 pub(super) fn window(
     backend: gpui::Entity<crate::Backend>,
     suffix: char,
+    pct: f64,
     window: &gpui::Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
-    let mut trade = record(quantity(suffix));
+    let mut trade = record(quantity(suffix), pct);
     trade.coin = format!("CORE_{suffix}");
     trade.strategy_id = Some(17);
     trade.profit = Some(if suffix == 'A' { 71.25 } else { 72.25 });
@@ -94,9 +95,12 @@ fn quantity(suffix: char) -> f64 {
 }
 
 /// Both amounts and both fills change, keeping the shares at 50 percent.
-pub(super) fn card(suffix: char, cx: &gpui::App) -> gpui::Div {
+pub(super) fn card(suffix: char, pct: f64, amount: bool, cx: &gpui::App) -> gpui::Div {
     let qty = quantity(suffix);
-    let record = record(qty);
+    let mut record = record(qty, pct);
+    if !amount {
+        record.quote = None;
+    }
     let exits = [30, 60].map(|s| ExitFill {
         t_ms: (record.buy_date + s) * 1000,
         price: 11.,

@@ -224,8 +224,8 @@ fn strategies_pictures_keep_only_public_text() {
                     (Errors, &["FOLD_", "READ_"], &["Bybit"]),
                     (
                         Trades,
-                        &["PAST_", "RULE_", "EXIT_", "81.", "82."],
-                        &["4.50%", "XALPHA", "trades: 7"],
+                        &["PAST_", "RULE_", "EXIT_", "81.", "82.", "4.50%"],
+                        &["XALPHA", "trades: 7"],
                     ),
                 ];
                 for &(scene, secrets, public) in cases {
@@ -236,6 +236,11 @@ fn strategies_pictures_keep_only_public_text() {
                     };
                     let a = capture(scene, 'A', zoom).expect("first picture");
                     let b = capture(scene, 'B', zoom).expect("second picture");
+                    if scene == Trades {
+                        let loss = capture(LosingTrade, 'A', zoom).expect("loss");
+                        private(&loss, "-91.25%", "distribution loss");
+                        compare("distribution returns", &a, &loss, &[], public);
+                    }
                     compare(&format!("{scene:?}"), &a, &b, secrets, public);
                     if matches!(scene, History | FullHistory | Deleted) {
                         private(&a, "91.", "history");

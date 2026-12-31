@@ -97,6 +97,50 @@ fn button(slot: KeySlot) -> OwnBlock {
     })
 }
 
+/// Old files remain readable, but invisible controls must not defeat import deduplication.
+#[test]
+fn legacy_caption_controls_do_not_hide_or_duplicate_cards() {
+    let mut source = Library::default();
+    let id = source.add(button(KeySlot::PanicSell)).unwrap();
+    let tile = source.add(profit(TableCores::All)).unwrap();
+    let controls = "\u{061c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}\u{200b}\u{2060}\u{feff}";
+    let wire = source
+        .to_json()
+        .unwrap()
+        .replace("Exit", &format!("Ex{controls}it"))
+        .replace("Profit", &format!("A{controls}\u{200c}\u{200d}B"));
+    let mut loaded = Library::parse(&wire).unwrap().library;
+    assert_eq!(loaded.skipped_count(), 0);
+    assert_eq!(
+        &loaded.get(id).unwrap().portable().block,
+        source.get(id).unwrap()
+    );
+    let OwnBlock::Tile(value) = loaded.get(tile).unwrap().portable().block else {
+        panic!("missing tile")
+    };
+    assert_eq!(value.title.as_deref(), Some("A\u{200c}\u{200d}B"));
+    let imported = |label: &str| {
+        let mut card = json!(source.get(id).unwrap().portable());
+        card["block"]["label"] = json!(label);
+        serde_json::from_value::<PortableBlock>(card).unwrap()
+    };
+    let copy = imported("Ex\u{202e}it\u{200b}");
+    let empty = imported(controls);
+    let original = loaded.clone();
+    let reused = loaded.import(copy.clone()).unwrap();
+    assert_eq!(reused.id, id);
+    assert!(!reused.added);
+    let clean_tile = loaded.get(tile).unwrap().portable();
+    assert_eq!(loaded.import(clean_tile).unwrap().id, tile);
+    assert_eq!(loaded, original);
+    assert!(!source.import(copy).unwrap().added);
+    let added = source.import(empty).unwrap();
+    assert!(matches!(
+        source.get(added.id),
+        Some(OwnBlock::Button(Button { label: None, .. }))
+    ));
+}
+
 /// A duplicate must survive a restart and an edit to the source as its own definition.
 #[test]
 fn edit_copy_delete_and_undo_preserve_identity_and_order() {

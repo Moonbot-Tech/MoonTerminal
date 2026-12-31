@@ -466,38 +466,37 @@ fn clock(utc_ms: i64, millis: bool, now_ms: i64) -> String {
 ///     record: Durable trade record carrying optional settled result fields.
 ///
 /// Returns:
-///     One shaped line with the currency amount marked separately from its public percentage.
+///     One shaped line in the live card. During capture only the currency stays readable.
 fn profit_text(record: &ChartTradeRecord) -> Option<(AnyElement, fmt::DeltaSign)> {
-    let mut parts: Vec<String> = Vec::new();
-    let mut amount_len = 0;
-    let mut sign = fmt::DeltaSign::Zero;
-    // Both halves are required together: an amount whose currency could not be resolved is exactly
-    // the number this design refuses to print, so it falls through to the percentage alone.
-    if let Some(profit) = record.profit
+    let amount = if let Some(profit) = record.profit
         && let Some(quote) = record.quote
     {
-        let (text, delta) = fmt::signed_amount(profit, quote.display_decimals());
-        amount_len = text.len();
-        sign = delta;
-        parts.push(format!("{text} {}", quote.ticker()));
-    }
-    if let Some((text, delta)) = record
+        let (text, sign) = fmt::signed_amount(profit, quote.display_decimals());
+        Some((text, quote.ticker(), sign))
+    } else {
+        None
+    };
+    let pct = record
         .profit_pct
         .and_then(|v| fmt::signed_pct(v, PCT_DECIMALS))
-    {
-        // The percentage decides the colour when it is the only figure present, and agrees with
-        // the amount when both are: both are computed from the same settled profit.
-        if parts.is_empty() {
-            sign = delta;
-        }
-        parts.push(format!("({text})"));
+        .map(|(text, sign)| (format!("({text})"), sign));
+    let Some((text, ticker, sign)) = amount else {
+        return pct.map(|(text, sign)| (covered_sum(text), sign));
+    };
+    if crate::problem_report::covers::active() {
+        // The ticker inherits the result colour in a live card. Neutralize it as well.
+        let line = h_flex()
+            .child(covered_sum(text))
+            .child(format!(" {ticker} "))
+            .children(pct.map(|(text, _)| covered_sum(text)));
+        return Some((line.into_any_element(), fmt::DeltaSign::Zero));
     }
-    (!parts.is_empty()).then(|| {
-        (
-            covered_span(Kind::Sum, parts.join(" "), 0..amount_len),
-            sign,
-        )
-    })
+    let mut line = format!("{text} {ticker}");
+    if let Some((pct, _)) = pct {
+        line.push(' ');
+        line.push_str(&pct);
+    }
+    Some((line.into_any_element(), sign))
 }
 
 /// One trade inside the card: side and times on the first line, prices, size and result below.

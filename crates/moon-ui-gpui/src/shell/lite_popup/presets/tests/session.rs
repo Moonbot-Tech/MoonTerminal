@@ -13,7 +13,7 @@ mod guards;
 
 const GROUP: &str = "UNIT_01";
 
-/// A library import publishes both files without changing the open preset or borrowing a local id.
+/// A library import discloses only newly added trades, in picker order even after id remapping.
 #[test]
 fn staged_card_import_preserves_selection_and_explains_the_transfer() {
     use moon_core::config::presets::{
@@ -27,10 +27,12 @@ fn staged_card_import_preserves_selection_and_explains_the_transfer() {
             "::staged_card_import_preserves_selection_and_explains_the_transfer"
         ),
         |t| {
+            use moon_core::config::{KeySlot as K, presets::actions::ButtonAction};
             let mut source = Library::default();
             let foreign = source
                 .add(OwnBlock::Button(Button {
-                    label: Some("Caption".into()),
+                    label: Some("Cancel Buy".into()),
+                    action: Some(ButtonAction::Key(K::PanicSell)),
                     ..Default::default()
                 }))
                 .unwrap();
@@ -54,6 +56,30 @@ fn staged_card_import_preserves_selection_and_explains_the_transfer() {
                     |_| None,
                 )
                 .unwrap();
+            for (slot, label) in [
+                (K::NewLong, "New Long"),
+                (K::PanicSell, "Exit"),
+                (K::ChartShot, "Image"),
+            ] {
+                let id = source
+                    .add(OwnBlock::Button(Button {
+                        label: Some(label.into()),
+                        action: Some(ButtonAction::Key(slot)),
+                        ..Default::default()
+                    }))
+                    .unwrap();
+                draft
+                    .apply_in(
+                        &source,
+                        EditOp::Link(BlockKind::Button, id),
+                        Area {
+                            size: [1094., 606.],
+                            gap: 8.,
+                        },
+                        |_| None,
+                    )
+                    .unwrap();
+            }
             draft.sections().merge_into(&mut preset.sections).unwrap();
             let path = moon_core::config::paths::user_presets_dir().join("share.json");
             user::export_with_library(&path, &preset, &source).unwrap();
@@ -73,8 +99,11 @@ fn staged_card_import_preserves_selection_and_explains_the_transfer() {
                 assert!(s.preset_picker_open);
                 assert_eq!(state.users.len(), 1);
                 assert!(state.library.get(foreign).is_none());
-                let local = state.library.entries().next().unwrap();
-                assert_eq!(local.block, *source.get(foreign).unwrap());
+                let local = state
+                    .library
+                    .entries()
+                    .find(|e| e.block == *source.get(foreign).unwrap())
+                    .unwrap();
                 assert_eq!(state.library_uses(local.id, None), 1);
                 assert_eq!(
                     *state.library,
@@ -83,10 +112,32 @@ fn staged_card_import_preserves_selection_and_explains_the_transfer() {
                 let text = s.picker.notices.info.as_deref().unwrap();
                 assert!(
                     text.contains("AUTO")
-                        && text.contains("Custom blocks · 1")
-                        && !text.to_lowercase().contains("caption"),
+                        && text.contains("Custom blocks · 4")
+                        && !text.contains("Cancel Buy")
+                        && text.ends_with("\nTrading buttons: Panic Sell, New Long"),
                     "{text}"
                 );
+            });
+            let mut view = gpui::VisualTestContext::from_window(t.window.into(), &t.cx);
+            let summary = view.debug_bounds("preset-info").unwrap();
+            let line = view.debug_bounds("preset-trading-commands").unwrap();
+            assert!(line.top() > summary.top() && summary.intersect(&line) == line);
+            t.act(|s, _, cx| {
+                let list = "Cancel buys in all bots, New Long, Split Order X (7), ".repeat(6);
+                s.inform(format!("Imported\nTrading buttons: {list}Panic Sell"), cx);
+            });
+            let full = view.debug_bounds("preset-info").unwrap();
+            let wrapped = view.debug_bounds("preset-trading-commands").unwrap();
+            assert!(wrapped.size.height > line.size.height * 2.);
+            assert!(full.intersect(&wrapped) == wrapped && full.top() >= gpui::px(0.));
+            let (again, widened) = user::read_import(&path).unwrap();
+            t.act(|s, _, cx| s.register_import(again, widened, cx));
+            t.backend
+                .update(&mut t.cx, |b, _| b.finish_pending_persistence());
+            t.settle();
+            t.with_shell(|s, _, _| {
+                let text = s.picker.notices.info.as_deref().unwrap();
+                assert!(!text.contains("Trading buttons"), "{text}");
             });
         },
     );
@@ -399,10 +450,88 @@ fn session_regression_active_row_offers_edit_and_new() {
             assert!(edit.left() >= gpui::px(0.) && edit.right() <= gpui::px(1094.));
             visual.simulate_click(new.center(), gpui::Modifiers::none());
             visual.run_until_parked();
-            visual.update(|w, c| {
-                let root = w.root::<moon_ui::Root>().flatten().expect("menu owner");
-                assert!(root.read(c).has_active_context_menu());
-            });
+            assert!(visual.debug_bounds(NEW_MENU).is_some());
+        },
+    );
+}
+
+const NEW_MENU: &str = "preset-new:menu";
+
+/// Open the menu in a drawn window. Returns the bounds of the picker and of one menu row.
+fn open_new_menu(
+    visual: &mut gpui::VisualTestContext,
+    row: &'static str,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    visual.update(|w, c| {
+        let _ = w.draw(c);
+    });
+    let new = visual.debug_bounds("preset-new").expect("new preset");
+    visual.simulate_click(new.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    (
+        visual
+            .debug_bounds("preset-picker-body")
+            .expect("open picker"),
+        visual.debug_bounds(row).expect("menu row"),
+    )
+}
+
+/// The menu hangs over the picker and past its right edge. As the Root's context menu it lay below
+/// the picker, which took the press; with the picker closing on outside presses, one on the
+/// overhanging part closed it before the pick landed.
+#[test]
+fn new_preset_menu_takes_presses_over_and_outside_the_picker() {
+    run(
+        concat!(
+            module_path!(),
+            "::new_preset_menu_takes_presses_over_and_outside_the_picker"
+        ),
+        |t| {
+            for outside in [false, true] {
+                t.act(|s, w, c| s.set_preset_picker_open(true, w, c));
+                let mut visual = gpui::VisualTestContext::from_window(t.window.into(), &t.cx);
+                let (picker, row) = open_new_menu(&mut visual, "preset-new:menu:item:1");
+                assert!(
+                    row.left() < picker.right() && row.right() > picker.right() + gpui::px(12.)
+                );
+                let x = if outside {
+                    row.right() - gpui::px(3.)
+                } else {
+                    row.left() + gpui::px(3.)
+                };
+                let at = gpui::point(x, row.center().y);
+                visual.simulate_click(at, gpui::Modifiers::none());
+                visual.run_until_parked();
+                t.act(|s, w, c| {
+                    assert!(s.editing.is_some(), "outside the picker: {outside}");
+                    assert!(!s.preset_picker_open && !s.new_preset_menu_open());
+                    crate::shell::editor::session::cancel(s, w, c);
+                });
+            }
+        },
+    );
+}
+
+/// One press outside dismisses the menu alone, the next one the picker.
+#[test]
+fn a_press_outside_closes_the_new_preset_menu_before_the_picker() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_press_outside_closes_the_new_preset_menu_before_the_picker"
+        ),
+        |t| {
+            let mut visual = gpui::VisualTestContext::from_window(t.window.into(), &t.cx);
+            open_new_menu(&mut visual, "preset-new:menu:item:0");
+            let far = gpui::point(gpui::px(1080.), gpui::px(590.));
+            for open in [true, false] {
+                visual.simulate_click(far, gpui::Modifiers::none());
+                visual.run_until_parked();
+                t.with_shell(|s, _, _| {
+                    assert!(!s.new_preset_menu_open());
+                    assert_eq!(s.preset_picker_open, open);
+                });
+            }
         },
     );
 }

@@ -18,6 +18,7 @@ use std::{
 pub(super) struct Glyph {
     pub text: Arc<str>,
     pub index: usize,
+    pub color: [u32; 4],
     pub edges: [u32; 4],
 }
 
@@ -166,9 +167,11 @@ impl PlatformHeadlessRenderer for Recorder {
                 continue;
             }
             let (text, index) = &ids[id as usize - 1];
+            let color = sprite.color;
             out.push(Glyph {
                 text: text.clone(),
                 index: *index,
+                color: [color.h, color.s, color.l, color.a].map(f32::to_bits),
                 edges: [
                     ink.left().0.floor() as u32,
                     ink.top().0.floor() as u32,

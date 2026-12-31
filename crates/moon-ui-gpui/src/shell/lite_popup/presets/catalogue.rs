@@ -5,8 +5,9 @@ use crate::design;
 use crate::shell::lite_popup::picker::{self, Room};
 use gpui::{prelude::FluentBuilder, *};
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonContextMenuWindowExt as _, MoonInput,
-    MoonInputState, MoonMenuItem, MoonPalette, MoonWindowExt as _, h_flex, rgba_from, v_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonSegment, MoonButtonSize, MoonButtonVariant,
+    MoonDropdown, MoonInput, MoonInputState, MoonMenuItem, MoonPalette, MoonSize, h_flex,
+    rgba_from, v_flex,
 };
 use rust_i18n::t;
 
@@ -47,48 +48,35 @@ fn button(
         .into_any_element()
 }
 
-/// The two starting points share the root's fitted menu and dismissal behaviour.
-fn new_preset(dispatch: &Dispatch, blocked: bool) -> AnyElement {
+/// The two starting points open as a dropdown and not as the Root's context menu, which paints
+/// below every popover and so below the picker this button sits in.
+fn new_preset(dispatch: &Dispatch, open: bool, blocked: bool) -> AnyElement {
+    let items = [
+        ("preset-from-window", t!("presets.from_window"), false),
+        ("preset-blank", t!("presets.blank"), true),
+    ]
+    .into_iter()
+    .map(|(key, title, empty)| {
+        let send = dispatch.clone();
+        MoonMenuItem::with_key(key, title.to_string())
+            .on_click(move |_, window, cx| send(Action::New { empty }, window, cx))
+    });
     let send = dispatch.clone();
     div()
         .flex_none()
         .debug_selector(|| "preset-new".into())
         .child(
-            MoonButton::new("preset-new")
-                .label(t!("presets.new").to_string())
-                .leading_icon(MoonButtonIconSlot::new("icons/plus.svg"))
-                .small()
-                .outline()
-                .rounded(4.)
-                .padding_x(6.)
+            MoonDropdown::new("preset-new")
+                // A plain label would be drawn in the mono face, unlike the buttons beside it.
+                .segment(MoonButtonSegment::new(t!("presets.new").to_string()))
+                .trigger_leading_icon(MoonButtonIconSlot::new("icons/plus.svg"))
+                .trigger_variant(MoonButtonVariant::OutlineAmber)
+                .trigger_size(MoonButtonSize::Tier(MoonSize::Sm))
                 .disabled(blocked)
-                .on_click(move |_, window, cx| {
-                    let items = [
-                        ("preset-from-window", t!("presets.from_window"), false),
-                        ("preset-blank", t!("presets.blank"), true),
-                    ]
-                    .into_iter()
-                    .map(|(key, title, empty)| {
-                        let send = send.clone();
-                        MoonMenuItem::with_key(key, title.to_string()).on_click(
-                            move |_, window, cx| {
-                                window.close_context_menu(cx);
-                                send(Action::New { empty }, window, cx);
-                            },
-                        )
-                    })
-                    .collect();
-                    let at = window.mouse_position();
-                    window.open_fitted_moon_context_menu(
-                        cx,
-                        "preset-new-menu",
-                        at,
-                        items,
-                        200.,
-                        420.,
-                    );
-                })
-                .render(),
+                .fit_menu_width(200., 420.)
+                .items(items)
+                .open(open)
+                .on_open_change(move |open, window, cx| send(Action::NewMenu(open), window, cx)),
         )
         .into_any_element()
 }
@@ -368,7 +356,9 @@ pub(in crate::shell::lite_popup) fn catalogue(
                     .text_size(design::t_caption(cx))
                     .text_color(rgb(p.text_muted))
                     .child(title)
-                    .when(own, |heading| heading.child(new_preset(&dispatch, blocked))),
+                    .when(own, |heading| {
+                        heading.child(new_preset(&dispatch, picker.new_menu, blocked))
+                    }),
             )
             .child(
                 picker::group(p, cx)

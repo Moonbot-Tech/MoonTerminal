@@ -1,7 +1,7 @@
 //! Figure names and scope captions shared by the picker, cards, dock tabs and inspector.
 
 use moon_core::config::presets::{
-    library::{CoinPeriod, Figure, ReportMetric, Tile, TilePeriod},
+    library::{CoinPeriod, Figure, ReportMetric, Tile, TilePeriod, clean_caption},
     sections::blocks::TableCores,
 };
 use rust_i18n::t;
@@ -15,6 +15,8 @@ use crate::{Backend, display_text::flatten_lines};
 /// A custom title replaces the metric name on every linked placement.
 pub(crate) fn title(tile: &Tile) -> String {
     tile.title
+        .as_deref()
+        .and_then(clean_caption)
         .as_deref()
         .map(flatten_lines)
         .unwrap_or_else(|| figure(&tile.figure))

@@ -32,6 +32,7 @@ pub(crate) enum Scene {
     EmptyScheme,
     Distribution,
     Trades,
+    LosingTrade,
     Loading,
     Errors,
     EmptyBoard,
@@ -317,7 +318,7 @@ impl StrategiesView {
                     view.right_tab = RightTab::Triggers;
                     view.triggers.tree_page = scene == TreePage;
                 }
-                Trades | Loading | Errors | Distribution | EmptyBoard => {
+                Trades | LosingTrade | Loading | Errors | Distribution | EmptyBoard => {
                     view.right_tab = RightTab::Distribution;
                     if scene != EmptyBoard {
                         view.distribution_fixture(scene, suffix);

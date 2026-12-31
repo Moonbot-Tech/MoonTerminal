@@ -167,10 +167,10 @@ pub(super) fn rail(
     };
     let (pct_text, pct_tone) = match record.profit_pct.and_then(|v| fmt::signed_pct(v, 2)) {
         Some((text, sign)) => (
-            text,
+            crate::problem_report::covers::covered_sum(text),
             sign.pick(moon(p.green_text), moon(p.red_text), moon(p.text)),
         ),
-        None => (unknown.clone(), moon(p.text_muted)),
+        None => (unknown.into_any_element(), moon(p.text_muted)),
     };
     let mut cells = Vec::with_capacity(11);
     cells.extend(lead);

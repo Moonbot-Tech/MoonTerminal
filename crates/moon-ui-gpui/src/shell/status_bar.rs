@@ -657,7 +657,7 @@ fn report_button(
     open: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let color = if active { p.accent } else { p.text_soft };
+    let color = if active { p.accent_fg } else { p.text_soft };
     let image = crate::problem_report::front::icon(color);
     let entry = div()
         .id("status-report")
@@ -671,7 +671,7 @@ fn report_button(
         .gap(px(6.))
         .cursor_pointer()
         .tab_index(0)
-        .when(active, |s| s.bg(design::moon(p.table_selected)))
+        .when(active, |s| s.bg(design::moon_alpha(p.accent, 0.18)))
         .hover(move |s| s.bg(design::moon(p.table_hover)))
         .focus_visible(move |s| s.border_1().border_color(design::moon(p.accent)))
         .tooltip(crate::panels::common::tooltip_face(tip, false, None))

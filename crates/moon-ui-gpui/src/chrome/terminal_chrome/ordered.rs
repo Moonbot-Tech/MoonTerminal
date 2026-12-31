@@ -113,16 +113,9 @@ fn fit_stored(
     entries: &mut [Entry<'_>],
     selectors: f32,
     width: f32,
-    p: MoonPalette,
-    window: &mut Window,
-    cx: &mut App,
+    brand: f32,
+    cx: &App,
 ) -> (HeaderFit, Vec<usize>) {
-    let brand = fit::natural_width(
-        "measure-mark",
-        header_brand(div(), false, p, cx),
-        window,
-        cx,
-    );
     let controls = fit::window_controls_width(cx);
     let gap = design::ui_value(cx, design::CHROME_GAP);
     let frame = brand
@@ -394,8 +387,7 @@ pub(super) fn compose(
             &mut entries,
             native.needs.selectors,
             request.width,
-            p,
-            window,
+            native.brand,
             cx,
         );
     }

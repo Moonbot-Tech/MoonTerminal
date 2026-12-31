@@ -46,7 +46,11 @@ impl StrategiesView {
                 Value::Text(format!("PAST_{suffix}")),
                 Value::Integer(1),
                 Value::Integer(0),
-                Value::Real(4.5),
+                Value::Real(if scene == Scene::LosingTrade {
+                    -91.25
+                } else {
+                    4.5
+                }),
                 Value::Real(82. + cents),
                 Value::Text(format!("EXIT_{suffix}")),
             ]],

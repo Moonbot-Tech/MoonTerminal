@@ -597,28 +597,32 @@ fn a_key_where_no_order_can_go_never_reaches_the_main_chart() {
     );
 }
 
-/// AppKit can leave the window active and GPUI's last coordinates on a row after an exit.
+/// Open the real detached host with a known price and a keyboard binding for it.
+fn pointed_book(app: &gpui::TestAppContext, backend: &Entity<Backend>) -> (Stand, Point<Pixels>) {
+    let mut stand = Stand::open_in(
+        Place::Window,
+        app,
+        backend,
+        BooksViewModel::routed_fixture(14),
+    );
+    app.update(|cx| backend.update(cx, |b, _| b.config.hotkeys.new_long = "f9".into()));
+    let at = bounds(&mut stand.visual, "books-row-2-629").center();
+    stand.point_at(at);
+    (stand, at)
+}
+
+/// On macOS focus supplies the hover answer. A move beyond the active window or
+/// a move off the rows in a different active window must leave no book price.
 #[test]
-fn a_window_exit_releases_the_book_price_until_the_pointer_returns() {
+fn a_move_outside_or_in_another_window_releases_the_book_price() {
     in_own_data_dir(
         concat!(
             module_path!(),
-            "::a_window_exit_releases_the_book_price_until_the_pointer_returns"
+            "::a_move_outside_or_in_another_window_releases_the_book_price"
         ),
         || {
             with_app(|app, backend| {
-                let open = || {
-                    Stand::open_in(
-                        Place::Window,
-                        app,
-                        backend,
-                        BooksViewModel::routed_fixture(14),
-                    )
-                };
-                let mut stand = open();
-                app.update(|cx| backend.update(cx, |b, _| b.config.hotkeys.new_long = "f9".into()));
-                let at = bounds(&mut stand.visual, "books-row-2-629").center();
-                stand.point_at(at);
+                let (mut stand, at) = pointed_book(app, backend);
                 stand.visual.simulate_keystrokes("f9");
                 let first = stand.orders.take();
                 assert_eq!(first.len(), 1);
@@ -628,15 +632,54 @@ fn a_window_exit_releases_the_book_price_until_the_pointer_returns() {
                 );
                 stand.settle();
 
-                // Leave the platform hover answer unchanged, with no intervening mouse move.
+                stand.point_at(point(px(-10.), at.y));
+                stand.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), [], "outside the active window");
+
+                stand.point_at(at);
+                let (mut other, _) = pointed_book(app, backend);
+                other.point_at(point(px(600.), at.y));
+                other.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), [], "the first window is inactive");
+                assert_eq!(other.orders.take(), [], "beside the second book");
+
+                other.point_at_element("books-row-2-631");
+                other.visual.simulate_keystrokes("f9");
+                let sent = other.orders.take();
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].price, 631.);
+                assert_eq!(stand.orders.take(), [], "the other book owns the key");
+
+                // This covers a fresh move on return. Activation by keyboard
+                // alone leaves the old coordinates intact in the inactive window.
+                stand.hover_window(true);
+                stand.point_at(at);
+                stand.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), first);
+            });
+        },
+    );
+}
+
+/// Exercise the explicit exit guard in isolation. Normal and floating AppKit
+/// windows have no tracking area that would supply this event on focus loss.
+#[test]
+fn an_explicit_exit_blocks_the_book_until_a_local_move() {
+    in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::an_explicit_exit_blocks_the_book_until_a_local_move"
+        ),
+        || {
+            with_app(|app, backend| {
+                let (mut stand, at) = pointed_book(app, backend);
                 stand.visual.simulate_event(gpui::MouseExitEvent {
                     position: at,
                     ..Default::default()
                 });
                 stand.visual.simulate_keystrokes("f9");
-                assert_eq!(stand.orders.take(), [], "window exit without a move");
-
-                let mut other = open();
+                assert_eq!(stand.orders.take(), [], "explicit exit without a move");
+                let (mut other, _) = pointed_book(app, backend);
                 other.point_at_element("books-row-2-631");
                 other.visual.simulate_keystrokes("f9");
                 let sent = other.orders.take();
@@ -645,11 +688,13 @@ fn a_window_exit_releases_the_book_price_until_the_pointer_returns() {
                 stand.hover_window(true);
                 draw(&mut stand.visual);
                 stand.visual.simulate_keystrokes("f9");
-                assert_eq!(stand.orders.take(), [], "only the other window saw a move");
+                assert_eq!(stand.orders.take(), [], "a remote move cannot undo an exit");
 
                 stand.point_at(at);
                 stand.visual.simulate_keystrokes("f9");
-                assert_eq!(stand.orders.take(), first);
+                let sent = stand.orders.take();
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].price, 629.);
             });
         },
     );
