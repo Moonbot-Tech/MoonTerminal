@@ -136,7 +136,7 @@ fn panic_tracks_order_lines_and_debounces_across_both_inputs() {
                 label: Some("Exit".into()),
                 ..panic.clone()
             };
-            assert_eq!(face(t, &custom).text(), "Exit · XALPHA");
+            assert_eq!(face(t, &custom).text(), "Exit · Stop Panic · XALPHA");
             assert_eq!(
                 face(t, &custom).tooltip,
                 "Exit · Stop Panic · XALPHA · CORE_A"

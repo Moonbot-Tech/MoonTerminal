@@ -65,8 +65,10 @@ impl CoinLabels {
 pub(crate) struct ButtonState {
     /// Custom caption or the next command's name, without the reach suffix.
     pub caption: String,
-    /// A toggle can change its default caption without changing its layout.
-    pub alternate_caption: Option<String>,
+    /// A custom caption must leave the real trading command visible.
+    pub command: Option<String>,
+    /// The other direction's label and disclosure keep a toggle's row width stable.
+    pub alternate_caption: Option<(String, Option<String>)>,
     /// A market, account or changing status can arrive after this frame.
     pub variable_reach: bool,
     /// The separate suffix on the face. Empty for an unaddressed action.
@@ -411,6 +413,7 @@ impl ButtonState {
                 tooltip: caption.clone(),
                 reason: Some(caption.clone()),
                 caption,
+                command: None,
                 alternate_caption: None,
                 variable_reach: false,
                 reach: String::new(),
@@ -439,8 +442,15 @@ impl ButtonState {
             .as_deref()
             .filter(|label| !label.trim().is_empty());
         let caption = label.map(flatten_lines).unwrap_or_else(|| command.clone());
-        let alternate_caption = (label.is_none() && info.toggle == Some(Toggle::Panic))
-            .then(|| info.command_name(!pressed));
+        let alternate_caption = (info.toggle == Some(Toggle::Panic)).then(|| {
+            let other = info.command_name(!pressed);
+            if label.is_some() && caption != other {
+                (caption.clone(), Some(other))
+            } else {
+                (other, None)
+            }
+        });
+        let disclose = caption != command && info.trading();
         let variable_reach = matches!(info.reach, Reach::Coin | Reach::Core)
             || (info.reach == Reach::Terminal && info.toggle.is_some());
         let reach = match info.reach {
@@ -513,6 +523,7 @@ impl ButtonState {
         };
         Self {
             caption,
+            command: disclose.then_some(command),
             alternate_caption,
             variable_reach,
             reach,
@@ -530,7 +541,10 @@ impl ButtonState {
 
     /// Full single-line label for a place without separate text segments.
     pub(crate) fn text(&self) -> String {
-        with_reach(&self.caption, &self.reach)
+        match &self.command {
+            Some(command) => with_reach(&with_reach(&self.caption, command), &self.reach),
+            None => with_reach(&self.caption, &self.reach),
+        }
     }
 }
 

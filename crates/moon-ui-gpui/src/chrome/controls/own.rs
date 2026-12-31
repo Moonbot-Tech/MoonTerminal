@@ -70,11 +70,11 @@ struct Face {
     place: String,
     width: f32,
     reach_width: f32,
+    command_width: f32,
 }
 
 impl RenderOnce for Face {
-    /// GPUI retains the press only for this address in this mounted host. Keeping the
-    /// neutral focus parent separate prevents a later Space release from clicking again.
+    /// Keep the command independent of both ellipses, even in a narrow More menu.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Snapshot {
             link,
@@ -101,6 +101,25 @@ impl RenderOnce for Face {
             ink
         };
         let tooltip = state.tooltip;
+        let gap = design::ui_value(cx, 4.);
+        let room = self.width - design::ui_value(cx, 18.);
+        let only_command = state.command.is_some() && self.command_width + gap >= room;
+        let show_icon = !empty
+            && (state.command.is_none()
+                || room >= self.command_width + gap + design::ui_value(cx, 18.));
+        let icon = button.icon.filter(|_| show_icon);
+        let room = room
+            - if icon.is_some() {
+                design::ui_value(cx, 18.)
+            } else {
+                0.
+            };
+        let reach_width = if state.command.is_some() {
+            self.reach_width
+                .min((room - self.command_width - gap * 2. - design::ui_value(cx, 24.)).max(0.))
+        } else {
+            self.reach_width
+        };
         let mut face = h_flex()
             .id(self.key.clone())
             .relative()
@@ -128,7 +147,7 @@ impl RenderOnce for Face {
             .when(state.pressed, |d| {
                 d.border_2().debug_selector(|| "own-row-pressed".into())
             })
-            .when_some(button.icon.filter(|_| !empty), |d, icon| {
+            .when_some(icon, |d, icon| {
                 d.child(
                     svg()
                         .path(block::icon(icon))
@@ -138,20 +157,35 @@ impl RenderOnce for Face {
                         .text_color(rgb(ink)),
                 )
             })
-            .child(covers::covered_if(
-                button.label.is_some(),
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_middle()
-                    .child(state.caption),
-            ))
-            .when(!state.reach.is_empty(), |d| {
+            .when(!only_command, |d| {
+                d.child(covers::covered_if(
+                    button.label.is_some(),
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .child(state.caption),
+                ))
+            })
+            .when_some(state.command.as_deref(), |d, command| {
+                let text = if only_command {
+                    command.to_owned()
+                } else {
+                    format!("· {command}")
+                };
+                let size = if compact {
+                    design::t_caption(cx)
+                } else {
+                    design::t_body(cx)
+                };
+                d.child(block::command_line(text, size, self.command_width, room))
+            })
+            .when(!state.reach.is_empty() && reach_width > 0., |d| {
                 d.child(covers::covered_whole(
                     div()
                         .flex_none()
-                        .w(px(self.reach_width))
+                        .w(px(reach_width))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis_middle()
@@ -225,8 +259,20 @@ fn measured(
         0.
     };
     let state = &snapshot.state;
-    let caption =
-        measure(&state.caption).max(state.alternate_caption.as_deref().map_or(0., measure));
+    let suffix = |name: &String| measure(&format!("· {name}"));
+    let command_width = state.command.as_ref().map_or(0., suffix);
+    let alternate = state.alternate_caption.as_ref();
+    let caption = measure(&state.caption).max(alternate.map_or(0., |(text, _)| measure(text)));
+    let reserved = command_width.max(
+        alternate
+            .and_then(|(_, name)| name.as_ref())
+            .map_or(0., suffix),
+    );
+    let command_slot = if reserved > 0. {
+        reserved + design::ui_value(cx, 4.)
+    } else {
+        0.
+    };
     let reach_width = if state.variable_reach {
         design::ui_value(cx, 84.)
     } else if state.reach.is_empty() {
@@ -244,7 +290,7 @@ fn measured(
         };
     let key = host.key();
     let live = view.is_none_or(|rows| rows.editor.is_none());
-    let width = fixed + caption;
+    let width = fixed + caption + command_slot;
     let face = Face {
         key,
         snapshot,
@@ -254,8 +300,9 @@ fn measured(
         place: host.place.into(),
         width,
         reach_width,
+        command_width,
     };
-    Some((face, fixed))
+    Some((face, fixed + command_slot))
 }
 
 impl Face {

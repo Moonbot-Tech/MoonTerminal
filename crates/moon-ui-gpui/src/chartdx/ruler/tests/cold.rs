@@ -492,6 +492,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::covers::leak_tests::own_style::disabled_own_button_draws_the_full_muted_ink",
     "problem_report::covers::leak_tests::own_style::colored_own_buttons_are_tinted_at_rest",
     "panels::tile::face::tests::wide_tile_separates_the_unit_and_caps_its_plot",
+    "shell::own_button::tests::blocks::appearance::trading_caption_in_a_block_reserves_the_next_command",
+    "shell::own_button::tests::blocks::appearance::trading_caption_in_rows_and_more_keeps_the_command",
     "shell::own_button::tests::blocks::appearance::minimum_button_keeps_the_order_direction_and_reach_separate",
     "shell::own_button::tests::blocks::lifecycle::an_open_panic_tooltip_tracks_the_next_direction_without_pointer_motion",
     "shell::own_button::tests::commands::long_custom_label_and_the_real_command_are_both_recoverable",
