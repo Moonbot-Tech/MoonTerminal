@@ -468,10 +468,14 @@ fn clock(utc_ms: i64, millis: bool, now_ms: i64) -> String {
 /// Returns:
 ///     One shaped line in the live card. During capture only the currency stays readable.
 fn profit_text(record: &ChartTradeRecord) -> Option<(AnyElement, fmt::DeltaSign)> {
-    let amount = record.profit.zip(record.quote).map(|(profit, quote)| {
+    let amount = if let Some(profit) = record.profit
+        && let Some(quote) = record.quote
+    {
         let (text, sign) = fmt::signed_amount(profit, quote.display_decimals());
-        (text, quote.ticker(), sign)
-    });
+        Some((text, quote.ticker(), sign))
+    } else {
+        None
+    };
     let pct = record
         .profit_pct
         .and_then(|v| fmt::signed_pct(v, PCT_DECIMALS))

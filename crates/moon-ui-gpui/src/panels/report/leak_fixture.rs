@@ -4,6 +4,33 @@ use super::{LoadState, ReportData, ReportPanel, selection};
 use rusqlite::types::Value;
 
 impl ReportPanel {
+    /// Publish width identities just like a query so a longer return can widen the live column.
+    pub(crate) fn show_return_fixture(&mut self, pct: Option<f64>) {
+        let row = vec![
+            Value::Integer(1),
+            pct.map_or(Value::Null, Value::Real),
+            pct.map_or(Value::Null, |v| Value::Real(v * 2.)),
+            pct.map_or(Value::Null, |_| Value::Real(12.)),
+            Value::Text("XALPHA".into()),
+        ];
+        self.natural_widths.publish(
+            super::widths::row_identities(std::slice::from_ref(&row), &[1]),
+            true,
+        );
+        self.show_report_fixture(
+            [
+                "id",
+                "profitpct",
+                "profitabs",
+                "valuation_profit_usdt",
+                "coin",
+            ]
+            .map(String::from)
+            .into(),
+            row,
+        );
+    }
+
     /// Exercise the production trigger with an isolated click target in a headless window.
     pub(crate) fn strategy_fixture(&self, cx: &gpui::Context<Self>) -> gpui::AnyElement {
         use gpui::IntoElement;

@@ -9,6 +9,8 @@ use moon_core::feed::OrderRow;
 impl super::OrdersPanel {
     /// Change only the published percentage, leaving the public prices and fill identical.
     pub(crate) fn set_return_fixture(&mut self, pct: Option<f64>) {
+        // A missing strategy also paints an en dash. Only the return can be absent here.
+        self.view.columns = OrdCol::Fill.bit() | OrdCol::PnlPct.bit();
         let mut entry = OrderEntry::new(
             1,
             "CORE_A".into(),

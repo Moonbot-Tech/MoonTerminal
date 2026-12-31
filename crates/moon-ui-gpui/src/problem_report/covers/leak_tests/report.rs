@@ -26,28 +26,9 @@ fn picture(name: &'static str, suffix: char) -> Draw {
                 let view = cx.new(|cx| ReportPanel::new(backend, "UNIT_01".into(), window, cx));
                 view.set_active(true, window, cx);
                 view.update(cx, |panel, _| {
-                    panel.show_report_fixture(
-                        [
-                            "id",
-                            "profitpct",
-                            "profitabs",
-                            "valuation_profit_usdt",
-                            "coin",
-                        ]
-                        .map(String::from)
-                        .into(),
-                        vec![
-                            Value::Integer(1),
-                            Value::Real(pct),
-                            Value::Real(pct * 2.),
-                            if suffix == 'D' {
-                                Value::Null
-                            } else {
-                                Value::Real(12.)
-                            },
-                            Value::Text("XALPHA".into()),
-                        ],
-                    )
+                    // Outgrow both translated headers so the live table would shift the coin.
+                    let value = if suffix == 'B' { 123_456_789.67 } else { pct };
+                    panel.show_return_fixture((suffix != 'D').then_some(value))
                 });
                 Surface::Dock(Rc::new(view))
             }

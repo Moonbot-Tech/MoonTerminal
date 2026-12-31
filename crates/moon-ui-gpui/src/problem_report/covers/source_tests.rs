@@ -56,7 +56,7 @@ fn inventory(file: &str, source: &str, sites: &mut Vec<String>) {
             .skip(1)
             .filter_map(|s| s.split(separator).next());
         for token in fields.chain(selectors) {
-            if result_percent(token) {
+            if result_field(token) {
                 sites.push(format!("{file} {function} result:{token}"));
             }
         }
@@ -100,30 +100,32 @@ fn inventory(file: &str, source: &str, sites: &mut Vec<String>) {
 }
 
 /// Recognize wire names, calculated returns and named captures in formatted cells.
-fn result_percent(token: &str) -> bool {
+fn result_field(token: &str) -> bool {
     if token.len() < 6 {
         return false;
     }
     let key = token.to_ascii_lowercase().replace('_', "");
-    matches!(key.as_str(), "profitabs" | "openpnlpct")
-        || [
-            "profitpct",
-            "profitpercent",
-            "pnlpct",
-            "pnlpercent",
-            "returnpct",
-            "returnpercent",
-            "resultpct",
-            "resultpercent",
-        ]
-        .iter()
-        .any(|name| key.starts_with(*name))
+    matches!(
+        key.as_str(),
+        "profitabs" | "profitabscolumn" | "openpnlpct" | "winrate" | "profitfactor"
+    ) || [
+        "profitpct",
+        "profitpercent",
+        "pnlpct",
+        "pnlpercent",
+        "returnpct",
+        "returnpercent",
+        "resultpct",
+        "resultpercent",
+    ]
+    .iter()
+    .any(|name| key.starts_with(*name))
 }
 
 /// Direct field reads, simple bindings and named captures inside formatted captions.
 fn identity(expression: &str) -> Option<&str> {
     let name = |field: &str| {
-        result_percent(field)
+        result_field(field)
             || matches!(
                 field,
                 "name"
@@ -142,9 +144,6 @@ fn identity(expression: &str) -> Option<&str> {
                     | "strat_name"
                     | "strategy_name"
                     | "pick_server"
-                    | "winrate"
-                    | "win_rate"
-                    | "profit_factor"
             )
     };
     if let Some(format) = expression.strip_prefix("format!(\"") {
@@ -170,16 +169,24 @@ fn result_columns_require_review_before_paint() {
     let mut sites = Vec::new();
     inventory(
         "table.rs",
-        "fn row() {\nlet text = fmt(row.pnl_pct);\nMoonDataCell::text(text)\n}",
-        &mut sites,
-    );
-    assert_eq!(sites, ["table.rs row result:pnl_pct"]);
-    inventory(
-        "table.rs",
         "fn cell() {\n\"profitpct\" => paint(text),\n}",
         &mut sites,
     );
-    assert_eq!(sites.last().unwrap(), "table.rs cell result:profitpct");
+    assert_eq!(sites, ["table.rs cell result:profitpct"]);
+    for field in ["win_rate", "winrate", "profit_factor", "pnl_pct"] {
+        sites.clear();
+        let source =
+            format!("fn row() {{\nlet text = fmt(row.{field});\nMoonDataCell::text(text)\n}}");
+        inventory("table.rs", &source, &mut sites);
+        assert_eq!(sites, [format!("table.rs row result:{field}")]);
+    }
+    sites.clear();
+    inventory(
+        "table.rs",
+        "fn row() {\ndb::PROFIT_ABS_COLUMN => paint(text),\n}",
+        &mut sites,
+    );
+    assert_eq!(sites, ["table.rs row result:PROFIT_ABS_COLUMN"]);
     assert_eq!(
         identity("format!(\"{profit_pct:+.2}%\")"),
         Some("profit_pct")
