@@ -9,6 +9,69 @@ mod matrix;
 mod regression;
 mod surroundings;
 
+/// Alias the entire client id before the secret heuristics, retaining all other evidence.
+#[test]
+fn order_report_client_ids() {
+    let history = MaskHistory::default().for_report();
+    let mut cleaner = Cleaner::with_history(values(), history.clone()).unwrap();
+    let first = "AbcDefGhIjk1LmNoPq2Rs3";
+    let second = "AbCdeFghIjKl1MnOpQr2StUv3-_";
+    for field in [
+        "cID",
+        "clientOid",
+        "clientOrderId",
+        "orderLinkId",
+        "newClientOrderId",
+    ] {
+        let input =
+            format!("10:00:00 ID: 123 {field}: {first} done\n10:00:01 {field}={second} failed\n");
+        let log = cleaner.log(&input, Source::CoreUid(4));
+        assert_eq!(log.dropped, 0, "{field}");
+        assert_eq!(
+            log.text,
+            format!(
+                "10:00:00 ID: 123 {field}: <ордер 1> done\n10:00:01 {field}=<ордер 2> failed\n"
+            )
+        );
+        cleaner.refresh(values()).unwrap();
+        assert_eq!(cleaner.log(&log.text, Source::CoreUid(4)), log);
+        assert_eq!(
+            cleaner.recheck_record(&log.text, Source::CoreUid(4)),
+            Some(log.text)
+        );
+        let json = format!(r#"{{"{field}":"{first}","status":"ok"}}"#);
+        assert_eq!(cleaner.quote(&json), json.replace(first, "<ордер 1>"));
+    }
+    let mut other = Cleaner::with_history(values(), history.clone()).unwrap();
+    assert_eq!(other.quote(&format!("cID:{second}")), "cID:<ордер 2>");
+    let mut fresh = Cleaner::with_history(values(), history.for_report()).unwrap();
+    assert_eq!(fresh.quote(&format!("cID:{second}")), "cID:<ордер 1>");
+}
+
+/// A client-id field must not authorize the rest of the line or a lookalike key.
+#[test]
+fn order_report_unrelated_secrets() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let id = "AbcDefGhIjk1LmNoPq2Rs3";
+    for key in ["password", "apiKey"] {
+        let log = cleaner.log(&format!("cID: {id} {key}=SampleHidden42\n"), Source::Core);
+        assert_eq!(log.text, format!("cID: <ордер 1> {key}=<ключ>\n"));
+    }
+    for prefix in [
+        "",
+        "otherCID: ",
+        "clientOrderIdExtra=",
+        "cID: AbcDefGhIjk1LmNoPq2Rs3 ",
+    ] {
+        assert_eq!(
+            cleaner
+                .log(&format!("{prefix}{id}\n"), Source::Core)
+                .dropped,
+            1
+        );
+    }
+}
+
 /// Display numbers in prose refer to the plates, but the same digits on the
 /// wire are a distinct identity. Neither form can consume the other's number.
 #[test]

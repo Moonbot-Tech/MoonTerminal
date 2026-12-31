@@ -22,6 +22,12 @@ struct Header {
 
 /// Classify the last dotted component, recognizing credential parts even within compound names.
 pub(super) fn classify(name: &str) -> Option<Kind> {
+    if super::vocabulary::CLIENT_ORDER_FIELDS
+        .iter()
+        .any(|field| field.eq_ignore_ascii_case(name))
+    {
+        return Some(Kind::ClientOrder);
+    }
     let name = name.rsplit('.').next()?;
     let mut parts = String::new();
     let mut lower = false;
@@ -213,9 +219,9 @@ fn enclosure(value: &str) -> Option<(usize, usize)> {
     (quote.is_some() || !stack.is_empty()).then_some((0, value.len()))
 }
 
-/// Bound a wire scalar independently of the next field. Order sizes precede
-/// market pairs, and quoted JSON numbers can precede unrelated properties.
-fn scalar_amount(rest: &str, kind: Kind) -> Option<std::ops::Range<usize>> {
+/// Bound one wire scalar independently of the next field. Keep market pairs,
+/// JSON quotes and adjacent evidence outside the replacement.
+fn wire_scalar(rest: &str, kind: Kind) -> Option<std::ops::Range<usize>> {
     static NUMBER: LazyLock<Regex> =
         LazyLock::new(|| fixed(&format!("^{}", super::shapes::NUMBER)));
     let scalar = rest.trim_start_matches('\\');
@@ -224,15 +230,27 @@ fn scalar_amount(rest: &str, kind: Kind) -> Option<std::ops::Range<usize>> {
         return None;
     }
     let value = if quoted { &scalar[1..] } else { rest };
-    let number = NUMBER.find(value)?;
-    let tail = &value[number.end()..];
+    let len = if kind == Kind::ClientOrder {
+        let len = value
+            .bytes()
+            .take(37)
+            .take_while(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            .count();
+        if !(20..=36).contains(&len) {
+            return None;
+        }
+        len
+    } else {
+        NUMBER.find(value)?.end()
+    };
+    let tail = &value[len..];
     let complete = if quoted {
         tail.trim_start_matches('\\').starts_with(['"', '\''])
     } else {
-        tail.is_empty() || tail.starts_with(|c: char| c.is_whitespace() || ",;]}".contains(c))
+        tail.is_empty() || tail.starts_with(|c: char| c.is_whitespace() || ",;]}&)".contains(c))
     };
     let start = rest.len() - value.len();
-    complete.then_some(start..start + number.len())
+    complete.then_some(start..start + len)
 }
 
 /// Yield disjoint private spans. A comma can separate the two halves of a private name,
@@ -252,13 +270,16 @@ fn spans<'a>(
             }
             let mut from = h.from;
             let mut end = from;
-            if matches!(kind, Kind::OrderSize | Kind::Remainder | Kind::Sum) {
+            if matches!(
+                kind,
+                Kind::ClientOrder | Kind::OrderSize | Kind::Remainder | Kind::Sum
+            ) {
                 let rest = &text[from..];
                 let scalar = rest.trim_start_matches(['\\', '"', '\'']);
                 if scalar.starts_with(LABEL) || scalar.starts_with("<сумма>") {
                     continue;
                 }
-                if let Some(range) = scalar_amount(rest, kind) {
+                if let Some(range) = wire_scalar(rest, kind) {
                     if kind == Kind::Remainder
                         && rest[range.clone()]
                             .bytes()
@@ -266,9 +287,9 @@ fn spans<'a>(
                     {
                         continue;
                     }
-                    return Some((Kind::Sum, from + range.start..from + range.end));
+                    return Some((kind, from + range.start..from + range.end));
                 }
-                if kind == Kind::OrderSize {
+                if matches!(kind, Kind::OrderSize | Kind::ClientOrder) {
                     continue;
                 }
             }
@@ -518,6 +539,7 @@ impl Cleaner {
                     Kind::Address => "<адрес>".into(),
                     Kind::Path => "<путь>".into(),
                     Kind::Id => "<id>".into(),
+                    Kind::ClientOrder => self.known.history.order_alias(raw),
                     Kind::Sum | Kind::OrderSize | Kind::Remainder => "<сумма>".into(),
                     Kind::Key => continue,
                 };
