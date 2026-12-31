@@ -165,10 +165,36 @@ impl SizeFocus {
     }
 }
 
-/// A hover stays local to the painted placement, including when a duplicate is in More.
+/// Press and hover are distinct. A blur can repaint the tail before the pending
+/// click on another column arrives, and leaving the window ends only the hover.
+#[derive(Default)]
+struct SizeTracking {
+    held: Cell<Option<usize>>,
+    pressed_tail: Cell<Option<(usize, usize)>>,
+}
+
+impl SizeTracking {
+    /// Each column normally addresses its own slot. Only the last one can differ.
+    fn accepts(&self, cell: usize, slot: usize) -> bool {
+        let Some((last, pressed)) = self.pressed_tail.take() else {
+            return false;
+        };
+        let original = if cell == last { pressed } else { cell };
+        original == slot
+    }
+
+    /// Leaving the strip or the window restores the resting tail on the next draw.
+    fn leave(owner: &Entity<Self>, cx: &mut App) {
+        if owner.read(cx).held.take().is_some() {
+            cx.notify(owner.entity_id());
+        }
+    }
+}
+
+/// Each painted placement owns its pointer state, including a duplicate in More.
 pub(super) struct SizePointer {
     selected: usize,
-    hover: Entity<Cell<Option<usize>>>,
+    tracking: Entity<SizeTracking>,
 }
 
 /// Preset items fitted by MoonUI before the toolbar computes its row budget.
@@ -339,9 +365,9 @@ impl FittedCells {
             .place
             .as_ref()
             .map_or_else(|| window.current_view(), |p| p.mount);
-        let hover =
-            window.use_keyed_state(("size-hover", owner), cx, |_, _| Cell::new(None::<usize>));
-        let held = hover.read(cx);
+        let tracking =
+            window.use_keyed_state(("size-hover", owner), cx, |_, _| SizeTracking::default());
+        let held = &tracking.read(cx).held;
         if let Some(slot) = held.get() {
             let last = self.count().saturating_sub(1);
             if window_owns_pointer(window)
@@ -354,7 +380,7 @@ impl FittedCells {
             }
             held.set(self.tail);
         }
-        SizePointer { selected, hover }
+        SizePointer { selected, tracking }
     }
 
     /// The visible label and F-key tooltip use the same address as the click handler.
@@ -500,7 +526,7 @@ pub(super) fn size_strip(
 ) -> impl IntoElement {
     let SizePointer {
         selected: sel,
-        hover,
+        tracking,
     } = pointer;
     let interactive = target.is_some();
     let attached = editor.shell.is_some();
@@ -511,6 +537,10 @@ pub(super) fn size_strip(
     let click_slots = cells.indices();
     let wheel_slots = cells.indices();
     let tail = cells.tail;
+    let pressed = tracking.clone();
+    let clicked = tracking.clone();
+    let exit = tracking.clone();
+    let last = cells.count().saturating_sub(1);
     let scroll_place = editor.place.clone();
     let strip = preset_segment(
         "toolbar-size-presets",
@@ -524,6 +554,9 @@ pub(super) fn size_strip(
             let Some(index) = click_slots.clone().nth(cell) else {
                 return;
             };
+            if matches!(event, ClickEvent::Mouse(_)) && !clicked.read(app).accepts(cell, index) {
+                return;
+            }
             let Some(group) = placed_group(
                 click_target.as_ref(),
                 click_backend.read(app),
@@ -533,8 +566,8 @@ pub(super) fn size_strip(
             ) else {
                 return;
             };
-            // The new selection can arrive before GPUI mounts the replacement. Its
-            // element identity cancels a held press after paint. Cover the old frame too.
+            // The new selection can arrive before GPUI paints the replacement.
+            // Recheck the live tail even when both pointer events saw the old frame.
             if Some(index) == tail {
                 let current = click_backend.read(app).write_aligned_order_sizes(group).1;
                 if current != sel && current != index && current >= cell {
@@ -597,14 +630,31 @@ pub(super) fn size_strip(
     let content = crate::problem_report::covers::covered_cell(segment.render());
     moon_ui::h_flex()
         .flex_none()
-        .id(("size-hit-area", hover.entity_id()))
-        .on_hover(move |inside, _, cx| {
-            if *inside {
-                hover.read(cx).set(tail);
-            } else if hover.read(cx).take().is_some() {
-                cx.notify(hover.entity_id());
+        .id(("size-hit-area", tracking.entity_id()))
+        .capture_any_mouse_down(move |event, _, cx| {
+            if event.button == MouseButton::Left {
+                pressed
+                    .read(cx)
+                    .pressed_tail
+                    .set(tail.map(|slot| (last, slot)));
             }
         })
+        .on_hover(move |inside, _, cx| {
+            if *inside {
+                tracking.read(cx).held.set(tail);
+            } else {
+                SizeTracking::leave(&tracking, cx);
+            }
+        })
+        .child(
+            crate::window::input_hook::window_mouse_hook::<MouseExitEvent>(
+                move |_, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        SizeTracking::leave(&exit, cx);
+                    }
+                },
+            ),
+        )
         .child(explain_disabled(cells, content, interactive, allowed, "B"))
 }
 
@@ -795,11 +845,9 @@ fn preset_segment(
     });
     #[cfg(test)]
     let items = super::toolbar::ToolbarProbe::observe_items(id, cells.indices(), items);
-    // MoonUI keys presses by column. A replacement must never inherit its predecessor's down event.
-    let key = cells
-        .tail
-        .map_or_else(|| ElementId::from(id), |slot| (id, slot).into());
-    MoonSegmentedControl::new(key)
+    // MoonUI stores a pending press by column under this id. Replacing the
+    // last address must not discard a press on a different column.
+    MoonSegmentedControl::new(id)
         .accent(accent)
         .density(cells.density)
         .items(items)

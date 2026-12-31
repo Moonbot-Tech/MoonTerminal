@@ -595,6 +595,214 @@ fn a_grant_reserves_two_cells_without_moving_a_neighbour() {
     );
 }
 
+/// A blur closes the editor before the mouse comes up. B1 never changed address.
+#[test]
+fn a_first_cell_press_survives_the_last_edit_losing_focus() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_first_cell_press_survives_the_last_edit_losing_focus"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Native);
+            let third = size_at(v, 2);
+            v.simulate_mouse_move(third, None, Modifiers::none());
+            double_click(t, v, third);
+            t.with_shell(|s, w, cx| {
+                assert_eq!(s.size_edit.as_ref().unwrap().1.index, 2);
+                assert!(s.size_input.read(cx).focus_handle(cx).is_focused(w));
+            });
+            v.simulate_keystrokes("f5");
+            t.settle();
+            assert_eq!(
+                t.backend
+                    .read_with(&t.cx, |b, _| b.write_aligned_order_sizes(GROUP).1),
+                4
+            );
+            t.with_shell(|s, _, _| assert_eq!(s.size_edit.as_ref().unwrap().1.index, 2));
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2]);
+            let first = size_at(v, 0);
+            v.simulate_mouse_move(first, None, Modifiers::none());
+            v.simulate_mouse_down(first, MouseButton::Left, Modifiers::none());
+            t.settle();
+            t.with_shell(|s, _, _| assert!(s.size_edit.is_none()));
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            assert_eq!(size_at(v, 0), first);
+            v.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+            t.settle();
+            verify(t, v, &commands.long, AMOUNTS, 0);
+        },
+    );
+}
+
+/// GPUI suppresses hit testing after a keyboard event until a pointer move or
+/// down. Move one pixel within the same cell so the actual click reaches MoonUI.
+fn release_after_key(v: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) {
+    let position = point(at.x + px(1.), at.y);
+    v.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::none());
+    v.simulate_event(MouseUpEvent {
+        position,
+        button: MouseButton::Left,
+        click_count: clicks,
+        ..Default::default()
+    });
+}
+
+/// Feed the same Main projection that publishes a chart switch after a repaint.
+fn publish_main(b: &mut crate::Backend, core: u64, market: &str) {
+    let hosts = b.preset_charts.get_mut(GROUP).expect("group charts");
+    let chart = hosts.by_name.get_mut(CHART).expect("Main chart");
+    chart.target = Some((core, market.into()));
+    chart.tab = None;
+    b.refresh_chart_window(GROUP, false);
+    assert_eq!(b.active_trade_core(GROUP), Some(core));
+}
+
+/// A change of Main can replace the last column without any keyboard or pointer motion.
+/// The press belongs to B1 of the visible core and leaves the previous private sizes alone.
+#[test]
+fn a_stationary_press_on_b1_survives_a_core_change() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_stationary_press_on_b1_survives_a_core_change"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Native);
+            t.backend.update(&mut t.cx, |b, cx| {
+                b.set_order_size_sel(GROUP, 4);
+                b.set_core_own_trade(2, true);
+                b.manual_mut().set_order_size_sel(GROUP, Some(2), 2);
+                publish_main(b, 2, "XBETAUSDT");
+                cx.notify();
+            });
+            t.settle();
+            assert_eq!(
+                t.backend.read_with(&t.cx, |b, _| b.size_owner(GROUP)),
+                Some(2)
+            );
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2]);
+            let at = size_at(v, 0);
+            v.simulate_mouse_move(at, None, Modifiers::none());
+            v.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            t.backend.update(&mut t.cx, |b, cx| {
+                publish_main(b, 1, SYMBOL);
+                cx.notify();
+            });
+            t.settle();
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            assert_eq!(size_at(v, 0), at);
+            v.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            t.settle();
+            verify(t, v, &commands.long, AMOUNTS, 0);
+            assert_eq!(
+                t.backend
+                    .read_with(&t.cx, |b, _| b.effective_order_size_state(GROUP, Some(2)).1),
+                2
+            );
+        },
+    );
+}
+
+/// A second press opens the editor for an unchanged slot and cannot edit a replacement.
+#[test]
+fn a_double_click_follows_only_the_pressed_size() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_double_click_follows_only_the_pressed_size"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Ordered);
+            for column in [2, 0] {
+                v.simulate_keystrokes("f3");
+                t.settle();
+                let at = size_at(v, column);
+                v.simulate_mouse_move(at, None, Modifiers::none());
+                v.simulate_click(at, Modifiers::none());
+                t.settle();
+                v.simulate_event(MouseDownEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    click_count: 2,
+                    ..Default::default()
+                });
+                v.simulate_keystrokes("f5");
+                t.settle();
+                assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+                release_after_key(v, at, 2);
+                t.settle();
+                t.with_shell(|s, _, _| {
+                    let editing = s.size_edit.as_ref().map(|(_, cell)| cell.index);
+                    assert_eq!(editing, (column == 0).then_some(0), "column {column}");
+                });
+                if column == 2 {
+                    verify(t, v, &commands.long, AMOUNTS, 4);
+                }
+            }
+        },
+    );
+}
+
+/// macOS can send an exit while the window is still active and without an intervening move.
+#[test]
+fn a_window_exit_releases_the_substituted_size() {
+    run(
+        concat!(
+            module_path!(),
+            "::a_window_exit_releases_the_substituted_size"
+        ),
+        |t, v| {
+            let _locale = crate::test_locale::force("en");
+            let commands = mount(t, v, Host::Header);
+            press(t, v, &commands.size);
+            let at = size_at(v, 0);
+            v.simulate_mouse_move(at, None, Modifiers::none());
+            v.simulate_click(at, Modifiers::none());
+            t.settle();
+            assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+            v.simulate_event(gpui::MouseExitEvent {
+                position: at,
+                ..Default::default()
+            });
+            t.settle();
+            assert_eq!(
+                ToolbarProbe::sizes().0,
+                [0, 1, 2],
+                "window exit without a move"
+            );
+            verify(t, v, &commands.long, AMOUNTS, 0);
+        },
+    );
+}
+
+/// A key between mouse down and up replaces B3 only. Both fixed columns
+/// must still select, and a press on B3 must not transfer to B5.
+fn hold_each_cell(t: &mut Terminal, v: &mut VisualTestContext, commands: &Commands) {
+    for column in 0..3 {
+        v.simulate_keystrokes("f3");
+        t.settle();
+        assert_eq!(ToolbarProbe::sizes().0, [0, 1, 2]);
+        let at = size_at(v, column);
+        v.simulate_mouse_move(at, None, Modifiers::none());
+        v.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        v.simulate_keystrokes("f5");
+        t.settle();
+        assert_eq!(ToolbarProbe::sizes().0, [0, 1, 4]);
+        let expected = if column == 2 { 4 } else { column };
+        assert_eq!(size_at(v, expected), at);
+        release_after_key(v, at, 1);
+        t.settle();
+        verify(t, v, &commands.long, AMOUNTS, expected);
+    }
+    v.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    v.simulate_keystrokes("f1");
+    t.settle();
+}
+
 /// A key can replace the last cell between mouse down and up, even before a new frame.
 #[test]
 fn a_replaced_size_ignores_an_unfinished_press() {
@@ -621,7 +829,7 @@ fn a_replaced_size_ignores_an_unfinished_press() {
                     t.settle();
                     assert_eq!(ToolbarProbe::sizes().0, [0, 1, 5]);
                     assert_eq!(size_at(v, 5), at);
-                    v.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+                    release_after_key(v, at, 1);
                 } else {
                     v.update(|w, cx| {
                         t.backend.update(cx, |b, cx| {
@@ -686,6 +894,7 @@ fn switch(t: &mut Terminal, commands: &Commands, mode: PresetMode) {
 fn walk(t: &mut Terminal, v: &mut VisualTestContext, host: Host) {
     let _locale = crate::test_locale::force("en");
     let commands = mount(t, v, host);
+    hold_each_cell(t, v, &commands);
     let mut rng = 67531_u32;
     let mut pick = |limit: usize| {
         rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);

@@ -621,8 +621,8 @@ pub(super) fn row_fit(
     // less leaves the gaps tighter than they need to be, more runs the overflow button past the edge.
     let launcher_w = design::glyph_btn_w(cx) + inner_px;
     let section = root_px * 2.0 + 1.0 - inner_px;
-    // A wider reachable shortcut must not evict a sell or launcher that already fit.
-    // Before dropping cells the native row can give up at most one gap at each edge.
+    // A wider replacement can borrow up to 16 design pixels of extra room
+    // before cells are dropped. Only a shortfall after folding reduces the edge insets.
     let room = if hide.size_drop == 0 && budget.size_n > 1 {
         size.replacement_width
             .min(2. * design::ui_value(cx, design::CHROME_GAP))

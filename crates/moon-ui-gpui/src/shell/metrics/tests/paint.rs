@@ -715,10 +715,6 @@ fn the_painted_strategy_frame_leaves_a_full_gap_before_the_ticker() {
                     frame.bounds.top() < rate.center().y && rate.center().y < frame.bounds.bottom()
                 );
                 let gap = (rate.left().0 - frame.bounds.right().0) / w.scale_factor();
-                eprintln!(
-                    "1920x1044 dark header: button={:?} ticker={rate:?} gap={gap}",
-                    frame.bounds
-                );
                 assert!((gap - 8.).abs() <= 1., "button to ticker gap {gap}");
             })
             .unwrap();
