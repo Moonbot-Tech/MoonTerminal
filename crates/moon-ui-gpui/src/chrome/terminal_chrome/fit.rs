@@ -63,6 +63,8 @@ pub(super) fn natural_width(
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
+    #[cfg(test)]
+    crate::chrome::tests::record::measurement(id);
     let mut sample = h_flex()
         .id(id)
         .font_family(design::mono())
@@ -318,10 +320,32 @@ impl HeaderNeeds {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let p = MoonPalette::active(cx);
         // A preview can replace a flash that was keeping the gear on screen.
         let gear = gear_width(balance.is_some(), window, cx);
-        let balance = balance.map_or([0.; 2], |value| {
+        let balance = Self::balance_widths(balance, window, cx);
+        let ticker = Self::ticker_widths(ticker, window, cx);
+        let [selectors, fixed] = faces.widths(design::CHROME_GAP, window, cx);
+        Self {
+            selectors,
+            fixed,
+            manual: 0.,
+            gear,
+            market: market.map_or(0., |face| natural_width("measure-market", face, window, cx)),
+            balance,
+            ticker,
+            clock: clock.ceil(),
+            ticker_corner: None,
+        }
+    }
+
+    /// Measure free and total together only when their text can change.
+    pub(super) fn balance_widths(
+        balance: Option<Option<(BalanceState, f64, f64)>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> [f32; 2] {
+        let p = MoonPalette::active(cx);
+        balance.map_or([0.; 2], |value| {
             let free = natural_width(
                 "measure-free",
                 balance_label(value, false, p, cx),
@@ -339,7 +363,12 @@ impl HeaderNeeds {
                 free
             };
             [free, total]
-        });
+        })
+    }
+
+    /// The shorter and longer quote share the very same feed read.
+    pub(super) fn ticker_widths(ticker: &Ticker, window: &mut Window, cx: &mut App) -> [f32; 2] {
+        let p = MoonPalette::active(cx);
         let price = natural_width(
             "measure-price",
             ticker_readout(ticker, false, p, cx),
@@ -356,18 +385,7 @@ impl HeaderNeeds {
         } else {
             price
         };
-        let [selectors, fixed] = faces.widths(design::CHROME_GAP, window, cx);
-        Self {
-            selectors,
-            fixed,
-            manual: 0.,
-            gear,
-            market: market.map_or(0., |face| natural_width("measure-market", face, window, cx)),
-            balance,
-            ticker: [price, deltas],
-            clock: clock.ceil(),
-            ticker_corner: None,
-        }
+        [price, deltas]
     }
 
     /// Charge the gear only when the addressed scope and this Lite policy draw it.

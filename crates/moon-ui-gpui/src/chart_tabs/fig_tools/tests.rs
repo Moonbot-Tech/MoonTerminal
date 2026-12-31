@@ -18,7 +18,7 @@ use super::{
 /// entries under one key would share an element id.
 #[test]
 fn every_tool_is_offered_once() {
-    let picks: Vec<_> = pick_groups().into_iter().flatten().collect();
+    let picks: Vec<_> = pick_groups().iter().flatten().copied().collect();
     for def in REGISTRY {
         let offered = picks.iter().filter(|p| **p == FigPick::Tool(def.tool));
         assert_eq!(offered.count(), 1, "{}", def.key);

@@ -24,9 +24,9 @@ Press B2 while A owns the toolbar, then New Long over a detached chart on B. Wit
 
 Each chart owns a market. Its stack owns focus and membership. Fullscreen hides siblings whose markets still matter to Orders. Covering Main with Report can suppress Close Active while leaving a published key target.
 
-A window can show several markets in one Main stack. A second `ChartTabs` in the same group introduces a second consumer of group commands. Opening Main consumes one pending request. Close Active publishes a revision that multiple visible Main stacks can each act on. Each stack replaces the group's `main_open_markets`. A sibling's orders can lose highlighting and Auto can return to Report with a chart still open.
+One group can have several Main stacks. Only the chosen strip takes an Open in Main request. Close Active names the group and the strip. Each stack publishes its own open markets. Orders highlights their union, so emptying one stack leaves the other stacks' markets highlighted.
 
-Presets and Exchange Books alignment both look up `preset_charts` by group. The last strip registered can differ from the one that last published a key target. Exchange Books also hides venues already drawn beside a chart. Replacing that group list from a covered strip can bring back a duplicate column.
+Exchange Books hides venues already shown beside a chart. Each strip publishes the books its active tab draws. `publish_host_books` replaces that strip's share and merges the group's books by core and market. Covering a strip clears only its share, so a book still visible on another strip stays hidden in Exchange Books.
 
 **Detect slots.** Explicitly opening a detected market in Main can adopt it and free a slot. In a numbered stack a manual chart can consume capacity and later become replaceable on a repeat signal. Pinning can start when the terminal accepts a limit or pending order, before the exchange answers. Even a refused order can keep the next signal off screen. Freeing space does not replay a consumed detect.
 
@@ -34,7 +34,7 @@ Presets and Exchange Books alignment both look up `preset_charts` by group. The 
 
 Classic remembers a preset per window. Auto shares the layout, so an order drag or editor in **another** Auto window can block a switch. A preset can also change the docked Report's Show Open preference. A detached report has its own selection.
 
-If Lite silences hidden shortcuts, `bound_trade_selection` moves a hidden B size to the last visible slot and releases a hidden S take to main TP. The stored amounts survive. Restoring the buttons leaves the **new selections** active. With shortcuts allowed the hidden choices can still trade. This reaches Settings previews and dormant personal sets too. A key collision can consume the key before silencing.
+When Lite silences hidden shortcuts, a custom button still grants its own B size or S sell slot. A B5 button gives no access to B4. A selected size beyond the strip takes its last cell once the inline editor releases it. The cell can keep that size under the pointer after the selection moves. If neither strip nor button grants the selected slot, `bound_trade_selection` falls back to the last built-in B size or releases S to main TP. This also applies to Settings previews and stored per-core sizes. The amounts survive. Restoring the buttons leaves the **new selections** active. With shortcuts allowed the hidden choices can still trade. A key collision can consume the key before silencing.
 
 **Import and Cancel.** A shared scale imported for A changes B too. A rejected scale can leave a new selection pointing at old values. Even when a selected S slot masks main TP, changing its mode can rescale the main value that Lite later exposes. Follow the effective terms into [order placement](orders.md).
 
@@ -50,7 +50,7 @@ Changing a Classic table filter after opening leaves the captured set intact. Wi
 
 ## What gets restored?
 
-A preset supplies arrangement and display settings. Restoring the dock can bring back Main without its markets. Each strip allocates custom tab numbers locally, but `ChartTabSpec` identifies the saved list by group, number and bucket. Separate blocks can overwrite one list or consume each other's repin requests.
+A preset can restore several windows, their docks, a theme and scale, custom blocks and independent settings for copies of a panel. Restoring the dock can bring back Main without its markets. A numbered tab belongs to a strip as well as a group. Its saved list and its repin request carry that owner, so a sibling with the same tab number cannot claim it.
 
 Classic detach and repin stage both halves in `window-state.pending.json`. Recovery may use the staged pair even after only one file reached disk. The [connection save marker](cores.md) carries no replacement data.
 

@@ -494,3 +494,105 @@ fn open_mode_list_follows_the_language(cx: &mut gpui::TestAppContext) {
         );
     }
 }
+
+/// A real view gives passive controls the GPUI identity they use during layout.
+struct WidthProbe {
+    widths: super::HeaderWidths,
+    change: fn(&mut super::widths::Labels),
+}
+
+impl gpui::Render for WidthProbe {
+    /// Hold all unrelated inputs constant to distinguish one isolated change per draw.
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use super::{CoreFace, Ticker, widths::Labels};
+        use crate::{chrome::MeasureStyle, update::UpdateState};
+
+        let ticker = Ticker {
+            base: "XALPHA".into(),
+            currency: "USDT".into(),
+            quote: None,
+        };
+        let mut labels = Labels {
+            style: MeasureStyle::read(window, cx),
+            width: 1600.,
+            mode: WorkspaceMode::Classic,
+            preset: "Example".into(),
+            core: CoreFace {
+                placeholder: false,
+                auto: false,
+                name: "CORE_A".into(),
+                dot: 0,
+            },
+            trade_emu: Some(false),
+            update: UpdateState::Hidden,
+            market: Some(("USDT".into(), false)),
+            overview: false,
+            edited: false,
+        };
+        (self.change)(&mut labels);
+        self.widths
+            .measure(labels, Some(None), &ticker, 32., window, cx);
+        gpui::div()
+    }
+}
+
+impl super::HeaderWidths {
+    /// The test display has a fixed DPI and folds zoom into it. Vary one input at a time
+    /// so changing both in the same frame cannot hide a missing invalidation.
+    pub(in crate::chrome) fn check_each_input(cx: &mut gpui::TestAppContext) {
+        use super::widths::Labels;
+        use crate::{chrome::tests::record, update::UpdateState};
+        use moon_core::update::ReleaseVersion;
+
+        type Change = fn(&mut Labels);
+        let cases: &[(&str, Change)] = &[
+            ("DPI", |l| l.style.scale *= 1.5),
+            ("zoom", |l| l.style.zoom *= 1.25),
+            ("rem", |l| l.style.rem += gpui::px(1.)),
+            ("theme", |l| l.style.theme.palette.text ^= 1),
+            ("language", |l| l.style.locale = "zh".into()),
+            ("font", |l| l.style.fonts[0] ^= 1),
+            ("mono", |l| l.style.fonts[1] ^= 1),
+            ("width", |l| l.width -= 200.),
+            ("mode", |l| l.mode = WorkspaceMode::AutoTrading),
+            ("preset", |l| l.preset.push_str(" renamed")),
+            ("core", |l| l.core.name.push_str(" second")),
+            ("trade mode", |l| l.trade_emu = Some(true)),
+            ("update", |l| {
+                l.update = UpdateState::Available(ReleaseVersion::parse("v1.2.3").unwrap())
+            }),
+            ("currency", |l| l.market = Some(("USDC".into(), false))),
+            ("currency picker", |l| {
+                l.market = Some(("USDT".into(), true))
+            }),
+            ("overview", |l| l.overview = true),
+            ("arranged", |l| l.edited = true),
+        ];
+        let handle = cx.add_window(|_, _| WidthProbe {
+            widths: Self::default(),
+            change: |_| {},
+        });
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+        let mut sample = |change: Change| {
+            handle
+                .update(cx, |probe, _, _| probe.change = change)
+                .unwrap();
+            record::samples(&mut visual)
+        };
+        let _ = sample(|_| {});
+        for &(name, change) in cases {
+            assert!(sample(|_| {}).is_empty(), "{name} before");
+            let changed = sample(change);
+            assert!(changed.contains(&"measure-selectors"), "{name} {changed:?}");
+            assert!(sample(change).is_empty(), "{name} repeated");
+            assert!(
+                sample(|_| {}).contains(&"measure-selectors"),
+                "{name} reset"
+            );
+        }
+    }
+}

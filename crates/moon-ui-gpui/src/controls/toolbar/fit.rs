@@ -2,6 +2,62 @@
 
 use super::*;
 
+/// Manual numbers and their captions share this weight and font.
+pub(super) fn caption_width(cx: &App, label: &str) -> f32 {
+    design::ui_text_width_zoomed(cx, label, design::BODY_TEXT, 400.0, true)
+}
+
+impl Captions {
+    /// Measure fixed captions once for all gap searches and tail omissions.
+    pub(super) fn measure(cx: &App, launchers: [f32; 4], maximum: &str) -> Self {
+        Self {
+            launchers,
+            max_order: maximum.to_owned().into(),
+            max_width: caption_width(cx, maximum),
+            size: caption_width(cx, &size_caption_text()),
+            unit: caption_width(cx, SIZE_UNIT),
+            sell: caption_width(cx, SELL_CAPTION),
+            live: live_button_width(cx),
+            stop: sl_toggle_width(cx),
+        }
+    }
+
+    /// The four trailing launchers use the proportional control font.
+    pub(super) fn translated(cx: &App) -> Self {
+        let labels = [
+            t!("toolbar.screener"),
+            t!("toolbar.analytics"),
+            t!("toolbar.strategies"),
+            t!("shell.settings_btn"),
+        ];
+        Self::measure(
+            cx,
+            labels.map(|label| launcher_label_width(cx, &label)),
+            &t!("toolbar.max_order_short"),
+        )
+    }
+
+    /// Each window can have its own text scale and theme. A retained value is
+    /// valid only for the current typography and language.
+    pub(super) fn for_window(window: &mut Window, cx: &mut App) -> Self {
+        let style = crate::chrome::MeasureStyle::read(window, cx);
+        let cached = window.use_keyed_state("toolbar-caption-widths", cx, |_, _| None);
+        cached.update(
+            cx,
+            |last: &mut Option<(crate::chrome::MeasureStyle, Self)>, cx| {
+                if let Some((previous, widths)) = last
+                    && previous == &style
+                {
+                    return widths.clone();
+                }
+                let widths = Self::translated(cx);
+                *last = Some((style, widths.clone()));
+                widths
+            },
+        )
+    }
+}
+
 /// Measure one complete localized launcher button at control-tier geometry.
 ///
 /// The label is measured AND rendered in [`design::ui_font`]: it is a control caption, and the two
@@ -21,6 +77,8 @@ use super::*;
 /// Returns:
 ///     Full icon-plus-label width in logical pixels.
 pub(super) fn launcher_label_width(cx: &App, label: &str) -> f32 {
+    #[cfg(test)]
+    crate::chrome::tests::record::measurement("launcher");
     // The UI family, not the monospaced one: a launcher label is a control caption and its
     // buttons render it in `design::ui_font()` (the two sections that host them set it). This
     // measurement sizes the button the label is drawn in, so the two must name the same family --
@@ -498,9 +556,8 @@ impl RowResolve {
 ///     chrome_width: Available toolbar width in logical pixels.
 ///     size: Pre-fitted manual-size cells.
 ///     sell: Pre-fitted sell-percentage cells.
-///     launcher_widths: Full launcher widths measured before searching for a fit.
-///     max_order_caption: Localized caption naming the exchange max-order readout.
-///     max_order_value: The max-order figure as it will actually be rendered, measured verbatim.
+///     captions: Label and toggle widths for the active typography.
+///     max_width: Width of this frame's formatted maximum order amount.
 ///     shape: Which controls the row draws this frame; a control Lite hides is not budgeted.
 ///     budget: Root gap, in-section gap and the tail controls already omitted.
 ///
@@ -512,9 +569,8 @@ pub(super) fn row_fit(
     chrome_width: f32,
     size: &strips::FittedCells,
     sell: &strips::FittedCells,
-    launcher_widths: [f32; 4],
-    max_order_caption: &str,
-    max_order_value: &str,
+    captions: &Captions,
+    max_width: f32,
     shape: RowShape,
     budget: RowBudget,
 ) -> RowFit {
@@ -538,37 +594,30 @@ pub(super) fn row_fit(
         + when(shape.leverage, fw(LEV_W))
         + when(!hide.sl, fw(SL_W))
         + when(shape.take_profit, fw(TP_W))
-        + when(!hide.sl_toggle, sl_toggle_width(cx))
+        + when(!hide.sl_toggle, captions.stop)
         + when(shape.own_trade, own_trade_toggle_width(cx))
-        + when(shape.live, live_button_width(cx))
+        + when(shape.live, captions.live)
         + design::glyph_btn_w(cx) * 5.0
         - design::glyph_btn_w(cx) * hidden_launchers
         // The exchange max-order VALUE is permanent on a row that fits — outcome 4 asks for a
         // readout that stays on the row — so it belongs in the budget rather than on the ladder.
         // Measured from the REAL rendered string: a coin's cap runs from three digits to nine.
         // The tail pass may omit it, whole, once every control to its right is already gone.
-        + when(
-            max_drawn,
-            design::ui_text_width_zoomed(cx, max_order_value, design::BODY_TEXT, 400.0, true),
-        );
+        + when(max_drawn, max_width);
     let (rules, root_gaps, inner_gaps) = gap_counts(shape, hide, size_section);
     let gaps = root_px * root_gaps + inner_px * inner_gaps;
     let inset = design::ui_value(cx, design::HEADER_PAD_X);
     let base = inset * 2.0 + controls + rules + gaps;
     // A caption costs its own width plus the gap separating it from its strip. That gap is the
     // section's inner gap, which shrinks with `budget.inner_gap` down to zero.
-    let caption_w = |text: &str| {
-        design::ui_text_width_zoomed(cx, text, design::BODY_TEXT, 400.0, true) + inner_px
-    };
-    let full_caption = size_caption_text();
-    let unit_caption_width = caption_w(SIZE_UNIT);
-    let full_caption_width = caption_w(&full_caption);
+    let unit_caption_width = captions.unit + inner_px;
+    let full_caption_width = captions.size + inner_px;
     let [
         screener_width,
         analytics_width,
         strategies_width,
         settings_width,
-    ] = launcher_widths;
+    ] = captions.launchers;
     let ladder = label_ladder(
         chrome_width,
         LabelWidths {
@@ -597,10 +646,10 @@ pub(super) fn row_fit(
                 shape.shows(Launcher::Analytics),
                 analytics_width - design::glyph_btn_w(cx),
             ),
-            sell: when(shape.sells, caption_w(SELL_CAPTION)),
+            sell: when(shape.sells, captions.sell + inner_px),
             // Measured from the REAL rendered strings, not a constant: the digit count of a max
             // order differs by orders of magnitude between coins, and the caption is localized.
-            max_order_caption: when(max_drawn, caption_w(max_order_caption)),
+            max_order_caption: when(max_drawn, captions.max_width + inner_px),
             screener: when(
                 shape.shows(Launcher::Screener),
                 screener_width - design::glyph_btn_w(cx),
@@ -611,7 +660,7 @@ pub(super) fn row_fit(
     let size_caption = if !size_section {
         None
     } else if ladder.size_noun {
-        Some(full_caption)
+        Some(size_caption_text())
     } else {
         ladder.size_unit.then(|| SharedString::from(SIZE_UNIT))
     };
@@ -653,7 +702,7 @@ pub(super) fn row_fit(
         strategies_width: ladder.strategies.then_some(strategies_width),
         settings_width: ladder.settings.then_some(settings_width),
         max_order_caption: (ladder.max_order_caption && max_drawn)
-            .then(|| SharedString::from(max_order_caption.to_string())),
+            .then(|| captions.max_order.clone()),
     }
 }
 
@@ -703,9 +752,8 @@ pub(super) fn minimum_width(
         0.,
         &size,
         &size.with_count(0),
-        [0.; 4],
-        "",
-        "",
+        &Captions::measure(cx, [0.; 4], ""),
+        0.,
         shape,
         budget,
     )
@@ -730,8 +778,7 @@ pub(super) fn minimum_width(
 ///     own_scale: A preset-specific scale additionally reserves both stop controls.
 ///     sell_n: How many leading sell cells Lite draws.
 ///     focus: The selection, active input and extra size button of this placement.
-///     launchers: Localized labels of the four labeled trailing launchers.
-///     max_order_caption: Localized caption naming the exchange max-order readout.
+///     captions: Fixed labels and toggle widths in this window.
 ///     max_order_value: The max-order figure as it will be rendered.
 ///     shape: Which controls Lite draws this frame.
 ///
@@ -747,8 +794,7 @@ pub(super) fn resolve_row(
     own_scale: bool,
     sell_n: usize,
     focus: strips::SizeFocus,
-    launchers: LauncherLabels<'_>,
-    max_order_caption: &str,
+    captions: &Captions,
     max_order_value: &str,
     shape: RowShape,
 ) -> RowResolve {
@@ -761,13 +807,8 @@ pub(super) fn resolve_row(
         hide,
         shape: shape.after(hide, sell_n),
     };
-    // Gaps and density change between attempts, but the four launcher captions do not.
-    let launcher_widths = [
-        launcher_label_width(cx, launchers.screener),
-        launcher_label_width(cx, launchers.analytics),
-        launcher_label_width(cx, launchers.strategies),
-        launcher_label_width(cx, launchers.settings),
-    ];
+    // A changed maximum affects its own width, never the translated captions.
+    let max_width = caption_width(cx, max_order_value);
     let measure = |size: &strips::FittedCells,
                    sell: &strips::FittedCells,
                    (rule_gap, inner_gap): (f32, f32),
@@ -777,9 +818,8 @@ pub(super) fn resolve_row(
             chrome_width,
             size,
             sell,
-            launcher_widths,
-            max_order_caption,
-            max_order_value,
+            captions,
+            max_width,
             shape,
             RowBudget {
                 rule_gap,

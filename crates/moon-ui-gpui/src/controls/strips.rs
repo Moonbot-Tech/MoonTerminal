@@ -14,6 +14,7 @@ use std::cell::Cell;
 
 use super::fmt::{fmt_sell_pct, scroll_dy, wheel_step};
 use super::toolbar::{EditorHost, PresetField};
+use crate::window::input_hook::window_owns_pointer;
 use crate::{Backend, design};
 
 /// Base floor for a preset cell's fitted width.
@@ -851,19 +852,6 @@ fn preset_segment(
         .accent(accent)
         .density(cells.density)
         .items(items)
-}
-
-/// A native window can lose the pointer without a final move through the strip.
-fn window_owns_pointer(window: &Window) -> bool {
-    #[cfg(not(test))]
-    {
-        window.is_window_hovered()
-    }
-    #[cfg(test)]
-    {
-        // GPUI's test platform has no desktop pointer owner.
-        crate::test_support::HOVERED.get() == Some(window.window_handle().window_id())
-    }
 }
 
 /// Test-only reads. They stay below the wheel handlers: a source test cuts the file at the

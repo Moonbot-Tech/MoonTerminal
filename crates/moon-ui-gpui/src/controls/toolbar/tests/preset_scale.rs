@@ -59,9 +59,8 @@ fn preset_look_size_contractions_keep_the_selected_amount(cx: &mut gpui::TestApp
                 width,
                 &cells,
                 &narrow,
-                [100.; 4],
-                "MAX",
-                "100",
+                &Captions::measure(app, [100.; 4], "MAX"),
+                super::super::caption_width(app, "100"),
                 FULL_ROW,
                 super::super::RowBudget {
                     rule_gap: 0.,
@@ -113,13 +112,11 @@ fn preset_look_size_contractions_keep_the_selected_amount(cx: &mut gpui::TestApp
                     true,
                     6,
                     focus,
-                    LauncherLabels {
-                        screener: "A",
-                        analytics: "B",
-                        strategies: "C",
-                        settings: "D",
-                    },
-                    "MAX",
+                    &Captions::measure(
+                        app,
+                        ["A", "B", "C", "D"].map(|label| launcher_label_width(app, label)),
+                        "MAX",
+                    ),
                     "100",
                     FULL_ROW,
                 )

@@ -303,6 +303,10 @@ impl super::Shell {
         window: &Window,
         cx: &App,
     ) -> Option<Vec<Facts>> {
+        // Native rows are compared item for item when the layout changes.
+        if lite.is_native(&row) {
+            return Some(Vec::new());
+        }
         let mut inputs = Vec::new();
         let visitors = RowControls::default();
         let mut trading = false;

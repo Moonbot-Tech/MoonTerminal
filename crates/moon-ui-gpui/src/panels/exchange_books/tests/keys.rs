@@ -597,6 +597,64 @@ fn a_key_where_no_order_can_go_never_reaches_the_main_chart() {
     );
 }
 
+/// AppKit can leave the window active and GPUI's last coordinates on a row after an exit.
+#[test]
+fn a_window_exit_releases_the_book_price_until_the_pointer_returns() {
+    in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::a_window_exit_releases_the_book_price_until_the_pointer_returns"
+        ),
+        || {
+            with_app(|app, backend| {
+                let open = || {
+                    Stand::open_in(
+                        Place::Window,
+                        app,
+                        backend,
+                        BooksViewModel::routed_fixture(14),
+                    )
+                };
+                let mut stand = open();
+                app.update(|cx| backend.update(cx, |b, _| b.config.hotkeys.new_long = "f9".into()));
+                let at = bounds(&mut stand.visual, "books-row-2-629").center();
+                stand.point_at(at);
+                stand.visual.simulate_keystrokes("f9");
+                let first = stand.orders.take();
+                assert_eq!(first.len(), 1);
+                assert_eq!(
+                    (first[0].core, first[0].price, first[0].short),
+                    (2, 629., false)
+                );
+                stand.settle();
+
+                // Leave the platform hover answer unchanged, with no intervening mouse move.
+                stand.visual.simulate_event(gpui::MouseExitEvent {
+                    position: at,
+                    ..Default::default()
+                });
+                stand.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), [], "window exit without a move");
+
+                let mut other = open();
+                other.point_at_element("books-row-2-631");
+                other.visual.simulate_keystrokes("f9");
+                let sent = other.orders.take();
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].price, 631.);
+                stand.hover_window(true);
+                draw(&mut stand.visual);
+                stand.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), [], "only the other window saw a move");
+
+                stand.point_at(at);
+                stand.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), first);
+            });
+        },
+    );
+}
+
 /// A panel that is not under the pointer owns no key, however recently it was.
 #[test]
 fn a_key_off_the_panel_keeps_its_old_target() {

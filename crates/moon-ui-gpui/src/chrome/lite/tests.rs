@@ -622,6 +622,9 @@ fn preset_header_pills_fit_with_and_without_highlight(cx: &mut gpui::TestAppCont
 /// one would silently hide the other on the next start.
 #[test]
 fn every_control_has_its_own_stable_key_and_label() {
+    for (index, control) in LiteControl::ALL.into_iter().enumerate() {
+        assert_eq!(control.bit(), 1_u64 << index, "{control:?}");
+    }
     let keys: HashSet<_> = LiteControl::ALL.iter().map(|c| c.key()).collect();
     assert_eq!(keys.len(), LiteControl::ALL.len());
     let labels: HashSet<_> = LiteControl::ALL.iter().map(|c| c.label_key()).collect();

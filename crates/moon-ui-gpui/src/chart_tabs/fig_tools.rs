@@ -225,21 +225,25 @@ impl FigPick {
 ///
 /// Both tool groups are the registry in its own order, so nothing here names a tool, and a group
 /// that turns out empty is dropped, so no separator stands alone.
-fn pick_groups() -> Vec<Vec<FigPick>> {
-    let tools = |alertable: bool| {
-        REGISTRY
-            .iter()
-            .filter(|def| def.alertable == alertable)
-            .map(|def| FigPick::Tool(def.tool))
-            .collect::<Vec<_>>()
-    };
-    let mut groups = vec![
-        vec![FigPick::Cursor, FigPick::SellsZone, FigPick::Cut],
-        tools(true),
-        tools(false),
-    ];
-    groups.retain(|group| !group.is_empty());
-    groups
+fn pick_groups() -> &'static [Vec<FigPick>] {
+    // The registry and grouping never depend on the selection, presentation or locale.
+    static GROUPS: std::sync::LazyLock<Vec<Vec<FigPick>>> = std::sync::LazyLock::new(|| {
+        let tools = |alertable: bool| {
+            REGISTRY
+                .iter()
+                .filter(|def| def.alertable == alertable)
+                .map(|def| FigPick::Tool(def.tool))
+                .collect::<Vec<_>>()
+        };
+        let mut groups = vec![
+            vec![FigPick::Cursor, FigPick::SellsZone, FigPick::Cut],
+            tools(true),
+            tools(false),
+        ];
+        groups.retain(|group| !group.is_empty());
+        groups
+    });
+    &GROUPS
 }
 
 /// Every figure-tool menu label in the active locale, separators omitted.
@@ -248,8 +252,9 @@ fn pick_groups() -> Vec<Vec<FigPick>> {
 ///     The same strings the rows render.
 fn fig_tool_menu_labels() -> Vec<String> {
     pick_groups()
-        .into_iter()
+        .iter()
         .flatten()
+        .copied()
         .map(FigPick::label)
         .collect()
 }
@@ -357,7 +362,7 @@ fn dropdown(
         if !items.is_empty() {
             items.push(MoonMenuItem::separator());
         }
-        items.extend(group.into_iter().map(|pick| {
+        items.extend(group.iter().copied().map(|pick| {
             let choose = choose.clone();
             MoonMenuItem::with_key(
                 SharedString::new_static(pick.key()),
@@ -408,7 +413,7 @@ fn buttons(
         if !out.is_empty() {
             out.push(design::vline(cx, TOOL_RULE_H, p.border_hover).into_any_element());
         }
-        out.extend(group.into_iter().map(|pick| {
+        out.extend(group.iter().copied().map(|pick| {
             let lit = state.current() == pick;
             let choose = choose.clone();
             let button = MoonButton::new(SharedString::from(format!(
@@ -564,6 +569,14 @@ pub(super) fn render_fig_tools<H: LayoutPopupHost>(
             pick.take(&backend, app);
         }
     };
+    // An unarmed gear has no settings to open. Keep the same disabled button and tooltip
+    // without constructing a popup host or its window state on every chart repaint.
+    let trigger = div()
+        .debug_selector(|| "chart-style-gear".into())
+        .child(settings_button(prefix, state, form, open, cx).render());
+    let Some(tool) = tool else {
+        return cluster(prefix, state, form, trigger.into_any_element(), choose, cx);
+    };
     // Keep the tool defaults between the More menu and their own colour picker in
     // MoonUI's popup tree. The chart body still dismisses the editor on a missed press.
     let mut settings =
@@ -571,7 +584,6 @@ pub(super) fn render_fig_tools<H: LayoutPopupHost>(
             .placement(MoonPopoverPlacement::BottomEnd)
             .width(design::font_w(cx, 232.))
             .offset(0., 2.)
-            .disabled(tool.is_none())
             .close_on_content_click(false)
             .overlay_closable(false)
             .open(open)
@@ -580,13 +592,8 @@ pub(super) fn render_fig_tools<H: LayoutPopupHost>(
                     this.report_chart_popup(ChartPopup::FigStyle, open, cx);
                 });
             })
-            .trigger(
-                div()
-                    .debug_selector(|| "chart-style-gear".into())
-                    .child(settings_button(prefix, state, form, open, cx).render()),
-            );
+            .trigger(trigger);
     if open
-        && let Some(tool) = tool
         && let Some(content) = crate::figstyle::render_tool_defaults(
             host.backend(),
             tool,

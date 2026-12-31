@@ -118,7 +118,7 @@ impl Drawn {
         } else {
             self.folded.into_iter().nth(form - 1)?.1
         };
-        Some(self.anchor.track(child))
+        Some(self.anchor.mount(child))
     }
 }
 

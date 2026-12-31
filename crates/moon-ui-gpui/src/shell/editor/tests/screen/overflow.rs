@@ -27,7 +27,7 @@ fn minimum(t: &mut Terminal, view: &mut VisualTestContext, zoom: f32) {
 fn crowded() -> PresetTopology {
     let mut dock = copies::row(&[]);
     dock.center = PresetNode::Tabs {
-        panels: (0..20).map(|i| format!("Orders~{i:04}")).collect(),
+        panels: MEMBERS.iter().map(|m| m.name.clone()).collect(),
         active: Some("Orders~0019".into()),
     };
     dock
@@ -94,6 +94,114 @@ impl gpui::Render for NaturalTab {
             .gap(0.)
             .item(moon_ui::MoonTabItem::new(self.0.clone()).selected(true))
     }
+}
+
+/// Stable selector strings let the test look up exactly what the current frame painted.
+struct DockMember {
+    name: String,
+    tab: String,
+    more: String,
+    choice: String,
+    caption: String,
+    panel: String,
+}
+
+/// Equal panel kinds force disambiguating ordinals, including the longer two-digit ones.
+static MEMBERS: std::sync::LazyLock<Vec<DockMember>> = std::sync::LazyLock::new(|| {
+    (0..20)
+        .map(|i| {
+            let name = format!("Orders~{i:04}");
+            DockMember {
+                tab: format!("editor-tab-{name}"),
+                more: format!("editor-overflow-{name}"),
+                choice: format!("editor-dock-tab-{i}"),
+                caption: format!("editor-option-dock-tab-{i}"),
+                panel: format!("editor-block-{name}"),
+                name,
+            }
+        })
+        .collect()
+});
+
+/// A fixed-height parent can hide a wrapped label, so compare the tab with an
+/// unconstrained MoonUI strip and inspect the actual text child of each menu item.
+#[test]
+fn every_crowded_dock_tab_is_reachable_at_double_zoom_in_every_language() {
+    run(
+        concat!(
+            module_path!(),
+            "::every_crowded_dock_tab_is_reachable_at_double_zoom_in_every_language"
+        ),
+        |t| {
+            let ed = attach(t, PresetMode::Manual, crowded());
+            let mut v = view(t);
+            minimum(t, &mut v, 2.);
+            let window = Bounds::new(Point::default(), size(px(547.), px(303.)));
+            let reference = t.cx.add_window(|_, _| NaturalTab(String::new()));
+            let mut sample = VisualTestContext::from_window(reference.into(), &t.cx);
+            let mut current = MEMBERS.last().unwrap();
+            for language in Language::ALL {
+                rust_i18n::set_locale(language.code());
+                v.update(|w, _| w.refresh());
+                v.simulate_frame();
+                for (i, member) in MEMBERS.iter().enumerate() {
+                    click(&mut v, &current.more);
+                    t.settle();
+                    let page = rect(&mut v, "editor-page");
+                    inside(window, page);
+                    matrix::reach(&mut v, page, &member.choice);
+                    let item = rect(&mut v, &member.choice);
+                    let caption = rect(&mut v, &member.caption);
+                    inside(item, caption);
+                    assert!(
+                        caption.size.height <= px(24.),
+                        "{} {} {caption:?}",
+                        language.code(),
+                        member.name
+                    );
+                    if let Some(next) = MEMBERS.get(i + 1)
+                        && let Some(sibling) = v.debug_bounds(&next.choice)
+                    {
+                        assert!(item.bottom() <= sibling.top() + px(0.5));
+                    }
+                    click(&mut v, &member.choice);
+                    t.settle();
+                    let panel = rect(&mut v, &member.panel);
+                    inside(window, panel);
+                    let tab = rect(&mut v, &member.tab);
+                    let mut visible: Vec<_> = MEMBERS
+                        .iter()
+                        .filter(|m| v.debug_bounds(&m.tab).is_some())
+                        .map(|m| m.tab.as_str())
+                        .collect();
+                    visible.push(&member.more);
+                    if v.debug_bounds("editor-quick").is_some() {
+                        visible.push("editor-quick");
+                    }
+                    separate(&mut v, panel, &visible);
+                    let label = ed.read_with(&t.cx, |e, cx| {
+                        let names = e.record.draft.view().dock.panel_names();
+                        crate::shell::editor::scene::title(e, &member.name, &names, cx).to_string()
+                    });
+                    assert!(!label.is_empty() && !label.contains(['\n', '\r']));
+                    reference
+                        .update(&mut t.cx, |view, _, cx| {
+                            view.0.clone_from(&label);
+                            cx.notify();
+                        })
+                        .unwrap();
+                    sample.simulate_frame();
+                    let natural = rect(&mut sample, "moon-tab:0");
+                    assert!(
+                        natural.size.width <= tab.size.width + px(2.),
+                        "{} {label:?} needs {natural:?}, painted {tab:?}",
+                        language.code()
+                    );
+                    current = member;
+                }
+            }
+        },
+    );
 }
 
 /// A narrow-glyph caption must fit without forcing its neighbour out of the visible strip.

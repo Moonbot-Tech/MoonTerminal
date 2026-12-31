@@ -20,7 +20,7 @@ priority = 100
 slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.default.overrides]]
-filter = 'binary(moonterminal) & test(/every_language|all_languages|fits_every|fit_all/)'
+filter = 'binary(moonterminal) & test(/every_language|all_languages|fits_every|fit_all|::localized_tests_initialize_on_default_stacks::shard_/)'
 priority = 100
 slow-timeout = { period = "60s", terminate-after = 3 }
 
@@ -32,12 +32,6 @@ priority = 50
 [profile.ci]
 fail-fast = false
 retries = 0
-
-# One test that starts the binary again for every listed lookup, over a thousand times.
-# Its duration follows the runner, from 200 s to over 600 s. The first match wins.
-[[profile.ci.overrides]]
-filter = 'binary(moonterminal) & test(=chartdx::ruler::tests::cold::localized_tests_initialize_on_default_stacks)'
-slow-timeout = { period = "60s", terminate-after = 20 }
 
 # A CI override takes precedence over default-profile per-test timeouts as well.
 [[profile.ci.overrides]]

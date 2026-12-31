@@ -157,22 +157,19 @@ pub(super) fn width(core: Option<CoreId>, b: &Backend, cx: &App) -> Option<f32> 
 }
 
 /// Passive face for measuring the market without building or opening a menu.
-pub(super) fn badge_face(core: Option<CoreId>, backend: &Backend, cx: &App) -> Option<AnyElement> {
-    let core = core?;
-    let session = &backend.session;
-    let text = caption(core, session)?;
-    Some(if picker(core, session).is_some() {
+pub(super) fn badge_face(text: &str, picker: bool, cx: &App) -> AnyElement {
+    if picker {
         div()
             .flex_none()
-            .w(px(picker_width(&text, cx)))
+            .w(px(picker_width(text, cx)))
             .into_any_element()
     } else {
         MoonTag::new()
             .outline()
             .rounded_full()
-            .label(text)
+            .label(text.to_owned())
             .into_any_element()
-    })
+    }
 }
 
 /// The picker reserves its caret and padding outside the measured label.

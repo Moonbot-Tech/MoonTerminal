@@ -552,6 +552,9 @@ fn drive(
     let mut draft = Draft::new(recv, send, shots);
     let words = words.to_owned();
     let words_for_caption = words.clone();
+    // Both prepare and run drain commands. Queue the entire edit between them.
+    let (prepared, wait_for_prepare) = mpsc::channel();
+    let (queued, wait_for_batch) = mpsc::channel();
     let client = std::thread::spawn(move || {
         let mut final_text = None;
         let mut offered = None;
@@ -567,9 +570,11 @@ fn drive(
                 }
                 Update::Preview(0, _) if !edited => {
                     edited = true;
+                    wait_for_prepare.recv().expect("draft prepared");
                     commands.send(Command::Save(0)).unwrap();
                     commands.send(Command::Words(1, words.clone())).unwrap();
                     commands.send(Command::Save(1)).unwrap();
+                    queued.send(()).unwrap();
                 }
                 Update::Preview(1, p) if p.pending.is_empty() => {
                     assert_eq!(p.cores_done, p.cores_total);
@@ -633,6 +638,8 @@ fn drive(
         panic!("unexpected retake")
     })
     .unwrap();
+    prepared.send(()).unwrap();
+    wait_for_batch.recv().expect("save, edit and save queued");
     let _ = draft.run(&mut cleaner, |_, _| panic!("unexpected retake"));
     let file = client.join().unwrap();
     assert_safe(&file, private);
