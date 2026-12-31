@@ -158,7 +158,7 @@ impl RenderOnce for Caption {
     }
 }
 
-/// The default caption follows its action or metric whenever the optional text is blank.
+/// A legacy title made only of formatting controls must show the default placeholder.
 fn caption(
     form: &mut Form<'_>,
     id: LibraryId,
@@ -173,7 +173,10 @@ fn caption(
             id,
             editor: form.screen.read(form.cx).editor.clone(),
             name: form.name.to_owned(),
-            text: value.unwrap_or_default(),
+            text: value
+                .as_deref()
+                .and_then(moon_core::config::presets::library::clean_caption)
+                .unwrap_or_default(),
             placeholder,
             disabled: form.editor.saving,
         },

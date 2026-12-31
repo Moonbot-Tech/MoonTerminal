@@ -161,6 +161,22 @@ pub struct Button {
     pub color: ButtonColor,
 }
 
+/// Strip display overrides before comparing imported definitions or showing a legacy caption.
+/// Joiners are meaningful in connected scripts and emoji, so both remain intact.
+pub fn clean_caption(value: &str) -> Option<String> {
+    let text: String = value
+        .chars()
+        .filter(|ch| {
+            !matches!(
+                ch,
+                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}' | '\u{200b}' | '\u{2060}' | '\u{feff}'
+            )
+        })
+        .collect();
+    (!text.trim().is_empty()).then_some(text)
+}
+
 /// The definition alone determines equality for imports, independent of id and placement.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -220,9 +236,14 @@ impl OwnBlock {
         Ok(self)
     }
 
-    /// Keep a symbolic notice bit after removing the last trace of a local uid.
+    /// Clean portable captions without rewriting the originals used by saved draft histories.
     pub fn portable(&self) -> PortableBlock {
         let mut block = self.clone();
+        let caption = match &mut block {
+            Self::Tile(tile) => &mut tile.title,
+            Self::Button(button) => &mut button.label,
+        };
+        *caption = caption.as_deref().and_then(clean_caption);
         let mut widened = false;
         if let Self::Tile(tile) = &mut block {
             if matches!(tile.cores, TableCores::Uids(_)) {

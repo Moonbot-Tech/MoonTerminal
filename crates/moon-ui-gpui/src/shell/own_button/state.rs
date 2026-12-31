@@ -440,8 +440,11 @@ impl ButtonState {
         let label = button
             .label
             .as_deref()
-            .filter(|label| !label.trim().is_empty());
-        let caption = label.map(flatten_lines).unwrap_or_else(|| command.clone());
+            .and_then(moon_core::config::presets::library::clean_caption);
+        let caption = label
+            .as_deref()
+            .map(flatten_lines)
+            .unwrap_or_else(|| command.clone());
         let alternate_caption = (info.toggle == Some(Toggle::Panic)).then(|| {
             let other = info.command_name(!pressed);
             if label.is_some() && caption != other {

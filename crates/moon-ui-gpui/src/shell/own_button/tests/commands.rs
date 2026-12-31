@@ -164,6 +164,26 @@ fn panic_tracks_order_lines_and_debounces_across_both_inputs() {
     );
 }
 
+/// A pre-existing caption must not reorder the command in the face or its tooltip.
+#[test]
+fn legacy_caption_controls_are_invisible_to_the_face_and_tip() {
+    terminal(
+        concat!(
+            module_path!(),
+            "::legacy_caption_controls_are_invisible_to_the_face_and_tip"
+        ),
+        |t| {
+            let mut custom = button(K::PanicSell);
+            custom.label = Some("Can\u{202e}cel\u{200b} Buy".into());
+            let state = face(t, &custom);
+            assert_eq!(state.caption, "Cancel Buy");
+            assert_eq!(state.tooltip, "Cancel Buy · Panic Sell · XALPHA · CORE_A");
+            custom.label = Some("\u{200b} \u{202e}".into());
+            assert_eq!(face(t, &custom).text(), "Panic Sell · XALPHA");
+        },
+    );
+}
+
 /// Two user captions can differ only past the last visible glyph.
 #[test]
 fn long_custom_label_and_the_real_command_are_both_recoverable() {

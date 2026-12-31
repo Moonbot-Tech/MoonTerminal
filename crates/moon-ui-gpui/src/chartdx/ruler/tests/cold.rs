@@ -804,6 +804,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::own_button::tests::commands::caption_clicks_remain_independent_of_the_shared_guard",
     "shell::own_button::tests::commands::market_buttons_and_keys_queue_the_same_market_commands",
     "shell::own_button::tests::commands::order_slots_and_drawing_modes_match_keys_without_unmuting_hidden_keys",
+    "shell::own_button::tests::commands::legacy_caption_controls_are_invisible_to_the_face_and_tip",
     "shell::own_button::tests::commands::panic_key_and_button_share_the_burst_in_both_directions",
     "shell::own_button::tests::commands::panic_tracks_order_lines_and_debounces_across_both_inputs",
     "shell::own_button::tests::commands::whole_core_and_fleet_use_the_addresses_on_their_faces",
