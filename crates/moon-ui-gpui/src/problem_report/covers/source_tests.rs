@@ -548,6 +548,11 @@ const REQUIRED: &[(&str, &str, usize)] = &[
     ),
     (
         "panels/chart/trade_history_hover.rs",
+        "covered_name(Alias::Strategy(record.core_uid,record.strategy_wire_id()),",
+        1,
+    ),
+    (
+        "panels/chart/trade_history_hover.rs",
         "covered_sum(format!",
         1,
     ),

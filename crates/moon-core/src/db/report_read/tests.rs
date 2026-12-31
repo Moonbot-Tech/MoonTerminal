@@ -3067,6 +3067,73 @@ fn chart_history_carries_the_strategy_id_and_tolerates_an_old_table() {
         vec![(41, Some(-7)), (42, None)],
         "a liquidation takes its owner's id; an unknown owner stays without a strategy"
     );
+    // The NAME follows the same attributed id. Keyed on the stored `strategyid` instead, row 41
+    // read `0`, matched nothing, and the hover card called a mark drawn in EMA_01's colours
+    // unnamed.
+    let mut named: Vec<(i64, Option<String>)> = result
+        .records
+        .iter()
+        .map(|record| (record.record_id, record.strategy.clone()))
+        .collect();
+    named.sort();
+    assert_eq!(
+        named,
+        vec![(41, Some("EMA_01".to_string())), (42, None)],
+        "the name comes from the id attribution resolved, not from the stored column"
+    );
+}
+
+/// A strategy the core has removed keeps its row, its name and its trades. `archive_strategy_names`
+/// and `head_status_on` both return it, so the chart must name those trades as the Report does.
+///
+/// Mutation: restore `AND sn.deleted = 0` in `strategy_sql`.
+#[test]
+fn chart_history_names_a_deleted_strategy() {
+    let conn = Connection::open_in_memory().expect("open deleted-strategy fixture");
+    conn.execute_batch(
+        "CREATE TABLE orders_rep (
+             core_uid INTEGER NOT NULL,
+             newrecid INTEGER NOT NULL,
+             coin TEXT,
+             buydate INTEGER,
+             closedate INTEGER,
+             buyprice REAL,
+             sellprice REAL,
+             quantity REAL,
+             isshort INTEGER,
+             strategyid INTEGER
+         );
+         INSERT INTO orders_rep VALUES
+             (7, 51, 'BTCUSDT', 50, 100, 10.0, 12.0, 2.0, 0, 11),
+             (7, 52, 'BTCUSDT', 60, 110, 10.0, 12.0, 2.0, 0, 12);
+         ATTACH DATABASE ':memory:' AS strat;
+         CREATE TABLE strat.strategies (
+             core_uid INTEGER NOT NULL,
+             strategy_id INTEGER NOT NULL,
+             name TEXT NOT NULL,
+             deleted INTEGER NOT NULL
+         );
+         INSERT INTO strat.strategies VALUES
+             (7, 11, 'LIVE_ONE', 0),
+             (7, 12, 'REMOVED_ONE', 1);",
+    )
+    .expect("seed deleted-strategy fixture");
+    let result = query_chart_trade_history(&conn, 7, &["btcusdt".to_string()], None, 10)
+        .expect("query chart history with a deleted strategy");
+    let mut named: Vec<(i64, Option<String>)> = result
+        .records
+        .iter()
+        .map(|record| (record.record_id, record.strategy.clone()))
+        .collect();
+    named.sort();
+    assert_eq!(
+        named,
+        vec![
+            (51, Some("LIVE_ONE".to_string())),
+            (52, Some("REMOVED_ONE".to_string()))
+        ],
+        "a removed strategy still names its old trades"
+    );
 }
 
 /// The leading positions and the closed rows follow the same arrow independently.

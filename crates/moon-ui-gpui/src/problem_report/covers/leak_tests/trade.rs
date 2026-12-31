@@ -22,6 +22,7 @@ fn record(qty: f64, pct: f64) -> ChartTradeRecord {
         quantity: qty * 2.,
         is_short: false,
         emulator: false,
+        strategy: None,
         profit: Some(qty * 2.),
         quote: Some(QuoteCurrency::usdt()),
         profit_pct: Some(pct),

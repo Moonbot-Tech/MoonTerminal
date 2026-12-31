@@ -74,7 +74,7 @@ impl Cell {
 
 /// Decode the chart projection. Unusable timestamps or prices omit the trade.
 ///
-/// The projection contains exactly 22 cells. Integer-like accepts `Int`, finite integral
+/// The projection contains exactly 23 cells. Integer-like accepts `Int`, finite integral
 /// `Real`, and integer `Text`. Numeric accepts `Int`, finite `Real`, and finite numeric
 /// `Text`. NULL and unsupported types leave optional values missing or use field defaults.
 ///
@@ -92,6 +92,7 @@ impl Cell {
 /// | 12-18 | Emulator flag, buy ms, close ms, report uid, sell-set seconds, sell-set ms, buy-set ms | Integer-like |
 /// | 19-20 | Corridor down, corridor up | Positive numeric pair |
 /// | 21 | Strategy id | Integer-like |
+/// | 22 | Strategy name | Text |
 pub fn decode_chart_trade(row: RawRow<'_>) -> Option<ChartTradeRecord> {
     let [
         record_id,
@@ -116,6 +117,7 @@ pub fn decode_chart_trade(row: RawRow<'_>) -> Option<ChartTradeRecord> {
         corridor_down,
         corridor_up,
         strategy_id,
+        strategy,
     ] = row.0
     else {
         return None;
@@ -154,6 +156,12 @@ pub fn decode_chart_trade(row: RawRow<'_>) -> Option<ChartTradeRecord> {
         profit_pct: profit_pct.chart_number(),
         report_uid: report_uid.chart_int().filter(|uid| *uid != 0),
         strategy_id: strategy_id.chart_int().filter(|id| *id != 0),
+        // A blank name is an absence, not a name: trimmed away so the hover card states that
+        // the trade carries none, rather than drawing an empty line.
+        strategy: strategy
+            .text()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty()),
     })
 }
 

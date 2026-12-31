@@ -164,12 +164,45 @@ pub fn query_chart_trade_history_for_cores(
         } else {
             "NULL".to_string()
         };
+        // The CURRENT name of whichever strategy the id above resolved to.
+        //
+        // Keyed on `strategy_id_sql`, NOT on the stored `strategyid`: that expression is where
+        // attribution happens, so a liquidation credited to its owner is NAMED by that owner --
+        // the name the card prints and the colours the archived lines are drawn in then come
+        // from one id. Keyed on the raw column instead, such a trade read `0`, matched no row,
+        // and the card said "no strategy" over a mark painted in the owner's colours.
+        //
+        // No `deleted` filter: a strategy the core has removed keeps its row and its name, and
+        // `archive_strategy_names` and `head_status_on` both return it, so the Report names
+        // those old trades. Filtering here would leave the chart alone in calling them unnamed.
+        //
+        // A correlated subquery, not a JOIN: a join against `strat.strategies` would multiply
+        // rows if the store ever held two rows for one pair, and the row cap is applied by this
+        // very statement -- duplicated rows would silently evict older trades from the chart.
+        //
+        // Optional on BOTH counts, like `emulator` above: a source without `strategyid`, and a
+        // connection with no readable strategy store, each read NULL and leave every mark
+        // unnamed. A stored `0` that attribution leaves as `0` matches nothing and reads NULL
+        // too -- there the caption is right, because no strategy owns the trade.
+        // `strategies_attached` is read once above, for the id expression as well.
+        let strategy_sql = if source.cols.contains("strategyid") && strategies_attached {
+            // Alias `sn`, not `st`: `effective_sid_expr` uses `st` in subqueries of its own,
+            // and nesting it here would shadow the outer one.
+            format!(
+                "(SELECT sn.name FROM strat.strategies sn \
+                 WHERE sn.core_uid = r.core_uid AND sn.strategy_id = ({strategy_id_sql}) \
+                 LIMIT 1)"
+            )
+        } else {
+            "NULL".to_string()
+        };
         let sql = format!(
             "SELECT {record_id}, r.core_uid, r.coin, r.buydate, r.closedate, \
              r.buyprice, r.sellprice, r.quantity, r.isshort, \
              {profit_sql}, {quote_sql}, {percent_sql}, {emulator_sql}, \
              {buy_ms_sql}, {close_ms_sql}, {report_uid_sql}, {sell_set_sql}, {sell_set_ms_sql}, \
-             {buy_set_ms_sql}, {corridor_down_sql}, {corridor_up_sql}, {strategy_id_sql} \
+             {buy_set_ms_sql}, {corridor_down_sql}, {corridor_up_sql}, {strategy_id_sql}, \
+             {strategy_sql} \
              FROM {} r{where_sql} \
              ORDER BY r.closedate DESC, {record_id} DESC LIMIT ?",
             source.table
@@ -204,6 +237,7 @@ pub fn query_chart_trade_history_for_cores(
                     cell(19)?,
                     cell(20)?,
                     cell(21)?,
+                    cell(22)?,
                 ])
             })
             .map_err(|error| read_fail_on(conn, CONTEXT, error))?;

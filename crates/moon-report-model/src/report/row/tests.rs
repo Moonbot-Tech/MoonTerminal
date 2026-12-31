@@ -3,7 +3,7 @@ use super::*;
 /// Chart preserves numeric text, unsigned strategy bits and absent legacy money.
 #[test]
 fn chart_keeps_legacy_values_and_drops_bad_required_cells() {
-    let mut cells: [Cell; 22] = std::array::from_fn(|_| Cell::Null);
+    let mut cells: [Cell; 23] = std::array::from_fn(|_| Cell::Null);
     cells[3] = Cell::Text("100".into());
     cells[4] = Cell::Real(101.0);
     cells[5] = Cell::Text("0.5".into());

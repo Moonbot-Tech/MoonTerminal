@@ -297,6 +297,7 @@ fn neighbour_toggle_selects_all_or_focus_without_losing_the_snapshot() {
         quantity: 2.0,
         is_short: false,
         emulator: false,
+        strategy: None,
         profit: None,
         profit_pct: None,
         report_uid: None,
@@ -308,6 +309,7 @@ fn neighbour_toggle_selects_all_or_focus_without_losing_the_snapshot() {
         buy_date: 100_000,
         close_date: 100_200,
         emulator: true,
+        strategy: None,
         ..focus.clone()
     };
     let history = Rc::new(vec![neighbour, focus.clone()]);
@@ -531,6 +533,7 @@ fn scale_history(count: i64) -> Vec<moon_core::db::ChartTradeRecord> {
             report_uid: Some(id),
             strategy_id: None,
             quote: None,
+            strategy: None,
         })
         .collect()
 }
