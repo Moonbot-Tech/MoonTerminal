@@ -597,13 +597,14 @@ fn a_key_where_no_order_can_go_never_reaches_the_main_chart() {
     );
 }
 
-/// AppKit can leave the window active and GPUI's last coordinates on a row after an exit.
+/// On macOS focus supplies the hover answer. A move beyond the active window or
+/// a move off the rows in a different active window must leave no book price.
 #[test]
-fn a_window_exit_releases_the_book_price_until_the_pointer_returns() {
+fn a_move_outside_or_in_another_window_releases_the_book_price() {
     in_own_data_dir(
         concat!(
             module_path!(),
-            "::a_window_exit_releases_the_book_price_until_the_pointer_returns"
+            "::a_move_outside_or_in_another_window_releases_the_book_price"
         ),
         || {
             with_app(|app, backend| {
@@ -628,15 +629,27 @@ fn a_window_exit_releases_the_book_price_until_the_pointer_returns() {
                 );
                 stand.settle();
 
-                // Leave the platform hover answer unchanged, with no intervening mouse move.
+                stand.point_at(point(px(-10.), at.y));
+                stand.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), [], "outside the active window");
+
+                stand.point_at(at);
+                let mut other = open();
+                other.point_at(point(px(600.), at.y));
+                other.visual.simulate_keystrokes("f9");
+                assert_eq!(stand.orders.take(), [], "the first window is inactive");
+                assert_eq!(other.orders.take(), [], "beside the second book");
+
+                // Exercise the explicit exit guard separately. Normal AppKit windows
+                // have no tracking area that would supply this event on focus loss.
+                stand.hover_window(true);
                 stand.visual.simulate_event(gpui::MouseExitEvent {
                     position: at,
                     ..Default::default()
                 });
                 stand.visual.simulate_keystrokes("f9");
-                assert_eq!(stand.orders.take(), [], "window exit without a move");
-
-                let mut other = open();
+                assert_eq!(stand.orders.take(), [], "explicit exit without a move");
+                other.hover_window(true);
                 other.point_at_element("books-row-2-631");
                 other.visual.simulate_keystrokes("f9");
                 let sent = other.orders.take();

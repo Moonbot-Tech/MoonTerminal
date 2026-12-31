@@ -61,8 +61,8 @@ pub(crate) fn scene_market<'a>(b: &'a Backend, group: &str) -> Option<&'a SceneM
 pub(crate) struct EditGate {
     windows: HashMap<AnyWindowHandle, Edit>,
     pointer: desktop::Tracker,
-    /// GPUI on macOS reports focus as hover and keeps the last position on exit.
-    /// Track exits at the root even when the books are behind a different tab.
+    /// An explicit exit leaves GPUI's cached position intact. Normal and floating
+    /// AppKit windows do not request these events, so this cannot detect a focus change.
     #[cfg(any(target_os = "macos", test))]
     pointer_outside: std::cell::RefCell<HashSet<WindowId>>,
     /// Auto-repeat can outlive the editor and move between terminal windows.
