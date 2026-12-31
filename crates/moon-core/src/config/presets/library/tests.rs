@@ -109,7 +109,7 @@ fn legacy_caption_controls_do_not_hide_or_duplicate_cards() {
         .unwrap()
         .replace("Exit", &format!("Ex{controls}it"))
         .replace("Profit", &format!("A{controls}\u{200c}\u{200d}B"));
-    let loaded = Library::parse(&wire).unwrap().library;
+    let mut loaded = Library::parse(&wire).unwrap().library;
     assert_eq!(loaded.skipped_count(), 0);
     assert_eq!(
         &loaded.get(id).unwrap().portable().block,
@@ -126,6 +126,13 @@ fn legacy_caption_controls_do_not_hide_or_duplicate_cards() {
     };
     let copy = imported("Ex\u{202e}it\u{200b}");
     let empty = imported(controls);
+    let original = loaded.clone();
+    let reused = loaded.import(copy.clone()).unwrap();
+    assert_eq!(reused.id, id);
+    assert!(!reused.added);
+    let clean_tile = loaded.get(tile).unwrap().portable();
+    assert_eq!(loaded.import(clean_tile).unwrap().id, tile);
+    assert_eq!(loaded, original);
     assert!(!source.import(copy).unwrap().added);
     let added = source.import(empty).unwrap();
     assert!(matches!(
