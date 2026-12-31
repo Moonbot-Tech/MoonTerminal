@@ -141,14 +141,59 @@ fn paths(record: &mut Record) {
 fn price_field(name: &str, rest: &str) -> bool {
     static PRICE: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r"(?i)^(?:min\.|max\.|last|cur|use|best|buy|sell|fast|trade|weighted)?(?:price|ask|bid)$",
+            r"(?i)^(?:rate|(?:min\.|max\.|last|cur|use|best|buy|sell|fast|trade|weighted)?(?:price|ask|bid))$",
         )
     });
+    if name.eq_ignore_ascii_case("Avg.Price") {
+        let separator = rest.trim_start_matches(['\\', '"', '\'', ' ', '\t']);
+        let Some(tail) = separator.strip_prefix([':', '=']) else {
+            return false;
+        };
+        let value = tail.trim_start_matches(['\\', '"', '\'', ' ', '\t']);
+        let fraction = value.trim_start_matches(|c: char| c.is_ascii_digit());
+        // A bare, directly attached integer is indistinguishable from a port.
+        return value.len() > fraction.len()
+            && (value.len() < tail.len()
+                || separator.starts_with('=')
+                || fraction
+                    .strip_prefix(['.', ','])
+                    .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())));
+    }
     rest.strip_prefix(':').is_some_and(|tail| {
         tail.trim_start_matches([' ', '\t'])
             .starts_with(|c: char| c.is_ascii_digit())
             && PRICE.is_match(name)
     })
+}
+
+/// Only known verbs in API messages and exact exchange hosts in transport
+/// diagnostics are public. A port, path or longer domain invalidates either.
+fn exchange_diagnostic(host: &str, before: &str, after: &str) -> bool {
+    if after.starts_with(['/', '?', '#', '.', '-'])
+        || after.starts_with('\\') && !after.starts_with("\\\"")
+    {
+        return false;
+    }
+    let transport = after.starts_with(": Orders_") || after.starts_with(": wsAPI ws");
+    if super::vocabulary::EXCHANGE_HOSTS.contains(&host) {
+        return transport || before.ends_with("TimeSync ") && after.starts_with(" Offset");
+    }
+    if !super::vocabulary::ORDER_METHODS.contains(&host) {
+        return false;
+    }
+    if transport || before.split_ascii_whitespace().next_back() == Some("WS_API") {
+        return true;
+    }
+    let trim = |c: char| matches!(c, ' ' | '\t' | '"' | '\'' | '\\');
+    before
+        .trim_end_matches(trim)
+        .strip_suffix([':', '='])
+        .is_some_and(|field| {
+            matches!(
+                field.trim_end_matches(trim).rsplit(|c| !word(c)).next(),
+                Some("op" | "method")
+            )
+        })
 }
 
 /// A domain before an equals sign is public only when it names a recognized field.
@@ -178,6 +223,9 @@ fn hosts(record: &mut Record) {
                     continue;
                 }
                 if let Some((_, ext)) = name.rsplit_once('.') {
+                    if exchange_diagnostic(host, &text[..m.start()], &text[m.end()..]) {
+                        continue;
+                    }
                     let tail =
                         text[m.end()..].trim_start_matches(['\\', '"', '\'', ']', ' ', '\t']);
                     let assignment = tail.starts_with(['=', '＝']);

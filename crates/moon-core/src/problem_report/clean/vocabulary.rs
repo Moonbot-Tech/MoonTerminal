@@ -151,6 +151,36 @@ pub(super) const STREAMS: &[&str] = &[
     "forceorder",
 ];
 
+/// Wire operations can look exactly like domain names, including a real ".place" suffix.
+pub(super) const ORDER_METHODS: &[&str] = &[
+    "order.place",
+    "order.modify",
+    "order.create",
+    "order.amend",
+    "order.cancel",
+    "order.status",
+    "order.cancelReplace",
+    "order.test",
+];
+
+/// Exchange API endpoints printed by the core. Never trust arbitrary subdomains or ports.
+pub(super) const EXCHANGE_HOSTS: &[&str] = &[
+    "api.binance.com",
+    "fapi.binance.com",
+    "dapi.binance.com",
+    "ws-api.binance.com",
+    "ws-fapi.binance.com",
+    "stream.binance.com",
+    "fstream.binance.com",
+    "api.bybit.com",
+    "stream.bybit.com",
+    "api.bitget.com",
+    "ws.bitget.com",
+    "api.gateio.ws",
+    "www.okx.com",
+    "ws.okx.com",
+];
+
 /// The entire suffix of a resolved value must consist of errors. Trading terms can be names.
 pub(super) fn error_word(word: &str) -> bool {
     matches!(
