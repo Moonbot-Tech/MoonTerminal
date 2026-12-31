@@ -69,6 +69,7 @@ editor.button_deleted: "已删除按钮 · 受影响的预设 · %{count}"
 editor.tile_changed: "已修改指标卡 · 受影响的预设 · %{count}"
 editor.tile_deleted: "已删除指标卡 · 受影响的预设 · %{count}"
 editor.import_own: "自定义区块 · %{count}"
+editor.import_trading: "交易按钮：%{commands}"
 editor.export_rows: "已导出“%{name}” · 区块总数 %{blocks} · 按钮 %{buttons}"
 editor.export_own: "已导出“%{name}” · 区块总数 %{blocks} · 自定义 %{count} · 按钮 %{buttons} · 包含标题"
 

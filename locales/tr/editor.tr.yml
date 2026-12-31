@@ -69,6 +69,7 @@ editor.button_deleted: "Düğme silindi · Etkilenen ön ayarlar · %{count}"
 editor.tile_changed: "Karo değiştirildi · Etkilenen ön ayarlar · %{count}"
 editor.tile_deleted: "Karo silindi · Etkilenen ön ayarlar · %{count}"
 editor.import_own: "Özel blok · %{count}"
+editor.import_trading: "İşlem düğmeleri: %{commands}"
 editor.export_rows: "“%{name}” dışa aktarıldı · Blok %{blocks} · Düğme %{buttons}"
 editor.export_own: "“%{name}” dışa aktarıldı · Blok %{blocks} · Özel %{count} · Düğme %{buttons} · Etiketler dahil"
 

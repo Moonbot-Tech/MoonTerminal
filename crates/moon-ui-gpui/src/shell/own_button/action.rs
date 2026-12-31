@@ -126,7 +126,16 @@ impl Description {
         })
     }
 
-    /// The tooltip always names the next command, even when the button has a custom label.
+    /// Only market, account and order-setting actions need a trading disclosure.
+    pub(crate) fn trading(&self) -> bool {
+        match self.reach {
+            Reach::Coin | Reach::Core | Reach::AllCores => true,
+            Reach::Group => matches!(self.toggle, Some(Toggle::Size(_) | Toggle::Sell(_))),
+            Reach::Chart | Reach::Terminal => false,
+        }
+    }
+
+    /// The face and tooltip always name the next command, including an armed Panic.
     pub(crate) fn command_name(&self, pressed: bool) -> String {
         if pressed && self.toggle == Some(Toggle::Panic) {
             t!("chart_labels.act.stop_panic").to_string()

@@ -126,14 +126,16 @@ impl OwnPanel {
     }
 
     /// Covered faces have no render pass to update their snapshot. Only a change of
-    /// caption or reach needs to wake the strip, never a change of price or size.
+    /// caption, command or reach needs to wake the strip, never a change of price or size.
     fn button_changed(&mut self, b: &Backend) -> bool {
         let next = self.button_state(b);
         if self.active {
             return self.last_button != next;
         }
         let changed = match (&self.last_button, &next) {
-            (Some(old), Some(new)) => old.caption != new.caption || old.reach != new.reach,
+            (Some(old), Some(new)) => {
+                old.caption != new.caption || old.command != new.command || old.reach != new.reach
+            }
             _ => self.last_button.is_some() != next.is_some(),
         };
         self.last_button = next;

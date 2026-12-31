@@ -69,6 +69,7 @@ editor.button_deleted: "Đã xóa nút · Bố cục bị ảnh hưởng · %{co
 editor.tile_changed: "Đã sửa ô số liệu · Bố cục bị ảnh hưởng · %{count}"
 editor.tile_deleted: "Đã xóa ô số liệu · Bố cục bị ảnh hưởng · %{count}"
 editor.import_own: "Khối riêng · %{count}"
+editor.import_trading: "Nút giao dịch: %{commands}"
 editor.export_rows: "Đã xuất “%{name}” · Tổng số khối %{blocks} · Nút %{buttons}"
 editor.export_own: "Đã xuất “%{name}” · Tổng số khối %{blocks} · Khối riêng %{count} · Nút %{buttons} · Có cả nhãn"
 

@@ -69,6 +69,7 @@ editor.button_deleted: "Botão excluído · Predefinições afetadas · %{count}
 editor.tile_changed: "Bloco de dados alterado · Predefinições afetadas · %{count}"
 editor.tile_deleted: "Bloco de dados excluído · Predefinições afetadas · %{count}"
 editor.import_own: "Blocos personalizados · %{count}"
+editor.import_trading: "Botões de negociação: %{commands}"
 editor.export_rows: "“%{name}” exportada · Blocos %{blocks} · Botões %{buttons}"
 editor.export_own: "“%{name}” exportada · Blocos %{blocks} · Personalizados %{count} · Botões %{buttons} · Inclui legendas"
 

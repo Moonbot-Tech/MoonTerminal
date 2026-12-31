@@ -202,8 +202,19 @@ pub(crate) fn tone(value: ButtonColor) -> MoonTone {
     }
 }
 
-/// Wrap the reach before clipping either label. The optional glyph gives up space
-/// first. A long core still keeps both ends of its name on a dedicated line.
+/// The command never shares the caption's ellipsis. Only shrink the type when even
+/// the command alone is wider than the entire available line.
+pub(crate) fn command_line(text: String, size: Pixels, measured: f32, room: f32) -> Div {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .text_size(size * (room.max(1.) / measured.max(1.)).min(1.))
+        .debug_selector(|| "own-command".into())
+        .child(text)
+}
+
+/// Stack a disclosed trade below the caption. Drop the recipient before the trade,
+/// then the caption itself when the block has only one line.
 fn body(
     button: &Button,
     state: &ButtonState,
@@ -211,18 +222,31 @@ fn body(
     slot: Size<Pixels>,
     cx: &App,
 ) -> impl IntoElement {
-    let width = slot.width.as_f32() - 12.;
-    let command = design::ui_text_width_zoomed(cx, &state.caption, 13., 600., false).ceil();
-    let target = design::mono_caption_text_width(cx, &state.reach, 500.).ceil();
-    let inline = if state.reach.is_empty() {
-        command
+    let width = (slot.width.as_f32() - 12.).max(0.);
+    let short = state.command.is_some() && slot.height < px(34.);
+    let caption = design::ui_text_width_zoomed(cx, &state.caption, 13., 600., false).ceil();
+    let measure = |s: &str| design::mono_caption_text_width(cx, s, 500.).ceil();
+    let mut detail = state.reach.clone();
+    if let Some(command) = &state.command {
+        detail = if !short && !state.reach.is_empty() {
+            format!("{command} · {}", state.reach)
+        } else {
+            command.clone()
+        };
+        if measure(&detail) > width {
+            detail.clone_from(command);
+        }
+    }
+    let target = measure(&detail);
+    let inline = if detail.is_empty() {
+        caption
     } else {
-        command + 22. + target
+        caption + 22. + target
     };
-    let stack = !state.reach.is_empty()
+    let stack = !detail.is_empty()
         && slot.height >= px(34.)
-        && (slot.width <= px(230.) || inline > width);
-    let needed = if stack { command.max(target) } else { inline };
+        && (state.command.is_some() || slot.width <= px(230.) || inline > width);
+    let needed = if stack { caption.max(target) } else { inline };
     let icon = button
         .icon
         .filter(|_| button.action.is_some() && needed + 21. <= width);
@@ -231,21 +255,31 @@ fn body(
         .max_w_full()
         .items_center()
         .justify_center()
-        .child(covers::covered_if(
-            button.label.is_some(),
-            div()
-                .min_w_0()
-                .max_w_full()
-                .text_size(design::t_body_step_px(cx, -1.))
-                .line_height(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_middle()
-                .debug_selector(|| "own-button-caption".into())
-                .child(state.caption.clone()),
-        ))
-        .when(!state.reach.is_empty(), |d| {
+        .when(!short, |d| {
+            d.child(covers::covered_if(
+                button.label.is_some(),
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .text_size(design::t_body_step_px(cx, -1.))
+                    .line_height(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_middle()
+                    .debug_selector(|| "own-button-caption".into())
+                    .child(state.caption.clone()),
+            ))
+        })
+        .when(state.command.is_some(), |d| {
+            d.child(covers::covered_whole(
+                command_line(detail, design::t_caption(cx), target, width)
+                    .font_family(design::mono())
+                    .line_height(px(14.))
+                    .font_weight(FontWeight::MEDIUM),
+            ))
+        })
+        .when(state.command.is_none() && !state.reach.is_empty(), |d| {
             d.child(covers::covered_whole(
                 design::core_name()
                     .max_w_full()

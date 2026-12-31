@@ -716,17 +716,17 @@ impl Shell {
             self.editor_problem(None, cx);
             return;
         };
-        self.finish_import((id, name), mode, titles, unavailable, 0, cx);
+        self.finish_import((id, name), mode, titles, unavailable, (0, Vec::new()), cx);
     }
 
-    /// Keep a completed import in its own mode without switching the current workspace.
+    /// Only a committed import announces the trading commands added to the library.
     fn finish_import(
         &mut self,
         (id, name): (PresetId, String),
         mode: PresetMode,
         titles: Vec<String>,
         unavailable: Vec<String>,
-        own: usize,
+        (own, commands): (usize, Vec<String>),
         cx: &mut Context<Self>,
     ) {
         let mode = match mode {
@@ -747,6 +747,10 @@ impl Shell {
         if !unavailable.is_empty() {
             text.push_str(" · ");
             text.push_str(&t!("presets.skipped", names = unavailable.join(", ")));
+        }
+        if !commands.is_empty() {
+            text.push('\n');
+            text.push_str(&t!("editor.import_trading", commands = commands.join(", ")));
         }
         self.picker.close_editor();
         self.picker.fresh = Some(id);

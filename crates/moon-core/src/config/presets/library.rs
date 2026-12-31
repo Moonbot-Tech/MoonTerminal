@@ -161,6 +161,21 @@ pub struct Button {
     pub color: ButtonColor,
 }
 
+/// Captions retain the joiners used by connected scripts and emoji, unlike venue identifiers.
+fn caption_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}' | '\u{200b}' | '\u{2060}' | '\u{feff}'
+    )
+}
+
+/// Strip display overrides before comparing imported definitions or showing a legacy caption.
+pub fn clean_caption(value: &str) -> Option<String> {
+    let text: String = value.chars().filter(|&ch| !caption_control(ch)).collect();
+    (!text.trim().is_empty()).then_some(text)
+}
+
 /// The definition alone determines equality for imports, independent of id and placement.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -220,9 +235,27 @@ impl OwnBlock {
         Ok(self)
     }
 
-    /// Keep a symbolic notice bit after removing the last trace of a local uid.
-    pub fn portable(&self) -> PortableBlock {
+    /// Compare legacy captions without rewriting saved drafts or widening local tile scopes.
+    /// Borrow ordinary cards so an import does not copy the library for each definition.
+    fn with_clean_caption(&self) -> std::borrow::Cow<'_, Self> {
+        let caption = match self {
+            Self::Tile(tile) => tile.title.as_deref(),
+            Self::Button(button) => button.label.as_deref(),
+        };
+        let Some(raw) = caption.filter(|text| text.contains(caption_control)) else {
+            return std::borrow::Cow::Borrowed(self);
+        };
         let mut block = self.clone();
+        match &mut block {
+            Self::Tile(tile) => tile.title = clean_caption(raw),
+            Self::Button(button) => button.label = clean_caption(raw),
+        }
+        std::borrow::Cow::Owned(block)
+    }
+
+    /// Only the portable copy replaces local core ids with an all-cores selection.
+    pub fn portable(&self) -> PortableBlock {
+        let mut block = self.with_clean_caption().into_owned();
         let mut widened = false;
         if let Self::Tile(tile) = &mut block {
             if matches!(tile.cores, TableCores::Uids(_)) {
@@ -582,10 +615,12 @@ impl Library {
         })
     }
 
-    /// Match the sanitized definition against actual local content, never a foreign id.
+    /// Match sanitized captions on both sides, preserving the original local identity.
     pub fn import(&mut self, portable: PortableBlock) -> Result<Import, PresetError> {
         let PortableBlock { block, widened } = portable;
-        let existing = self.entries().find(|e| e.block == block);
+        let existing = self
+            .entries()
+            .find(|e| e.block.with_clean_caption().as_ref() == &block);
         let (id, added) = match existing {
             Some(entry) => (entry.id, false),
             None => (self.add(block)?, true),

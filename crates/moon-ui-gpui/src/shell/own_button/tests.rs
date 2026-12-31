@@ -275,8 +275,13 @@ fn faces_name_the_real_recipient_and_explain_missing_targets() {
             assert!(plain.enabled());
             panic.label = Some("Exit".into());
             let custom = face(t, &panic);
-            assert_eq!(custom.text(), "Exit · XALPHA");
+            assert_eq!(custom.text(), "Exit · Panic Sell · XALPHA");
             assert_eq!(custom.tooltip, format!("Exit · {}", plain.tooltip));
+            panic.label = Some("Panic Sell".into());
+            assert_eq!(face(t, &panic).text(), plain.text());
+            let mut local = button(KeySlot::ChartShot);
+            local.label = Some("Snapshot".into());
+            assert_eq!(face(t, &local).text(), "Snapshot");
             t.backend.update(&mut t.cx, |b, _| {
                 b.set_active_trade_core(GROUP, 2);
                 b.config.hotkeys.split_parts = 7;
@@ -306,6 +311,8 @@ fn faces_name_the_real_recipient_and_explain_missing_targets() {
                     .visible = false;
             });
             disabled(face(t, &panic), "No chart");
+            panic.label = Some("Cancel Buy".into());
+            assert_eq!(face(t, &panic).text(), "Cancel Buy · Panic Sell");
             assert!(face(t, &button(KeySlot::CancelAllBuys)).enabled());
             assert!(
                 !face(t, &button(KeySlot::SellsToRect))

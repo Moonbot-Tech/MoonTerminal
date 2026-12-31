@@ -377,7 +377,7 @@ fn chart_space(
     })
 }
 
-/// Prefer the widest visible chart. The fallback stays clear of the status bar and the rail.
+/// Reserve space for the wrapping command list before choosing a chart anchor.
 fn overlay(
     shell: &Shell,
     info: Option<&str>,
@@ -407,8 +407,24 @@ fn overlay(
         dock.width.into(),
         dock.height.into(),
     ];
-    let height = lines * (f32::from(design::t_body(cx)) * 1.5 + 21. * scale);
-    let need = [design::font_w(cx, 210.), height + 2. * pad];
+    let line_height = f32::from(design::t_body(cx)) * 1.5;
+    let mut height = lines * (line_height + 21. * scale);
+    let mut min_width = design::font_w(cx, 210.);
+    if let Some((_, commands)) = info.and_then(|s| s.split_once('\n')) {
+        min_width = extent[2].min(460. * scale + 2. * pad);
+        let room = (min_width - 2. * pad - 22. * scale).max(1.);
+        let mut used = 0.;
+        height += line_height;
+        for word in commands.split_inclusive(' ') {
+            let width = design::ui_body_text_width(cx, word, 400.).ceil();
+            if used + width > room {
+                height += line_height;
+                used = 0.;
+            }
+            used += width;
+        }
+    }
+    let need = [min_width, height + 2. * pad];
     let anchor = chart_space(shell, extent, need, viewport, cx);
     let [left, below, width] = anchor.unwrap_or([extent[0], extent[1] + extent[3], extent[2]]);
     let status = f32::from(viewport.bottom());
@@ -423,31 +439,45 @@ fn overlay(
         .into_any_element()
 }
 
-/// One line per notice. The tooltip retains the full name, assigned suffix and skipped items.
+/// Only the summary can elide. A trading disclosure starts on its own line and wraps in full.
 fn column(info: Option<&str>, action: Option<(&str, AnyElement)>, p: MoonPalette, cx: &App) -> Div {
-    let line = |id: &'static str, text: &str| {
-        let text = crate::display_text::flatten_lines(text);
-        h_flex()
-            .id(id)
-            .debug_selector(move || id.into())
-            .occlude()
-            .max_w_full()
-            .rounded(design::ui_px(cx, 6.))
-            .bg(rgb(p.text))
-            .text_color(rgb(p.panel))
-            .font_family(design::ui_font())
-            .text_size(design::t_body(cx))
-            .px(design::ui_px(cx, 11.))
-            .py(design::ui_px(cx, 7.))
-            .gap(design::ui_px(cx, 12.))
-            .tooltip(crate::panels::common::text_tooltip(text.clone()))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(crate::problem_report::covers::covered_whole(text)),
-            )
-    };
+    let line =
+        |id: &'static str, text: &str| {
+            let (summary, commands) = text
+                .split_once('\n')
+                .map_or((text, None), |(s, c)| (s, Some(c)));
+            h_flex()
+                .id(id)
+                .debug_selector(move || id.into())
+                .occlude()
+                .max_w_full()
+                .rounded(design::ui_px(cx, 6.))
+                .bg(rgb(p.text))
+                .text_color(rgb(p.panel))
+                .font_family(design::ui_font())
+                .text_size(design::t_body(cx))
+                .px(design::ui_px(cx, 11.))
+                .py(design::ui_px(cx, 7.))
+                .gap(design::ui_px(cx, 12.))
+                .tooltip(crate::panels::common::text_tooltip(text.to_owned()))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(div().truncate().child(
+                            crate::problem_report::covers::covered_whole(summary.to_owned()),
+                        ))
+                        .when_some(commands, |d, list| {
+                            d.child(
+                                div()
+                                    .whitespace_normal()
+                                    .debug_selector(|| "preset-trading-commands".into())
+                                    .child(crate::problem_report::covers::covered_whole(
+                                        list.to_owned(),
+                                    )),
+                            )
+                        }),
+                )
+        };
     v_flex()
         .absolute()
         .items_start()
