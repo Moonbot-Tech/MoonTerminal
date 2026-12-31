@@ -7,14 +7,34 @@ use std::sync::mpsc;
 
 /// Exercise the real footer on the private window station with a previous publication.
 #[cfg(windows)]
-pub(in crate::problem_report) fn pending_press(token: u32) -> bool {
+pub(in crate::problem_report) fn pending_press(
+    token: u32,
+    ready: bool,
+    unblock: Option<&dyn Fn()>,
+) -> bool {
     use gpui::{AppContext as _, Modifiers, VisualTestContext};
     use std::{cell::RefCell, rc::Rc};
     let mut app = crate::test_support::fixtures::visual_app();
     app.update(moon_ui::init);
     let (commands, requests) = mpsc::channel();
     let (_worker, updates) = model::updates();
-    let draft = Draft::new(1, None, false, Work { commands, updates });
+    let mut draft = Draft::new(1, None, false, Work { commands, updates });
+    if ready {
+        draft.update(Update::Offers(0, vec![], vec![]));
+        draft.update(Update::Preview(
+            0,
+            Preview {
+                file_name: "Report.txt".into(),
+                text: "ready".into(),
+                sections: vec![].into(),
+                cores_total: 0,
+                cores_done: 0,
+                pending: vec![],
+                incomplete: vec![],
+            },
+        ));
+        assert!(draft.ready());
+    }
     let session = Rc::new(RefCell::new(super::State::new(draft)));
     app.update(|cx| {
         let mut slot = Slot {
@@ -37,6 +57,23 @@ pub(in crate::problem_report) fn pending_press(token: u32) -> bool {
         session.borrow().draft.stage,
         crate::problem_report::state::Stage::Wait
     );
+    if ready {
+        session.borrow_mut().draft.update(Update::SaveFailed(
+            0,
+            moon_core::problem_report::store::SaveError::Full,
+        ));
+        assert_eq!(
+            session.borrow().draft.outcome,
+            crate::problem_report::state::Outcome::Full
+        );
+    }
+    if let Some(unblock) = unblock {
+        assert!(app.update(|cx| cx.global::<Slot>().receipt.is_some()));
+        unblock();
+        app.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        app.run_until_parked();
+    }
     let released = app.update(|cx| cx.global::<Slot>().receipt.is_none())
         && requests
             .try_iter()

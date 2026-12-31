@@ -30,6 +30,7 @@ struct Slot {
     deadline: Option<std::time::Instant>,
     owner: Option<AnyWindowHandle>,
     receipt: Option<(i64, u64)>,
+    retiring: bool,
     issued: u64,
     published: u64,
     probing: Option<u64>,
@@ -44,6 +45,7 @@ impl Slot {
         }
         self.published = serial;
         self.receipt = Some((token, number));
+        self.retiring = false;
         if let Some(session) = &self.session {
             let state = session.borrow();
             state.draft.pin(Some(number));
@@ -69,6 +71,7 @@ impl Slot {
             return false;
         }
         self.receipt = None;
+        self.retiring = false;
         if let Some(session) = &self.session {
             let mut state = session.borrow_mut();
             state.draft.lost();
@@ -515,35 +518,50 @@ fn poll_draft(
 
 /// Publish a whole saved revision off the UI thread, then attach the receipt to that revision.
 impl Report {
-    /// A queued copy must not leave the previous report available to paste during collection.
+    /// Even a complete preview still needs a vocabulary check, save and native handoff.
     pub(super) fn request_copy(&self, cx: &mut Context<Self>) {
         self.session.borrow_mut().draft.request();
         cx.notify();
         #[cfg(any(windows, target_os = "macos"))]
-        if !self.session.borrow().draft.ready()
-            && let Some(slot) = cx.try_global::<Slot>()
+        if let Some(slot) = cx.try_global::<Slot>()
+            && !slot.retiring
             && let Some((token, _)) = slot.receipt
         {
             let serial = slot.published;
+            cx.global_mut::<Slot>().retiring = true;
             cx.spawn(async move |_, cx| {
-                let released = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let _writer = WRITER
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        #[cfg(windows)]
-                        let token = token as u32;
-                        #[cfg(target_os = "macos")]
-                        let token = token as isize;
-                        super::clipboard::clear_if_ours(token);
-                        !super::clipboard::still_ours(token)
-                    })
-                    .await;
-                if released {
-                    cx.update(|cx| {
-                        cx.global_mut::<Slot>().release(serial);
-                    });
+                let mut pause = Duration::from_millis(50);
+                loop {
+                    let released = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let _writer = WRITER
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            #[cfg(windows)]
+                            let token = token as u32;
+                            #[cfg(target_os = "macos")]
+                            let token = token as isize;
+                            super::clipboard::clear_if_ours(token);
+                            !super::clipboard::still_ours(token)
+                        })
+                        .await;
+                    if released {
+                        cx.update(|cx| {
+                            cx.global_mut::<Slot>().release(serial);
+                        });
+                        break;
+                    }
+                    // A clipboard manager may outlast the save. Yield the writer lock
+                    // between attempts, including after a failed save or window close.
+                    cx.background_executor().timer(pause).await;
+                    pause = (pause * 2).min(Duration::from_secs(1));
+                    if !cx.update(|cx| {
+                        let slot = cx.global::<Slot>();
+                        slot.retiring && slot.published == serial
+                    }) {
+                        break;
+                    }
                 }
             })
             .detach();

@@ -698,19 +698,14 @@ fn assert_safe(text: &str, private: &[&str]) {
     }
 }
 
-/// Explicit isolated timing run. The file is produced by the actual daily writer.
-#[test]
-#[ignore = "3 MB synthetic disk and cleaner timing, run alone"]
-fn three_mb() {
-    // RunOwner keeps the crash file open until process exit. Only its parent may remove it.
+/// Run timing fixtures in a fresh process. Only the parent can remove the open crash file.
+pub(super) fn timed_process(test: &str, body: impl FnOnce() + Send + 'static) {
     const DIR: &str = "MOON_REPORT_TIMING_DIR";
     let Some(root) = std::env::var_os(DIR) else {
-        let path = std::env::temp_dir().join(format!("report-timing-{}", std::process::id()));
+        let case = test.rsplit("::").next().unwrap();
+        let path = std::env::temp_dir().join(format!("report-{case}-{}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
-        let name = concat!(module_path!(), "::three_mb")
-            .split_once("::")
-            .unwrap()
-            .1;
+        let name = test.split_once("::").unwrap().1;
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--ignored", "--nocapture"])
             .env(DIR, &path)
@@ -721,7 +716,14 @@ fn three_mb() {
         return;
     };
     assert!(paths::set_data_dir_override(root.into()));
-    fixtures::on_visual_stack(|| {
+    fixtures::on_visual_stack(body);
+}
+
+/// Explicit isolated timing run. The file is produced by the actual daily writer.
+#[test]
+#[ignore = "3 MB synthetic disk and cleaner timing, run alone"]
+fn three_mb() {
+    timed_process(concat!(module_path!(), "::three_mb"), || {
         let app = fixtures::visual_app();
         app.update(moon_ui::init);
         let backend = app.update(|cx| fixtures::backend(vec![], cx));

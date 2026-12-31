@@ -40,35 +40,13 @@ fn drop_files(paths: &[&Path]) -> Result<Vec<u8>, CopyError> {
     Ok(bytes)
 }
 
-/// Back off only while the intended publication is still current.
-fn acquire<G>(
-    current: impl Fn() -> bool,
-    mut open: impl FnMut() -> Option<G>,
-    mut pause: impl FnMut(Duration),
-) -> Result<G, CopyError> {
-    for attempt in 0..=4 {
-        if !current() {
-            return Err(CopyError::Failed);
-        }
-        if let Some(guard) = open() {
-            return Ok(guard);
-        }
-        if attempt < 4 {
-            pause(Duration::from_millis(50));
-        }
-    }
-    Err(CopyError::Busy)
-}
-
-/// Check again under the clipboard lock so a foreign copy during acquisition survives.
+/// Try once per retirement tick. Do not hold up the new writer when the clipboard is busy.
 pub fn clear_if_ours(number: u32) {
-    let Ok(_guard) = acquire(
-        || still_ours(number),
-        || unsafe { OpenClipboard(None) }.ok().map(|()| ClipboardGuard),
-        std::thread::sleep,
-    ) else {
+    if !still_ours(number) || unsafe { OpenClipboard(None) }.is_err() {
         return;
-    };
+    }
+    let _guard = ClipboardGuard;
+    // A foreign copy may have landed between the first check and acquisition.
     if still_ours(number) {
         // SAFETY: the guard holds the open clipboard until this function returns.
         let _ = unsafe { EmptyClipboard() };
@@ -78,15 +56,28 @@ pub fn clear_if_ours(number: u32) {
 /// Retry only acquisition. Once open, close exactly once and keep the receipt only on full success.
 fn publish<G>(
     valid: &AtomicBool,
-    open: impl FnMut() -> Option<G>,
-    pause: impl FnMut(Duration),
+    mut open: impl FnMut() -> Option<G>,
+    mut pause: impl FnMut(Duration),
     empty: impl FnOnce() -> bool,
     (effect, files): (impl FnOnce() -> bool, impl FnOnce() -> bool),
     sequence: impl Fn() -> u32,
     close: impl FnOnce(G) -> bool,
 ) -> Result<u32, CopyError> {
     let current = || valid.load(Ordering::Acquire);
-    let guard = acquire(current, open, pause)?;
+    let mut retries = 4;
+    let guard = loop {
+        if !current() {
+            return Err(CopyError::Failed);
+        }
+        if let Some(guard) = open() {
+            break guard;
+        }
+        if retries == 0 {
+            return Err(CopyError::Busy);
+        }
+        retries -= 1;
+        pause(Duration::from_millis(50));
+    };
     // Publish the hint first so a failed second hand-off never exposes a pasteable file list.
     let complete = current() && empty() && current() && effect() && current() && files();
     let number = sequence();

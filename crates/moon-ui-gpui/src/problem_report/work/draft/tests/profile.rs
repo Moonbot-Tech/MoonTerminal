@@ -161,7 +161,7 @@ fn profile(backend: &gpui::Entity<crate::Backend>, cx: &mut App, full: bool) {
             _ => None,
         })
         .unwrap();
-    let bytes = fs::read(saved.text).unwrap();
+    let bytes = fs::read(&saved.text).unwrap();
     let cut = draft
         .logs
         .iter()
@@ -173,35 +173,29 @@ fn profile(backend: &gpui::Entity<crate::Backend>, cx: &mut App, full: bool) {
         Sha256::digest(&bytes)
     );
     assert_eq!(saved.pictures.len(), 1);
+    // Machine, release and time-zone fields vary across hosts. Compare the actual
+    // files against a base run from this machine instead of baking in a host hash.
+    if let Some(base) = std::env::var_os("MOON_REPORT_FLEET_BASE") {
+        let relative = saved.text.strip_prefix(paths::reports_dir()).unwrap();
+        let reference = fs::read(std::path::PathBuf::from(base).join(relative)).unwrap();
+        assert_eq!(bytes.len(), reference.len(), "report length changed");
+        assert_eq!(
+            bytes.iter().zip(reference).position(|(a, b)| *a != b),
+            None,
+            "first differing byte"
+        );
+    }
     assert_eq!(bytes, draft.preview.unwrap().text.as_bytes());
     assert_eq!(cut > 0, full);
     assert!(draft.logs.iter().all(|block| !block.records.is_empty()));
     assert!(!std::str::from_utf8(&bytes).unwrap().contains("192.0.2.1"));
 }
 
-/// Run alone. The parent removes the registry after the process holding its crash handle exits.
+/// Set MOON_REPORT_FLEET_BASE to the base run's reports directory for byte parity.
 #[test]
 #[ignore = "large synthetic daily files and process-wide run registry"]
 fn fleet() {
-    const DIR: &str = "MOON_REPORT_FLEET_DIR";
-    let Some(root) = std::env::var_os(DIR) else {
-        let path = std::env::temp_dir().join(format!("report-fleet-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        let name = concat!(module_path!(), "::fleet")
-            .split_once("::")
-            .unwrap()
-            .1;
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([name, "--exact", "--ignored", "--nocapture"])
-            .env(DIR, &path)
-            .status()
-            .unwrap();
-        fs::remove_dir_all(path).unwrap();
-        assert!(status.success());
-        return;
-    };
-    assert!(paths::set_data_dir_override(root.into()));
-    fixtures::on_visual_stack(|| {
+    crate::problem_report::work::tests::timed_process(concat!(module_path!(), "::fleet"), || {
         let app = fixtures::visual_app();
         app.update(moon_ui::init);
         let backend = app.update(|cx| fixtures::backend_with_cores(57, cx));
