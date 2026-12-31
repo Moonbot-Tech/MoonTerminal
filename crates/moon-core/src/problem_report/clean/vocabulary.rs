@@ -11,7 +11,12 @@ pub(super) enum Kind {
     Address,
     Path,
     Id,
+    ClientOrder,
     Sum,
+    OrderSize,
+    Remainder,
+    Volume,
+    MarketVolume,
 }
 
 /// Field names are split into lower-case components before looking up their class.
@@ -38,9 +43,31 @@ pub(super) fn kind(part: &str) -> Option<Kind> {
         }
         "path" | "dir" | "folder" | "file" | "путь" | "папка" | "файл" => Kind::Path,
         "chat" | "user" | "username" | "usr" | "чат" => Kind::Id,
-        "size" | "qty" | "amount" | "usd" | "usdt" | "balance" | "equity" | "pnl" | "profit"
-        | "margin" | "notional" | "total" | "value" | "tp" | "размер" | "баланс" | "сумма"
-        | "прибыль" | "объём" => Kind::Sum,
+        "size" | "qty" | "quantity" | "amount" | "amt" | "sum" | "commission" | "fee" | "usd"
+        | "usdt" | "balance" | "equity" | "pnl" | "profit" | "margin" | "notional" | "total"
+        | "value" | "tp" | "размер" | "баланс" | "сумма" | "прибыль" | "объём" => {
+            Kind::Sum
+        }
+        _ => return None,
+    })
+}
+
+/// Wire abbreviations combine a source or total with a quantity or quote currency.
+/// Match complete names so interval volumes and price fields cannot inherit the rule.
+pub(super) fn trade_field(name: &str) -> Option<Kind> {
+    Some(match name {
+        "vol" | "turnover" => Kind::Volume,
+        "24vol" | "hvol" | "vol_k" | "volk" | "strike_vol" | "strikevol" => Kind::MarketVolume,
+        "actual_q" | "actualq" | "ws_q" | "wsq" | "ws_btc" | "wsbtc" | "t_btc" | "tbtc"
+        | "btcvol" | "btc_vol" | "total_btc" | "totalbtc" | "order_vol" | "position_vol"
+        | "order_volume" | "position_volume" | "ordersize" | "orderqty" | "executedqty"
+        | "positionamt" | "filledqty" | "availablebalance" | "walletbalance" | "execvalue"
+        | "cumexecvalue" | "cumexecqty" | "quoteorderqty" => Kind::Sum,
+        "filled" | "executed" | "leaves" | "remaining" | "free" | "locked" | "available" => {
+            Kind::OrderSize
+        }
+        "r_q" | "rq" => Kind::Remainder,
+        "buy_order" | "sell_order" | "cancel_replace_order" => Kind::OrderSize,
         _ => return None,
     })
 }
@@ -61,7 +88,16 @@ pub(super) const ORDINARY_UNITS: &[&str] = &[
 ];
 
 /// Report aliases and sink markers that angle brackets cannot turn into strategies.
-pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+)>";
+pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+|ордер [0-9]+)>";
+
+/// Only an entire client-id header can give an opaque token an order number.
+pub(super) const CLIENT_ORDER_FIELDS: &[&str] = &[
+    "cID",
+    "clientOid",
+    "clientOrderId",
+    "orderLinkId",
+    "newClientOrderId",
+];
 
 // The unbracketed forms are shared by the writers, resolved fields and cached log rows.
 pub(super) const CORE_WORD: &str = "Ядро";
@@ -117,6 +153,36 @@ pub(super) const STREAMS: &[&str] = &[
     "depth",
     "markprice",
     "forceorder",
+];
+
+/// Wire operations can look exactly like domain names, including a real ".place" suffix.
+pub(super) const ORDER_METHODS: &[&str] = &[
+    "order.place",
+    "order.modify",
+    "order.create",
+    "order.amend",
+    "order.cancel",
+    "order.status",
+    "order.cancelReplace",
+    "order.test",
+];
+
+/// Exchange API endpoints printed by the core. Never trust arbitrary subdomains or ports.
+pub(super) const EXCHANGE_HOSTS: &[&str] = &[
+    "api.binance.com",
+    "fapi.binance.com",
+    "dapi.binance.com",
+    "ws-api.binance.com",
+    "ws-fapi.binance.com",
+    "stream.binance.com",
+    "fstream.binance.com",
+    "api.bybit.com",
+    "stream.bybit.com",
+    "api.bitget.com",
+    "ws.bitget.com",
+    "api.gateio.ws",
+    "www.okx.com",
+    "ws.okx.com",
 ];
 
 /// The entire suffix of a resolved value must consist of errors. Trading terms can be names.

@@ -63,15 +63,24 @@ pub struct MaskHistory {
     removed: Arc<Mutex<HashMap<u64, usize>>>,
     strong: Arc<Mutex<HashSet<String>>>,
     strategies: Arc<Mutex<StrategyNumbers>>,
+    orders: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl MaskHistory {
-    /// Carry session privacy decisions forward, but start each report's strategy list at one.
+    /// Carry session privacy decisions forward, restarting both numbering sequences per report.
     pub fn for_report(&self) -> Self {
         Self {
             strategies: Default::default(),
+            orders: Default::default(),
             ..self.clone()
         }
+    }
+
+    /// The client id crosses cores and writers. Its spelling never leaves this report.
+    fn order_alias(&self, id: &str) -> String {
+        let mut orders = self.orders.lock().unwrap_or_else(|e| e.into_inner());
+        let next = orders.len() + 1;
+        format!("<ордер {}>", orders.entry(id.to_owned()).or_insert(next))
     }
 
     /// Assign numbers on first use. Zero denotes a manual order. An unscoped log
@@ -108,7 +117,7 @@ impl MaskHistory {
     }
 }
 
-/// Holds sensitive literal patterns and stable core and strategy numbers.
+/// Holds sensitive literal patterns and stable core, order and strategy numbers.
 pub struct Cleaner {
     known: Known,
     secrets: secrets::Patterns,
@@ -135,7 +144,7 @@ impl Cleaner {
         Self::with_history(values, MaskHistory::default())
     }
 
-    /// Keep strategy numbers, historical core numbers and private names across dictionary refreshes.
+    /// Keep report numbers, historical core numbers and private names across dictionary refreshes.
     pub fn with_history(
         mut values: KnownValues,
         history: MaskHistory,
@@ -218,7 +227,12 @@ impl Cleaner {
         let mut record = Record::new(text);
         record.edit(|text, out| {
             for alias in ALIASES.find_iter(text) {
-                out.hide(alias.range(), alias.as_str());
+                if alias.as_str() == "<сумма>" {
+                    // This is a complete scalar, even before a price or another field.
+                    out.label(alias.range(), alias.as_str());
+                } else {
+                    out.hide(alias.range(), alias.as_str());
+                }
             }
         });
         self.clean(record, Some(source), false, false)

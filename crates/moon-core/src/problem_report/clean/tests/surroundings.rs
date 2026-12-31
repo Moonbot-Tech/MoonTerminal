@@ -2,6 +2,93 @@
 
 use super::*;
 
+/// A complete exchange record must survive both collection and the cached draft check.
+#[test]
+fn order_report_collector_rows() {
+    use crate::problem_report::{compose::clean_record, logs};
+
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let id = "AbcDefGhIjk1LmNoPq2Rs3";
+    for (line, expected) in [
+        (
+            "XALPHA: [5] (179) USDT-XALPHA CancelReplace order: 5000.0000 USDT-XALPHA rate: 0.02233 ID: 34415973794 cID: ",
+            "XALPHA: [5] (179) USDT-XALPHA CancelReplace order: <сумма> USDT-XALPHA rate: 0.02233 ID: 34415973794 cID: <ордер 1>",
+        ),
+        (
+            "XALPHA: [1] (1581) XALPHA Buy order: 5000.5 XALPHA rate: 0.02095 ID: 1522470063393751040 cID: ",
+            "XALPHA: [1] (1581) XALPHA Buy order: <сумма> XALPHA rate: 0.02095 ID: 1522470063393751040 cID: <ордер 1>",
+        ),
+        (
+            "*** SELL order DONE ! *** Quantity: 5000.0000 Avg.Price: 0.022330 Sum: 111.50 Delta: 1.50 wsQ:5000.0000 wsBTC: 111.50 rQ: 0.00000000 cID: ",
+            "*** SELL order DONE ! *** Quantity: <сумма> Avg.Price: 0.022330 Sum: <сумма> Delta: 1.50 wsQ:<сумма> wsBTC: <сумма> rQ: 0.00000000 cID: <ордер 1>",
+        ),
+    ] {
+        let row =
+            clean_record(&mut cleaner, logs::Source::Core(2), &format!("{line}{id}")).unwrap();
+        assert_eq!(row, expected);
+        assert_eq!(
+            cleaner.recheck_record(&row, Source::CoreUid(2)).as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+/// A dot in an API verb or an average price is not sufficient evidence for a host.
+#[test]
+fn order_report_diagnostic_hosts() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for method in ["order.place", "order.modify", "order.create", "order.amend"] {
+        for line in [
+            format!("Prepare WS_API {method}"),
+            format!("<WS_API/{method}> Timing: 42 ms"),
+            format!(r#"{{\\\"op\\\":\\\"{method}\\\"}}"#),
+            format!(r#"{{"op":"{method}","price":"0.593"}}"#),
+            format!("{method}: Orders_17"),
+            format!("{method}: wsAPI ws"),
+        ] {
+            assert_eq!(twice(&mut cleaner, &line, Some(Source::Core)), line);
+        }
+    }
+    for line in [
+        "Avg.Price: 0.022330",
+        "Avg.Price:0.022330",
+        r#"{"Avg.Price":"0.022330"}"#,
+        "TimeSync api.binance.com Offset 7ms",
+        "api.bybit.com: Orders_2",
+        "fapi.binance.com: wsAPI ws",
+    ] {
+        assert_eq!(twice(&mut cleaner, line, Some(Source::Core)), line);
+    }
+    for host in [
+        "private.example.net",
+        "private.lan",
+        "192.0.2.17:8543",
+        "server-a:8543",
+        "order.place:8543",
+        "Avg.Price:8543",
+        "rate:8543",
+        "hvol:8543",
+        "VolK:8543",
+        "order.place/private",
+        "wss://order.amend",
+        "private.api.bybit.com",
+        "api.bybit.com:8543",
+        "order.create.example.org",
+    ] {
+        for line in [
+            format!("Prepare WS_API {host}"),
+            format!(r#"{{"op":"{host}"}}"#),
+            format!("TimeSync {host} Offset"),
+            format!("{host}: Orders_1"),
+            format!("{host}: wsAPI ws"),
+        ] {
+            let result = cleaner.log(&format!("{line}\n"), Source::Core);
+            assert!(result.text.contains("<адрес>"), "{line} -> {}", result.text);
+            assert!(!result.text.contains("8543"), "{}", result.text);
+        }
+    }
+}
+
 /// A pending wire id must not consume the number of a strategy with the same spelling.
 #[test]
 fn core_worker_ids_keep_only_technical_values() {
