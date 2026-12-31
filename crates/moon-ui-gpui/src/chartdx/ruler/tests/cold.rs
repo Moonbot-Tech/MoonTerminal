@@ -770,6 +770,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "problem_report::view::tests::enlarged_picture_returns_to_its_opener",
     "problem_report::view::tests::progress_counts_only_completed_cores",
     "problem_report::view::tests::copy_progress_fits_at_double_zoom",
+    #[cfg(any(windows, target_os = "macos"))]
+    "problem_report::work::draft::tests::profile::fleet",
     "problem_report::window::front::tests::report_remaps_do_not_steal_copy_cut_or_paste",
     "problem_report::window::tests::automatic_window_waits_for_a_complete_draft",
     "problem_report::window::tests::failed_open_releases_without_paint",

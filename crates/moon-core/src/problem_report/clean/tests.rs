@@ -72,6 +72,42 @@ fn order_report_unrelated_secrets() {
     }
 }
 
+thread_local! {
+    pub(super) static SKIPPED_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A short credential in a large dictionary must not force every Unicode row
+/// through all escaped alternatives. Split and encoded matches still need the full grammar.
+#[test]
+fn ordinary_rows_skip_escaped_searches_without_missing_reflowed_secrets() {
+    let mut names = KnownValues {
+        secrets: vec![
+            "p7".into(),
+            "Sample\u{200b}77Hidden".into(),
+            "word phrase".into(),
+        ],
+        ..Default::default()
+    };
+    names.secrets.extend(sample_secrets());
+    let mut cleaner = Cleaner::new(names).unwrap();
+    SKIPPED_SEARCHES.with(|n| n.set(0));
+    let row = "12:00:00.000\tINFO\tfeed\tобновление tick=21\n";
+    let rows = row.repeat(10);
+    assert_eq!(cleaner.log(&rows, Source::Core).text, rows);
+    // Original assignments, flattened records and the final pass after key fields.
+    assert_eq!(SKIPPED_SEARCHES.with(|n| n.get()), 30);
+    for input in [
+        "p7",
+        "Sample77Hi dden",
+        "Sample77\r\n Hidden",
+        "Sample77core 1 «UNIT_01»Hidden",
+        "Sample77Hidd\\u0065n",
+        "word\tphrase",
+    ] {
+        assert_eq!(cleaner.words(input), "<ключ>", "{input}");
+    }
+}
+
 /// Display numbers in prose refer to the plates, but the same digits on the
 /// wire are a distinct identity. Neither form can consume the other's number.
 #[test]

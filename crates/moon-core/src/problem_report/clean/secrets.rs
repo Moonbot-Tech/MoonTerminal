@@ -43,10 +43,45 @@ fn spelling(value: &str) -> String {
 
 /// The flattened view removes both a writer's wraps and the passphrase's own spaces.
 pub(super) struct Patterns {
+    required: Option<Regex>,
     original: Option<Regex>,
     compact: Option<Regex>,
     /// Removing a passphrase's own spaces can make it look like a single word.
     joined_phrases: HashSet<String>,
+}
+
+/// Every unescaped spelling contains a contiguous word of the credential, even
+/// when its own spaces are removed. A backslash can introduce an escape in
+/// place of any letter. Whitespace-only credentials have no such guarantee.
+fn required_literals(values: &[String]) -> Option<Regex> {
+    let mut literals = Vec::new();
+    for value in values {
+        let visible: String = value
+            .chars()
+            .filter(|&c| !crate::venue::is_invisible_format(c))
+            .collect();
+        if !visible.is_empty() {
+            let word = visible.split_whitespace().max_by_key(|s| s.len())?;
+            literals.push(regex::escape(word));
+        }
+    }
+    literals.sort_unstable();
+    literals.dedup();
+    // This optional filter must never reject a dictionary the full matcher accepts.
+    known::compile(literals.join("|")).ok().flatten()
+}
+
+impl Patterns {
+    /// Check each actual search buffer, including joined lines and text after field masking.
+    fn possible(&self, text: &str) -> bool {
+        let possible =
+            text.contains('\\') || self.required.as_ref().is_none_or(|r| r.is_match(text));
+        #[cfg(test)]
+        if !possible {
+            super::tests::SKIPPED_SEARCHES.with(|n| n.set(n.get() + 1));
+        }
+        possible
+    }
 }
 
 /// Short credentials require whole tokens so a one-letter login cannot censor prose.
@@ -69,17 +104,16 @@ pub(super) fn compile(mut values: Vec<String>) -> Result<Patterns, &'static str>
             })
             .collect();
         joined.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
-        known::compile(
-            joined
-                .iter()
-                .map(|s| spelling(s))
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("|"),
-        )?
+        joined
+            .iter()
+            .map(|s| spelling(s))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("|")
     } else {
-        None
+        String::new()
     };
+    let required = required_literals(&values);
     let patterns: Vec<_> = values
         .into_iter()
         .filter_map(|v| {
@@ -93,8 +127,30 @@ pub(super) fn compile(mut values: Vec<String>) -> Result<Patterns, &'static str>
             }
         })
         .collect();
+    let original = patterns.join("|");
+    // Both expressions must be ready before the first preview. Compile a distinct
+    // flattened grammar beside the original, never process records out of order.
+    let (original, compact) = if compact.is_empty() || compact == original {
+        (known::compile(original)?, None)
+    } else {
+        let mut compact = compact;
+        let (original, built) = std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new()
+                .name("report-phrases".into())
+                .spawn_scoped(scope, || known::compile(std::mem::take(&mut compact)));
+            let original = known::compile(original);
+            (original, worker.ok().map(|worker| worker.join()))
+        });
+        let compact = match built {
+            Some(Ok(result)) => result?,
+            Some(Err(_)) => return Err("report phrase matcher failed"),
+            None => known::compile(compact)?,
+        };
+        (original?, compact)
+    };
     Ok(Patterns {
-        original: known::compile(patterns.join("|"))?,
+        required,
+        original,
         compact,
         joined_phrases,
     })
@@ -105,16 +161,17 @@ pub(super) fn hide(record: &mut Record, patterns: &Patterns) {
     let pattern = patterns.original.as_ref();
     // A field mask would otherwise destroy the first half of a wrapped literal.
     if let Some(pattern) = pattern {
-        wrapped(record, pattern, None);
+        wrapped(record, patterns, pattern, None);
         // The disk, ring and panic writers replace every line break with a space.
         wrapped(
             record,
+            patterns,
             patterns.compact.as_ref().unwrap_or(pattern),
             Some(&patterns.joined_phrases),
         );
         // A field pass can split a configured secret at a wrap or an apparent assignment.
         record.edit(|text, out| {
-            if text.contains(['\r', '\n', '=']) {
+            if text.contains(['\r', '\n', '=']) && patterns.possible(text) {
                 for m in pattern.find_iter(text) {
                     if m.as_str().contains(['\r', '\n', '=']) {
                         out.hide(m.range(), "<ключ>");
@@ -126,6 +183,9 @@ pub(super) fn hide(record: &mut Record, patterns: &Patterns) {
     fields::keys(record);
     let Some(pattern) = pattern else { return };
     record.edit(|text, out| {
+        if !patterns.possible(text) {
+            return;
+        }
         for m in pattern.find_iter(text) {
             out.hide(m.range(), "<ключ>");
         }
@@ -133,7 +193,12 @@ pub(super) fn hide(record: &mut Record, patterns: &Patterns) {
 }
 
 /// Only single words need boundaries when joining flattened continuations.
-fn wrapped(record: &mut Record, pattern: &Regex, phrases: Option<&HashSet<String>>) {
+fn wrapped(
+    record: &mut Record,
+    patterns: &Patterns,
+    pattern: &Regex,
+    phrases: Option<&HashSet<String>>,
+) {
     let flattened = phrases.is_some();
     record.edit(|text, out| {
         let labels = text.contains('«') && LABELS.is_match(text);
@@ -174,7 +239,7 @@ fn wrapped(record: &mut Record, pattern: &Regex, phrases: Option<&HashSet<String
             at = label.end() + name.len() + '»'.len_utf8();
         }
         append(at, &text[at..]);
-        if compact.len() == text.len() {
+        if compact.len() == text.len() || !patterns.possible(&compact) {
             return;
         }
         for m in pattern.find_iter(&compact) {
