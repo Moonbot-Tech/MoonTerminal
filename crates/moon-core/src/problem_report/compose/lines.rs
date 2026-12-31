@@ -21,16 +21,11 @@ fn fields(text: &str) -> Option<(&str, Fields<'_>)> {
     let at = logs::clock_ms(time.as_bytes())?;
     let (level, rest) = rest.split_once('\t')?;
     let (target, mut message) = rest.split_once('\t')?;
-    if level == "INFO" {
-        if let Some(inner) = message.get(..12).and_then(|s| logs::clock_ms(s.as_bytes())) {
-            let delta = (at - inner).abs();
-            let body = message[12..].trim_start_matches([' ', '\t']);
-            if delta.min(DAY_MS - delta) < 1000
-                && !body.is_empty()
-                && body.len() < message.len() - 12
-            {
-                message = body;
-            }
+    if let Some(inner) = message.get(..12).and_then(|s| logs::clock_ms(s.as_bytes())) {
+        let delta = (at - inner).abs();
+        let body = message[12..].trim_start_matches([' ', '\t']);
+        if delta.min(DAY_MS - delta) < 1000 && !body.is_empty() && body.len() < message.len() - 12 {
+            message = body;
         }
     }
     Some((

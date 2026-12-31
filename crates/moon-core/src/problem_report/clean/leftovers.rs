@@ -7,7 +7,7 @@ use regex::Regex;
 use super::{fixed, record::Record, shapes::diagnostic, word};
 
 /// Only numbered, successful order subscriptions have this exact diagnostic spelling.
-fn subscription(value: &str, tail: &str) -> bool {
+pub(super) fn subscription(value: &str, tail: &str) -> bool {
     value.strip_prefix("SubscribeOrders_").is_some_and(|id| {
         !id.is_empty()
             && id.bytes().all(|b| b.is_ascii_digit())

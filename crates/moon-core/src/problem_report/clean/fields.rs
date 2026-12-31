@@ -330,11 +330,30 @@ fn spans<'a>(
                     .strip_prefix("Some(")
                     .unwrap_or(rest)
                     .trim_start_matches(['\\', '"', '\'']);
+                if scalar.starts_with(super::record::PERCENT)
+                    && !rest.starts_with(super::record::PERCENT)
+                {
+                    // Inside a quoted or Some(...) result the percentage can be followed by
+                    // a bare amount. Preserve the marker but keep the enclosure private.
+                    if let Some((width, len)) = enclosure(rest) {
+                        let start = rest.len() - scalar.len() + 1;
+                        let closing = if width == 0 {
+                            usize::from(rest.starts_with("Some(") && rest[..len].ends_with(')'))
+                        } else {
+                            width
+                        };
+                        let end = len.saturating_sub(closing);
+                        if end > start {
+                            return Some((kind, from + start..from + end));
+                        }
+                        if end == start {
+                            continue;
+                        }
+                    }
+                }
                 if scalar.starts_with(LABEL)
                     || scalar.starts_with("<сумма>")
                     || scalar.starts_with("<процент>")
-                    || scalar.starts_with(super::record::PERCENT)
-                        && !rest.starts_with(super::record::PERCENT)
                 {
                     continue;
                 }

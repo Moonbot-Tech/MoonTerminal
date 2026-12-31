@@ -496,8 +496,10 @@ fn dotted_order_quantities() {
 #[test]
 fn subscription_status_is_not_a_credential() {
     let mut cleaner = Cleaner::new(values()).unwrap();
-    let line = "10:00:00.001\tINFO\t\tSubscribeOrders_2: OK\n";
-    assert_eq!(cleaner.log(line, Source::Core).text, line);
+    for id in ["2", "12345678"] {
+        let line = format!("10:00:00.001\tINFO\t\tSubscribeOrders_{id}: OK\n");
+        assert_eq!(cleaner.log(&line, Source::Core).text, line);
+    }
     for token in [
         "AbcDefGhIjk1LmNoP",
         "SubscribeOrders_A9",
@@ -521,6 +523,17 @@ fn result_percentages() {
         "профит: +3.15 %",
         "profit=27 USD (+3.15%)",
         "pnl_pct=+3.15",
+        "profit_percent=3.15",
+        "openPnl=+3.15%",
+        "totalProfit: 3.15%",
+        "unrealisedPnl=-3.15%",
+        "position ROE: +3.15%",
+        "profit=27 USD, +3.15%",
+        "profit: 27 USDT / 3.15%",
+        "профит: 27 USDT [+3.15%]",
+        "loss: 27 USD (+3.15%)",
+        "profit=Some(+2.4% (+38.15))",
+        r#"{"pnl":"+2.4% (+38.15)"}"#,
         r#"{"pnl":"-3.15%"}"#,
     ] {
         let result = cleaner.log(&format!("{input}\n"), Source::Core);
@@ -535,6 +548,15 @@ fn result_percentages() {
         );
     }
     let public = "market +2% spread=3% distance=1% stop=4% TakeProfit=5% take profit: 6% trailing=2% CPU=40% progress=99%";
+    check(&mut cleaner, public, public, &[]);
+    // The session credential rule takes precedence even for a compound result field.
+    check(
+        &mut cleaner,
+        "sessionProfit: 3.15%",
+        "sessionProfit: <ключ>",
+        &["3.15"],
+    );
+    let public = "packet loss: 3% max_packet_loss_percent=1.5% Тейк-профит: 2% Стоп-убыток: 2%";
     check(&mut cleaner, public, public, &[]);
 }
 

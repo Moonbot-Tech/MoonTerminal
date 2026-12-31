@@ -18,27 +18,31 @@ pub(super) fn hide(record: &mut Record, known: &Known, code: bool, prose: bool) 
     hosts(record);
     if !code {
         keys(record);
-        // A paired amount is now a single slot, regardless of its currency or range syntax.
-        percentages(record, &known.coins);
         results(record);
     }
     sums(record, &known.coins, prose);
+    if !code {
+        // Labelled and currency-only amounts now occupy the same single slot.
+        percentages(record, &known.coins);
+    }
 }
 
 /// A result can follow an amount, including in brackets. Match the sign with the value,
 /// before the ordinary quantity pass consumes quotes or a Debug enclosure.
 pub(super) fn percentages(record: &mut Record, coins: &HashSet<String>) {
-    static PCT_FIELD: LazyLock<Regex> = LazyLock::new(|| fixed(r"(?i)p(?:ct|ercent)\b"));
+    static PCT_FIELD: LazyLock<Regex> = LazyLock::new(|| fixed(r"(?i-u)%|pct|percent"));
+    static HEADING: LazyLock<Regex> =
+        LazyLock::new(|| fixed(r"(?i)pnl|profit|roe|loss|result|прибыль|профит|убыток|результат"));
     static RESULT: LazyLock<Regex> = LazyLock::new(|| {
         fixed(concat!(
-            r#"(?i)(?:\b|_)(?:(?:realized|unrealized|closed|position|order|deal|trade|net|gross)[ _-]?)?(?:pnl|profit|loss|прибыль|профит|убыток|(?:deal|trade|order|position)[ _-]?result|результат (?:сделки|ордера|позиции))"#,
+            r#"(?i)(?:\b|_)(?:(?:[a-z]+)?(?:pnl|profit|roe)|loss|прибыль|профит|убыток|(?:deal|trade|order|position)[ _-]?result|результат (?:сделки|ордера|позиции))"#,
             r#"(?P<pct>[ _-]?(?:pct|percent))?\b["']?[ \t]*[:=]?[ \t]*["']?(?:Some\()?"#,
-            r#"(?:[\x00\x01][ \t]+(?:(?P<unit>[\p{L}0-9]+)[ \t]+)?)?"#,
-            r#"\(?(?P<value>[+−-]?[0-9]+(?:[.,][0-9]+)?(?:[eE][+-]?[0-9]+)?(?:[ \t]*%)?)"#
+            r#"(?:[\x00\x01][ \t]*(?:(?P<unit>[\p{L}]+)[ \t]+)?[,;/:=]?[ \t]*)?"#,
+            r#"[(\[]?[ \t]*(?P<value>[+−-]?[0-9]+(?:[.,][0-9]+)?(?:[eE][+-]?[0-9]+)?(?:[ \t]*%)?)"#
         ))
     });
     record.edit(|text, out| {
-        if !text.contains('%') && !PCT_FIELD.is_match(text) {
+        if !PCT_FIELD.is_match(text) || !HEADING.is_match(text) {
             return;
         }
         for found in RESULT.captures_iter(text) {
@@ -53,17 +57,11 @@ pub(super) fn percentages(record: &mut Record, coins: &HashSet<String>) {
             if !value.as_str().ends_with('%') && found.name("pct").is_none() {
                 continue;
             }
-            let before =
-                text[..found.get(0).expect("result").start()].trim_end_matches([' ', '-', '_']);
-            if before
-                .rsplit(|c: char| !c.is_alphabetic())
-                .next()
-                .is_some_and(|s| {
-                    ["take", "stop", "trailing"]
-                        .iter()
-                        .any(|label| s.eq_ignore_ascii_case(label))
-                })
-            {
+            let heading = text[..value.start()].trim_end_matches(|c: char| !c.is_alphabetic());
+            static PUBLIC: LazyLock<Regex> = LazyLock::new(|| {
+                fixed(r"(?i)(?:take|stop|trailing|тейк|стоп|трейлинг|packet|network)[ _-]*(?:profit|loss|профит|убыток)(?:[ _-]?(?:pct|percent))?$")
+            });
+            if PUBLIC.is_match(heading) {
                 continue;
             }
             out.percent(value.range());
@@ -393,7 +391,10 @@ fn keys(record: &mut Record) {
                 let mixed = token.len() >= 24
                     && token.bytes().any(|b| b.is_ascii_digit())
                     && token.bytes().any(|b| b.is_ascii_alphabetic());
-                ((hex || mixed) && !diagnostic(token, &text[..start])).then_some((start, hex))
+                ((hex || mixed)
+                    && !diagnostic(token, &text[..start])
+                    && !super::leftovers::subscription(token, &text[start + token.len()..]))
+                .then_some((start, hex))
             }) else {
                 continue;
             };

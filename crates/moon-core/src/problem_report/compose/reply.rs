@@ -10,9 +10,29 @@ struct WebSocket<'a> {
     id: Option<Value>,
     status: u16,
     #[serde(borrow)]
-    result: Order<'a>,
+    result: Outcome<'a>,
     #[serde(rename = "rateLimits")]
     _limits: Option<IgnoredAny>,
+}
+
+/// A replacement succeeded only when the exchange acknowledges both legs.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Outcome<'a> {
+    Single(#[serde(borrow)] Order<'a>),
+    Replaced(#[serde(borrow)] Box<Replacement<'a>>),
+}
+
+/// Keep both sets of order identifiers, prices and states.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Replacement<'a> {
+    cancel_result: &'a str,
+    new_order_result: &'a str,
+    #[serde(borrow)]
+    cancel_response: Order<'a>,
+    #[serde(borrow)]
+    new_order_response: Order<'a>,
 }
 
 /// Require both success indicators. A transport success alone says nothing about the order.
@@ -54,7 +74,7 @@ fn number(value: &Value) -> Option<String> {
 
 /// Keep unfamiliar states, non-order payloads and anything outside the JSON intact.
 pub(super) fn success(message: &str) -> Option<String> {
-    let (header, order) = if let Some(reply) = message.strip_prefix("WS_API ") {
+    let (mut line, outcome) = if let Some(reply) = message.strip_prefix("WS_API ") {
         let (id, body) = reply.split_once(" => ")?;
         if id.is_empty()
             || !id
@@ -78,8 +98,25 @@ pub(super) fn success(message: &str) -> Option<String> {
         if api.code != "00000" || api.msg != "success" {
             return None;
         }
-        ("==> 00000".into(), api.data)
+        ("==> 00000".into(), Outcome::Single(api.data))
     };
+    match outcome {
+        Outcome::Single(order) => append(&mut line, order)?,
+        Outcome::Replaced(pair) => {
+            if pair.cancel_result != "SUCCESS" || pair.new_order_result != "SUCCESS" {
+                return None;
+            }
+            line.push_str(" cancel");
+            append(&mut line, pair.cancel_response)?;
+            line.push_str(" new");
+            append(&mut line, pair.new_order_response)?;
+        }
+    }
+    Some(line)
+}
+
+/// Unknown fields may describe a partial failure. Only omit recognized order metadata.
+fn append(line: &mut String, order: Order<'_>) -> Option<()> {
     if !order.other.keys().all(|key| {
         matches!(
             *key,
@@ -101,11 +138,25 @@ pub(super) fn success(message: &str) -> Option<String> {
                 | "force"
                 | "cTime"
                 | "uTime"
+                | "avgPrice"
+                | "cumQty"
+                | "cumQuote"
+                | "reduceOnly"
+                | "closePosition"
+                | "positionSide"
+                | "stopPrice"
+                | "workingType"
+                | "priceProtect"
+                | "origType"
+                | "priceMatch"
+                | "goodTillDate"
+                | "fills"
         )
     }) {
         return None;
     }
-    let mut line = format!("{header} orderId={}", number(&order.order_id)?);
+    line.push_str(" orderId=");
+    line.push_str(&number(&order.order_id)?);
     if let Some(price) = order.price {
         let price = match price {
             Value::String(s) if s.parse::<f64>().is_ok_and(f64::is_finite) => s,
@@ -139,5 +190,5 @@ pub(super) fn success(message: &str) -> Option<String> {
         line.push(' ');
         line.push_str(alias);
     }
-    Some(line)
+    Some(())
 }

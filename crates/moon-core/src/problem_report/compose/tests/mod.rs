@@ -64,7 +64,8 @@ fn log_runs() {
         "10:00:01.000\tINFO\t\t10:00:01.020  Prepare WS_API",
         "10:00:02.000\tINFO\t\t10:00:02.020  Prepare WS_API",
         "10:00:03.000\tINFO\t\tPrepare WS_API",
-        "10:00:04.000\tWARN\t\tPrepare WS_API",
+        "10:00:04.000\tWARN\t\t10:00:04.007  Prepare WS_API",
+        "10:00:04.500\tWARN\t\t10:00:04.503  Prepare WS_API",
         "10:00:05.000\tINFO\t\tPrepare WS_API",
         "10:00:06.000\tINFO\tfeed\tPrepare WS_API",
     ]);
@@ -73,6 +74,7 @@ fn log_runs() {
         "{text}"
     );
     assert_eq!(text.matches("Prepare WS_API").count(), 4);
+    assert!(text.contains("WARN    Prepare WS_API [x2, 10:00:04.500]"));
     assert!(text.contains("10:00:05.000  Prepare WS_API\n10:00:06.000  feed  Prepare WS_API"));
 }
 
@@ -94,11 +96,33 @@ fn log_success_replies() {
     assert!(!text.contains("982.1") && !text.contains("requestTime"));
 }
 
+/// A replacement needs the order on each leg. Futures metadata must not defeat compaction.
+#[test]
+fn log_multiple_order_replies() {
+    let text = log_text(&[
+        "10:00:00.000\tINFO\t\tWS_API 9 => {\"status\":200,\"result\":{\"orderId\":451,\"avgPrice\":\"1.23\",\"price\":\"1.234\",\"cumQty\":\"25\",\"cumQuote\":\"23\",\"reduceOnly\":true,\"closePosition\":false,\"positionSide\":\"SHORT\",\"stopPrice\":\"0\",\"workingType\":\"MARK_PRICE\",\"priceProtect\":false,\"origType\":\"LIMIT\",\"status\":\"FILLED\"}}",
+        "10:00:00.001\tINFO\t\tWS_API 10 => {\"status\":200,\"result\":{\"cancelResult\":\"SUCCESS\",\"newOrderResult\":\"SUCCESS\",\"cancelResponse\":{\"orderId\":451,\"status\":\"CANCELED\"},\"newOrderResponse\":{\"orderId\":452,\"price\":\"1.245\",\"status\":\"NEW\",\"fills\":[]}}}",
+    ]);
+    assert!(
+        text.contains("WS_API 9 => 200 orderId=451 price=1.234 FILLED"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "WS_API 10 => 200 cancel orderId=451 CANCELED new orderId=452 price=1.245 NEW"
+        ),
+        "{text}"
+    );
+}
+
 /// A success-like field in a warning, error, partial response or malformed row proves nothing.
 #[test]
 fn log_unusual_and_failed_replies() {
     for msg in [
         r#"WS_API 17 => {"status":400,"error":{"code":-7,"msg":"slow"}}"#,
+        r#"WS_API 17 => {"status":400,"result":{"orderId":8}}"#,
+        r#"==> {"code":"40001","msg":"success","data":{"orderId":"88"}}"#,
+        r#"WS_API 17 => {"status":200,"result":{"cancelResult":"SUCCESS","newOrderResult":"FAILURE","cancelResponse":{"orderId":7},"newOrderResponse":{"orderId":8}}}"#,
         r#"WS_API 17 => {"status":200,"result":{"orderId":8,"error":"partial"}}"#,
         r#"==> {"code":"00000","msg":"failure","data":{"orderId":"88"}}"#,
         r#"==> {"code":"00000","msg":"success","data":[{"orderId":7}]}"#,

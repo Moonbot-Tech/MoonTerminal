@@ -34,6 +34,14 @@ impl Record {
                 r"(?:\x1b\[|\u009b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]",
             )
         });
+        // Most wire replies are plain ASCII. They cannot contain invisible Unicode
+        // formatting, and only the four reserved slots and ESC need normalization.
+        if input.is_ascii() && !input.bytes().any(|b| b <= PERCENT as u8 || b == 0x1b) {
+            return Self {
+                text: input.to_owned(),
+                saved: Vec::new(),
+            };
+        }
         let mut text = input.replace(SLOTS, "�");
         text.retain(|c| !crate::venue::is_invisible_format(c));
         if text.contains(['\x1b', '\u{9b}']) {
