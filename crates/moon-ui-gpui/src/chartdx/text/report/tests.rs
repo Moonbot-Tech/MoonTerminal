@@ -101,13 +101,13 @@ impl gpui::GpuCanvasDriver for Probe {
                 .iter()
                 .any(|r| r.text == "731" && r.cover == Some(Kind::Sum))
         );
-        // Four independent monetary caption fields must have reserved private slots.
+        // The position return must have the same fixed slot as the four monetary fields.
         assert_eq!(
             first
                 .iter()
                 .filter(|r| r.text == super::SLOT && r.cover == Some(Kind::Sum))
                 .count(),
-            4
+            5
         );
         for amount in ["71.25", "82.25"] {
             assert!(
@@ -156,7 +156,8 @@ fn collect(ctx: &mut GpuCanvasTextContext<'_>, second: bool) -> anyhow::Result<V
         (Field::LiqPrice, "63.25", "123 456.78"),
         (Field::Leverage, "3x", "3x"),
         (Field::MarginMode, "cross", "cross"),
-        (Field::OpenPnlPct, "10%", "10%"),
+        (Field::OpenPnlPct, "-1.55%", "+1234.56%"),
+        (Field::Delta24h, "10%", "10%"),
         (Field::LastPrice, "150", "150"),
     ];
     for (row, (field, a, b)) in values.into_iter().enumerate() {
@@ -167,6 +168,11 @@ fn collect(ctx: &mut GpuCanvasTextContext<'_>, second: bool) -> anyhow::Result<V
             row,
             part: 0,
             text: if second { b } else { a }.into(),
+            sign: (field == Field::OpenPnlPct).then_some(if second {
+                moon_core::util::fmt::DeltaSign::Positive
+            } else {
+                moon_core::util::fmt::DeltaSign::Negative
+            }),
             ..Default::default()
         });
     }

@@ -425,13 +425,20 @@ impl Display {
         let (ink, line) = self
             .number
             .map_or((p.text_muted, p.text_muted), |n| n.colors(&tile.figure, p));
-        let private = self
+        let money = self
             .number
             .is_some_and(|n| matches!(n.unit, Unit::Money(_)));
+        // A market change shares the win rate's unit but is public. Keep currency fitting
+        // independent of privacy in both the picker and the full tile.
+        let private = money
+            || self.number.is_some_and(|n| {
+                matches!(tile.figure, Figure::Report { .. })
+                    && matches!(n.unit, Unit::Percent | Unit::Ratio)
+            });
         let tip = format!("{label} · {text} · {}", self.detail);
         if let Some(width) = card {
             let (value, detail) =
-                plot::amount_rows(text, private, ink, self.detail, p.text_muted, None, cx);
+                plot::amount_rows(text, money, ink, self.detail, p.text_muted, None, cx);
             let picture = v_flex()
                 .w_full()
                 .h(px(52.))
@@ -491,7 +498,7 @@ impl Display {
             };
             let width = (slot.height > px(73.)).then_some(slot.width.as_f32() - x * 2.);
             let (value, detail) =
-                plot::amount_rows(text, private, ink, self.detail, p.text_muted, width, cx);
+                plot::amount_rows(text, money, ink, self.detail, p.text_muted, width, cx);
             let height = design::t_caption(cx) + px(3.);
             v_flex()
                 .size_full()

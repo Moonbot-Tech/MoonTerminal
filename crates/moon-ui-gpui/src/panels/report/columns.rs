@@ -253,10 +253,15 @@ pub(super) fn report_columns(
     vis.iter()
         .map(|&i| {
             let col = cols[i].as_str();
-            let width = natural_widths
-                .get(col)
-                .copied()
-                .unwrap_or_else(|| width_for(col));
+            // Measured returns can move the next header even behind a fixed-width plate.
+            let width = if crate::problem_report::covers::active() && is_return_column(col) {
+                width_for(col)
+            } else {
+                natural_widths
+                    .get(col)
+                    .copied()
+                    .unwrap_or_else(|| width_for(col))
+            };
             let label = header_label(col);
             let raw = header_for(col);
             // The raw schema name rides the header tooltip whenever the title was relabelled,
@@ -776,10 +781,18 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
         );
         MoonDataCell::element(inner.h_full().child(fitted_date(key, full, minute.into())))
     } else {
+        let missing = full.is_empty() || &*full == "—";
         let display = full;
         #[cfg(test)]
         let display = tests::track_stamp(col, display);
         MoonDataCell::element(inner.child(match col {
+            key if is_return_column(key) => {
+                if missing {
+                    display.into_any_element()
+                } else {
+                    covered_sum(display)
+                }
+            }
             "quantity"
             | "boughtq"
             | "spentbtc"
@@ -801,8 +814,6 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
             | "hvolf"
             | "dvol"
             | "takeprofitlag"
-            | db::PROFIT_PERCENT_COLUMN
-            | db::PROFIT_ABS_COLUMN
             | db::VALUATION_RATE_COLUMN
             | db::VALUATION_SOURCE_COLUMN => display.into_any_element(),
             delta if is_delta_report_column(delta) => display.into_any_element(),
@@ -810,6 +821,11 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
             _ => covered_whole(display),
         }))
     }
+}
+
+/// Both replica spellings describe realized returns, unlike market deltas.
+fn is_return_column(col: &str) -> bool {
+    matches!(col, db::PROFIT_PERCENT_COLUMN | db::PROFIT_ABS_COLUMN)
 }
 
 /// Choose and place the stamp in one pass. The canvas spans the padded content box even
