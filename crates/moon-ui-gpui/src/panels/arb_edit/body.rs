@@ -40,6 +40,7 @@ const ROSTER_MIN_H: f32 = 96.0;
 /// asked for.
 const MIN_ABS_STEPS: [f32; 6] = [0.0, 0.1, 0.25, 0.5, 1.0, 2.0];
 
+/// Builds the dialog body: the print modes, the spread floor and the venue roster.
 ///
 /// Args:
 ///     state: The open window's working roster.
