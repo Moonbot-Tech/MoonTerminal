@@ -131,7 +131,10 @@ pub(crate) fn open_arb_edit(
                 dismiss(cx);
                 true
             })
-            .content(move |content, _window, cx| content.child(dialog_body(&content_state, cx)))
+            .content(move |content, window, cx| {
+                let viewport_h = window.viewport_size().height;
+                content.child(dialog_body(&content_state, viewport_h, cx))
+            })
             .footer(dialog_footer(footer_state, p))
     });
 }
