@@ -15,6 +15,7 @@ fn core(id: CoreId, currency: Option<&str>, ready: bool) -> ElectionCore<'_> {
         currency,
         ready,
         compact: None,
+        partial: Some(false),
         silent: false,
     }
 }
@@ -27,6 +28,7 @@ fn core_mode(id: CoreId, ready: bool, compact: Option<bool>) -> ElectionCore<'st
         currency: Some("USDT"),
         ready,
         compact,
+        partial: Some(false),
         silent: false,
     }
 }
@@ -418,6 +420,7 @@ fn spot_crypto_and_predict_books_elect_separate_providers() {
             currency: Some("USDC"),
             ready: true,
             compact: None,
+            partial: Some(false),
             silent: false,
         },
         ElectionCore {
@@ -426,6 +429,7 @@ fn spot_crypto_and_predict_books_elect_separate_providers() {
             currency: Some("USDC"),
             ready: true,
             compact: None,
+            partial: Some(false),
             silent: false,
         },
     ];
@@ -571,6 +575,7 @@ fn a_removed_core_forgets_its_readiness() {
 /// The same fixture marked silent or not, as `silence::SilentProviders` reports it.
 fn core_silent(id: CoreId, compact: Option<bool>, silent: bool) -> ElectionCore<'static> {
     ElectionCore {
+        partial: Some(false),
         silent,
         ..core_mode(id, true, compact)
     }
@@ -651,4 +656,81 @@ fn an_all_silent_group_keeps_its_current_provider() {
         &current,
     );
     assert_eq!(providers, HashMap::from([(key(Some("USDT")), CORE_B)]));
+}
+
+/// A fixture of one kind: Compact, or a full core that leaves most of its trades out.
+fn core_kind(id: CoreId, compact: bool, partial: bool, silent: bool) -> ElectionCore<'static> {
+    ElectionCore {
+        partial: Some(partial),
+        silent,
+        ..core_mode(id, true, Some(compact))
+    }
+}
+
+/// The provider `cores` elect for the group core A holds.
+fn elected_from_a(cores: &[ElectionCore<'_>]) -> Option<CoreId> {
+    let current = HashMap::from([(key(Some("USDT")), CORE_A)]);
+    elect(cores, &current).0.get(&key(Some("USDT"))).copied()
+}
+
+/// A partial core yields the group only to a full one: neither a silent full core (its mark may
+/// outlive the silence by hours) nor a Compact one may lose the group to it or take it from it.
+#[test]
+fn a_partial_core_ranks_between_the_full_and_the_compact_ones() {
+    let full = || core_kind(CORE_B, false, false, false);
+    assert_eq!(
+        elected_from_a(&[core_kind(CORE_A, false, true, false), full()]),
+        Some(CORE_B)
+    );
+    assert_eq!(
+        elected_from_a(&[
+            core_kind(CORE_A, false, false, true),
+            core_kind(CORE_B, false, true, false),
+        ]),
+        Some(CORE_A),
+        "a silent full core keeps its group"
+    );
+    assert_eq!(
+        elected_from_a(&[
+            core_kind(CORE_A, false, true, true),
+            core_kind(CORE_B, true, false, false),
+        ]),
+        Some(CORE_A),
+        "a full catalog is not handed to a Compact core"
+    );
+    assert_eq!(
+        elected_from_a(&[
+            core_kind(CORE_A, true, true, false),
+            core_kind(CORE_B, true, false, false),
+        ]),
+        Some(CORE_A),
+        "the list does not reorder Compact cores"
+    );
+}
+
+/// A core joins before its settings do. Taking the seat on that guess from a partial provider, or
+/// losing it on the guess to a known full core, would cost the group its tape and then maybe again.
+#[test]
+fn a_core_that_has_not_said_yet_takes_nothing_and_loses_nothing() {
+    let unknown = |id| ElectionCore {
+        partial: None,
+        ..core_kind(id, false, false, false)
+    };
+    let partial = core_kind(CORE_A, false, true, false);
+    assert_eq!(elected_from_a(&[partial, unknown(CORE_B)]), Some(CORE_A));
+    let full = core_kind(CORE_B, false, false, false);
+    assert_eq!(elected_from_a(&[unknown(CORE_A), full]), Some(CORE_A));
+    let partial = core_kind(CORE_B, false, true, false);
+    assert_eq!(elected_from_a(&[partial, unknown(CORE_C)]), Some(CORE_C));
+}
+
+/// Exactly half still keeps the seat, entries that name no market do not count, and the text is
+/// read in any case and spacing.
+#[test]
+fn a_list_leaves_most_out_only_past_half_of_the_cores_markets() {
+    let tickers = ["BTC", "ETH", "SOL", "XAU"].map(String::from);
+    assert!(!leaves_most_out("BTC,ETH", &tickers));
+    assert!(!leaves_most_out("BTC,ETH,ETH,LUNA,FTT", &tickers));
+    assert!(leaves_most_out(" btc, Eth ,SOL", &tickers));
+    assert!(!leaves_most_out("BTC", &[]));
 }

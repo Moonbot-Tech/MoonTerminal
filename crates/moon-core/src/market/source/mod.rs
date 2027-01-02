@@ -99,6 +99,10 @@ struct CandleSubState {
 
 /// Shared catalog ownership, quote routing and retained market state behind the source lock.
 pub(super) struct MarketDataSourceInner {
+    /// Stand-in for [`MarketDataSource::traded_tickers`]: a test core has no MoonProto client, and
+    /// MoonProto lets nobody outside it build a market list.
+    #[cfg(test)]
+    test_tickers: HashMap<CoreId, Vec<String>>,
     #[cfg(feature = "test-support")]
     seeded: HashMap<CoreId, HashMap<String, (f64, OrderSizeRules)>>,
     store: SharedMarketStore,
