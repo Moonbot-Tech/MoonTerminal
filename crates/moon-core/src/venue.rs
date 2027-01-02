@@ -323,7 +323,8 @@ pub fn wallets_key(
 /// writes `Bitget`, `Okx` and `Htx` where the brand is `BitGet`, `OKX` and `HTX`, and a trader
 /// reads a spread by the panel's word. And they are not `ArbPlatformCode::name`, which is the
 /// protocol library's debug spelling (`FBinance`, `WasBittrex`, `Unknown`). They are transcribed
-/// from that panel (screenshot, 2026-08-21).
+/// from that panel (screenshot, 2026-08-21). The Aster pair is newer than that shot: MoonBot quotes
+/// it from 7.77 A6; its futures ordinal (16) comes before the spot one (17).
 ///
 /// The ORDER is the order the arbitrage settings window lists its rows in, grouped by brand rather
 /// than by code, so the window reads as a list of exchanges instead of a list of numbers.
@@ -331,7 +332,7 @@ pub fn wallets_key(
 /// Codes outside this table are not an error: an arbitrage quote from a platform this build has
 /// never heard of still prints, under the number that identifies it. See
 /// `ArbVenue::default_name`, which is the one place that fallback is spelled.
-pub const ARB_VENUES: [(u8, &str); 19] = [
+pub const ARB_VENUES: [(u8, &str); 21] = [
     (3, "BinanceS"),
     (4, "BinanceF"),
     (6, "BinanceQ"),
@@ -357,6 +358,9 @@ pub const ARB_VENUES: [(u8, &str); 19] = [
     // The library's own `Okx` constant. No live core has been seen sending it — the pair above is
     // what arrives — so it keeps the unsuffixed name rather than claiming a side.
     (102, "Okx"),
+    // Listed spot first like every other pair, although the ordinals were appended the other way.
+    (17, "AsterS"),
+    (16, "AsterF"),
     // Hyperliquid is the one brand the panel abbreviates. A DEPLOYER on it carries an index instead
     // of a code and is named from the core's own `known_dexes`; see `ArbVenue::hl_name`.
     (12, "HL_S"),

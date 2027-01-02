@@ -106,6 +106,9 @@ fn a_venue_is_named_the_way_the_reference_terminal_names_it() {
     // is what identifies them. See `default_name` for how to confirm the order in one move.
     assert_eq!(ArbVenue::from_code(14).default_name(), "OkxS");
     assert_eq!(ArbVenue::from_code(15).default_name(), "OkxF");
+    // The Aster ordinals run the other way round: futures first, then spot.
+    assert_eq!(ArbVenue::from_code(16).default_name(), "AsterF");
+    assert_eq!(ArbVenue::from_code(17).default_name(), "AsterS");
     // A code nothing covers still prints its number rather than a guessed exchange.
     assert_eq!(ArbVenue::from_code(200).default_name(), "#200");
     assert_eq!(ArbVenue::deployer(3).default_name(), "HL #3");
@@ -203,4 +206,41 @@ fn a_deployer_takes_the_name_its_core_supplied() {
     let names = vec![String::new(), "xyz".into(), "flx".into(), "hyna".into()];
     let row = cfg.row(deployer).expect("the roster lists it");
     assert_eq!(row.label_with(&names), "HL_hyna");
+}
+
+/// A file saved before the Aster pair existed, as a user left it: the 19 named venues and the
+/// deployers, OKX moved to the top, one row hidden, one recoloured, the print mode and floor set.
+/// The update must add the two rows behind all of it and change nothing else.
+///
+/// Breakage: `load` no longer listing new venues (the rows cannot be hidden or recoloured), or
+/// listing them by rebuilding the roster (the user's order and colours are lost).
+#[test]
+fn an_old_file_gains_the_new_venues_after_the_users_rows() {
+    let codes: [u8; 27] = [
+        14, 15, 9, 8, 3, 4, 6, 103, 7, 2, 10, 11, 102, 12, 13, 5, 101, 100, 1, 50, 51, 52, 53, 54,
+        55, 56, 57,
+    ];
+    let mut text = String::from("show = \"spread\"\nmark_blocked = false\nmin_abs_pct = 0.5\n");
+    for code in codes {
+        text.push_str(&format!(
+            "\n[[venues]]\ncode = {code}\nvisible = {}\n",
+            code != 4
+        ));
+        if code == 9 {
+            text.push_str("color = 65280\n");
+        }
+    }
+    let path = std::env::temp_dir().join(format!("moon-arb-view-{}.toml", std::process::id()));
+    std::fs::write(&path, &text).expect("writes the fixture");
+
+    let cfg = ArbViewCfg::load_from(&path);
+    let on_disk = std::fs::read_to_string(&path).expect("reads the fixture back");
+    std::fs::remove_file(&path).ok();
+
+    let mut expected: ArbViewCfg = toml::from_str(&text).expect("parses");
+    expected
+        .venues
+        .extend([17, 16].map(|code| ArbVenueCfg::new(ArbVenue::from_code(code))));
+    assert_eq!(cfg, expected);
+    assert_eq!(on_disk, text, "loading does not rewrite the file");
 }

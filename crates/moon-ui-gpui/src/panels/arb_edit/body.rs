@@ -20,11 +20,18 @@ const NAME_W: f32 = 110.0;
 
 /// Venue columns the window is sized for.
 ///
-/// The roster is twenty-five venues — every named exchange plus the deployer indices — and one
-/// column of them is a window taller than most screens. TWO is what the dialog's width fits, so the
-/// lines-per-column follows from the roster rather than the other way round: a fixed twelve turned
-/// twenty-five venues into three columns inside a two-column window, and every line overflowed.
+/// The roster is every named exchange plus the deployer indices, and one column of them is a window
+/// taller than most screens. TWO is what the dialog's width fits, so the lines-per-column follows
+/// from the roster rather than the other way round: a fixed twelve once turned twenty-five venues
+/// into three columns inside a two-column window, and every line overflowed.
 const COLUMNS: usize = 2;
+
+/// What the dialog stacks above and below the roster — title, print modes, footer, paddings — in
+/// design pixels. The roster scrolls inside what the window has left: the dialog does not scroll by
+/// itself, so without the cap the last venues sit below the window's edge, out of reach.
+const AROUND_ROSTER: f32 = 360.0;
+/// Least height the scrolling roster keeps in a very short window.
+const ROSTER_MIN_H: f32 = 96.0;
 
 /// Spread floors offered, in percent. `0` shows every venue and is the default.
 ///
@@ -33,7 +40,15 @@ const COLUMNS: usize = 2;
 /// asked for.
 const MIN_ABS_STEPS: [f32; 6] = [0.0, 0.1, 0.25, 0.5, 1.0, 2.0];
 
-pub(super) fn dialog_body(state: &Entity<ArbEditState>, cx: &mut App) -> AnyElement {
+///
+/// Args:
+///     state: The open window's working roster.
+///     viewport_h: Height of the window the dialog sits in, which caps the roster.
+pub(super) fn dialog_body(
+    state: &Entity<ArbEditState>,
+    viewport_h: Pixels,
+    cx: &mut App,
+) -> AnyElement {
     let p = MoonPalette::active(cx);
     let (cfg, dex_names) = {
         let s = state.read(cx);
@@ -125,6 +140,10 @@ pub(super) fn dialog_body(state: &Entity<ArbEditState>, cx: &mut App) -> AnyElem
         list = list.child(lines);
     }
 
+    // The dialog starts a tenth of the window down.
+    let roster_h =
+        (viewport_h * 0.9 - design::ui_px(cx, AROUND_ROSTER)).max(design::ui_px(cx, ROSTER_MIN_H));
+
     v_flex()
         .w_full()
         .gap(design::ui_px(cx, 8.0))
@@ -135,7 +154,16 @@ pub(super) fn dialog_body(state: &Entity<ArbEditState>, cx: &mut App) -> AnyElem
                 .child(min_row)
                 .child(blocked_cb),
         )
-        .child(popup_group("arb-venues", t!("arb.venues").to_string()).child(list))
+        .child(
+            popup_group("arb-venues", t!("arb.venues").to_string()).child(
+                div()
+                    .id("arb-roster")
+                    .w_full()
+                    .max_h(roster_h)
+                    .overflow_y_scroll()
+                    .child(list),
+            ),
+        )
         .into_any_element()
 }
 
