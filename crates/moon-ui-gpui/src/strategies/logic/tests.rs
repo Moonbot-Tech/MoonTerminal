@@ -1123,21 +1123,29 @@ fn scale_probe_folder_checks_1700_per_core() {
     println!("[probe] folder_checks=10x1700 naive={naive:.3}ms aggregated={aggregated:.3}ms");
 }
 
-/// An omitted text field still has the header date, even on the first snapshot after connecting.
+/// An omitted text field still shows the header date, in the zone it is drawn in, while its value
+/// stays empty: a value that carried the drawn text would reach drafts and sent edits.
 #[test]
 fn edit_date_uses_snapshot_header_only_when_text_is_empty() {
     let mut strategy = row(17, "", 1, false, false);
     strategy.last_edit_ms = 1_700_000_000_000;
     let mut field = edit_field("String");
     field.name = moon_strategy_ops::stamp::LAST_EDIT_DATE_FIELD.into();
-    assert_eq!(
-        super::field_value(&strategy, &field),
-        "2023-11-14 22:13 UTC"
-    );
+    assert_eq!(super::field_value(&strategy, &field), "");
+
+    let zone = |name| jiff::tz::TimeZone::get(name).expect("bundled zone");
+    let drawn = |row: &StrategyRow, name| super::edit_stamp_text(row, &field, &zone(name));
+    let tokyo = drawn(&strategy, "Asia/Tokyo");
+    assert_eq!(tokyo.as_deref(), Some("2023-11-15 07:13 TYO"));
+    // Not in the city list: the zone's own abbreviation, as the header clock draws it.
+    let eucla = drawn(&strategy, "Australia/Eucla");
+    assert_eq!(eucla.as_deref(), Some("2023-11-15 06:58 +0845"));
+
     strategy
         .fields
         .push((field.name.clone(), "2023-11-15 01:13".into()));
     assert_eq!(super::field_value(&strategy, &field), "2023-11-15 01:13");
+    assert_eq!(drawn(&strategy, "Asia/Tokyo"), None);
 }
 
 /// A folder named `EMA/USDT` (quoted on the wire, MoonBot 7.74 F6+) is ONE folder in the tree and
