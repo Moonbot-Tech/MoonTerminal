@@ -890,3 +890,150 @@ fn a_silent_provider_hands_its_group_over_once() {
     assert!(!session.set_open(&[], &[]));
     assert_eq!(session.core_provider.get(&1), Some(&2));
 }
+
+/// Two Ready-able cores of one Binance account currency, both trading the same four tickers.
+/// Core 1 comes first in the session order, so it also wins every tie nobody holds.
+fn shared_tape_pair(code: u8) -> (SessionManager, [crate::feed::FeedTx; 2]) {
+    let (mut session, tx) = super::trade_sound_tests::fixture();
+    session.set_market_mode(crate::market::MarketDataMode::Dedup);
+    let (second_tx, handle) = crate::feed::trade_sound_test_feed();
+    session.store.ensure(2);
+    session.sessions.push(CoreSession {
+        id: 2,
+        name: "second".into(),
+        group: String::new(),
+        conn_sig: 0,
+        handle,
+    });
+    for (core, sender) in [(1, &tx), (2, &second_tx)] {
+        session
+            .market_source
+            .set_test_tickers(core, &["BTC", "ETH", "SOL", "XAU"]);
+        sender
+            .send(FeedMsg::Identity {
+                id: crate::feed::ExchangeId::new(code),
+                dex: String::new(),
+                reported: "Binance".into(),
+            })
+            .unwrap();
+        sender
+            .send(FeedMsg::CoreBase {
+                base: "USDT".into(),
+            })
+            .unwrap();
+    }
+    session.drain();
+    (session, [tx, second_tx])
+}
+
+/// The core's full settings with this "No trades on markets" text, as the background request
+/// delivers them.
+fn no_trades_config(list: &str) -> FeedMsg {
+    let mut shared = moon_core_settings::SharedConfig::default();
+    shared.trading.no_trades_markets_text = list.to_string();
+    FeedMsg::CoreConfig {
+        config: moon_core_settings::core_config_from_proto(&shared),
+        from_full_snapshot: true,
+    }
+}
+
+/// One drain and one election pass; the core both sessions then read their tape from.
+fn elected_after(session: &mut SessionManager) -> CoreId {
+    session.drain();
+    session.set_open(&[], &[]);
+    assert_eq!(
+        session.core_provider.get(&1),
+        session.core_provider.get(&2),
+        "one group, one provider"
+    );
+    session.core_provider[&1]
+}
+
+/// #1986: after a network drop the seat went to a core whose own list leaves most markets out of
+/// its trade stream, and stayed there beside a connected full core. The full core must take it back
+/// as soon as it is Ready, and the group must then stay put.
+#[test]
+fn a_core_that_leaves_most_trades_out_gives_the_seat_back_after_a_drop() {
+    let (mut session, [listed, full]) = shared_tape_pair(4);
+    listed.send(no_trades_config("btc, ETH,sol")).unwrap();
+    full.send(no_trades_config("")).unwrap();
+    full.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();
+    assert_eq!(elected_after(&mut session), 2);
+    listed.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();
+    assert_eq!(elected_after(&mut session), 2);
+
+    for sender in [&listed, &full] {
+        sender
+            .send(FeedMsg::Status(ConnStatus::Disconnected))
+            .unwrap();
+    }
+    elected_after(&mut session);
+    session
+        .ready_lapses
+        .backdate(crate::session::coordinator::election::FAILOVER_GRACE);
+    listed.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();
+    assert_eq!(
+        elected_after(&mut session),
+        1,
+        "the only Ready core serves the group, whatever its list"
+    );
+
+    full.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();
+    assert_eq!(elected_after(&mut session), 2, "the full core takes over");
+    assert_eq!(
+        session.last_cmd.get(&2).map(|role| role.0),
+        Some(true),
+        "and is told to subscribe"
+    );
+    assert!(!session.set_open(&[], &[]), "and the group settles");
+}
+
+/// The settings reach the terminal after Ready and can be edited at any time: the seat moves only
+/// once a core with most trades left out faces one known to receive them, and it moves once.
+#[test]
+fn a_no_trades_list_that_arrives_late_moves_the_seat_at_most_once() {
+    let (mut session, [first, second]) = shared_tape_pair(4);
+    for sender in [&first, &second] {
+        sender.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();
+    }
+    assert_eq!(elected_after(&mut session), 1);
+    first.send(no_trades_config("BTC,ETH,DELISTED")).unwrap();
+    second.send(no_trades_config("BTC,ETH,SOL,XAU")).unwrap();
+    assert_eq!(
+        elected_after(&mut session),
+        1,
+        "half the markets or fewer is ordinary use and keeps the tape"
+    );
+    first.send(no_trades_config("BTC,ETH,SOL")).unwrap();
+    assert_eq!(
+        elected_after(&mut session),
+        1,
+        "two cores with such lists do not trade the seat"
+    );
+    second.send(FeedMsg::CoreProcessRestarted).unwrap();
+    assert_eq!(
+        elected_after(&mut session),
+        1,
+        "a core whose settings are not here yet does not take it on a guess"
+    );
+    second.send(no_trades_config("")).unwrap();
+    assert_eq!(elected_after(&mut session), 2);
+    first.send(no_trades_config("")).unwrap();
+    assert_eq!(
+        elected_after(&mut session),
+        2,
+        "a cleared list does not take the tape back"
+    );
+}
+
+/// Only a Binance USDT Futures core acts on the list: elsewhere the text is a leftover of copied
+/// settings, and demoting its core would cost the group its tape for nothing.
+#[test]
+fn a_no_trades_list_means_nothing_off_binance_futures() {
+    let (mut session, [first, second]) = shared_tape_pair(2);
+    for sender in [&first, &second] {
+        sender.send(FeedMsg::Status(ConnStatus::Ready)).unwrap();
+    }
+    first.send(no_trades_config("BTC,ETH,SOL")).unwrap();
+    assert_eq!(elected_after(&mut session), 1);
+}

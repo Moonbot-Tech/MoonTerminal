@@ -106,10 +106,20 @@ impl MarketDataSource {
         store.apply_book(core, market, book);
     }
 
+    /// Give a client-less test core the tickers [`Self::traded_tickers`] reports.
+    #[cfg(test)]
+    pub(crate) fn set_test_tickers(&self, core: CoreId, tickers: &[&str]) {
+        let tickers = tickers.iter().map(|t| (*t).to_string()).collect();
+        let mut inner = self.inner.write().expect("market source poisoned");
+        inner.test_tickers.insert(core, tickers);
+    }
+
     /// Create an unrouted source; the coordinator publishes catalog and quote ownership together.
     pub fn new(store: SharedMarketStore) -> Self {
         Self {
             inner: Arc::new(RwLock::new(MarketDataSourceInner {
+                #[cfg(test)]
+                test_tickers: HashMap::new(),
                 store,
                 #[cfg(feature = "test-support")]
                 seeded: HashMap::new(),

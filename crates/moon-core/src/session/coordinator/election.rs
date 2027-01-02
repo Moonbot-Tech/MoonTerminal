@@ -58,6 +58,10 @@ pub(crate) struct ElectionCore<'a> {
     /// loads only its checked strategies' whitelisted markets, `None` until the first Ping and
     /// for every build older than MoonBot 7.73 N6, which never reports it.
     pub(crate) compact: Option<bool>,
+    /// The core's own settings leave more than half of its markets out of its trade stream
+    /// ([`leaves_most_out`]); `None` until both its settings and its market list arrived. A Compact
+    /// core is not asked: its rank is the same either way.
+    pub(crate) partial: Option<bool>,
     /// The core held its group's whole trade stream and delivered no trade for
     /// `silence::SILENCE_LIMIT` while Ready (`silence::SilentProviders`).
     pub(crate) silent: bool,
@@ -72,26 +76,64 @@ pub(crate) struct ElectionCore<'a> {
 /// confirmed-full from unknown would move a group with no Compact core at all at every first Ping
 /// and in every mix of old and new builds — a provider switch costs the outgoing tape.
 ///
+/// A full core that leaves most of its trades out ([`ElectionCore::partial`]) is a kind of its own
+/// between the two: after every other full core, because the charts of the markets it leaves out
+/// get no trade from it, and before a Compact core, whose catalog is smaller still and whose seat
+/// would shrink every other core's market list, prices and order rules with it. For a Compact core
+/// the list changes nothing: that rank and the split of its group stay as they are.
+///
+/// A core that has not said yet whether it is partial counts as a full one, except beside a partial
+/// provider (`provider_partial`), whose kind it shares until it says: the answer comes seconds
+/// after Ready, and a core that took the seat and then turned out partial would have cost the group
+/// a live tape for nothing. A silent provider is not shielded this way — it has no live tape to
+/// lose, and a build too old to ever answer must still be able to relieve it.
+///
 /// A silent core ranks after the cores of its own kind only: a silent full core after every Ready
-/// full core, a silent Compact core after every Ready Compact core. Its mark lasts until its feed
-/// is rebuilt, because an account-only core receives no trades to prove itself with; ranked within
-/// its kind, a core marked by a quiet spell costs nothing — a sibling of the same coverage serves
-/// instead. Ranked against the other kind it would hand a full core's group to a Compact core for
-/// the rest of the session and empty every chart outside the Compact whitelist. A silent core
-/// still ranks before a core that is not Ready, so a group whose only Ready core is silent keeps
-/// it, and a group whose every Ready core is silent keeps its current provider instead of rotating.
-fn rank(core: &ElectionCore<'_>) -> u8 {
-    match (core.ready, core.compact == Some(true), core.silent) {
-        (true, false, false) => 0,
-        (true, false, true) => 1,
-        (true, true, false) => 2,
-        (true, true, true) => 3,
-        (false, _, _) => NOT_READY,
+/// full core, a silent partial core after every Ready partial one, a silent Compact core after
+/// every Ready Compact core. Its mark lasts until its feed is rebuilt, because an account-only core
+/// receives no trades to prove itself with; ranked within its kind, a core marked by a quiet spell
+/// costs nothing — a sibling of the same coverage serves instead. Ranked against another kind it
+/// would hand a full core's group to a partial or Compact core for the rest of the session and
+/// empty every chart that core delivers no trade for. A silent core still ranks before a core that
+/// is not Ready, so a group whose only Ready core is silent keeps it, and a group whose every Ready
+/// core is silent keeps its current provider instead of rotating.
+fn rank(core: &ElectionCore<'_>, provider_partial: bool) -> u8 {
+    if !core.ready {
+        return NOT_READY;
     }
+    let partial = core.partial.unwrap_or(provider_partial);
+    let kind = match (core.compact == Some(true), partial) {
+        (false, false) => 0,
+        (false, true) => 1,
+        (true, _) => 2,
+    };
+    kind * 2 + u8::from(core.silent)
 }
 
-/// [`rank`] of a core that is not Ready, whatever its mode.
-const NOT_READY: u8 = 4;
+/// [`rank`] of a core that is not Ready, whatever its kind.
+const NOT_READY: u8 = 6;
+
+/// Whether a core's "No trades on markets" list leaves out more than half of its markets.
+///
+/// Half is where moving the seat starts to pay: a switch throws away the outgoing core's tape
+/// (see [`FAILOVER_GRACE`]) and brings the trades it left out, so below half the group would lose
+/// more than it gains. A list of a few coins is ordinary use and never moves anything. Judging by
+/// the markets the open charts show instead would trade the seat back and forth between two cores
+/// with different lists as the user opens charts.
+///
+/// Args:
+///     list: The core's own text, separated as every coin list a core writes.
+///     tickers: The upper-cased ticker of every market the core could receive trades for.
+///
+/// Returns:
+///     Whether the listed markets outnumber the rest. An entry naming no market counts for nothing.
+pub(crate) fn leaves_most_out(list: &str, tickers: &[String]) -> bool {
+    let listed: HashSet<String> = moon_core_settings::split_coin_list(list)
+        .map(str::to_ascii_uppercase)
+        .collect();
+    let left_out = tickers.iter().filter(|t| listed.contains(*t)).count();
+    left_out * 2 > tickers.len()
+}
 
 /// How long a provider that stopped being Ready keeps its role before its group fails over.
 ///
@@ -177,11 +219,11 @@ impl ReadyLapses {
 /// The best [`rank`] wins first, so a Ready non-Compact core takes the group from a Compact provider
 /// as soon as it is Ready, and gives it back when it leaves — the price of that rule is two
 /// provider switches per outage of the full core longer than [`FAILOVER_GRACE`]; readiness comes
-/// through [`ReadyLapses`], so a shorter one moves nothing. A provider marked silent loses the group
-/// the same way to a Ready core of its own kind. Within that rank the exact key's provider wins
-/// before providers moving from another key; remaining ties follow the supplied core order,
-/// preserving a healthy tape when a currency first arrives. A group without a Compact core elects
-/// exactly as before ranks existed.
+/// through [`ReadyLapses`], so a shorter one moves nothing. A full core takes the group from a
+/// partial one on the same terms. A provider marked silent loses the group the same way to a Ready
+/// core of its own kind. Within that rank the exact key's provider wins before providers moving
+/// from another key; remaining ties follow the supplied core order, preserving a healthy tape when
+/// a currency first arrives. A group of full cores only elects exactly as before ranks existed.
 pub(crate) fn elect(
     cores: &[ElectionCore<'_>],
     current: &HashMap<ProviderKey, CoreId>,
@@ -221,6 +263,10 @@ pub(crate) fn elect(
     let mut elected = HashMap::new();
     let mut core_provider = HashMap::new();
     for (key, members) in groups {
+        let provider_partial = members
+            .iter()
+            .any(|core| current.get(&key) == Some(&core.id) && core.partial == Some(true));
+        let rank = |core: &ElectionCore<'_>| rank(core, provider_partial);
         let best = members.iter().map(|core| rank(core)).min();
         let contenders = || members.iter().filter(move |core| Some(rank(core)) == best);
         // With no Ready member the first core stands in, as before ranks existed.
