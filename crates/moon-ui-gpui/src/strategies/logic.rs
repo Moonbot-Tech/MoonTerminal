@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use jiff::tz::TimeZone;
 use moon_core::feed::{
     SchemaField, SchemaFieldUi, SchemaSection, StrategyEditPhase, StrategyEditRow, StrategyRow,
 };
@@ -17,6 +18,7 @@ use super::rules::{Rules, Values};
 use super::{Key, StrategiesView};
 use crate::Backend;
 use moon_strategy_ops::path::{path_prefixes, path_segments, path_starts_with};
+use moon_strategy_ops::stamp::LAST_EDIT_DATE_FIELD;
 
 /// Return whether one core belongs to the singleton's effective Strategies scope.
 ///
@@ -198,7 +200,7 @@ impl StrategyRowCache {
 }
 
 /// Find a selected live row through the window's revision-keyed index.
-fn selection_row<'a>(
+pub(super) fn selection_row<'a>(
     st: &StrategiesView,
     store: &'a CoreStore,
     core: CoreId,
@@ -412,22 +414,23 @@ pub(super) fn selected_sections<'a>(
     Some(&kind.sections)
 }
 
-/// Return the shared displayed value, or `None` when selected rows disagree.
+/// Return the shared value, or `None` when what the selected rows show disagrees. Rows are compared
+/// by what is drawn (see [`drawn_edit_stamp`]); the returned value is the stored or drafted one.
 pub(super) fn merged_value_for_owned(
     st: &StrategiesView,
     rows: &[(Key, std::sync::Arc<StrategyRow>)],
     f: &SchemaField,
     pending: &HashMap<Key, StrategyEditRow>,
 ) -> Option<String> {
-    let mut it = rows
-        .iter()
-        .map(|(key, row)| edited_field_value(st, *key, row, f, pending.get(key)));
-    let first = it.next()?;
-    if it.all(|v| v == first) {
-        Some(first)
-    } else {
-        None
-    }
+    let mut it = rows.iter().map(|(key, row)| {
+        let value = edited_field_value(st, *key, row, f, pending.get(key));
+        let stamp = drawn_edit_stamp(st, *key, row, f, pending.get(key));
+        (value, stamp)
+    });
+    let (value, stamp) = it.next()?;
+    let shown = stamp.as_ref().unwrap_or(&value);
+    it.all(|(other, stamp)| stamp.as_ref().unwrap_or(&other) == shown)
+        .then_some(value)
 }
 
 /// Resolve a field's displayed value, highest tier first: an unsent local draft, then a
@@ -504,18 +507,6 @@ pub(super) fn field_value(row: &StrategyRow, f: &SchemaField) -> String {
 /// kind's `SignalType` displays the unknown-kind fallback without rewriting the stored field.
 fn displayed_field(row: &StrategyRow, fields: &[(String, String)], f: &SchemaField) -> String {
     let value = resolved_field(fields, f);
-    if value.is_empty()
-        && f.name == moon_strategy_ops::stamp::LAST_EDIT_DATE_FIELD
-        && row.last_edit_ms > 0
-    {
-        let minute = moon_core::util::display_time::format_minute(
-            row.last_edit_ms / 1000,
-            &jiff::tz::TimeZone::UTC,
-        );
-        if !minute.is_empty() {
-            return format!("{minute} UTC");
-        }
-    }
     if moon_core::feed::strategy_kind_is_hidden(row.kind_ordinal)
         && f.name.eq_ignore_ascii_case("SignalType")
     {
@@ -525,6 +516,45 @@ fn displayed_field(row: &StrategyRow, fields: &[(String, String)], f: &SchemaFie
         }
     }
     value
+}
+
+/// The text drawn for `LastEditDate` when the strategy stores none: the header's edit instant in
+/// `zone`, suffixed with the header clock's code for that zone. Cores older than the stored text
+/// send only the instant.
+///
+/// Drawing only. It is never a field value: drafts, diffs, copies and sent edits read
+/// [`field_value`], which stays as empty as the core left it. A stored text carries no zone, so it
+/// is never re-read or suffixed here.
+pub(super) fn edit_stamp_text(
+    row: &StrategyRow,
+    f: &SchemaField,
+    zone: &TimeZone,
+) -> Option<String> {
+    if f.name != LAST_EDIT_DATE_FIELD || row.last_edit_ms <= 0 || !field_value(row, f).is_empty() {
+        return None;
+    }
+    let minute = moon_core::util::display_time::format_minute(row.last_edit_ms / 1000, zone);
+    let at = jiff::Timestamp::from_millisecond(row.last_edit_ms).ok()?;
+    (!minute.is_empty()).then(|| format!("{minute} {}", crate::chrome::clock::zone_code(zone, at)))
+}
+
+/// [`edit_stamp_text`] for one selected strategy in the header clock's zone, unless a draft or a
+/// still-open edit holds the field: then that value is what the row shows.
+pub(super) fn drawn_edit_stamp(
+    st: &StrategiesView,
+    key: Key,
+    row: &StrategyRow,
+    f: &SchemaField,
+    pending: Option<&StrategyEditRow>,
+) -> Option<String> {
+    // Name first: every parameter row asks, and only one needs the zone.
+    if f.name != LAST_EDIT_DATE_FIELD
+        || st.field_edits.contains_key(&(key.0, key.1, f.name.clone()))
+        || pending_field_value(pending, row, f).is_some()
+    {
+        return None;
+    }
+    edit_stamp_text(row, f, &crate::chartdx::axes::display_zone())
 }
 
 /// Shared normalisation behind [`field_value`]: resolve a field from an explicit name/value list,

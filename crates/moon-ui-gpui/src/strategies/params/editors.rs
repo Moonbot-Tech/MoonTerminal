@@ -32,6 +32,18 @@ fn covered_value(field: &SchemaField, value: &str, child: impl IntoElement) -> A
 }
 
 impl StrategiesView {
+    /// [`drawn_edit_stamp`] for the row the editors show: the viewed version's snapshot while one
+    /// is open, the live strategy otherwise. A snapshot carries its own edit instant.
+    fn row_edit_stamp(&self, key: Key, f: &SchemaField, cx: &App) -> Option<String> {
+        let store = self.backend.read(cx).session.store();
+        let strategy = match self.version_override() {
+            Some((viewed, snapshot)) if viewed == key => snapshot,
+            _ => selection_row(self, store, key.0, key.1)?,
+        };
+        let pending = store.core(key.0).and_then(|data| data.strategy_edit(key.1));
+        drawn_edit_stamp(self, key, strategy, f, pending)
+    }
+
     /// Render a field row with the name on the left and its current value control on the right.
     ///
     /// `active=false` dims and disables the row. `merged=None` means the selected values differ,
@@ -335,9 +347,17 @@ impl StrategiesView {
                     }
                     row.into_any_element()
                 } else {
+                    // An empty `LastEditDate` draws the header's instant. The input holds that
+                    // text only to show it, so it takes no typing: what the field stores stays
+                    // empty until a draft or the core fills it.
+                    let stamp = (!differ)
+                        .then(|| self.row_edit_stamp(*keys.first()?, f, cx))
+                        .flatten();
+                    let stamped = stamp.is_some();
+                    let shown = stamp.unwrap_or(value);
                     let state = self.field_input_state(
                         row_id.clone(),
-                        value,
+                        shown.clone(),
                         keys_arc,
                         field_name.clone(),
                         window,
@@ -357,14 +377,14 @@ impl StrategiesView {
                                 MoonTone::Info
                             })
                             .selected(dirty || differ)
-                            .disabled(!active);
+                            .disabled(!active || stamped);
                     // Set even when the values agree, as in the colour arm above.
                     input = input.placeholder(if differ {
                         t!("common.mixed_values").to_string()
                     } else {
                         String::new()
                     });
-                    covered_value(f, &version_val, input)
+                    covered_value(f, &shown, input)
                 }
             }
         };
@@ -439,12 +459,18 @@ impl StrategiesView {
         // "Apply N" sends the actual change to the core and creates a new version. Always show
         // "current" while the strategy is live, but show the copy button only when the live value
         // differs from the snapshot value.
-        let cur_note: Option<String> = if frozen {
+        let cur_note: Option<(String, String)> = if frozen {
             let b = self.backend.read(cx);
             let store = b.session.store();
             selected_key(self)
-                .and_then(|(c, id)| row(store, c, id))
-                .map(|r| field_value(r, f))
+                .and_then(|(core, id)| row(store, core, id))
+                .map(|r| {
+                    // The live value, drafts aside, and so is its drawn stamp.
+                    let cur = field_value(r, f);
+                    let stamp = edit_stamp_text(r, f, &crate::chartdx::axes::display_zone());
+                    let shown = stamp.unwrap_or_else(|| cur.clone());
+                    (cur, shown)
+                })
         } else {
             None
         };
@@ -513,15 +539,15 @@ impl StrategiesView {
         };
         // When available, append the live value after the snapshot value and keep it visually
         // subordinate to the diff.
-        let control: AnyElement = if let Some(cur) = cur_note {
+        let control: AnyElement = if let Some((cur, shown)) = cur_note {
             // Compare semantically: `YES` from the import era equals `Yes`, and `1` equals `1.0`.
             let differs = !values_equal(&cur, &version_val);
             let fname = field_name.clone();
             let vval = version_val.clone();
             let display_cur = if compact.is_some() {
-                compact_first_line(&cur)
+                compact_first_line(&shown)
             } else {
-                cur.clone()
+                shown.clone()
             };
             let mut line =
                 h_flex()
@@ -529,7 +555,7 @@ impl StrategiesView {
                     .gap(design::ui_px(cx, 6.0))
                     .child(covered_value(
                         f,
-                        &cur,
+                        &shown,
                         div()
                             .min_w_0()
                             .truncate()

@@ -159,12 +159,16 @@ fn clock_parts(zone: &TimeZone, now: Timestamp, precision: ClockPrecision) -> (S
     if precision == ClockPrecision::Minutes {
         time.truncate(5);
     }
-    let code = zone
-        .iana_name()
+    (time, zone_code(zone, now))
+}
+
+/// The short code the header clock shows for `zone`: the curated city code, or the zone's
+/// abbreviation at `at` when the selection is not in the city list.
+pub(crate) fn zone_code(zone: &TimeZone, at: Timestamp) -> String {
+    zone.iana_name()
         .and_then(cities::by_zone_id)
         .map(|city| city.code.to_string())
-        .unwrap_or_else(|| zone.to_offset_info(now).abbreviation().to_string());
-    (time, code)
+        .unwrap_or_else(|| zone.to_offset_info(at).abbreviation().to_string())
 }
 
 /// Rendered width of the header clock, in the units the header lays its children out with.

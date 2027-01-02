@@ -21,7 +21,7 @@ use crate::panels::num;
 use crate::problem_report::covers::{Alias, Kind, private_cell};
 
 use super::grouped::{LevSummary, Mode, aggregate};
-use super::prepared::{Prepared, SelectedRow, account};
+use super::prepared::{Prepared, SelectedRow, account, leverage_order};
 use super::view::ScreenerView;
 
 pub(super) use crate::design::{moon, moon_alpha};
@@ -478,16 +478,14 @@ pub(crate) fn sort_indices(entries: &[Entry], order: &mut [usize], key: &str, de
         LISTED_KEY => {
             order.sort_by(|&a, &b| direction(entries[a].row.listing.cmp(&entries[b].row.listing)))
         }
+        "lev" => {
+            let values: Vec<_> = entries.iter().map(lev_sort).collect();
+            order.sort_by(|&a, &b| direction(values[a].cmp(&values[b])));
+        }
         _ => {
             let values: Vec<_> = entries
                 .iter()
-                .map(|entry| {
-                    float_sort_key(if key == "lev" {
-                        lev_sort(entry)
-                    } else {
-                        num_key(entry, key)
-                    })
-                })
+                .map(|entry| float_sort_key(num_key(entry, key)))
                 .collect();
             order.sort_by(|&a, &b| direction(values[a].cmp(&values[b])));
         }
@@ -500,12 +498,9 @@ fn float_sort_key(value: f64) -> i64 {
     bits ^ (((bits >> 63) as u64 >> 1) as i64)
 }
 
-fn lev_sort(e: &Entry) -> f64 {
-    if e.row.leverage_x > 0 {
-        f64::from(e.row.leverage_x) + 10_000.0
-    } else {
-        f64::from(e.row.max_leverage)
-    }
+/// One row's Leverage key, by the rule the grouped view sorts with: a row is a group of one.
+fn lev_sort(e: &Entry) -> (i32, i32) {
+    leverage_order(aggregate([account(&e.row)]).lev)
 }
 
 fn num_key(e: &Entry, key: &str) -> f64 {

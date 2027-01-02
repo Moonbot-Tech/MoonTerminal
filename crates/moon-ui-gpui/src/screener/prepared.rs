@@ -631,8 +631,9 @@ fn sort_group_leads<'a>(
     });
 }
 
-/// Compare the highest active leverage first, then the highest stated maximum.
-fn leverage_order(lev: LevSummary) -> (i32, i32) {
+/// Compare the highest active leverage first, then the highest stated maximum. A row with no set
+/// leverage keys as zero, so it stays in its own band, ordered by the maximum.
+pub(super) fn leverage_order(lev: LevSummary) -> (i32, i32) {
     match lev {
         LevSummary::None => (0, 0),
         LevSummary::Max(max) => (0, max),
