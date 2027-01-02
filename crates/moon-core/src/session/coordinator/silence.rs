@@ -8,7 +8,7 @@
 //!
 //! This module watches each provider that subscribes to its core's whole trade stream and marks it
 //! silent when no trade arrived for [`SILENCE_LIMIT`]. A silent core is not excluded: the election
-//! ranks it after the other Ready cores of its own kind (full or Compact, `election::rank`), so it
+//! ranks it after the other Ready cores of its own kind (`election::rank`), so it
 //! keeps the seat when no such core is Ready, and a group whose every core is quiet settles
 //! instead of rotating. A Compact split is not affected: its owners keep only their own markets'
 //! trades and are not watched, and the split takes every Ready Compact core as before.

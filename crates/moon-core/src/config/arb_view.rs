@@ -192,11 +192,34 @@ impl Default for ArbViewCfg {
 }
 
 impl ArbViewCfg {
+    /// The saved roster, repaired and brought up to this build's venues.
+    ///
+    /// Nothing is written here: an added venue reaches the file with the next edit.
     pub fn load() -> Self {
-        let mut cfg: Self =
-            toml_io::load_or_default(&paths::arb_view_path(), "arb_view.toml", |_| {});
+        Self::load_from(&paths::arb_view_path())
+    }
+
+    /// [`Self::load`] against a given file.
+    fn load_from(path: &std::path::Path) -> Self {
+        let mut cfg: Self = toml_io::load_or_default(path, "arb_view.toml", |_| {});
         cfg.sanitize();
+        cfg.list_new_venues();
         cfg
+    }
+
+    /// Append every named venue the file does not list, at its defaults, after the user's rows.
+    ///
+    /// A file saved by an earlier build knows nothing of a venue added since, and an unlisted venue
+    /// cannot be hidden, recoloured or moved. The settings window has no way to remove a row, so a
+    /// missing code means "never listed"; hiding a venue is a stored `visible = false`.
+    ///
+    /// Deployers are left alone: they carry an index rather than a name of their own.
+    fn list_new_venues(&mut self) {
+        for venue in ArbVenue::KNOWN {
+            if self.row(venue).is_none() {
+                self.venues.push(ArbVenueCfg::new(venue));
+            }
+        }
     }
 
     pub fn save(&self) {

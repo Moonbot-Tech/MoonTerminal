@@ -19,6 +19,9 @@ pub(crate) mod silence;
 /// interrupt subscriptions or reads and reload history from scratch.
 const UNSUB_DELAY: Duration = Duration::from_secs(5);
 
+/// MoonProto's `ExchangeCode::FBinance`, Binance USDT Futures.
+const BINANCE_FUTURES: u8 = 4;
+
 /// Whether the market channel is on (`channels.markets`, or `MOON_MARKET_DIAG`/`MOON_RENDER_DIAG`).
 fn market_diag_enabled() -> bool {
     crate::diagnostics::markets()
@@ -263,17 +266,18 @@ impl SessionManager {
     }
 
     /// Rebuild core routing and retain one provider per exchange and account currency.
-    /// `Dedup` prefers a Ready member that is not a confirmed Compact core, then a Ready Compact
-    /// core, retaining the group's current provider among the best of those and falling back to
-    /// its first available core when none are Ready (`election::elect`). A group whose elected
-    /// provider is a Ready Compact core and that has two or more of them is split between them
-    /// instead (`compact_split`): each becomes its own catalog provider and every market goes to
-    /// one owner, re-assigned on every pass. A provider — elected or split owner — that stops
-    /// being Ready keeps its role for `election::FAILOVER_GRACE` before failover or hand-over
-    /// runs; the pass after the grace, at most a fallback tick later, moves it. A provider that
-    /// stays Ready but delivers no trade for `silence::SILENCE_LIMIT` is ranked after its group's
-    /// other Ready cores of its kind (full or Compact) from that pass on
-    /// ([`Self::watch_silent_providers`]). In `PerCore`, every
+    /// `Dedup` prefers a Ready member that is not a confirmed Compact core and receives most of its
+    /// markets' trades, then a Ready one that leaves most of them out
+    /// ([`Self::leaves_most_trades_out`]), then a Ready Compact core, retaining the group's current
+    /// provider among the best of those and falling back to its first available core when none are
+    /// Ready (`election::elect`). A group whose elected provider is a Ready Compact core and that
+    /// has two or more of them is split between them instead (`compact_split`): each becomes its
+    /// own catalog provider and every market goes to one owner, re-assigned on every pass. A
+    /// provider — elected or split owner — that stops being Ready keeps its role for
+    /// `election::FAILOVER_GRACE` before failover or hand-over runs; the pass after the grace, at
+    /// most a fallback tick later, moves it. A provider that stays Ready but delivers no trade for
+    /// `silence::SILENCE_LIMIT` is ranked after its group's other Ready cores of its kind
+    /// (`election::rank`) from that pass on ([`Self::watch_silent_providers`]). In `PerCore`, every
     /// core is its own provider.
     /// Returns whether effective catalog or quote-group routing changed.
     fn reconcile_providers(&mut self) -> bool {
@@ -292,11 +296,18 @@ impl SessionManager {
             .collect();
         let sessions: HashSet<CoreId> = self.sessions.iter().map(|s| s.id).collect();
         self.ready_lapses.retain(|core| sessions.contains(&core));
+        // In session order, like the cores they are paired with below.
+        let partial: Vec<Option<bool>> = self
+            .sessions
+            .iter()
+            .map(|s| self.leaves_most_trades_out(s.id))
+            .collect();
         // Preserve session order so readiness ties never depend on HashMap iteration.
         let infos: Vec<election::ElectionCore<'_>> = self
             .sessions
             .iter()
-            .map(|s| {
+            .zip(partial)
+            .map(|(s, partial)| {
                 let key = self.core_venue.get(&s.id).map(|venue| {
                     election::provider_identity(venue.id, self.core_market.get(&s.id))
                 });
@@ -315,6 +326,7 @@ impl SessionManager {
                     // Read on every pass like readiness, so the Ping that first reports the mode
                     // re-elects within the next `set_open` without a trigger of its own.
                     compact: data.and_then(|d| d.sys.extreme_memory_mode),
+                    partial,
                     silent: self.silent_providers.is_silent(s.id),
                 }
             })
@@ -424,6 +436,47 @@ impl SessionManager {
             self.core_provider != new_core_provider || overrides_changed || owners_changed;
         self.core_provider = new_core_provider;
         changed
+    }
+
+    /// Whether `core`'s "No trades on markets" setting leaves most of its markets' trades out
+    /// (`election::leaves_most_out`).
+    ///
+    /// Such a core looks healthy to everything else the election reads: it is Ready, not Compact,
+    /// and the few markets it still receives keep it from being marked silent. Only a Binance USDT
+    /// Futures core acts on the setting; elsewhere the text is a leftover of copied settings.
+    ///
+    /// Read from the retained settings on every pass, like readiness: the client asks for them by
+    /// itself after every connect and the core sends them again after each change, so an edit is
+    /// followed without a trigger of its own. The copy kept over a reconnect is used too — it is
+    /// the best knowledge of a core that may be the first to come back — and the fresh one
+    /// replaces it. Without a list this costs one comparison.
+    ///
+    /// Returns:
+    ///     `Some(false)` too where the answer changes nothing: outside `Dedup` and for a Compact
+    ///     core, which `election::rank` orders by its mode. `None` while the core's settings or its
+    ///     market list have not arrived.
+    fn leaves_most_trades_out(&self, core: CoreId) -> Option<bool> {
+        let data = self.store.core(core)?;
+        let acts = self.mode == MarketDataMode::Dedup
+            && data.sys.extreme_memory_mode != Some(true)
+            && self
+                .core_venue
+                .get(&core)
+                .is_some_and(|venue| venue.id.code == BINANCE_FUTURES);
+        if !acts {
+            return Some(false);
+        }
+        let list = data
+            .core_config
+            .as_ref()?
+            .special
+            .no_trades_markets_text
+            .trim();
+        if list.is_empty() {
+            return Some(false);
+        }
+        let tickers = self.market_source.traded_tickers(core)?;
+        Some(election::leaves_most_out(list, &tickers))
     }
 
     /// Feed this pass's trade marks to `silence::SilentProviders`, before the election reads them.

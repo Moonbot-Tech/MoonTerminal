@@ -739,6 +739,33 @@ impl MarketDataSource {
             .max()
     }
 
+    /// The upper-cased tickers `core` can receive trades for: one per market of its OWN catalog
+    /// quoted in its account currency, the only markets a core subscribes its trade stream to.
+    ///
+    /// Returns:
+    ///     The tickers, or `None` while the core has no client or its catalog lists nothing.
+    pub(crate) fn traded_tickers(&self, core: CoreId) -> Option<Vec<String>> {
+        #[cfg(test)]
+        {
+            let inner = self.inner.read().expect("market source poisoned");
+            if let Some(tickers) = inner.test_tickers.get(&core) {
+                return Some(tickers.clone());
+            }
+        }
+        let snapshot = self.core_client(core)?.snapshot_versioned()?;
+        let tickers: Vec<String> = snapshot
+            .markets()
+            .iter()
+            .filter_map(|handle| {
+                handle.with(|m| {
+                    m.is_btc_market
+                        .then(|| m.market_currency.trim().to_ascii_uppercase())
+                })
+            })
+            .collect();
+        (!tickers.is_empty()).then_some(tickers)
+    }
+
     /// Connection proof accepted by the owning feed after its lifecycle validation.
     pub(crate) fn core_automation_origin(
         &self,

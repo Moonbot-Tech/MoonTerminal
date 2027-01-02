@@ -469,10 +469,48 @@ fn cached_float_keys_match_standard_total_order_across_bit_patterns() {
     );
 }
 
+/// On one core the Leverage sort reads both numbers of the cell: rows with the same set leverage
+/// follow the exchange maximum, and a row with no set leverage stays in its own band (#1906).
+#[test]
+fn the_leverage_sort_orders_equal_set_leverage_by_the_maximum() {
+    use super::Entry;
+    use moon_core::market::ScreenerRow;
+    let mut entries: Vec<Entry> = [
+        ("A", 20, 150),
+        ("B", 20, 50),
+        ("C", 0, 200),
+        ("D", 20, 75),
+        ("E", 0, 10),
+        ("F", 10, 125),
+    ]
+    .into_iter()
+    .map(|(market, leverage_x, max_leverage)| Entry {
+        row: ScreenerRow {
+            market: market.into(),
+            leverage_x,
+            max_leverage,
+            ..Default::default()
+        }
+        .into(),
+        core_name: "CORE_A".into(),
+        market_uc: "".into(),
+        coin_uc: "".into(),
+        venue: Default::default(),
+    })
+    .collect();
+    let markets = |entries: &[Entry]| -> String {
+        entries.iter().map(|e| e.row.market.to_string()).collect()
+    };
+    sort_entries(&mut entries, "lev", false);
+    assert_eq!(markets(&entries), "ECFBDA");
+    sort_entries(&mut entries, "lev", true);
+    assert_eq!(markets(&entries), "ADBFCE");
+}
+
 /// The previous direct comparator is the oracle for every column, stable tie, NaN and signed zero.
 #[test]
 fn index_sort_matches_direct_rows_for_every_column_and_direction() {
-    use super::{Entry, lev_sort, num_key};
+    use super::{Entry, num_key};
     use moon_core::market::{DayMove, DayShape, ScreenerRow};
     let entries = || {
         [
@@ -535,7 +573,8 @@ fn index_sort_matches_direct_rows_for_every_column_and_direction() {
                 let order = match key {
                     "market" => a.row.market.cmp(&b.row.market),
                     "core" => a.core_name.cmp(&b.core_name),
-                    "lev" => lev_sort(a).total_cmp(&lev_sort(b)),
+                    "lev" => (a.row.leverage_x.max(0), a.row.max_leverage)
+                        .cmp(&(b.row.leverage_x.max(0), b.row.max_leverage)),
                     _ => num_key(a, key).total_cmp(&num_key(b, key)),
                 };
                 if desc { order.reverse() } else { order }
